@@ -128,6 +128,16 @@ async function setup() {
           <input id="cup-name" placeholder="坦克锦标赛" autocomplete="off" maxlength="60">
         </div>
         <details class="cup-rules"><summary>比赛规则<span>${english ? '1v1 double round robin' : '1v1 双循环'}</span></summary>
+          <div class="cup-ballistics">
+            <label>${english ? 'Speed · start → cap' : '弹速 · 初始 → 上限'}
+              <select id="cup-speed">${[2,2.2,2.4,2.6,2.8,3].map(v =>
+                `<option value="${v}" ${v === 2.6 ? 'selected' : ''}>${v.toFixed(1)} → ${Math.min(4.6, v+2).toFixed(1)}</option>`).join('')}</select>
+            </label>
+            <label>${english ? 'Max bounces' : '反弹上限'}
+              <select id="cup-bounces">${Array.from({length:13},(_,v) =>
+                `<option value="${v}" ${v === 10 ? 'selected' : ''}>${v}</option>`).join('')}</select>
+            </label>
+          </div>
           <p>每个模型编写一份策略，技术错误可自修一次。通过校验后全程冻结。</p>
           <p>每对选手在每张图交换出生位置打两局。每局最多 80 回合，一击淘汰。胜 3 分，平 1 分，负 0 分。</p>
           <p>同分依次比较相互交手积分、胜场、主动击杀和更少的自伤。仍相同则并列。比赛中脚本出错判技术负，双方出错均不得分。</p>
@@ -239,6 +249,7 @@ async function setup() {
     update()
     try {
       const created = await post({action:'cup_new', name:find('#cup-name').value.trim(),
+        shell_speed:Number(find('#cup-speed').value), max_bounces:Number(find('#cup-bounces').value),
         seeds:[...maps.keys()], models:[...selected].map(i => models[i])})
       location.replace('?cup=' + created.cup)
     } catch (ex) { saving = false; update(); error(ex.message) }
@@ -313,27 +324,19 @@ function statistics(c) {
 
 const link = (c,g) => `?cup=${c.id}&duel=${g.number}`
 const clash = (c,g) => `${player(c.players[g.A])}<i>VS</i>${player(c.players[g.B])}`
-const grazes = g => (g.stats.A?.grazes || 0) + (g.stats.B?.grazes || 0)
 function highlights(c) {
-  const played = c.games.filter(g => g.result && !g.fault)
-  if (!played.length) return '<p class="cup-empty">完赛后将自动选出精彩对局</p>'
-  const won = played.filter(g => g.winner)
-  const kills = won.filter(g => g.stats[g.winner]?.kill)
-  const ranks = new Map(c.standings.map(r => [r.id, r.rank]))
-  const upset = g => ranks.get(g[g.winner]) - ranks.get(g[g.winner === 'A' ? 'B' : 'A'])
-  const best = (games, score) => games.reduce((a, b) => !a || score(b) > score(a) ? b : a, null)
-  const leaders = c.standings.slice(0,2).map(r => r.id)
-  const picks = [
-    ['最长对决',best(played, g => g.turn),g => english ? qty(g.turn,'turn') : g.turn+' 回合'],
-    ['最快击杀',best(kills, g => -g.turn),g => english ? 'Turn '+g.turn : '第 '+g.turn+' 回合'],
-    ['反弹绝杀',best(kills.filter(g => g.stats.bounces),g => g.stats.bounces),g => english ? qty(g.stats.bounces,'bounce') : g.stats.bounces+' 次反弹'],
-    ['极限擦弹',best(played.filter(grazes),grazes),g => english ? String(grazes(g)) : grazes(g)+' 车次'],
-    ['爆冷获胜',best(won.filter(g => upset(g)>0),upset),g => english ? qty(upset(g),'place') : '相差 '+upset(g)+' 名'],
-    ['榜首对决',best(played.filter(g => leaders.includes(g.A) && leaders.includes(g.B)),g => g.turn),g => english ? qty(g.turn,'turn') : g.turn+' 回合'],
-  ]
-  return `<div class="cup-highlights">${picks.filter(([,g]) => g).map(([label,g,info]) =>
-    `<a href="${link(c,g)}"><small>${t(label)} · ${duelNo(g.number)}</small><strong>${info(g)} <b>↗</b></strong>
-    <div>${clash(c,g)}</div></a>`).join('')}</div>`
+  if (!c.highlights.length) return `<p class="cup-empty">${english ? 'No qualifying exchanges yet' : '暂无符合条件的精彩对局'}</p>`
+  return `<div class="cup-highlights">${c.highlights.map(({number,passes}) => {
+    const g = c.games[number - 1]
+    const {A,B,bounces} = g.stats
+    const finish = bounces ? (english ? qty(bounces,'bounce') : `${bounces} 次反弹击杀`) : (english ? 'Direct hit' : '直击取胜')
+    return `<a href="${link(c,g)}">
+      <small>${duelNo(number)} · ${english ? qty(g.turn,'turn') : g.turn + ' 回合'} <b>↗</b></small>
+      <div>${clash(c,g)}</div>
+      <strong>${english ? 'Shots' : '开火'} ${A.shots} / ${B.shots}</strong>
+      <small>${english ? 'Enemy near misses' : '敌弹擦身'} ${passes[0]} / ${passes[1]} · ${finish}</small>
+    </a>`
+  }).join('')}</div>`
 }
 
 function schedule(c, filter) {
@@ -481,6 +484,8 @@ async function showCup(id, modal) {
       document.title = (c.name || defaultTitle(c.id)) + ' · ' + t('坦克大战')
       find('#cup-hero h1').textContent = c.name || defaultTitle(c.id)
       find('.cup-info').textContent = `${sizeText(c.players.length,c.seeds.length)} · ${english ? '1v1 double round robin' : '1v1 双循环'} · ${gameCount(c.games.length)}`
+      const {shell_speed, speed_cap, max_bounces} = c.rules
+      find('.cup-info').textContent += ` · ${english ? 'Speed' : '弹速'} ${shell_speed}→${speed_cap} · ${english ? 'Max bounces' : '反弹上限'} ${max_bounces}`
       find('.cup-info').title = date(c.created)
       mapIndex()
     }
@@ -524,6 +529,8 @@ async function showCup(id, modal) {
         for (const game of data.games) c.games[game.number - 1] = game
         data.games = c.games
         data.standings ??= c.standings
+        data.highlights ??= c.highlights
+        data.rules ??= c.rules
       }
       c = data
       await render()

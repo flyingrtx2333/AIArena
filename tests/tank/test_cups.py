@@ -40,6 +40,38 @@ class Rules(unittest.TestCase):
         self.assertEqual([(r["rank"], r["points"]) for r in rows], [(1, 1), (1, 1)])
 
 
+    def test_highlights_require_two_sided_pressure_and_a_real_kill(self):
+        def duel(number, turns=24, *, still=False, one_way=False, idle=0, early=False):
+            stats = {}
+            for turn in range(1, turns+1):
+                tanks = {}
+                for side, other in (("A", "B"), ("B", "A")):
+                    waiting = side == "B" and turn <= idle
+                    tanks[side] = dict(x=1 if side == "A" else 5, y=2,
+                                       vx=0 if waiting or still else .5, vy=0,
+                                       fired=not waiting and not (early and side == "B" and turn > 6),
+                                       near_miss=dict(owner="A" if one_way else other))
+                state = dict(turn=turn, tanks=tanks, events=[])
+                if turn == turns:
+                    state["events"].append(dict(owner="A", seat="B", bounces=2))
+                cup_rules.accumulate(stats, state, {"A": 1, "B": 1})
+            return dict(A=0, B=1, number=number, turn=turns, winner="A", result="A 胜出", fault="", stats=stats)
+
+        winner = duel(10)
+        games = [duel(1, 80), duel(2, 5), winner, dict(duel(11), A=1, B=0)]
+        rejected = [duel(3, still=True), duel(4, one_way=True), duel(5, idle=6), duel(6, early=True),
+                    dict(duel(7), fault="B"), dict(duel(8), winner=""), dict(duel(9), result="")]
+        suicide = duel(12)
+        suicide["stats"]["B"]["self"] = True
+        self.assertFalse(cup_rules.highlights(rejected + [suicide], self.fail))
+        expected = [dict(number=10, passes=[24, 24])]
+        self.assertEqual(cup_rules.highlights(games, self.fail), expected)
+        # Old results can be scored from the same counters without editing the record.
+        activity = winner["stats"].pop("activity")
+        self.assertEqual(cup_rules.highlights([winner], lambda n: activity), expected)
+        self.assertNotIn("activity", winner["stats"])
+
+
 class CupTests(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
@@ -56,7 +88,7 @@ class CupTests(unittest.TestCase):
         self.enterContext(patch("games.tank.cups._duel_pool", side_effect=lambda: ThreadPoolExecutor(max_workers=4)))
         self.body = dict(models=list(ROUTES)[:2], seeds=[15], name="友谊赛")
         self.enterContext(patch.object(program, "check_sandbox", return_value=lambda st, s: dict(turn=st["turn"], seat=s)))
-        self.enterContext(patch.object(program, "execute", side_effect=lambda code, view: dict(
+        self.enterContext(patch.object(program, "execute", side_effect=lambda code, view, **kwargs: dict(
             move=None, aim=180 if view["seat"] == "A" else 0, fire=True)))
 
     def restart(self):
@@ -72,6 +104,28 @@ class CupTests(unittest.TestCase):
                 self.cups.create({**self.body, **invalid})
         self.assertFalse(self.cups.listing(True)["cups"])
         self.chat.assert_not_called()
+
+    def test_cup_ballistics_are_frozen_in_maps_and_passed_to_authors(self):
+        for setting, value in (("shell_speed", 3.8), ("shell_speed", 2.15), ("shell_speed", "2.6"),
+                               ("max_bounces", True), ("max_bounces", -1), ("max_bounces", 13)):
+            with self.subTest(setting=setting, value=value), self.assertRaises(ValueError):
+                self.cups.create({**self.body, setting: value})
+        self.chat.assert_not_called()
+        cid = self.cups.create(dict(self.body, seeds=[15, 28], shell_speed=2.2, max_bounces=6))
+        self.restart()
+        data = self.cups.detail(cid, False)
+        self.assertEqual(data["rules"], dict(shell_speed=2.2, max_bounces=6, speed_cap=4.2))
+        for game in data["games"]:
+            st = self.cups.frame(cid, game["number"], 0)["state"]
+            self.assertEqual({k: st[k] for k in data["rules"]}, data["rules"])
+        self.cups._run(cid, self.pool)
+        for call in self.chat.call_args_list:
+            task = call.args[3]
+            for word in ("最多反弹6次", "速度2.2", "最高4.2", "m.mobility"):
+                self.assertIn(word, task)
+        self.assertEqual(sum(bool(x.kwargs.get("checking")) for x in program.execute.call_args_list), 4)
+        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(self.cups.detail(cid, True)["done"], 4)
 
     def test_all_models_can_write_before_any_returns(self):
         # Block every response until the whole field has entered the transport.
@@ -141,6 +195,7 @@ class CupTests(unittest.TestCase):
         partial = self.cups.detail(cid, False, after=0)
         self.assertEqual(partial["games"], [])
         self.assertNotIn("standings", partial)
+        self.assertNotIn("highlights", partial)
         with self.assertRaises(ValueError):
             self.cups.detail(cid, False, after=1)
         with patch.object(ricochet, "create", side_effect=AssertionError):
@@ -159,7 +214,7 @@ class CupTests(unittest.TestCase):
         self.chat.assert_not_called()
 
     def test_manual_retry_only_failed_and_one_repair(self):
-        def invalid(code, view):
+        def invalid(code, view, **kwargs):
             if code.endswith("bad"):
                 raise program.ScriptError("策略执行失败")
             return dict(move=None, aim=180, fire=True)
@@ -181,7 +236,7 @@ class CupTests(unittest.TestCase):
         self.assertEqual(self.cups.detail(cid, True)["status"], "finished")
 
     def test_memory_is_private_and_restarts_for_each_duel(self):
-        def play(code, view):
+        def play(code, view, **kwargs):
             memory = view.setdefault("memory", {})
             self.assertEqual(memory.get("privateCounter", 0), view["turn"])
             memory["privateCounter"] = view["turn"] + 1
@@ -268,7 +323,7 @@ class CupTests(unittest.TestCase):
         self.assertEqual(self.chat.call_count, 2)
 
     def test_execution_failure_does_not_rewrite_or_fake_a_kill(self):
-        def fail_late(code, view):
+        def fail_late(code, view, **kwargs):
             if view["turn"] and view["seat"] == "B":
                 raise program.ScriptError("策略执行失败")
             return dict(move=None, aim=0, fire=False)

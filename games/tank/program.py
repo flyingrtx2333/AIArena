@@ -13,7 +13,7 @@ from pathlib import Path
 from aiarena.matches.arcade import TurnPaused
 from aiarena.models import efforts
 from aiarena.models.model_names import character, portrait_models, roster, route_key
-from games.tank import ai, prompts, traces
+from games.tank import ai, physics, prompts, traces
 
 HERE = Path(__file__).resolve().parent
 MAX_CODE = 32000
@@ -97,13 +97,23 @@ def _evaluate(source, prelude_lines=0, view=None):
             raise ScriptError("策略执行失败", "QuickJS 运行异常")
         match = re.fullmatch(
             rb"(ReferenceError|SyntaxError|TypeError|RangeError):([a-zA-Z0-9_$]{0,48}):(\d{0,6})"
-            rb"(?::(mobility|selfHit):(move|aim):([a-zA-Z0-9-]{1,10}))?", run.stderr)
+            rb"(?::(mobility|selfHit|field|score):([a-z]{1,8}):([a-zA-Z0-9_$-]{1,48}))?", run.stderr)
         if match:
             kind, name, line, tool, arg, value = match.groups()
             detail = kind.decode()
             if name:
                 detail += f": {name.decode()} is not defined"
-            if tool:
+            if tool == b"field":
+                detail += f" · {arg.decode()} 没有字段 {value.decode()}，请核对 SDK 字段名"
+                # For proxy traps QuickJS can point to the next statement.
+                # Only cite a location when it names the offending property.
+                lines = source.splitlines()
+                at = int(line) if line else 0
+                line = next((i for i in (at, at - 1) if prelude_lines < i <= len(lines)
+                             and value.decode() in lines[i - 1]), None)
+            elif tool == b"score":
+                detail += " · g.best 评分必须为数字，不能为 NaN"
+            elif tool:
                 low = -1 if arg == b"move" else 0
                 detail += f" · g.{tool.decode()} 的 {arg.decode()}={value.decode()}，应为 {low}..359 的整数"
             if line and int(line) > prelude_lines:
@@ -144,7 +154,7 @@ def check_sandbox():
     return program_view.features
 
 
-def execute(code, view):
+def execute(code, view, *, checking=False):
     if not code or len(code.encode()) > MAX_CODE:
         raise BadStrategy("策略为空或过长")
     sdk = (HERE / "program_sdk.js").read_text()
@@ -154,7 +164,7 @@ def execute(code, view):
         + sdk
         + "\nconst observation=prepare(JSON.parse("
         + json.dumps(data)
-        + "));\n"
+        + "), " + json.dumps(checking) + ");\n"
         + code
         + "\nJSON.stringify([decide(observation),observation.memory]);"
     )
@@ -190,7 +200,10 @@ def _task(state):
     if state.get("teams"):
         mode = "4v4"
         task += "\n" + prompts.TEAM_RULES
-    return task.replace("{players}", mode).replace("{limit}", str(state["max_turns"]))
+    return (task.replace("{players}", mode).replace("{limit}", str(state["max_turns"]))
+            .replace("{bounces}", str(state.get("max_bounces", physics.MAX_BOUNCES)))
+            .replace("{speed}", f'{state.get("shell_speed", physics.SHELL_SPEED):g}')
+            .replace("{cap}", f'{state.get("speed_cap", physics.MAX_SHELL_SPEED):g}'))
 
 
 def _attempt(route, task, run, repair):
@@ -387,7 +400,7 @@ def collect(manager, mid, state, models, save):
             jobs = {}
             for s, view in views.items():
                 observations[s] = dict(view.result(), memory=memory.get((receipt, s), {}))
-                jobs[s] = workers.submit(execute, code, observations[s])
+                jobs[s] = workers.submit(execute, code, observations[s], checking=receipt is None)
             orders = {}
             for s, job in jobs.items():
                 try:

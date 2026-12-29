@@ -39,6 +39,47 @@ class StrategyTools(unittest.TestCase):
             self.assertNotIn(expected, str(error))
         self.execute(view, "for (const m of g.moves) {g.mobility(m.move);g.selfHit(m.move,359)}")
 
+    def test_lazy_mobility_matches_function_even_after_reordering(self):
+        self.state["shells"] = [dict(id=1, owner="B", x=5.5, y=1.5, vx=-2.6, vy=0, bounces=0)]
+        view = program.check_sandbox()(self.state, "A")
+        for checking in (True, False):
+            order = program.execute("""function decide(g) {
+                g.moves.reverse();
+                for (const m of g.moves) {
+                    if (m.mobility !== g.mobility(m.move)) throw Error();
+                }
+                const best = g.best(g.moves, m => m.mobility + m.travel);
+                return {move:best.move, aim:0, fire:false};
+            }""", view, checking=checking)
+            self.assertIsNotNone(order["move"])
+        with self.assertRaises(program.ScriptError):
+            self.execute(view, "g.moves[0].mobility = 42")
+
+    def test_submission_catches_silent_invalid_scores_and_bad_fields(self):
+        view = program.check_sandbox()(self.state, "A")
+        for line, expected in (
+            ("g.moves[0].travle * 5", "move 没有字段 travle"),
+            ("g.targets[0].x", "target 没有字段 x"),
+            ("g.shots[1].leadHits", "shot 没有字段 leadHits"),
+            ("g.me.distance", "tank 没有字段 distance"),
+            ("g.best(g.moves, m => 0/0)", "NaN"),
+        ):
+            code = "function decide(g) {\n" + line + ";\nreturn {move:-1,aim:0,fire:false}}"
+            with self.subTest(line=line), self.assertRaises(program.ScriptError) as caught:
+                program.execute(code, view, checking=True)
+            self.assertIn(expected, caught.exception.diagnostic)
+            self.assertIn("第 2 行", caught.exception.diagnostic)
+            self.assertNotIn(expected, str(caught.exception))
+            # Old frozen programs still use the normal execution path.
+            self.assertFalse(program.execute(code, view)["fire"])
+        code = """function decide(g) {
+            g.memory.foo = (g.memory.foo ?? 0) + 1;
+            g.best(g.moves, m => m.oldHit ? -Infinity : 1);
+            return {move:-1,aim:0,fire:false};
+        }"""
+        self.assertFalse(program.execute(code, view, checking=True)["fire"])
+        self.assertEqual(view["memory"]["foo"], 1)
+
     def test_batched_rays_match_exact_engine_edges_corners_and_expiry(self):
         import numpy as np
         from games.tank import program_view
