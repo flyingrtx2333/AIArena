@@ -37,6 +37,7 @@ class TableContext(unittest.TestCase):
                             for role in e.SPECIALS:
                                 self.assertEqual(e.ROLE_META[role]["name"] in text, role in roles)
                             self.assertEqual("首夜先警选" in text, size == 12)
+                            self.assertEqual("被验的人并不知情" in user["content"], "seer" in roles)
                             self.assertNotRegex(user["content"], r"[{}]|memo|speech|thought|JSON")
 
     def test_today_is_verbatim_yesterday_is_short_attributed_evidence(self):
@@ -100,6 +101,61 @@ class TableContext(unittest.TestCase):
         st = table(12)
         st.update(election=["C", "D"])
         self.assertNotIn("放逐后不会翻牌", request(st, "B"))
+
+    def test_voice_follows_seat_across_role_shuffles_and_only_on_the_mic(self):
+        seen = {}
+        roles = set()
+        for seed in range(4):
+            st = table(6, seed)
+            roles.add(st["players"]["A"]["role"])
+            for seat in st["seats"]:
+                st.update(phase="day_speech", remaining_speakers=[seat])
+                text = request(st, seat, "day_speech")
+                voice, = [v for v in player._VOICES if v in text]
+                self.assertEqual(voice, seen.setdefault(seat, voice))
+                self.assertIn("你先开麦", text)
+                self.assertIn("没事可以直接过", text)
+                self.assertNotIn(voice, request(st, seat, "day_vote"))
+        self.assertGreater(len(roles), 1)
+        self.assertEqual(len(set(seen.values())), 6)
+        e._append_log(st, "speech", "我没什么好讲的。", seat="A")
+        self.assertNotIn("你先开麦", request(st, seat, "day_speech"))
+
+    def test_speech_sources_preserve_attribution_negation_and_visibility(self):
+        st = table(6)
+        me = seats(st, "villager")[0]
+        wolf = seats(st, "wolf")[0]
+        seer = seats(st, "seer")[0]
+        names = st["_cast"]["names"]
+        st.update(phase="day_speech", remaining_speakers=[me])
+        e._append_log(st, "speech", "私下刀口不能引用", seat=me, secret=True)
+        e._append_log(st, "speech", "首夜验了小舟。", seat=seer)
+        e._append_log(st, "speech", "不一定救了小舟，哪来的警徽？", seat=wolf)
+        e._append_log(st, "speech", "谁说我被救？", seat="A")
+        before = deepcopy(st)
+        text = request(st, me, "day_speech")
+        task = text.split("【轮到你行动】")[-1]
+        self.assertIn(names[seer] + "「首夜验了小舟」", task)
+        self.assertIn(names[wolf] + "「不一定救了小舟」", task)
+        self.assertNotIn("私下刀口", task)
+        self.assertNotIn("谁说我被救", task)
+        self.assertIn("谁说我被救", text)
+        self.assertEqual(before, st)
+        self.assertNotIn("相关短句", request(st, me, "day_vote"))
+
+    def test_source_reminder_is_limited_to_first_day_standard_six(self):
+        for size in (6, 8, 12):
+            st = table(size)
+            e._append_log(st, "speech", "我验了他。", seat="A")
+            for seat in st["seats"]:
+                role = st["players"][seat]["role"]
+                st.update(phase="day_speech", remaining_speakers=[seat])
+                enabled = size == 6 and role in ("villager", "witch")
+                self.assertEqual("相关短句" in request(st, seat, "day_speech"), enabled)
+            me = seats(st, "villager")[0]
+            st.update(remaining_speakers=[me])
+            for change in (dict(day=2), dict(pk=[me, "C"]), dict(pending_dawn=True), dict(election=["B", "C"])):
+                self.assertNotIn("相关短句", request(dict(st, **change), me, "day_speech"))
 
     def test_public_history_keeps_both_ballots_and_sheriff_weight(self):
         st = table(12)
