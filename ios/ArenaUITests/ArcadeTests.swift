@@ -20,6 +20,67 @@ final class ArcadeTests: XCTestCase {
     add(item)
   }
 
+  @MainActor func testLobbyMotionAndSelection() throws {
+    try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "The lobby intentionally shows stills")
+    let app = openApp("mafia")
+
+    // Sample the illustrations only. A changing live label or status bar
+    // must not let a frozen preview pass.
+    func pair(_ name: String, cards: [String] = []) throws {
+      func shot(_ suffix: String) -> UIImage {
+        let frame = XCUIScreen.main.screenshot()
+        let item = XCTAttachment(screenshot: frame)
+        item.name = "Lobby" + name + suffix
+        item.lifetime = .keepAlways
+        add(item)
+        return frame.image
+      }
+      Thread.sleep(forTimeInterval: 0.9)
+      let areas: [CGRect]
+      if cards.isEmpty {
+        let y = app.buttons["game-mafia"].frame.maxY + 12
+        areas = [CGRect(x: 0, y: y, width: app.frame.width, height: app.frame.width * 0.4)]
+      } else {
+        areas = cards.map {
+          let cell = app.buttons["choose-" + $0].frame
+          return CGRect(x: cell.minX + 4, y: cell.minY + 10, width: cell.width - 8, height: cell.width * 0.42)
+        }
+      }
+      let first = shot("A")
+      Thread.sleep(forTimeInterval: 0.8)
+      let second = shot("B")
+      let scale = CGFloat(try XCTUnwrap(first.cgImage).width) / app.frame.width
+      for (index, area) in areas.enumerated() {
+        let crop = area.applying(.init(scaleX: scale, y: scale))
+        let a = try XCTUnwrap(first.cgImage?.cropping(to: crop))
+        let b = try XCTUnwrap(second.cgImage?.cropping(to: crop))
+        XCTAssertNotEqual(UIImage(cgImage: a).pngData(), UIImage(cgImage: b).pngData(),
+          cards.isEmpty ? name : cards[index])
+      }
+    }
+    try pair("Mafia")
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.73, dy: 0.32))
+    start.press(forDuration: 0.05, thenDragTo:
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.32)))
+    XCTAssertTrue(app.buttons["game-junqi"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    try pair("Junqi")
+    app.buttons["game-tank"].tap()
+    try pair("Tank")
+    app.buttons["all-games"].tap()
+    XCTAssertTrue(app.buttons["choose-tetris"].waitForExistence(timeout: 5))
+    try pair("Directory", cards: ["mafia", "junqi", "tank", "starorbit"])
+    app.buttons["choose-tank"].swipeUp()
+    try pair("More", cards: ["bubble", "tycoon", "tiandao", "tetris", "sanguo", "mystery"])
+    app.buttons["choose-tetris"].tap()
+    XCTAssertTrue(app.buttons["game-tetris"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    try pair("Tetris")
+    app.swipeUp()
+    app.swipeDown()
+    XCTAssertTrue(app.buttons["featured"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    try pair("Returned")
+    XCTAssertFalse(app.webViews.firstMatch.exists)
+  }
+
   @MainActor func testLocalizedAppName() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

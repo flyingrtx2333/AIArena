@@ -63,6 +63,7 @@ struct BlockActions: View {
           }
         }.padding(.horizontal, 18).padding(.vertical, 10).font(.subheadline)
       }
+      .arenaSwipeBack { dismiss() }
       .navigationTitle(tr("AI 思考", "AI decisions"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button(tr("完成", "Done")) { dismiss() } }
@@ -114,6 +115,7 @@ struct BlockRules: View {
             ))
         }.padding(20).font(.subheadline)
       }
+      .arenaSwipeBack { dismiss() }
       .navigationTitle(tr("对战规则", "Rules")).navigationBarTitleDisplayMode(.inline)
       .toolbar { Button(tr("完成", "Done")) { dismiss() } }
     }

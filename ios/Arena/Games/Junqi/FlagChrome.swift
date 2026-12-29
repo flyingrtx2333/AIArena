@@ -104,9 +104,12 @@ struct FlagHeaderBar<Trailing: View>: View {
 struct ThinkingPulseBadge: View {
   let startedAt: TimeInterval
   var compact = false
+  var cool = false
+  @Environment(\.accessibilityReduceMotion) private var reduce
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 0.45)) { context in
+      let ink = Color(rgb: cool ? 0x092737 : 0x3b2608)
       let now = context.date.timeIntervalSince1970
       let elapsed = max(0, Int(now - startedAt))
       let step = Int(now / 0.45) % 3
@@ -114,15 +117,15 @@ struct ThinkingPulseBadge: View {
         HStack(spacing: 2) {
           ForEach(0..<3, id: \.self) { i in
             Circle()
-              .fill(Color(rgb: 0x3b2608))
+              .fill(ink)
               .frame(width: compact ? 3 : 4, height: compact ? 3 : 4)
-              .opacity(step == i ? 1.0 : 0.32)
-              .scaleEffect(step == i ? 1.25 : 0.85)
+              .opacity(reduce || step == i ? 1.0 : 0.32)
+              .scaleEffect(!reduce && step == i ? 1.25 : 0.85)
           }
         }
         Text(tr("思考中 · \(elapsed)s", "Thinking · \(elapsed)s"))
           .font(.system(size: compact ? 9 : 11, weight: .heavy).monospacedDigit())
-          .foregroundStyle(Color(rgb: 0x3b2608))
+          .foregroundStyle(ink)
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
       }
@@ -130,13 +133,14 @@ struct ThinkingPulseBadge: View {
       .padding(.vertical, compact ? 2 : 3)
       .background(
         LinearGradient(
-          colors: [Color(rgb: 0xffe8a8), Color(rgb: 0xffd06e)],
+          colors: cool ? [Color(rgb: 0xc3faff), Color(rgb: 0x7ce9ff)]
+            : [Color(rgb: 0xffe8a8), Color(rgb: 0xffd06e)],
           startPoint: .top, endPoint: .bottom
         ),
         in: Capsule()
       )
       .overlay(Capsule().stroke(.white.opacity(0.65), lineWidth: 0.8))
-      .shadow(color: Color.sand.opacity(0.55), radius: 5)
+      .shadow(color: (cool ? Color.ice : .sand).opacity(0.48), radius: 5)
     }
   }
 }
@@ -442,6 +446,7 @@ struct FlagRulesSheet: View {
         .padding(16)
       }
       .background(FlagBackdrop())
+      .arenaSwipeBack { dismiss() }
       .navigationTitle(gameText("四暗军棋规则"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

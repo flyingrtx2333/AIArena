@@ -3,6 +3,7 @@
 
   // Offline UI tests. No player session, network writes or AI calls.
   struct RoomPreview: View {
+    @State private var inRoom = true
     @State private var turn = 2
     @State private var guesses: [String] = []
     @State private var messages: [[String: Any]] = (1...40).map { i in
@@ -45,27 +46,30 @@
         ]
       }
       return NavigationStack {
-        ArmyRoom(
-          room: Field(sample), busy: false, error: "", disconnected: false,
-          onAction: { action, body in
-            if action == "mark", body["piece"] as? String == "D90", body["markGame"] as? String == "test" {
-              guesses = body["ranks"] as? [String] ?? []
-            }
-          }, onAct: { _, _ in turn = 3; guesses = [] }, onLeaveView: {},
-          onCloseRoom: {}, onRefresh: {},
-          onChat: { payload in
-            var row: [String: Any] = [
-              "id": "t\(messages.count + 1)", "turn": turn, "seat": "A",
-              "to": payload["to"] as? String ?? "", "quip": payload["text"] as? String ?? "",
-              "expression": payload["expression"] as? String ?? "",
-            ]
-            if payload["piece"] as? String == "D90" && payload["ranks"] == nil {
-              row["square"] = 90
-            }
-            messages.append(row)
+        Text("房间大厅").accessibilityIdentifier("fixture-hall")
+          .navigationDestination(isPresented: $inRoom) {
+            ArmyRoom(
+              room: Field(sample), busy: false, error: "", disconnected: false,
+              onAction: { action, body in
+                if action == "mark", body["piece"] as? String == "D90", body["markGame"] as? String == "test" {
+                  guesses = body["ranks"] as? [String] ?? []
+                }
+              }, onAct: { _, _ in turn = 3; guesses = [] }, onLeaveView: { inRoom = false },
+              onCloseRoom: {}, onRefresh: {},
+              onChat: { payload in
+                var row: [String: Any] = [
+                  "id": "t\(messages.count + 1)", "turn": turn, "seat": "A",
+                  "to": payload["to"] as? String ?? "", "quip": payload["text"] as? String ?? "",
+                  "expression": payload["expression"] as? String ?? "",
+                ]
+                if payload["piece"] as? String == "D90" && payload["ranks"] == nil {
+                  row["square"] = 90
+                }
+                messages.append(row)
+              }
+            )
+            .toolbar(.hidden, for: .navigationBar)
           }
-        )
-        .toolbar(.hidden, for: .navigationBar)
       }
       .preferredColorScheme(.dark)
     }
@@ -73,6 +77,9 @@
 
   // Simulate public stage changes without ever creating a private role for another seat.
   struct CouncilPreview: View {
+    @State private var inRoom = true
+    @State private var thinker = 0
+    private static let thinking = CommandLine.arguments.contains("-thinkingSeats")
     private static let cutaway = CommandLine.arguments.contains("-speechCutaway")
     @State private var step = Self.cutaway ? 1 : 0
     var body: some View {
@@ -97,6 +104,14 @@
         "phase": "playing", "seats": seats, "me": "A", "state": state,
         "nightStage": step == 0 ? "wolf" : "",
       ]
+      if Self.thinking {
+        let speaker = ["H", "B", "F"][thinker]
+        state["speaker"] = speaker
+        state["phase"] = "day_speech"
+        sample["state"] = state
+        sample["nightStage"] = ""
+        sample["thinking"] = speaker
+      }
       if Self.cutaway && step >= 2 {
         state["log"] = [
           ["type": "speech", "seat": "H", "day": 1, "turn": 1,
@@ -113,18 +128,22 @@
         ]
       }
       return NavigationStack {
-        CouncilRoom(
-          room: Field(sample), busy: false, error: "", disconnected: false,
-          onAction: { _, _ in }, onAct: { _, _ in step += 1 }, onLeaveView: {},
-          onCloseRoom: {}, onRefresh: {}, soundOn: false, toggleSound: {}
-        )
-        .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .topTrailing) {
-          if step == 0 {
-            Button("天亮") { step = 1 }.buttonStyle(.borderedProminent)
-              .accessibilityIdentifier("fixture-dawn")
+        Text("房间大厅").accessibilityIdentifier("fixture-hall")
+          .navigationDestination(isPresented: $inRoom) {
+            CouncilRoom(
+              room: Field(sample), busy: false, error: "", disconnected: false,
+              onAction: { _, _ in }, onAct: { _, _ in step += 1 }, onLeaveView: { inRoom = false },
+              onCloseRoom: {}, onRefresh: {}, soundOn: false,
+              toggleSound: { if Self.thinking { thinker = (thinker + 1) % 3 } }
+            )
+            .toolbar(.hidden, for: .navigationBar)
+            .overlay(alignment: .topTrailing) {
+              if !Self.thinking && step == 0 {
+                Button("天亮") { step = 1 }.buttonStyle(.borderedProminent)
+                  .accessibilityIdentifier("fixture-dawn")
+              }
+            }
           }
-        }
       }.preferredColorScheme(.dark)
     }
   }

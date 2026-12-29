@@ -1,11 +1,11 @@
 import XCTest
 
 @MainActor final class RoomTests: XCTestCase {
-  private func openRoom(_ mode: String = "-offlineArmyRoom", extra: [String] = []) -> XCUIApplication {
+  private func openRoom(_ mode: String? = "-offlineArmyRoom", extra: [String] = []) -> XCUIApplication {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = [mode, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+    app.launchArguments = [mode].compactMap { $0 } + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
     app.launch()
     return app
   }
@@ -18,6 +18,112 @@ import XCTest
     add(image)
   }
 
+  private func swipe(_ app: XCUIApplication, from: CGFloat, to: CGFloat, y: CGFloat = 0.52) {
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: y))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: y))
+    start.press(forDuration: 0.05, thenDragTo: end)
+  }
+
+  func testThinkingFollowsSeatsAndEdgesUnwindOneLevel() {
+    let app = openRoom("-offlineCouncilRoom", extra: ["-thinkingSeats"])
+    for (i, key) in ["H", "B", "F"].enumerated() {
+      if i > 0 { app.buttons["音效"].tap() }
+      let badge = app.descendants(matching: .any)["council-thinking-" + key]
+      let seat = app.buttons["seat-" + key]
+      XCTAssertTrue(seat.waitForExistence(timeout: 10))
+      capture("CouncilThinking" + key)
+      XCTAssertTrue(badge.waitForExistence(timeout: 4))
+      XCTAssertLessThan(hypot(badge.frame.midX - seat.frame.midX, badge.frame.midY - seat.frame.midY), 100)
+      XCTAssertEqual(app.descendants(matching: .any)
+        .matching(NSPredicate(format: "identifier BEGINSWITH 'council-thinking-'")).count, 1)
+    }
+    let seat = app.buttons["seat-F"]
+    swipe(app, from: 0.73, to: 0.23)
+    XCTAssertTrue(seat.isHittable)
+    seat.tap()
+    let detail = app.buttons["council-details"]
+    XCTAssertTrue(detail.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.descendants(matching: .any)["focus-thinking-F"].waitForExistence(timeout: 4))
+    capture("CouncilThinkingFocus")
+    detail.tap()
+    XCTAssertTrue(app.buttons["dialog-close"].waitForExistence(timeout: 4))
+    swipe(app, from: 0.98, to: 0.42)
+    XCTAssertTrue(detail.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    swipe(app, from: 0.02, to: 0.6)
+    XCTAssertTrue(seat.waitForExistence(timeout: 5))
+    swipe(app, from: 0.98, to: 0.45)
+    XCTAssertTrue(app.staticTexts["fixture-hall"].waitForExistence(timeout: 6))
+  }
+
+  func testArmyEdgeReturnsToHall() {
+    let app = openRoom()
+    let input = app.textFields["room-input"]
+    let hide = app.buttons["room-keyboard-hide"]
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    input.tap()
+    input.typeText("draft")
+    XCTAssertTrue(hide.waitForExistence(timeout: 4))
+    swipe(app, from: 0.98, to: 0.46, y: 0.32)
+    XCTAssertTrue(hide.wait(for: \.exists, toEqual: false, timeout: 4))
+    XCTAssertEqual(input.value as? String, "draft")
+    swipe(app, from: 0.02, to: 0.52, y: 0.65)
+    XCTAssertTrue(app.staticTexts["fixture-hall"].waitForExistence(timeout: 6))
+  }
+
+  func testLandscapeTankEdgeCollapsesBeforeReturning() throws {
+    let app = openRoom(nil, extra: ["-selectedGame", "tank"])
+    defer { XCUIDevice.shared.orientation = .portrait }
+    try app.open(XCTUnwrap(URL(string: "https://arena.flyingrtx.com/games/tank?match=13&replay&turn=2&paused=1")))
+    let expand = app.buttons["expand"]
+    XCTAssertTrue(expand.waitForExistence(timeout: 15))
+    XCUIDevice.shared.orientation = .landscapeLeft
+    expand.tap()
+    XCTAssertTrue(app.buttons["shrink"].waitForExistence(timeout: 6))
+    swipe(app, from: 0.98, to: 0.56)
+    XCTAssertTrue(expand.waitForExistence(timeout: 6))
+    swipe(app, from: 0.02, to: 0.53)
+    XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 9))
+  }
+
+  func testTabHistoryAndDirectorySwipeBack() {
+    let app = openRoom(nil)
+    let all = app.buttons["all-games"]
+    XCTAssertTrue(all.waitForExistence(timeout: 15))
+    all.tap()
+    XCTAssertTrue(app.buttons["dialog-close"].waitForExistence(timeout: 5))
+    swipe(app, from: 0.98, to: 0.45)
+    XCTAssertTrue(all.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.tabBars.buttons["排行"].tap()
+    XCTAssertTrue(app.staticTexts["战绩榜"].waitForExistence(timeout: 5))
+    app.tabBars.buttons["回放"].tap()
+    let filters = app.buttons["filters"]
+    XCTAssertTrue(filters.waitForExistence(timeout: 8))
+    filters.tap()
+    XCTAssertTrue(app.buttons["apply-filters"].waitForExistence(timeout: 5))
+    swipe(app, from: 0.98, to: 0.51, y: 0.7)
+    XCTAssertTrue(filters.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    swipe(app, from: 0.02, to: 0.48)
+    XCTAssertTrue(app.staticTexts["战绩榜"].waitForExistence(timeout: 5))
+    swipe(app, from: 0.98, to: 0.45)
+    XCTAssertTrue(all.wait(for: \.isHittable, toEqual: true, timeout: 5))
+  }
+
+  func testHallAndTheaterSwipeBack() {
+    let app = openRoom(nil, extra: ["-selectedGame", "junqi"])
+    let rooms = app.buttons["rooms"].firstMatch
+    XCTAssertTrue(rooms.waitForExistence(timeout: 15))
+    rooms.tap()
+    XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 6))
+    swipe(app, from: 0.98, to: 0.48)
+    XCTAssertTrue(rooms.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    let practice = app.buttons["practice-junqi"]
+    XCTAssertTrue(practice.waitForExistence(timeout: 8))
+    practice.tap()
+    XCTAssertTrue(app.buttons["stage-close"].waitForExistence(timeout: 12))
+    swipe(app, from: 0.02, to: 0.51)
+    XCTAssertTrue(practice.wait(for: \.isHittable, toEqual: true, timeout: 6))
+  }
+
   func testChatWithoutScrolling() {
     let app = openRoom()
     let input = app.textFields["room-input"]
@@ -26,7 +132,7 @@ import XCTest
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     capture("ArmyPortrait")
     XCTAssertTrue(input.isHittable)
-    XCTAssertTrue(latest.isHittable)
+    XCTAssertTrue(latest.isHittable, "Latest \(latest.frame), input \(input.frame)")
     XCTAssertTrue(app.buttons["room-source-4"].isHittable)
     app.buttons["room-log"].tap()
     XCTAssertTrue(input.isHittable)

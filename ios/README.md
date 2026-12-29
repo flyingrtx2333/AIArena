@@ -33,6 +33,7 @@
 - [线上接口](https://arena.flyingrtx.com/api/games/tank/status)仅进行访客读取。钢铁防线内含第 13、14、19 局，可在无网冷启动时观看。除四场比赛样本和内置演示外，其他比赛需要网络。公开观赛不会触发开局或模型计费，登录后会同步回放进度。
 - 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 需与仓库的 [apple-app-site-association](apple-app-site-association) 同步。仓库包含十款游戏的中英文路径，带房间或邀请参数的链接留在网页。1.0 (12) 发布时，线上关联文件尚未包含剧本杀路径。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
 - 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出天道、海湾的布景、角色和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。集锦封面来自 `public/highlights`。
+- [大厅动态预览](Arena/Features/Lobby/LobbyArtwork.swift)使用本地无声循环，主图离屏或进入游戏时释放播放器。「全部游戏」共用一个播放器，各卡片按游戏 ID 裁切。开启「减弱动态效果」时显示静态封面。用 `node ios/Tools/render_lobby_motion.cjs` 从网页场景重建动画，另需带 libx265 的 FFmpeg。只更新军棋及目录可运行 `node ios/Tools/render_lobby_motion.cjs junqi directory`。新增游戏时同步更新脚本的排列顺序和 `LobbyArtwork.tiles`。
 
 ## 玩家账号与真人房间
 

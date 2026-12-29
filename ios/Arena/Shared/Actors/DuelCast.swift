@@ -173,6 +173,7 @@ struct DuelLog: View {
           }
         }
       }
+      .arenaSwipeBack { dismiss() }
       .navigationTitle(DuelCast.name(model) + " · " + Hub.shortName(model))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button(tr("完成", "Done")) { dismiss() } }

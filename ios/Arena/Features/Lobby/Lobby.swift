@@ -84,6 +84,7 @@ struct GameDock: View {
 
 struct GameStage: View {
   let library: Library
+  let previewEnabled: Bool
   let showRanks: () -> Void
   let showHistory: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduce
@@ -119,7 +120,9 @@ struct GameStage: View {
         if let item { library.select(item) }
       }
       ZStack {
-        Artwork(name: "stage-" + game.id).id(game).transition(.opacity)
+        LobbyMotion(name: game.id, enabled: previewEnabled) { player in
+          LobbyArtwork(game: game, player: player)
+        }.id(game).transition(.opacity)
       }.frame(maxWidth: .infinity).aspectRatio(540 / 268, contentMode: .fit)
         .padding(.horizontal, -20).contentShape(Rectangle())
         .gesture(
@@ -423,6 +426,7 @@ struct Lobby: View {
   @State private var retryIndex = 0
   @State private var picker = false
   @FocusState private var searching: Bool
+  @State private var previousTabs: [Int] = []
 
   private func page<Content: View>(@ViewBuilder body: () -> Content) -> some View {
     ScrollView {
@@ -479,10 +483,19 @@ struct Lobby: View {
       .bottom, -10)
   }
 
+  private var dialogOpen: Bool {
+    picker || confirm || history != nil || library.message != nil
+  }
+
+  private var previewEnabled: Bool {
+    library.screen == 0 && !dialogOpen && !showingMember && !showingRooms
+      && library.route == nil && library.stage == nil
+  }
+
   private var home: some View {
     page {
       header
-      GameStage(library: library) {
+      GameStage(library: library, previewEnabled: previewEnabled) {
         ranking = library.selection
         library.screen = 2
       } showHistory: {
@@ -755,6 +768,20 @@ struct Lobby: View {
       standings.tabItem { Label(tr("排行", "Ranks"), systemImage: "trophy.fill") }.tag(2)
       personal.tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
     }
+    .arenaSwipeBack(enabled: library.screen != 0) {
+      if searching { searching = false }
+      else { library.screen = previousTabs.last ?? 0 }
+    }
+    .onChange(of: library.screen) { old, current in
+      // Revisiting an earlier tab unwinds the path instead of creating a loop.
+      if current == 0 {
+        previousTabs.removeAll()
+      } else if let index = previousTabs.firstIndex(of: current) {
+        previousTabs.removeSubrange(index...)
+      } else {
+        previousTabs.append(old)
+      }
+    }
     .task(id: library.screen) {
       if library.screen == 0 || library.screen == 1 { await library.refresh() }
     }
@@ -770,6 +797,7 @@ struct Lobby: View {
     .sheet(isPresented: $showingMember) {
       NavigationStack {
         MemberPanel(library: library)
+          .arenaSwipeBack { showingMember = false }
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
               Button(tr("完成", "Done")) { showingMember = false }
@@ -784,7 +812,7 @@ struct Lobby: View {
       .preferredColorScheme(.dark)
       .tint(.ice)
     }
-    .arenaDialog(presented: picker || confirm || history != nil || library.message != nil) {
+    .arenaDialog(presented: dialogOpen) {
       if let message = library.message {
         ArenaDialog(
           title: tr("无法打开", "Unavailable"), width: 365, height: 182,
@@ -828,41 +856,43 @@ struct Lobby: View {
         ArenaDialog(
           title: tr("全部游戏", "All games"), width: 690, height: 664, close: { picker = false }
         ) {
-          ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], spacing: 14) {
-              ForEach(library.hub.directory) { game in
-                let available = library.availableGames.contains(game)
-                Button {
-                  library.select(game)
-                  picker = false
-                } label: {
-                  VStack(spacing: 6) {
-                    Artwork(name: "stage-" + game.id).aspectRatio(540 / 268, contentMode: .fit)
-                      .opacity(available ? 1 : 0.5)
-                      .overlay {
-                        if !available {
-                          Text(tr("敬请期待", "Coming soon")).font(.caption.bold())
-                            .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4)
-                            .background(.black.opacity(0.78), in: Capsule())
+          LobbyMotion(name: "directory") { player in
+            ScrollView {
+              LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], spacing: 14) {
+                ForEach(library.hub.directory) { game in
+                  let available = library.availableGames.contains(game)
+                  Button {
+                    library.select(game)
+                    picker = false
+                  } label: {
+                    VStack(spacing: 6) {
+                      LobbyArtwork(game: game, player: player, directory: true)
+                        .opacity(available ? 1 : 0.5)
+                        .overlay {
+                          if !available {
+                            Text(tr("敬请期待", "Coming soon")).font(.caption.bold())
+                              .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4)
+                              .background(.black.opacity(0.78), in: Capsule())
+                          }
                         }
-                      }
-                    HStack(spacing: 5) {
-                      Text(game.title)
-                        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
-                      if library.selection == game {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ice).font(
-                          .caption)
-                      }
-                    }.frame(minHeight: 22)
-                  }
-                  .padding(.top, 8).padding(.bottom, 12).frame(maxWidth: .infinity)
-                  .background(.black, in: RoundedRectangle(cornerRadius: 15))
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 15).stroke(
-                      library.selection == game ? Color.ice : Color.white.opacity(0.17)))
-                }.buttonStyle(.plain).disabled(!available).accessibilityIdentifier("choose-" + game.id)
-              }
-            }.padding(.horizontal, 14).padding(.vertical, 10)
+                      HStack(spacing: 5) {
+                        Text(game.title)
+                          .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
+                        if library.selection == game {
+                          Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ice).font(
+                            .caption)
+                        }
+                      }.frame(minHeight: 22)
+                    }
+                    .padding(.top, 8).padding(.bottom, 12).frame(maxWidth: .infinity)
+                    .background(.black, in: RoundedRectangle(cornerRadius: 15))
+                    .overlay(
+                      RoundedRectangle(cornerRadius: 15).stroke(
+                        library.selection == game ? Color.ice : Color.white.opacity(0.17)))
+                  }.buttonStyle(.plain).disabled(!available).accessibilityIdentifier("choose-" + game.id)
+                }
+              }.padding(.horizontal, 14).padding(.vertical, 10)
+            }
           }
         }
       }
@@ -973,6 +1003,7 @@ private struct ReplayFilterSheet: View {
           }
         }
       }.navigationTitle(tr("筛选对局", "Filter matches")).navigationBarTitleDisplayMode(.inline)
+        .arenaSwipeBack { dismiss() }
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button(tr("重置", "Reset")) { draft = ReplayOptions(); game = nil }

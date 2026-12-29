@@ -221,6 +221,7 @@ struct SignalFires: View {
             }
           }
         }.padding().navigationTitle(tr("选择武将", "Choose a general"))
+          .arenaSwipeBack { selecting = false }
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {

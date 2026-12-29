@@ -177,6 +177,11 @@ struct ArmyHistory: View {
         }
       }
       .defaultScrollAnchor(.bottom)
+      // Resolve the initial position after the room has laid out its navigation bar and chat.
+      .task {
+        await Task.yield()
+        if !Task.isCancelled { proxy.scrollTo("latest", anchor: .bottom) }
+      }
       .scrollDismissesKeyboard(.interactively)
       .overlay {
         if rows.isEmpty && picker == nil {

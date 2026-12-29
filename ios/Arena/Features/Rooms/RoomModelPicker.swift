@@ -158,6 +158,7 @@ struct RoomModelPickerSheet: View {
         .padding(16)
       }
       .background(Color(rgb: 0x0d0f17).ignoresSafeArea())
+      .arenaSwipeBack { dismiss() }
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

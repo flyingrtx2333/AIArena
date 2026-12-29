@@ -17,6 +17,7 @@ private func total(_ row: Field) -> String {
 
 struct CreditReport: View {
   let account: PlayerAccount
+  @Environment(\.dismiss) private var dismiss
   @State private var section = 0
   @State private var editing = false
   @State private var stats = Field()
@@ -71,6 +72,7 @@ struct CreditReport: View {
     }
     .overlay { if busy { ProgressView() } }
     .navigationTitle(tr("经营看板", "Business dashboard"))
+    .arenaSwipeBack { dismiss() }
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       Button { Task { await load(history: section == 2) } } label: { Image(systemName: "arrow.clockwise") }
@@ -517,6 +519,7 @@ private struct CreditRuleEditor: View {
         if !error.isEmpty { Text(error).foregroundStyle(.orange) }
       }.disabled(saving)
       .navigationTitle(tr("积分设置", "Credit settings"))
+      .arenaSwipeBack(enabled: !saving) { dismiss() }
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

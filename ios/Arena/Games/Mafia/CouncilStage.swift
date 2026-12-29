@@ -111,6 +111,7 @@ struct CouncilStage: View {
   let reduce: Bool
   let playing: Bool
   var speed = 1.0
+  var thinkingSince: Date?
   let inspect: (String) -> Void
   var body: some View {
     let hall = Image(uiImage: UIImage(named: "hall.webp") ?? UIImage())
@@ -180,6 +181,15 @@ struct CouncilStage: View {
             }
           }
         }
+        if let key = scene.thinkingSeat, let thinkingSince,
+          let point = shot.thinkingAnchor(in: geo.size) {
+          ThinkingPulseBadge(startedAt: thinkingSince.timeIntervalSince1970, compact: true, cool: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(tr("\(scene.name(key)) 正在思考", "\(scene.name(key)) is thinking"))
+            .accessibilityIdentifier("council-thinking-" + key)
+            .position(point)
+            .allowsHitTesting(false)
+        }
         if scene.beat.transition && !director.stillFrame {
           CouncilSky(shot: shot).allowsHitTesting(false)
         }
@@ -228,6 +238,44 @@ struct CouncilStage: View {
 }
 
 extension CouncilShot {
+  // Anchor on the inside of the seat ring, away from neighbouring portraits.
+  // The upper seats need room for the player's name and any visible role.
+  func thinkingAnchor(in viewport: CGSize) -> CGPoint? {
+    guard let key = scene.thinkingSeat, let point = positions[key],
+      let member = scene.person(key) else { return nil }
+    let seat = appearance(member)
+    let projected = screen(point.moved(0, seat.lift))
+    let unit = min(viewport.width, viewport.height) / 1000
+    let side = size * scale * unit
+    let x = viewport.width / 2 + (projected.x - 500) * unit
+    let y = viewport.height / 2 + (projected.y - 500) * unit
+    let middle = viewport.width / 2
+    let titleY = viewport.height / 2 + (center.y - 526) * unit
+    var badgeX = x
+    var badgeY: CGFloat
+    if abs(point.y - 510) > 200 {
+      let below = point.y < center.y
+      // Clear the whole row before avoiding the adjacent seats horizontally.
+      let gap = below ? side * (member.role.isEmpty ? 0.75 : 0.94) + 12 : side * 0.7 + 12
+      badgeY = y + (below ? gap : -gap)
+    } else {
+      let offset = side * 0.41 + 47
+      badgeX += point.x < center.x ? offset : -offset
+      badgeY = y < titleY ? min(y, titleY - 22) : max(y, titleY + 22)
+    }
+    // On small tables, nudge the capsule inward past the next portrait.
+    let clearance = side * 0.46 + 48
+    for (other, position) in positions where other != key {
+      let neighbor = screen(position)
+      let otherY = viewport.height / 2 + (neighbor.y - 500) * unit
+      guard abs(badgeY - otherY) < side * 0.7 + 10 else { continue }
+      let otherX = middle + (neighbor.x - 500) * unit
+      if otherX < middle { badgeX = max(badgeX, otherX + clearance) }
+      else { badgeX = min(badgeX, otherX - clearance) }
+    }
+    return CGPoint(x: badgeX, y: badgeY)
+  }
+
   func draw(_ context: inout GraphicsContext) {
     let day =
       beat.kind == .dawn && beat.transition
@@ -275,7 +323,7 @@ extension CouncilShot {
     wide.translateBy(x: offset.x, y: offset.y)
     wide.scaleBy(x: scale, y: scale)
     wide.opacity = 1 - Self.smooth(0, 0.65, focus)
-    if focus < 0.6 { ritual(&wide) }
+    if focus < 0.6 && scene.thinkingSeat == nil { ritual(&wide) }
     if focus < 0.34 {
       for m in scene.people { seatLabel(&wide, m) }
     }
@@ -303,6 +351,11 @@ extension CouncilShot {
     discLayer.stroke(
       disc(center, 220), with: .color(Color.sand.opacity(0.24)),
       style: StrokeStyle(lineWidth: 16, dash: [1.5, 15.7]))
+    if scene.thinkingSeat != nil {
+      // Keep the inner ring clear for the timer, including the lower seats.
+      label(&ctx, "白天发言", center.moved(0, -26), 36, .sand)
+      return
+    }
     if beat.kind == .opening || beat.kind == .phase || beat.kind == .dawn || beat.kind == .dusk
       || beat.kind == .finish
     {
@@ -342,7 +395,8 @@ extension CouncilShot {
     let speaker = !scene.resting && m.id == beat.source
     let recipient =
       !scene.resting && beat.targets.contains(m.id) && (scene.landed || beat.kind != .dawn && beat.kind != .tally)
-    let active = speaker || recipient
+    let thinking = scene.thinkingSeat == m.id
+    let active = thinking || speaker || recipient
     let alive =
       m.alive || (recipient && hitTime < 0.24)
       || (speaker && [.hunter, .farewell, .badge].contains(beat.kind))
@@ -351,6 +405,8 @@ extension CouncilShot {
     let mood: DuelPortrait.Mood
     if !alive || (speaker && beat.kind == .farewell) {
       mood = .loss
+    } else if thinking {
+      mood = .thinking
     } else if reaction {
       mood = .hit
     } else if speaker {
@@ -361,11 +417,12 @@ extension CouncilShot {
       mood = .idle
     }
     let fade = speaker ? 1 : 1 - Self.smooth(0, 0.65, focus)
-    let opacity = alive ? (active || scene.resting || beat.source.isEmpty ? 1.0 : 0.72) : 0.35
+    let lit = active || (scene.thinkingSeat == nil && (scene.resting || beat.source.isEmpty))
+    let opacity = alive ? (lit ? 1.0 : 0.72) : 0.35
     let cue = StageCue(mood: mood, line: speaking ? beat.text : "", turn: beat.cutoff,
       budget: beat.duration - beat.cueTime, flipped: (positions[m.id]?.x ?? 500) > 500,
       exchange: scene.exchange(for: m, closeUp: false))
-    return Appearance(cue: cue, lift: speaker ? -speakerLift : 0, opacity: fade * opacity,
+    return Appearance(cue: cue, lift: thinking ? -9 : speaker ? -speakerLift : 0, opacity: fade * opacity,
       alive: alive, active: active)
   }
 
@@ -373,6 +430,11 @@ extension CouncilShot {
     let seat = appearance(m)
     guard seat.active, seat.alive, focus < 0.85, let at = positions[m.id] else { return }
     let pos = at.moved(0, seat.lift)
+    if scene.thinkingSeat == m.id {
+      glow(&ctx, pos, size * 0.86, .ice, 0.62)
+      ctx.stroke(disc(pos, size * 0.54), with: .color(Color.ice.opacity(0.92)), lineWidth: 4)
+      return
+    }
     glow(&ctx, pos, size * 0.9, ink, 0.38)
     let ring = Path(
       ellipseIn: CGRect(
@@ -399,7 +461,7 @@ extension CouncilShot {
     if !m.alive && !speaker {
       pill(&c, m.cause, pos.moved(size * 0.43, 0), fs * 0.82, Color(rgb: 0xff928c))
     }
-    nameplate(&c, name, point, fs, active ? tint : .white, pill: true)
+    nameplate(&c, name, point, fs, scene.thinkingSeat == m.id ? .ice : active ? tint : .white, pill: true)
     if !caption.isEmpty {
       nameplate(&c, caption, point.moved(0, fs + 10), fs * 0.81, m.color, pill: false)
     }

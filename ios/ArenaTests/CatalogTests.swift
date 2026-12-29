@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 @testable import AIArena
@@ -37,6 +38,28 @@ final class CatalogTests: XCTestCase {
       XCTAssertEqual(portrait.size, CGSize(width: 402, height: 619))
       XCTAssertTrue(portrait === Cast.portrait("mimo", pose))
       XCTAssertTrue(portrait === Chibi.image(model, pose))
+    }
+  }
+
+  @MainActor func testLocalLobbyMotion() async throws {
+    XCTAssertEqual(Set(LobbyArtwork.tiles), Set(Game.allCases))
+    XCTAssertEqual(LobbyArtwork.tiles.count, 10)
+    for key in Game.allCases.map(\.id) + ["directory"] {
+      let url = try XCTUnwrap(Bundle.main.url(forResource: "stage-" + key, withExtension: "mp4"))
+      let clip = AVURLAsset(url: url)
+      let duration = try await clip.load(.duration)
+      let video = try await clip.loadTracks(withMediaType: .video)
+      let audio = try await clip.loadTracks(withMediaType: .audio)
+      XCTAssertGreaterThan(duration.seconds, 2, key)
+      XCTAssertTrue(audio.isEmpty, key)
+      let track = try XCTUnwrap(video.first)
+      let size = try await track.load(.naturalSize)
+      let fps = try await track.load(.nominalFrameRate)
+      if Game(rawValue: key)?.isPlayerGame == true {
+        XCTAssertGreaterThanOrEqual(fps, 59, key)
+        XCTAssertGreaterThanOrEqual(size.width, 1200, key)
+      }
+      if key == "directory" { XCTAssertEqual(size, CGSize(width: 832, height: 1040)) }
     }
   }
 

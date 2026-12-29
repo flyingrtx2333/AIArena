@@ -197,6 +197,7 @@ private extension Field {
 
 struct CreditAdmin: View {
   let account: PlayerAccount
+  @Environment(\.dismiss) private var dismiss
   @State private var list = Field()
   @State private var query = ""
   @State private var pending = Field()
@@ -262,6 +263,7 @@ struct CreditAdmin: View {
       }.padding().disabled(busy)
     }
     .navigationTitle(tr("积分管理", "Credit management"))
+    .arenaSwipeBack { dismiss() }
     .overlay { if busy { ProgressView() } }
     .task { await load(1) }
     .confirmationDialog(pending["name"].text + " · " + pending["email"].text, isPresented: $confirming, titleVisibility: .visible) {

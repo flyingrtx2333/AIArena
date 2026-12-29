@@ -86,6 +86,7 @@ struct Theater: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(.black).preferredColorScheme(.dark)
+    .arenaSwipeBack(enabled: route.movie != nil || !s.ready || s.game != .mafia) { dismiss() }
     .arenaDialog(presented: panel != nil || s.error) { dialog }
     .onAppear {
       s.autoCamera = track

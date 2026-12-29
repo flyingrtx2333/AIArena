@@ -175,6 +175,7 @@ struct RoomPanel: View {
   var body: some View {
     hallView
       .background(Color(rgb: 0x050507).ignoresSafeArea())
+      .arenaSwipeBack(enabled: id.isEmpty && !login) { dismiss() }
       .navigationTitle(tr("房间大厅", "Rooms hall"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -194,11 +195,13 @@ struct RoomPanel: View {
           Button(tr("完成", "Done")) { dismiss() }
         }
       }
-      .navigationDestination(isPresented: $login) { MemberPanel(library: library) }
+      .navigationDestination(isPresented: $login) {
+        MemberPanel(library: library).arenaSwipeBack { login = false }
+      }
       .navigationDestination(
         isPresented: Binding(
           get: { !id.isEmpty },
-          set: { if !$0 { leaveView() } }
+          set: { if !$0 && !id.isEmpty { leaveView() } }
         )
       ) {
         activeRoomView
@@ -623,7 +626,7 @@ struct RoomPanel: View {
       )
       .id(id + seat + room["match"].text)
     } else {
-      genericRoomView
+      genericRoomView.arenaSwipeBack(leaveView)
     }
   }
 
@@ -1128,6 +1131,7 @@ private struct JoinRoomSheet: View {
       }
       .padding(20)
       .background(Color(rgb: 0x101116).ignoresSafeArea())
+      .arenaSwipeBack { dismiss() }
       .navigationTitle(tr("加入房间", "Join room"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

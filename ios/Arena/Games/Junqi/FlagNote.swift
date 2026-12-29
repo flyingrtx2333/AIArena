@@ -110,6 +110,7 @@ struct FlagNoteEditor: View {
         }.buttonStyle(.bordered)
       }.padding(16)
     }
+    .arenaSwipeBack { dismiss() }
     .onAppear { picked = note.ranks }
     .onChange(of: cell, initial: true) { _, index in if index == nil { dismiss() } }
     .presentationDetents([.height(300 + (hint.exists ? 57 : 0)), .large])

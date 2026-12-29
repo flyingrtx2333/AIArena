@@ -218,6 +218,7 @@ struct CouncilMixer: View {
       row(tr("环境声", "Ambience"), $audio.ambience)
       row(tr("动作音效", "Effects"), $audio.effects)
     }.font(.subheadline).padding(20).tint(Color.sand)
+      .arenaSwipeBack { dismiss() }
   }
   private func row(_ name: String, _ gain: Binding<Float>) -> some View {
     HStack(spacing: 12) {

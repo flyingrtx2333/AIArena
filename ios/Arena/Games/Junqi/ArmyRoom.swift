@@ -255,6 +255,11 @@ struct ArmyRoom: View {
       }
     }
     .background(FlagBackdrop())
+    .arenaSwipeBack {
+      if composing { composing = false }
+      else if zoom { zoom = false }
+      else { onLeaveView() }
+    }
     .overlay {
       if busy {
         ProgressView()

@@ -34,6 +34,7 @@ struct CouncilScene {
   let landed: Bool
   let resting: Bool
   let hasPublicSpeech: Bool
+  let thinkingSeat: String?
   let people: [Member]
   let positions: [String: CGPoint]
 
@@ -53,6 +54,7 @@ struct CouncilScene {
     landed = s.director.landed
     let records = s.lines
     lines = records
+    thinkingSeat = nil
     resting = false
     hasPublicSpeech = landed && Self.matchesSpeech(beat, records.last)
     let seats = s.seats
@@ -101,6 +103,20 @@ struct CouncilScene {
         weight: r["weight"].exists ? r["weight"].double : from == previousSheriff ? 1.5 : 1)
     }
   }
+  // Only the server's public daytime speaker can light up a seat. Never infer
+  // night roles from the current task, an earlier beat or a private prompt.
+  static func publicThinker(in room: Field) -> String? {
+    let key = room["thinking"].text
+    let state = room["state"]
+    let seat = room["seats"][key]
+    guard !key.isEmpty, room["phase"].text == "playing", !room["paused"].flag,
+      state["phase"].text == "day_speech", state["result"].text.isEmpty,
+      state["speaker"].text == key, seat.exists, !seat["human"].flag, !seat["reserved"].flag,
+      state["players"][key]["alive"].flag
+    else { return nil }
+    return key
+  }
+
   @MainActor init(room: Field, director: CouncilDirector, faces: RoomFaces) {
     let state = room["state"]
     let seats = room["seats"]
@@ -109,7 +125,8 @@ struct CouncilScene {
     let logRows = state["log"].rows
     beat = director.beat
     landed = director.landed
-    resting = director.stillFrame || director.complete
+    thinkingSeat = Self.publicThinker(in: room)
+    resting = director.stillFrame || director.complete || thinkingSeat != nil
     // The journal can already contain the next few turns in a single room update.
     // A cutaway only knows the rows reached by its own shot.
     let reached = landed ? director.cutoff : max(0, beat.cutoff - 1)
@@ -267,6 +284,7 @@ struct CouncilView: View {
   let inspect: (String) -> Void
   @State private var tab = 0
   @State private var pinned: String?
+  @Environment(\.dismiss) private var dismiss
   @State private var dismissedShot: Int?
   @State private var resume = false
   @State private var report = false
@@ -319,6 +337,7 @@ struct CouncilView: View {
                 CouncilOddsBar(s: s)
               }
             }
+            .transition(.asymmetric(insertion: .identity, removal: .opacity))
           }
           if let actor {
             CouncilFocus(
@@ -329,7 +348,7 @@ struct CouncilView: View {
                 manual(scene.people[(i + n + delta) % n].id)
               }, details: { inspect(actor.id) }
             )
-            .id(actor.id).transition(.opacity)
+            .id(actor.id).transition(CouncilFocusTransition())
           }
         }.animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: actor?.id)
           .frame(
@@ -344,6 +363,11 @@ struct CouncilView: View {
       if end && report {
         CouncilReport(s: s, scene: scene, close: { report = false }).transition(.opacity)
       }
+    }
+    .arenaSwipeBack {
+      if report { report = false }
+      else if actor != nil { back() }
+      else { dismiss() }
     }
     .onChange(of: end, initial: true) { _, value in report = value }
     .onChange(of: s.director.shotID) { _, _ in

@@ -97,12 +97,26 @@ struct CouncilDecision {
   }
 }
 
+// Once the table returns, taps belong to the seats even while the previous
+// close-up is still fading out.
+struct CouncilFocusTransition: Transition {
+  var scale: CGFloat = 1
+
+  func body(content: Content, phase: TransitionPhase) -> some View {
+    content
+      .opacity(phase.isIdentity ? 1 : 0)
+      .scaleEffect(phase.isIdentity ? 1 : scale)
+      .allowsHitTesting(phase.isIdentity)
+  }
+}
+
 struct CouncilFocus: View {
   let scene: CouncilScene
   let member: CouncilScene.Member
   let manual: Bool
   let playing: Bool
   var speed = 1.0
+  var thinkingSince: Date?
   let close: () -> Void
   let switchSeat: (Int) -> Void
   let details: () -> Void
@@ -198,8 +212,9 @@ struct CouncilFocus: View {
   private func actor(_ p: CouncilScene.Member, _ item: CouncilDecision, main: Bool, paired: Bool)
     -> some View
   {
-    let cue = StageCue(mood: main ? item.mood : .idle,
-      line: main && item.speaking ? item.reason : "", turn: scene.beat.cutoff,
+    let thinking = scene.thinkingSeat == p.id
+    let cue = StageCue(mood: thinking ? .thinking : main ? item.mood : .idle,
+      line: main && item.speaking && !thinking ? item.reason : "", turn: scene.beat.cutoff,
       budget: max(0.5, scene.beat.duration - scene.beat.cueTime - 0.25), flipped: !main,
       exchange: paired ? scene.exchange(for: p, closeUp: true) : nil)
     return p.portrait(index: scene.people.firstIndex { $0.id == p.id } ?? 0,
@@ -213,6 +228,10 @@ struct CouncilFocus: View {
   }
   private func identity(_ tint: Color) -> some View {
     VStack(alignment: .leading, spacing: 3) {
+      if scene.thinkingSeat == member.id, let thinkingSince {
+        ThinkingPulseBadge(startedAt: thinkingSince.timeIntervalSince1970, compact: true, cool: true)
+          .accessibilityIdentifier("focus-thinking-" + member.id)
+      }
       HStack(spacing: 5) {
         Text(member.name).font(.system(size: 19, weight: .semibold, design: .serif))
         if !member.role.isEmpty {

@@ -35,6 +35,78 @@ import XCTest
     return s
   }
 
+  func testThinkingIsOnlyForTheCurrentPublicAI() {
+    let state: [String: Any] = [
+      "phase": "day_speech", "speaker": "B", "players": ["B": ["alive": true]],
+    ]
+    var room: [String: Any] = [
+      "phase": "playing", "state": state, "seats": ["B": ["name": "Gemini"]], "thinking": "B",
+    ]
+    XCTAssertEqual(CouncilScene.publicThinker(in: Field(room)), "B")
+    for override: [String: Any] in [
+      ["phase": "night"], ["phase": "day_vote"], ["speaker": "A"],
+      ["players": ["B": ["alive": false]]], ["result": "好人获胜"],
+    ] {
+      room["state"] = state.merging(override) { _, new in new }
+      XCTAssertNil(CouncilScene.publicThinker(in: Field(room)))
+    }
+    room["state"] = state
+    room["paused"] = true
+    XCTAssertNil(CouncilScene.publicThinker(in: Field(room)))
+    room["paused"] = false
+    room["seats"] = ["B": ["human": true]]
+    XCTAssertNil(CouncilScene.publicThinker(in: Field(room)))
+  }
+
+  func testThinkingAnchorStaysNextToTheActiveSeat() throws {
+    for count in [6, 8, 12] {
+      let keys = (0..<count).map(String.init)
+      let seats = Dictionary(uniqueKeysWithValues: keys.map { ($0, ["name": $0]) })
+      let players = Dictionary(uniqueKeysWithValues: keys.map { ($0, ["alive": true]) })
+      for key in keys {
+        let room = Field([
+          "phase": "playing", "seats": seats, "thinking": key,
+          "state": ["phase": "day_speech", "speaker": key, "players": players],
+        ] as [String: Any])
+        let scene = CouncilScene(room: room, director: CouncilDirector(), faces: RoomFaces(room["seats"]))
+        let shot = CouncilShot(scene: scene, progress: 1, auto: false, reduce: false)
+        XCTAssertEqual(scene.people.filter { shot.appearance($0).active }.map(\.id), [key])
+        XCTAssertEqual(shot.appearance(try XCTUnwrap(scene.person(key))).cue.name, "thinking")
+        for view in [CGSize(width: 375, height: 255), CGSize(width: 440, height: 360),
+                     CGSize(width: 412, height: 301)] {
+          let badge = try XCTUnwrap(shot.thinkingAnchor(in: view))
+          let seat = try XCTUnwrap(scene.positions[key])
+          let unit = min(view.width, view.height) / 1000
+          let x = view.width / 2 + (seat.x - 500) * unit
+          let y = view.height / 2 + (seat.y - 500) * unit
+          XCTAssertLessThan(hypot(badge.x - x, badge.y - y), 95)
+          let pill = CGRect(x: badge.x - 46, y: badge.y - 9, width: 92, height: 18)
+          for (id, neighbor) in scene.positions where id != key {
+            let point = CGPoint(x: view.width / 2 + (neighbor.x - 500) * unit,
+              y: view.height / 2 + (neighbor.y - 500) * unit)
+            let side = shot.size * unit
+            XCTAssertFalse(pill.insetBy(dx: -side * 0.44, dy: -side * 0.67).contains(point),
+              "\(count) seats in \(view), \(key) badge \(badge) covers \(id) at \(point)")
+          }
+          XCTAssertTrue(CGRect(origin: .zero, size: view).insetBy(dx: 48, dy: 14).contains(badge))
+        }
+      }
+    }
+  }
+
+  func testEdgeSwipeNeedsInwardHorizontalIntent() {
+    func commits(_ start: CGFloat, _ dx: CGFloat, _ dy: CGFloat = 0) -> Bool {
+      let drag = CGSize(width: dx, height: dy)
+      return ArenaBackSwipe(width: 400, start: start, drag: drag, predicted: drag)?.committed == true
+    }
+    XCTAssertTrue(commits(4, 130))
+    XCTAssertTrue(commits(393, -110))
+    XCTAssertFalse(commits(10, -125))
+    XCTAssertFalse(commits(200, 195))
+    XCTAssertFalse(commits(392, -25))
+    XCTAssertFalse(commits(5, 105, 110))
+  }
+
   func testRoomKeepsPersonalPhotosSeparateFromModelActors() throws {
     let avatar = "custom-" + String(repeating: "a", count: 32)
     let seats: [String: Any] = [

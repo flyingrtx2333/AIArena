@@ -207,12 +207,17 @@ struct CouncilRoom: View {
     }
   }
 
+  private func closeFocus() {
+    dismissedShot = director.shotID
+    pinnedSeat = nil
+  }
+
   private func focusedMember(_ scene: CouncilScene) -> CouncilScene.Member? {
     if let pinnedSeat { return scene.person(pinnedSeat) }
     // The preceding public statement can share the screen with our composer.
     // Other prompts keep the table available for selecting a seat.
     let speech = scene.hasPublicSpeech
-    guard !waiting, !editing, automaticCamera, !reduceMotion, director.landed,
+    guard !waiting, !editing, scene.thinkingSeat == nil, automaticCamera, !reduceMotion, director.landed,
       director.beat.kind != .speech || speech,
       !prompt.exists || (speech && state["phase"].text == "day_speech"),
       !director.stillFrame, !director.complete, dismissedShot != director.shotID,
@@ -293,6 +298,11 @@ struct CouncilRoom: View {
         .padding(.bottom, 6)
       }
     }
+    .arenaSwipeBack {
+      if editing { editing = false }
+      else if actor != nil { closeFocus() }
+      else { onLeaveView() }
+    }
     .arenaDialog(presented: inspectingSeat != nil) {
       if let target = inspectingSeat {
         CouncilDetail(scene: scene, seat: target) { inspectingSeat = nil }
@@ -367,8 +377,8 @@ struct CouncilRoom: View {
         Button(tr("完成", "Done")) { editing = false }
       }
     }
-    .onChange(of: room["thinking"].text, initial: true) { _, newValue in
-      if !newValue.isEmpty { thinkingStartedAt = .now }
+    .onChange(of: scene.thinkingSeat, initial: true) { _, seat in
+      if seat != nil { thinkingStartedAt = .now }
     }
     .onChange(of: "\(room["phase"].text)-\(room["match"].text)-\(state["log"].rows.count)-\(state["phase"].text)-\(state["result"].text)", initial: true) { _, _ in
       syncDirector()
@@ -506,7 +516,7 @@ struct CouncilRoom: View {
           scene: scene,
           director: director,
           // CouncilFocus owns the room cutaway, including the spoken text.
-          auto: false, reduce: reduceMotion, playing: animate
+          auto: false, reduce: reduceMotion, playing: animate, thinkingSince: thinkingStartedAt
         ) { seat in
           let p = seats[seat]
           let isAI = !p["human"].flag && !p["reserved"].flag
@@ -520,6 +530,7 @@ struct CouncilRoom: View {
             pinnedSeat = seat
           }
         }
+        .transition(.asymmetric(insertion: .identity, removal: .opacity))
       }
 
       if let actor {
@@ -527,11 +538,8 @@ struct CouncilRoom: View {
           scene: scene,
           member: actor,
           manual: pinnedSeat != nil,
-          playing: animate,
-          close: {
-            dismissedShot = director.shotID
-            pinnedSeat = nil
-          },
+          playing: animate, thinkingSince: thinkingStartedAt,
+          close: closeFocus,
           switchSeat: { delta in
             guard let i = scene.people.firstIndex(where: { $0.id == actor.id }) else { return }
             let n = scene.people.count
@@ -540,38 +548,21 @@ struct CouncilRoom: View {
           details: { inspectingSeat = actor.id }
         )
         .id(actor.id)
-        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        .transition(CouncilFocusTransition(scale: 0.96))
       }
 
-      // Live thinking / night-stage overlay pill at the bottom of the stage
-      if !waiting && actor == nil {
-        VStack {
-          Spacer()
-          let thinkingSeat = room["thinking"].text
-          if !thinkingSeat.isEmpty && state["phase"].text != "night" && !room["paused"].flag {
-            HStack(spacing: 6) {
-              Text(seats[thinkingSeat]["name"].text.isEmpty ? thinkingSeat : seats[thinkingSeat]["name"].text)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white)
-              ThinkingPulseBadge(startedAt: thinkingStartedAt.timeIntervalSince1970, compact: true)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color(rgb: 0x0c1020).opacity(0.86), in: Capsule())
-            .overlay(Capsule().stroke(Color.sand.opacity(0.4), lineWidth: 1))
-            .padding(.bottom, 8)
-          } else if !room["nightStage"].text.isEmpty && !room["paused"].flag && !canDraft {
-            Text(nightStageLabel(room["nightStage"].text))
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(Color(rgb: 0xbcd8ff))
-              .padding(.horizontal, 12)
-              .padding(.vertical, 5)
-              .background(Color(rgb: 0x0c1020).opacity(0.82), in: Capsule())
-              .overlay(Capsule().stroke(Color(rgb: 0x80ddff).opacity(0.35), lineWidth: 1))
-              .padding(.bottom, 8)
-          }
-        }
-        .allowsHitTesting(false)
+      if !waiting && actor == nil && !room["nightStage"].text.isEmpty
+        && !room["paused"].flag && !canDraft {
+        Text(nightStageLabel(room["nightStage"].text))
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(Color(rgb: 0xbcd8ff))
+          .padding(.horizontal, 12)
+          .padding(.vertical, 5)
+          .background(Color(rgb: 0x0c1020).opacity(0.82), in: Capsule())
+          .overlay(Capsule().stroke(Color(rgb: 0x80ddff).opacity(0.35)))
+          .padding(.bottom, 8)
+          .frame(maxHeight: .infinity, alignment: .bottom)
+          .allowsHitTesting(false)
       }
     }
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: actor?.id)

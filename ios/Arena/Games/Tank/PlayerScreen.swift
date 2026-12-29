@@ -92,6 +92,11 @@ struct PlayerScreen: View {
       if !Task.isCancelled { hitVisible = false }
     }
 
+    .arenaSwipeBack {
+      if let selection { focus(selection) }
+      else if expand { expand = false }
+      else { leave() }
+    }
     .arenaDialog(presented: historyOpen || player.readError != nil) {
       if historyOpen {
         HistoryDialog(
@@ -142,6 +147,11 @@ struct PlayerScreen: View {
     .onChange(of: reduce) { _, on in player.reduced = on }
   }
 
+  private func leave() {
+    player.close()
+    library.route = nil
+  }
+
   private func pauseForPanel() {
     resume = player.playing || resumeAfterFocus
     follow = selection == nil ? player.following : followAfterFocus
@@ -190,10 +200,7 @@ struct PlayerScreen: View {
 
   private func bar(wide: Bool) -> some View {
     HStack(spacing: 1) {
-      StageButton("chevron.left", tr("返回", "Back")) {
-        player.close()
-        library.route = nil
-      }.accessibilityIdentifier("close")
+      StageButton("chevron.left", tr("返回", "Back"), leave).accessibilityIdentifier("close")
       Text("ROUND \(Int(scrubbing ?? Double(player.turn)))").font(
         .system(size: 16, weight: .heavy).italic()
       )

@@ -67,6 +67,7 @@ struct ArenaDialog<Content: View>: View {
       .frame(width: geo.size.width, height: geo.size.height)
       .buttonStyle(.plain).foregroundStyle(Color(rgb: 0xf1f5f9)).tint(.ice)
       .environment(\.colorScheme, .dark)
+      .arenaSwipeBack(close)
     }
   }
 }

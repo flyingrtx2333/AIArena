@@ -125,6 +125,7 @@
 !/ios/**/*.webp
 !/ios/**/*.wav
 !/ios/Arena/Resources/*.mp3
+!/ios/Arena/Resources/stage-*.mp4
 !/ios/**/*.png
 !/ios/**/*.py
 !/ios/Tools/*.cjs
