@@ -203,7 +203,7 @@ body {
 }
 #tele-leader-wrap {
   flex-shrink: 1;
-  max-width: 21vw;
+  max-width: 100%;
 }
 #tele-leader {
   display: inline-flex;
@@ -269,9 +269,6 @@ body {
     padding-inline: 13px;
     gap: 5px;
   }
-  #tele-leader-wrap {
-    display: none;
-  }
   .actions {
     gap: 20px;
   }
@@ -324,15 +321,8 @@ body {
   .telemetry {
     font-size: 0.8125rem;
   }
-  #tele-leader-wrap {
-    display: inline-flex;
-    max-width: 34vw;
-  }
 }
 @media (max-width: 355px) {
-  #tele-leader-wrap {
-    display: none;
-  }
   .dock-wrap {
     padding-inline: 8px;
   }
@@ -368,9 +358,6 @@ body {
   .actions #btn-hero-lb {
     font-size: 0.92rem;
   }
-  #tele-leader-wrap {
-    display: none;
-  }
 }
 @media (max-height: 470px) and (max-width: 480px) {
   .actions {
@@ -386,16 +373,22 @@ body {
     min-height: 30px;
   }
 }
-/* Keep the status, player count and match count visible before secondary details. */
+/* Give the game leader its own line when the controls share a narrow row. */
 @container (max-width: 560px) {
-  .telemetry:has(#tele-mode:not(:empty)) #tele-leader-wrap { display: none }
+  .telemetry { flex-wrap: wrap; row-gap: 2px }
   .telemetry > span:not(:first-child):not(:empty)::before { margin: 0 .55em }
+  #tele-leader-wrap { flex-basis: 100% }
+  .telemetry > #tele-leader-wrap:not(:empty)::before { content: none }
 }
 @container (max-width: 430px) {
-  #tele-mode:lang(en), #tele-leader-wrap:lang(en) { display: none }
+  #tele-mode:lang(en) { display: none }
 }
 @container (max-width: 330px) {
-  #tele-mode, #tele-leader-wrap, #tele-matches:lang(en) { display: none }
+  #tele-mode, #tele-matches:lang(en) { display: none }
+}
+@media (max-width: 480px) and (max-height: 470px) {
+  #tele-state { display: none }
+  .telemetry > #tele-players:not(:empty)::before { content: none }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -533,6 +526,39 @@ body {
   border: 1px solid #ffffff26;
   border-radius: inherit;
 }
+.game-players {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 4px;
+  background: #08090dd9;
+  color: #fff;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.game-leader {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 2px;
+  color: #b2b1b9;
+  font-size: .72rem;
+  font-weight: 400;
+}
+.game-leader svg {
+  width: 1em;
+  height: 1em;
+  flex: none;
+  align-self: flex-start;
+  margin-top: .15em;
+  fill: none;
+  stroke: #ebc075;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.game-leader bdi { overflow-wrap: anywhere }
 .game-art small {
   position: absolute;
   bottom: 5px;

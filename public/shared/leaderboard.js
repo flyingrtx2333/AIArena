@@ -1,3 +1,4 @@
+import { stats, byWins } from './standings.js'
 import { games } from './game-icons.js'
 import { localPath, t } from './locale.js'
 import { escHtml, shortModelName } from './model-text.js'
@@ -31,18 +32,6 @@ function tokenText(n) {
   if (!n) return '—'
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M'
   return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n)
-}
-
-function stats(row, game) {
-  const all = game === 'all'
-  const wins = (all ? row.wins : row.games_breakdown?.[game]) || 0
-  const matches = (all ? row.matches : row.matches_breakdown?.[game]) || 0
-  const tokens = (all ? row.tokens : row.tokens_breakdown?.[game]) || 0
-  return { game, wins, matches, tokens, rate: matches ? wins / matches : 0 }
-}
-
-function byWins(a, b) {
-  return b.wins - a.wins || b.rate - a.rate || b.matches - a.matches
 }
 
 function scores(rows) {

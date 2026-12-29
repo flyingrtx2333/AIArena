@@ -156,7 +156,12 @@ async function checkLobbyPreview(browser, origin) {
     ...Array.from({length: 7}, (_, i) => ({ ...match, id: 8 - i })),
     { ...match, id: 1, game: 'starorbit' },
   ]
-  summary.leaderboard = [{ wins: 1, label: 'test-leader', model_key: 'private-key' }]
+  summary.leaderboard = [
+    { wins: 9, label: 'overall', model_key: 'private-key',
+      games_breakdown: { mafia: 7, tank: 2 }, matches_breakdown: { mafia: 9, tank: 4, junqi: 1 } },
+    { wins: 2, label: 'tank-first', games_breakdown: { tank: 2 }, matches_breakdown: { tank: 3 } },
+    { wins: 1, label: 'test-leader', games_breakdown: { tetris: 1 }, matches_breakdown: { tetris: 3 } },
+  ]
   summary.live.tetris.matches = 7
   let release
   const pending = new Promise(resolve => { release = resolve })
@@ -172,6 +177,9 @@ async function checkLobbyPreview(browser, origin) {
     assert.doesNotMatch(cache, /private-player|private-key|"account"|"profiles"|"running"/)
     assert.ok(JSON.parse(cache).recent.every(m => m.id > 0))
     assert.equal(JSON.parse(cache).recent.length, 8)
+    assert.deepEqual(JSON.parse(cache).leaders, { mafia: 'overall', tank: 'tank-first', tetris: 'test-leader' })
+    assert.equal(await page.textContent('#game-grid [data-game=tank] .game-leader bdi'), 'tank-first')
+    assert.equal(await page.locator('#game-grid [data-game=junqi] .game-leader').count(), 0)
     summary.recent.shift()
     summary.live.tetris.matches = 9
     summary.leaderboard = []
@@ -203,6 +211,8 @@ async function checkLobbyPreview(browser, origin) {
     await page.click('#recent-pages button:last-child')
     await checkGalleryAlignment(page)
     await page.click('.dock-card[data-game="tank"]')
+    assert.equal(await page.textContent('#tele-players'), '2/4 AI')
+    assert.equal(await page.textContent('#tele-leader'), 'tank-first')
     release()
     await page.waitForSelector('#btn-hero-lb:enabled')
     assert.equal(await category('rooms').getAttribute('aria-pressed'), 'true')
@@ -234,6 +244,7 @@ async function checkLobbyPreview(browser, origin) {
     await page.click('#recent-pages button:first-child')
     assert.equal(await page.locator('#recent .match').count(), 5)
     assert.ok(await page.isHidden('#tele-leader-wrap'))
+    assert.equal(await page.locator('#game-grid .game-leader').count(), 0)
     assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), 'tank')
     await page.click('.dock-card[data-game="tetris"]')
     assert.equal(await page.textContent('#tele-matches'), '9 场')
