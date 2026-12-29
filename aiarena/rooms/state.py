@@ -25,8 +25,18 @@ def _host(room):
     return room.get("manager", "owner")
 
 
-def _default_model(game):
-    return getattr(GAMES[game], "default_model", "local")
+def _site_managed(room):
+    return _host(room) == "owner" and room.get("creator", "owner") == "owner"
+
+
+def _public_lineup(room):
+    return room["game"] in pricing.GAMES and not _site_managed(room)
+
+
+def _default_model(room):
+    if _public_lineup(room):
+        return ""
+    return getattr(GAMES[room["game"]], "default_model", "local")
 
 
 def _is_site_owner(room, seat):
@@ -35,8 +45,10 @@ def _is_site_owner(room, seat):
 
 
 def _public_model(key):
-    if not key or key == "local":
-        return key or ""
+    if not key:
+        return ""
+    if key == "local":
+        return "ai"
     return model_names.character(key) or "ai"
 
 
@@ -64,9 +76,13 @@ def _public_options(options):
 
 
 def _models(room):
-    options = {"local": "本地策略"} if _default_model(room["game"]) == "local" else {}
-    if _host(room) != "owner" or room.get("creator", "owner") != "owner":
+    options = {"local": "本地策略"} if _default_model(room) == "local" else {}
+    if not _site_managed(room):
         options.update(pricing.routes(room))
+        # Keep already-started legacy games playable, without allowing new
+        # assignments or silently switching an existing seat to a paid route.
+        if room["phase"] == "playing" and room["game"] == "junqi" and "local" in room.get("models", {}).values():
+            options["local"] = "本地策略"
         return options
     options.update({k: v for k, v in MODELS.copy().items() if "|" in k})
     if room["game"] in pricing.GAMES:

@@ -28,6 +28,7 @@ from aiarena.rooms.state import (
     _is_site_owner,
     _models,
     _new_ticket,
+    _public_lineup,
     _public_model,
     _public_options,
     _RoomPause,
@@ -117,6 +118,15 @@ def _pending_work(room):
     return hasattr(adapter, "pending_work") and adapter.pending_work(room)
 
 
+def _clear_legacy_seats(room):
+    # Old drafts and saved preferences may include local stand-ins, even
+    # underneath a human seat or invitation. Never auto-select a paid actor.
+    if _public_lineup(room):
+        for seat, key in room["models"].items():
+            if key == "local":
+                room["models"][seat] = ""
+
+
 def _lobby(room):
     if "finished_at" in room:
         room["last_ended_at"] = room.pop("finished_at")
@@ -132,6 +142,7 @@ def _lobby(room):
         answers={},
         paused=False,
     )
+    _clear_legacy_seats(room)
     _unready(room)
 
 
@@ -140,7 +151,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
     models = _desk(room)
     # A saved lineup may refer to a retired character or an earlier binding.
     # Keep the private assignment for revalidation, hide it in the lobby.
-    offered = pricing.routes(room) if room["phase"] == "lobby" and pricing.payer(room) else None
+    offered = pricing.routes(room) if room["phase"] == "lobby" and _public_lineup(room) else None
     site_owner = _is_site_owner(room, seat)
     cast = (room.get("state") or {}).get("_cast")
     if cast:
@@ -169,7 +180,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 "byCode": s in room.get("code_seats", {}),
                 "ready": False,
             }
-        elif offered is not None and models[s] not in offered and models[s] != "local":
+        elif offered is not None and models[s] not in offered:
             seats[s] = {"name": "待选形象", "human": False, "model": "", "avatar": "unassigned"}
         else:
             seats[s] = {
@@ -184,8 +195,6 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 seats[s]["avatar"] = actor
                 if not site_owner:
                     seats[s]["model"] = actor
-            elif models[s] == "local" and pricing.payer(room):
-                seats[s]["avatar"] = "unassigned"
         seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
         if m and m["id"] == _host(room):
             seats[s]["host"] = True
@@ -219,10 +228,13 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         data["ticket"] = room["ticket"]
         if data["owner"]:
             can_manage = site_owner and _host(room) == "owner"
+            available = offered if offered is not None else _models(room)
             data.update(
-                options=_models(room) if can_manage else _public_options(_models(room)),
+                options=available if can_manage else _public_options(available),
                 models=models if can_manage else {s: _public_model(k) for s, k in models.items()},
             )
+            if room.get("code_seats"):
+                data["canFill"] = all(room["models"][s] in available for s in room["code_seats"])
             data["invites"] = room.get("invites", {}).copy()
             data["sizes"] = game.sizes
             data["canManageModels"] = can_manage
@@ -269,7 +281,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
             quote = wallet.quote(db, room, keys, info, int(time.time()))
             data.update(
                 offers=offers, credit=dict(info, **quote),
-                models={s: enabled.get(k, "需重选") if k and k != "local" else k for s, k in models.items()},
+                models={s: enabled.get(k, "需重选") if k else "" for s, k in models.items()},
                 options={**data["options"], **{k: model_names.family(k) for k in offers}},
             )
         elif room.get("charge") == "metered":
@@ -457,6 +469,8 @@ class Rooms:
         room = json.loads(row[0])
         if room["game"] not in GAMES:
             return None
+        if room["phase"] == "lobby":
+            _clear_legacy_seats(room)
         if polling and rid not in self._polls and len(self._polls) < MAX_ROOMS:
             meta = {k: room[k] for k in ("id", "phase", "paused", "creator", "manager", "game", "charge") if k in room}
             meta["members"] = {s: {"id": m["id"]} for s, m in room["members"].items()}
@@ -647,10 +661,10 @@ class Rooms:
             "code": _new_code({r["code"] for r in existing if r.get("code")}),
             "game": key,
             "ticket": _new_ticket(),
-            "models": dict.fromkeys(string.ascii_uppercase[:size], _default_model(key)),
             "creator": actor,
             "members": {"A": host},
         }
+        room["models"] = dict.fromkeys(string.ascii_uppercase[:size], _default_model(room))
         _lobby(room)
         return room
 
@@ -880,7 +894,8 @@ class Rooms:
                     host = setup.pop("host", "A")
                     room.update(setup)
                     room["members"][host] = room["members"].pop("A")
-                    if not pricing.payer(room) or not any("|" in m for m in _desk(room).values()):
+                    _clear_legacy_seats(room)
+                    if not _public_lineup(room) or not _desk(room):
                         self._edit(room, host, "start", {})
                 self._save(room)
                 return _view(room, _seat(room, "owner"), db=self.db), None
@@ -1057,7 +1072,7 @@ class Rooms:
                 if action == "rematch":
                     for s in again:
                         room["members"][s]["ready"] = True
-                    if not pricing.payer(room) or not any("|" in m for m in _desk(room).values()):
+                    if not _public_lineup(room) or not _desk(room):
                         self._edit(room, seat, "start", {})
                 self.visitors.clear(rid)
             elif action == "resume" and room["paused"]:
@@ -1096,7 +1111,7 @@ class Rooms:
                 # Store only the last lineup, never invitations, names or credentials.
                 setup = {k: room[k] for k in ("models", "lineup", "script") if k in room}
                 models = _desk(room)
-                setup.update(host=seat, models={s: models.get(s, _default_model(room["game"])) for s in room["models"]})
+                setup.update(host=seat, models={s: models.get(s, _default_model(room)) for s in room["models"]})
                 self.db.execute("INSERT OR REPLACE INTO room_preferences VALUES (?,?,?)",
                                 (actor, room["game"], json.dumps(setup)))
             self._save(room, discard=action == "reset" and room["game"] in ARCHIVES)
@@ -1128,7 +1143,7 @@ class Rooms:
                 raise ValueError("请先换座、移出玩家或取消对应座位的邀请")
             if size != len(room["models"]):
                 room.pop("lineup", None)
-                room["models"] = {s: room["models"].get(s, _default_model(room["game"])) for s in seats}
+                room["models"] = {s: room["models"].get(s, _default_model(room)) for s in seats}
                 _unready(room)
         elif seat == host and action in getattr(hooks(room), "lobby_actions", {}):
             if hooks(room).lobby_actions[action](room, body):
@@ -1147,7 +1162,7 @@ class Rooms:
             # archived replay membership always follow the original identities.
             room["manager"] = members[target]["id"]
             members[target]["ready"] = True
-            default = _default_model(room["game"])
+            default = _default_model(room)
             if any(key != default for key in room["models"].values()):
                 room["models"] = dict.fromkeys(room["models"], default)
                 _unready(room)
@@ -1201,6 +1216,8 @@ class Rooms:
             if room.get("invites") or not all(m["ready"] for m in members.values()):
                 raise ValueError("请等好友准备好")
             if not all(_desk(room).values()):
+                if _public_lineup(room):
+                    raise ValueError("请选择 AI 形象或邀请真人")
                 raise ValueError("请为每个 AI 席位选择大模型，或邀请真人入座")
             if not set(_desk(room).values()) <= _models(room).keys():
                 raise ValueError("有模型已停用或首选已变化，请重新选择")

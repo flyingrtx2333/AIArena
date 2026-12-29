@@ -105,7 +105,7 @@ struct CouncilRoom: View {
     let p = seats[key]
     guard !p["human"].flag && !p["reserved"].flag else { return false }
     let model = room["models"][key].text
-    return model.isEmpty || !room["options"][model].exists
+    return model.isEmpty || !roomModelOptions(room)[model].exists
   }
 
   private func syncDirector() {
@@ -323,7 +323,7 @@ struct CouncilRoom: View {
         seat: key,
         seatLabel: seatLabel(key),
         currentModel: room["models"][key].text,
-        options: room["options"],
+        options: roomModelOptions(room),
         offers: room["offers"], pro: room["credit"]["pro"].flag,
         canSwap: canEditLobby,
         canApplyAll: canEditLobby && room["models"].keys.count > 1,

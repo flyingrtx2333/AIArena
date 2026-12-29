@@ -165,13 +165,89 @@ class Credits(unittest.TestCase):
         self.assertEqual(wallet.summary(self.db)["frozen"], .0004)
         self.assertEqual(wallet.summary(self.db)["calls"], 100)
 
+    def test_junqi_member_must_pick_published_actors_or_invite_people(self):
+        self.account("claim")
+        lobby = self.send("enter", game="junqi")
+        self.assertEqual(lobby["models"], dict.fromkeys("BCD", ""))
+        self.assertNotIn("local", str(lobby))
+        self.assertEqual(lobby["credit"]["points"], 0)
+        for s in "BCD":
+            self.assertEqual(lobby["seats"][s]["avatar"], "unassigned")
+            self.assertEqual(lobby["seats"][s]["name"], "待选形象")
+        with self.assertRaises(ValueError):
+            self.choose(lobby, model="local")
+        with self.assertRaisesRegex(ValueError, "请选择 AI"):
+            self.send("start", lobby, points=1)
+        reserved = self.send("reserve", lobby, seat="C", byCode=True)
+        partial = self.choose(reserved)
+        self.assertFalse(partial["canFill"])
+        with self.assertRaisesRegex(ValueError, "请选择 AI"):
+            self.send("start", partial, fill=True, points=1)
+        self.assertEqual(wallet.summary(self.db)["games"], 0)
+        restored = self.send("cancel_invite", partial, seat="C")
+        filled = self.send("reserve", self.choose(restored), seat="C", byCode=True)
+        self.assertTrue(filled["canFill"])
+        game = self.send("start", filled, fill=True, points=1)
+        self.assertEqual(game["usageCredit"]["spent"], 0)
+        self.assertEqual([game["seats"][s]["model"] for s in "BCD"], ["xiaoyu"] * 3)
+
+    def test_junqi_human_only_room_can_start_without_actors_or_credits(self):
+        connections._write_json(catalog._public_path(), {})
+        lobby = self.lobby("junqi")
+        self.assertEqual(lobby["options"], {})
+        for seat in "BCD":
+            friend = dict(FRIEND, id="friend-" + seat, name="好友" + seat)
+            lobby = self.send("reserve", lobby, seat=seat, byCode=True)
+            guest = self.send("join", lobby, friend, invite=lobby["invites"][seat])
+            self.assertNotIn("local", str(guest))
+            self.send("ready", guest, friend, ready=True)
+            lobby = self.send("read", lobby)
+        self.assertEqual(lobby["credit"]["points"], 0)
+        game = self.send("start", lobby)
+        self.assertEqual(game["phase"], "playing")
+        self.assertNotIn("usageCredit", game)
+        self.assertEqual(wallet.summary(self.db)["games"], 0)
+
+    def test_junqi_legacy_drafts_do_not_auto_start_or_replace_local_with_paid_models(self):
+        lobby = self.lobby("junqi")
+        old = self.rooms._load(lobby["id"])
+        old["models"] = dict.fromkeys("ABCD", "local")
+        self.rooms._save(old)
+        with self.db:
+            self.db.execute("INSERT INTO room_preferences VALUES (?,?,?)",
+                            (PLAYER["id"], "junqi", json.dumps(dict(models=old["models"]))))
+        for view in (self.send("read", lobby), self.send("quick", game="junqi", size=4)):
+            self.assertEqual(view["phase"], "lobby")
+            self.assertEqual(view["models"], dict.fromkeys("BCD", ""))
+            self.assertNotIn("local", str(view))
+            with self.assertRaisesRegex(ValueError, "请选择 AI"):
+                self.send("start", view)
+        self.assertEqual(wallet.summary(self.db)["games"], 0)
+
+    def test_junqi_site_test_engine_stays_private_and_legacy_game_can_finish(self):
+        lobby, _ = self.rooms.request(request(), "owner", dict(action="create", game="junqi", size=4, name="站长"))
+        self.assertIn("local", lobby["options"])
+        old = self.rooms._load(lobby["id"])
+        self.rooms._edit(old, "A", "start", {})
+        old["creator"] = PLAYER["id"]  # A prior release allowed this lineup for members.
+        self.rooms._save(old)
+        self.assertIn("local", service._models(old))
+        live = self.send("read", lobby)
+        self.assertNotIn("local", str(live))
+        old["phase"] = "finished"
+        self.rooms._save(old)
+        again = self.send("rematch", self.send("read", live))
+        self.assertEqual(again["phase"], "lobby")
+        self.assertEqual(again["models"], dict.fromkeys("BCD", ""))
+        self.assertNotIn("local", str(again))
+
     def test_public_binding_changes_require_reselection_but_do_not_switch_live_seats(self):
         self.claim_legacy_gift()
         cheap = "tencent|glm-5.3-flash"
         router = "openrouter|z-ai/glm-5.3-flash"
         service.MODELS.update(dict.fromkeys([cheap, router, "zhipu@" + BASIC], "provider / private model"))
         lobby = self.lobby("junqi")
-        self.assertEqual(lobby["options"], {"local":"本地策略", "xiaoyu":"小雨", "xiaobai":"小白"})
+        self.assertEqual(lobby["options"], {"xiaoyu":"小雨", "xiaobai":"小白"})
         self.assertEqual(lobby["offers"]["xiaobai"], dict(brand="xiaobai", pro=True, rate=200))
         with self.assertRaisesRegex(ValueError, "Pro"):
             self.choose(lobby, model="xiaobai")
@@ -197,7 +273,7 @@ class Credits(unittest.TestCase):
         self.rooms.close()
         self.open()
         locked = self.rooms._load(game["id"])
-        self.assertEqual(set(service._models(locked)), {"local", "xiaobai@" + cheap})
+        self.assertEqual(set(service._models(locked)), {"xiaobai@" + cheap})
         self.assertEqual(self.account()["frozen"], 0)
         self.assertEqual(json.loads(self.db.execute("SELECT models FROM credit_lineups").fetchone()[0]), [cheap]*3)
         with self.assertRaises(service._RoomPause):

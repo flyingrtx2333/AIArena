@@ -309,7 +309,7 @@ struct ArmyRoom: View {
         seat: sKey,
         seatLabel: label,
         currentModel: room["models"][sKey].text,
-        options: room["options"],
+        options: roomModelOptions(room),
         offers: room["offers"], pro: room["credit"]["pro"].flag,
         canSwap: waiting && !room["paused"].flag,
         canApplyAll: waiting && !room["paused"].flag && room["models"].keys.count > 1,
@@ -508,12 +508,13 @@ struct ArmyRoom: View {
     let pendingNonCode = keys.contains { seats[$0]["reserved"].flag && !seats[$0]["byCode"].flag }
     let openByCode = keys.filter { seats[$0]["reserved"].flag && seats[$0]["byCode"].flag }.count
     let freeSlots = keys.filter { !seats[$0]["human"].flag || (seats[$0]["reserved"].flag && seats[$0]["byCode"].flag) }.count
+    let options = roomModelOptions(room)
     let hasInvalidModel = host && keys.contains { key in
       guard !seats[key]["human"].flag && !seats[key]["reserved"].flag else { return false }
       let model = room["models"][key].text
-      return !model.isEmpty && !room["options"][model].exists
+      return model.isEmpty || !options[model].exists
     }
-    let canFill = openByCode > 0 && keys.allSatisfy {
+    let canFill = openByCode > 0 && room["canFill"].flag && keys.allSatisfy {
       !seats[$0]["human"].flag || seats[$0]["ready"].flag || seats[$0]["byCode"].flag
     }
 
@@ -592,8 +593,9 @@ struct ArmyRoom: View {
           }()
 
           let isAI = !p["human"].flag && !p["reserved"].flag
-          let canPick = host && isAI && !room["options"].keys.isEmpty
-          let invalid = isAI && !room["models"][key].text.isEmpty && !room["options"][room["models"][key].text].exists
+          let canPick = host && isAI && room["options"].exists
+          let model = room["models"][key].text
+          let invalid = host && isAI && !model.isEmpty && model != "local" && !options[model].exists
 
           HStack(spacing: 10) {
             VStack(spacing: 2) {
@@ -614,7 +616,7 @@ struct ArmyRoom: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(spacing: 4) {
-                    Text(p["reserved"].flag ? tr("真人", "Player") : p["name"].text)
+                    Text(p["reserved"].flag ? tr("真人", "Player") : p["avatar"].text == "unassigned" ? tr("待选形象", "Choose character") : p["name"].text)
                       .font(.system(size: 14, weight: .semibold))
                       .foregroundStyle(.white)
                       .lineLimit(1)
@@ -681,7 +683,8 @@ struct ArmyRoom: View {
       if host {
         RoomCreditLine(credit: room["credit"]) { onAction("claimCredits", [:]) }
         let label = hasInvalidModel
-          ? tr("请更换已停用模型", "Replace disabled model")
+          ? (room["canManageModels"].flag ? tr("请更换已停用模型", "Replace disabled model")
+             : tr("请选择 AI 形象或邀请真人", "Choose AI characters or invite players"))
           : canFill
             ? tr("AI 补齐并开始", "Fill with AI & Start")
             : pendingNonCode
@@ -690,7 +693,7 @@ struct ArmyRoom: View {
                 ? tr("等待好友准备", "Waiting for ready")
                 : tr("开始布阵", "Start deployment")
         FlagGoldButton(
-          title: ArenaCredits.start(label, room),
+          title: hasInvalidModel ? label : ArenaCredits.start(label, room),
           icon: "flag.fill",
           minHeight: 48,
           fontSize: 16,

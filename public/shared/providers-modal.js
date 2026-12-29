@@ -876,19 +876,19 @@ function pickerChoices(models, profiles, current, localName, assignments, owner 
   const choices = new Map()
   const counts = new Map()
   const keys = Object.keys(models).filter(key => key !== 'local')
-  if (localName) keys.unshift('local')
+  if (owner && localName) keys.unshift('local')
   for (const key of keys) {
     const local = key === 'local'
     if (!owner) {
       // Only server-issued public actor IDs may become selectable. A route
       // visible in an old replay or cached game status isn't an offer.
       const offer = offers?.[key]
-      if (!local && (!offer || !characters[key]?.publicName || offer.brand !== key)) continue
-      const label = local ? t(localName) : characters[key].publicName
-      const caption = local ? label : (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
-      choices.set(key, { key, locked: !local && offer.pro && !pro, provider: local ? 'local' : 'other',
-        name:label, caption, brand:local ? '' : key, label, keys:[key],
-        applyLabel: local ? label : label + ' · ' + caption + (english ? ' per seat' : '/席'),
+      if (!offer || !characters[key]?.publicName || offer.brand !== key) continue
+      const label = characters[key].publicName
+      const caption = (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
+      choices.set(key, { key, locked: offer.pro && !pro, provider: 'other',
+        name:label, caption, brand:key, label, keys:[key],
+        applyLabel: label + ' · ' + caption + (english ? ' per seat' : '/席'),
         search:[key, label, ...assignments.filter(s => s.key === key).flatMap(s => [s.name,s.position])] })
       continue
     }
@@ -956,10 +956,10 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       ? `${pickerProvider(x)}
         ${modelCaption(x.provider, standIn(x.key) ? (english ? 'Via ' : '代演 · ') + x.caption : x.caption, 'mp-m-name', routeKey(x.key), priceId)}`
       : `<span class="mp-identity">
-          <span class="mp-face">${x.brand ? `<img alt="" src="/shared/actors/faces/${x.brand}.webp">` : providerIconSvg('local')}</span>
+          <span class="mp-face"><img alt="" src="/shared/actors/faces/${x.brand}.webp"></span>
           <strong>${escHtml(x.label)}</strong>
         </span>
-        ${x.brand ? `<span class="mp-m-name">${escHtml(x.caption)}</span>` : ''}`
+        <span class="mp-m-name">${escHtml(x.caption)}</span>`
     return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
         data-mp="pick" ${x.locked ? 'disabled' : ''} data-key="${escHtml(x.key)}" aria-pressed="${active}">
       <span class="mp-m-main">

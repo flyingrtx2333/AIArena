@@ -93,8 +93,6 @@ def menu(room, enabled, policy):
 
 
 def selected(room, actor, pro):
-    if actor == "local":
-        return actor
     for key, name in routes(room).items():
         if actor == name:
             if premium(key) and not pro:

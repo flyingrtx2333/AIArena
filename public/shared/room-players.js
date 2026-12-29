@@ -6,7 +6,7 @@ import { escHtml as esc, providerIconSvg } from './providers-modal.js'
 
 // Reserve model portraits first so a human or local stand-in doesn't
 // accidentally mirror a selected model. Everyone sees the same lineup.
-export function roomPlayers(seats) {
+export function roomPlayers(seats, canManageModels = false) {
   const players = Object.values(seats)
   const brands = players.map((p) => !p.human && p.model !== 'local' && portraitFor(p.avatar || p.model))
   const humanCast = ['baichuan', 'yi', 'stepfun', 'cohere', 'mistral', 'meta']
@@ -15,7 +15,7 @@ export function roomPlayers(seats) {
   return Object.fromEntries(
     Object.entries(seats).map(([seat, p], i) => {
       if (!p.human && p.avatar === 'unassigned') {
-        return [seat, {...p, art:p.avatar, brand:'', detail:p.model === 'local' ? '本地模拟' : '待选形象'}]
+        return [seat, {...p, art:p.avatar, brand:'', detail:'AI 席位'}]
       }
       // A photo is used on badges only. Animated seats still need a real character sheet.
       const preset = avatars.includes(p.avatar) ? p.avatar : null
@@ -24,7 +24,7 @@ export function roomPlayers(seats) {
       free.delete(art)
       const local = p.model === 'local'
       const masked = !p.human && p.model && !local && (p.model === 'ai' || Object.hasOwn(characters, p.model))
-      const detail = p.human ? '' : !p.model ? '待选模型' : local ? '本地模拟' : masked ? (p.model === 'openai' ? 'GPT' : p.model === 'mimo' ? '小米 MiMo' : BRAND_META[p.model]?.label || 'AI 选手') : routeKey(p.model)
+      const detail = p.human ? '' : !p.model ? '待选模型' : local ? (canManageModels ? '本地模拟' : 'AI 选手') : masked ? (p.model === 'openai' ? 'GPT' : p.model === 'mimo' ? '小米 MiMo' : BRAND_META[p.model]?.label || 'AI 选手') : routeKey(p.model)
       return [seat, { ...p, art, brand: local ? art : preset || brands[i], detail }]
     }),
   )
@@ -35,7 +35,7 @@ export function portrait(p) {
 }
 
 export function logo(p) {
-  if (p.human) return ''
+  if (p.human || p.avatar === 'unassigned') return ''
   return p.brand ? brandSvg(p.brand, 'model-logo') : providerIconSvg('other')
 }
 

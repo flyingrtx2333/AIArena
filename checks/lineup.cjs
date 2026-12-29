@@ -476,6 +476,7 @@ async function checkNonOwnerPicker(page) {
         title: '选择模型',
         offers: { xiaoyu:{brand:'xiaoyu', rate:100, pro:false}, claude:{brand:'claude', rate:100, pro:false} },
         models: {
+          local: '本地策略',
           xiaoyu:'小雨', xiaobai:'小白', claude:'Claude',
           'openai|gpt-6-luna': 'OpenAI / gpt-6-luna',
           'flyingrtx|volcengine_ark:hy4-flash': 'FlyingRTX / volcengine_ark:hy4-flash',
@@ -507,11 +508,11 @@ async function checkNonOwnerPicker(page) {
     for (const secret of ['提供商', 'FlyingRTX', '火山方舟', 'OpenRouter', 'gpt-6-luna', 'hy4-flash', 'deepseek-v4.1-flash-1214', '代演']) {
       assert(!exposed.includes(secret), `non-owner (${mode}) exposed: ${secret}`)
     }
-    for (const visible of ['小雨', '本地启发式引擎']) {
-      assert(exposed.includes(visible), `non-owner (${mode}) missing: ${visible}`)
-    }
+    assert(exposed.includes('小雨'))
+    assert.doesNotMatch(exposed, /本地|启发式/)
+    assert.equal(await picker.locator('[data-key=local]').count(), 0)
     const search = picker.locator('.mp-search')
-    for (const hidden of ['火山方舟', 'gpt-6-luna', 'OpenRouter', '小白', 'Claude', '蓝色大肥鱼']) {
+    for (const hidden of ['火山方舟', 'gpt-6-luna', 'OpenRouter', '小白', 'Claude', '蓝色大肥鱼', '本地', 'local']) {
       await search.fill(hidden)
       assert.equal(await picker.locator('.mp-m-btn').count(), 0, `non-owner (${mode}) matched hidden: ${hidden}`)
     }

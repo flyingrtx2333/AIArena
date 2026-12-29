@@ -4,6 +4,19 @@ import XCTest
 @testable import AIArena
 
 final class PublicCastTests: XCTestCase {
+  @MainActor func testOnlySiteOwnerCanPickLocalEngine() {
+    var room: [String: Any] = [
+      "owner": true,
+      "options": ["local": "本地策略", "private|route": "Private", "xiaoyu": "小雨", "xiaobai": "小白"],
+      "offers": ["xiaoyu": ["brand": "xiaoyu"], "xiaobai": ["brand": "other"]],
+    ]
+    XCTAssertEqual(roomModelOptions(Field(room)).keys, ["xiaoyu"])
+    room["offers"] = [:] as [String: Any]
+    XCTAssertTrue(roomModelOptions(Field(room)).keys.isEmpty)
+    room["canManageModels"] = true
+    XCTAssertTrue(roomModelOptions(Field(room))["local"].exists)
+  }
+
   @MainActor func testRoomPortraits() throws {
     XCTAssertEqual(Cast.publicNames.count, 12)
     for (id, name) in Cast.publicNames {
@@ -25,7 +38,7 @@ final class PublicCastTests: XCTestCase {
     XCTAssertEqual(Cast.brand("openai|gpt-6-luna"), "openai")
     let seats = Field([
       "A": ["model": "xiaoyu", "avatar": "xiaoyu"],
-      "B": ["model": "local", "avatar": "unassigned"],
+      "B": ["model": "", "avatar": "unassigned"],
     ] as [String: Any])
     XCTAssertEqual(RoomFaces(seats).portraits, ["A": "xiaoyu", "B": "unassigned"])
     XCTAssertNotNil(Cast.portrait("unassigned", 0))

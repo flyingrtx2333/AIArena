@@ -99,13 +99,15 @@ export function createRoomTable({
     }
     const { credit } = data
     const players = Object.values(people)
-    const disabled = data.owner && Object.values(data.models).some((k) => !Object.hasOwn(data.options, k))
+    const disabled = data.owner && Object.values(data.models).some(k =>
+      !k || (!data.canManageModels && k === 'local') || !Object.hasOwn(data.options, k))
     const waiting = players.some((p) => p.human && !p.ready)
     const pending = players.some((p) => p.reserved)
     const free = players.filter(p => !p.human || p.byCode).length
     const open = players.filter(p => p.byCode).length
-    const fill = open && (game !== 'mafia' || data.canFill) && players.every(p => !p.human || p.ready || p.byCode)
-    const title = disabled ? (game === 'mafia' ? '请选择大模型或邀请真人' : '请更换已停用模型') : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
+    const fill = open && data.canFill && players.every(p => !p.human || p.ready || p.byCode)
+    const prompt = !data.canManageModels ? '请选择 AI 形象或邀请真人' : game === 'mafia' ? '请选择大模型或邀请真人' : '请更换已停用模型'
+    const title = disabled ? prompt : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
     panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="members">成员</button><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
       ${
         data.sizes?.length > 1
@@ -161,7 +163,7 @@ export function createRoomTable({
     id = next.id || id
     if (next.invited) data.me = next.seat
     else if (!old || old.invited) window.history.replaceState(null, '', path(id))
-    people = roomPlayers(next.seats)
+    people = roomPlayers(next.seats, next.canManageModels)
     if (next.offers) for (const [s, model] of Object.entries(next.models)) {
       const offer = next.offers[model]
       if (offer) people[s].detail = (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
@@ -301,7 +303,7 @@ export function createRoomTable({
       current: data.models[s],
       models: data.options,
       offers: data.offers, pro: data.credit?.pro,
-      localName: game === 'mafia' ? '' : undefined,
+      localName: data.canManageModels && Object.hasOwn(data.options, 'local') ? undefined : '',
       assignments: game === 'mafia' ? Object.entries(data.models).map(([seat, key]) => ({
         key, position: wing(seat), name: people[seat].name, current: seat === s,
       })) : [],

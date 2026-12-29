@@ -1,5 +1,15 @@
 import SwiftUI
 
+// Hosting a room does not grant access to the site owner's test engines.
+// Older servers may include local or private routes alongside public offers.
+func roomModelOptions(_ room: Field) -> Field {
+  let options = room["options"]
+  if room["canManageModels"].flag { return options }
+  return Field(Cast.publicNames.filter { key, _ in
+    options[key].exists && room["offers"][key]["brand"].text == key
+  })
+}
+
 struct RoomModelPickerSheet: View {
   let title: String
   let seat: String

@@ -179,9 +179,6 @@ play_actions = {"withdraw": withdraw, "explode": explode, "model": model}
 
 
 def options(room, data):
-    if data["owner"] and room["phase"] == "lobby" and room.get("code_seats"):
-        enabled = _models(room)
-        data["canFill"] = all(room["models"][s] in enabled for s in room["code_seats"])
     data["lineup"] = room.get("lineup") or council.lineup(len(room["models"]))
     data["free_interruption"] = (
         council.e.free_interruption(state) if (state := room.get("state")) else False

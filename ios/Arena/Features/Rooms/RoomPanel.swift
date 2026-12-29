@@ -721,7 +721,7 @@ struct RoomPanel: View {
         seat: sKey,
         seatLabel: label,
         currentModel: room["models"][sKey].text,
-        options: room["options"],
+        options: roomModelOptions(room),
         canSwap: waiting && !room["paused"].flag,
         canApplyAll: waiting && !room["paused"].flag && room["models"].keys.count > 1,
         onPick: { modelKey, applyAll in
