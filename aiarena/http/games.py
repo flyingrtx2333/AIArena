@@ -19,7 +19,8 @@ LEGACY = {
 
 def live(request, role, url):
     access = request.server.access
-    game = parse_qs(url.query).get("game", [""])[0]
+    params = parse_qs(url.query)
+    game = params.get("game", [""])[0]
     if game not in request.app.sources:
         return request.send({}, 404)
     if not request.anonymous(role) or (request.headers.get("Origin") and not access.same_origin(request)):
@@ -27,7 +28,7 @@ def live(request, role, url):
     if "text/event-stream" not in request.headers.get("Accept", ""):
         return request.send({}, 406)
     feed = request.app.spectator_feed(game, game == "junqi" and access.audience(request) == "login")
-    return spectator_live.stream(request, feed)
+    return spectator_live.stream(request, feed, delta=params.get("delta") == ["1"])
 
 
 def replay_part(request, source, mid, turn, *, timeline=False, rail=False, count=None):

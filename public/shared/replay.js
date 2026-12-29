@@ -7,11 +7,11 @@ export const replayPaused = replayId !== null && params.get('paused') === '1'
 
 // Keep the game's presentation clock (speech, animations and catching up)
 // independent of the network. Only public live status opts into this feed.
-let source, latest, watchdog, retryAt = 0, fallback, refreshAt = 0
+let source, latest, update, watchdog, retryAt = 0, fallback, refreshAt = 0
 function disconnect() {
   clearTimeout(watchdog)
   source?.close()
-  source = latest = fallback = null
+  source = latest = update = fallback = null
 }
 function connect(game) {
   const fail = () => {
@@ -20,7 +20,7 @@ function connect(game) {
   }
   let feed
   try {
-    feed = new EventSource('/api/live?game=' + encodeURIComponent(game))
+    feed = new EventSource('/api/live?game=' + encodeURIComponent(game) + '&delta=1')
   } catch {
     return fail()
   }
@@ -35,8 +35,15 @@ function connect(game) {
   feed.onmessage = event => {
     if (source !== feed) return
     latest = event.data
+    update = fallback = null
     heartbeat()
   }
+  feed.addEventListener('update', event => {
+    if (source !== feed) return
+    if (!latest) return fail()
+    update = event.data
+    heartbeat()
+  })
   feed.addEventListener('done', event => {
     if (source !== feed) return
     disconnect()
@@ -52,7 +59,16 @@ export async function readStatus(request) {
     // Consumers annotate matches and mutate the status in place.
     const raw = latest
     if (!source) latest = null
-    try { return JSON.parse(raw) } catch { disconnect() }
+    try {
+      const full = JSON.parse(raw)
+      if (!update) return full
+      // The first match and all live fields are replaced, never merged.
+      // Older matches belong to the last complete snapshot on this connection.
+      const data = JSON.parse(update)
+      full.matches[0] = data.matches[0]
+      data.matches = full.matches
+      return data
+    } catch { disconnect() }
   }
   // Overflow and proxies that buffer SSE must not turn a 150 ms presentation
   // clock into a request loop. Keep the initial anonymous snapshot during handshake.
