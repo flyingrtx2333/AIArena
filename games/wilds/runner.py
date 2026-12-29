@@ -9,7 +9,7 @@ from pathlib import Path
 from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.models import connections
 from aiarena.paths import database_path
-from games.wilds import guide
+from games.wilds import guide, snapshot
 
 SIM_PATH = Path(__file__).with_name("sim.mjs")
 
@@ -48,6 +48,8 @@ class WildsManager(ArcadeManager):
 
     def __init__(self, db_path=None):
         self._finish_after = False
+        self._seat_history = {}
+        self._vision_disabled = set()
         super().__init__(db_path or database_path("wilds"), game="wilds")
 
     @staticmethod
@@ -79,9 +81,9 @@ class WildsManager(ArcadeManager):
         scenario = body.get("scenario", "joint")
         if scenario not in ("joint", "free"):
             raise ValueError("无效初始条件")
-        return {"scenario": scenario}
+        return {"scenario": scenario, "vision": bool(body.get("vision", True))}
 
-    def new_state(self, seed, seats, max_turns=0, scenario="joint"):
+    def new_state(self, seed, seats, max_turns=0, scenario="joint", **_options):
         return _run_sim(
             {
                 "seed": seed,
@@ -118,16 +120,38 @@ class WildsManager(ArcadeManager):
                 self.status["error"] = "连续 3 轮全员停留，已自动暂停"
         return nxt, events
 
+    def _turn_image(self, mid, state, config):
+        if not config.get("vision", True):
+            return None
+        voxels = state.get("voxels") or []
+        if not voxels:
+            return None
+        players = {}
+        for name, obs in (state.get("observations") or {}).items():
+            here = obs.get("here") or {}
+            at = here.get("at") or [0, 0]
+            players[name] = [at[0], at[1], here.get("h", 1)]
+        try:
+            return snapshot.render_isometric_b64(voxels, players, size=384)
+        except Exception:  # noqa: BLE001
+            return None
+
     def _collect_turn(self, mid, state, config):
-        """Record failed attempts too, and surface the exact reason when paused."""
+        """Record failed attempts too, attach vision snapshot, and keep prefix-stable history."""
         scenario = config.get("scenario", state.get("scenario", "joint"))
         models = config["models"]
         next_turn = state["turn"] + 1
         observations = state.get("observations") or {}
+        shared_image = self._turn_image(mid, state, config)
 
         def run_seat(seat):
             key = models[seat]
             obs = observations[seat]
+            hist_key = (mid, seat)
+            hist = self._seat_history.get(hist_key, [])
+            if len(hist) >= 24:
+                hist = []
+            use_image = shared_image if key not in self._vision_disabled else None
             attempts = []
             last_error = ""
             for attempt in range(2):
@@ -142,11 +166,22 @@ class WildsManager(ArcadeManager):
                     publish=_pub,
                     retry=attempt > 0,
                     last_error=last_error,
+                    history_messages=hist,
+                    image_b64=use_image,
                 )
+                if decision.get("vision_unsupported"):
+                    self._vision_disabled.add(key)
+                    use_image = None
                 attempts.append(decision)
                 if not decision["failed"]:
                     break
                 last_error = decision["failed"]
+            if not attempts[-1]["failed"] and attempts[-1].get("user_text") and attempts[-1].get("response"):
+                self._seat_history[hist_key] = [
+                    *hist,
+                    {"role": "user", "content": attempts[-1]["user_text"]},
+                    {"role": "assistant", "content": attempts[-1]["response"]},
+                ]
             self._on_done(seat, attempts[-1])
             return seat, attempts
 

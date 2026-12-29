@@ -52,16 +52,16 @@ export function meadow(open = false) {
 export function residents(open = false) {
   return people.map((name, i) => {
     const bag = Array(20).fill(0)
-    bag[B.brick] = 32
-    bag[B.wood] = open ? 24 : 22
-    bag[B.lamp] = open ? 6 : 3
+    bag[B.brick] = open ? 48 : 32
+    bag[B.wood] = open ? 48 : 22
+    bag[B.lamp] = open ? 8 : 3
     if (open) {
-      bag[B.tile] = 16
-      bag[B.chalk] = 16
-      bag[B.log] = 16
-      bag[B.copper] = 12
-      bag[B.green] = 12
-      bag[B.pink] = 12
+      bag[B.tile] = 48
+      bag[B.chalk] = 48
+      bag[B.log] = 48
+      bag[B.copper] = 48
+      bag[B.green] = 32
+      bag[B.pink] = 32
     }
     return {
       name,
@@ -275,9 +275,41 @@ const range = (a, b) => Array.from({ length: Math.abs(b - a) + 1 }, (_, i) => Ma
 function targets(d) {
   const queue = []
   if (d.boxes)
-    for (const [x, z, x2, z2, y, y2, m] of d.boxes) {
-      for (const h of range(y, y2))
-        for (const b of range(z, z2)) for (const a of range(x, x2)) queue.push([a, b, h, m])
+    for (const box of d.boxes) {
+      const [x, z, x2, z2, y, y2, m, shape = 'solid'] = box
+      const minX = Math.min(x, x2),
+        maxX = Math.max(x, x2),
+        minZ = Math.min(z, z2),
+        maxZ = Math.max(z, z2),
+        minY = Math.min(y, y2),
+        maxY = Math.max(y, y2)
+      const dx = maxX - minX,
+        dz = maxZ - minZ
+      for (const h of range(minY, maxY)) {
+        const layer = h - minY
+        for (const b of range(minZ, maxZ)) {
+          for (const a of range(minX, maxX)) {
+            if (shape === 'hollow') {
+              if (a !== minX && a !== maxX && b !== minZ && b !== maxZ) continue
+            } else if (shape === 'roof') {
+              if (dx <= dz) {
+                if (a < minX + layer || a > maxX - layer) continue
+              } else if (b < minZ + layer || b > maxZ - layer) continue
+            } else if (shape === 'arch' && layer < 2) {
+              if (dx >= dz && dx >= 2) {
+                const lo = Math.floor((minX + maxX) / 2)
+                const hi = dx % 2 === 1 ? lo + 1 : lo
+                if (a >= lo && a <= hi) continue
+              } else if (dz > dx && dz >= 2) {
+                const lo = Math.floor((minZ + maxZ) / 2)
+                const hi = dz % 2 === 1 ? lo + 1 : lo
+                if (b >= lo && b <= hi) continue
+              }
+            }
+            queue.push([a, b, h, m])
+          }
+        }
+      }
     }
   if (d.act === 'remove') queue.reverse()
   if (d.act === 'gather') {
@@ -502,7 +534,8 @@ function work(w, actors, p, burst) {
         queue.shift()
         continue
       }
-      if (j.n >= (weak ? (gathering ? 6 : 8) : gathering ? 16 : 24)) {
+      const buildCap = w.open ? 64 : 24
+      if (j.n >= (weak ? (gathering ? 6 : 8) : gathering ? 16 : buildCap)) {
         if (gathering) queue.length = 0
         return
       }
@@ -602,7 +635,7 @@ function work(w, actors, p, burst) {
       burst?.(change, placing)
     }
     p.swing = 1
-    j.cool = 6
+    j.cool = w.open ? 3 : 6
     return
   }
 }

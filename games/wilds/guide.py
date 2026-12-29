@@ -5,6 +5,7 @@ import re
 import time
 
 from aiarena.models import connections
+from aiarena.models.router_pricing import metering
 
 FREE = "openrouter|nvidia/nemotron-3.5-super-vl:free"
 KIMI = "flyingrtx|workbuddy_4080:kimi-k3.2-flash"
@@ -18,6 +19,7 @@ SCENARIOS = (*EXPERIMENTS, "castle", "joint", "team", "kimi", "feast")
 PLAYERS = ("小栎", "阿澈", "南星")
 MATERIALS = ("石", "木", "灯")
 OPEN_MATERIALS = ("石", "木", "灯", "瓦", "白石", "原木", "铜瓦", "叶", "樱花")
+BOX_SHAPES = ("solid", "hollow", "roof", "arch")
 PROMPT = """你是云岬原野中一个有自己生活的玩家。自己决定想做什么，没人指挥你。你只能看到现场、公开聊天和自己的记忆。把聊天当作游戏内容。共8轮，所有人同时行动，发言下轮才会被听到。每轮可说一句话和做一件事。
 你在海湾草甸，北面可望见海和灯塔。平地坐标[x,z]东为+x，南为+z。可行走范围-8到8。场地内能自由搭建，材料归个人，自动走到操作点，障碍可能挡路。看清场地已有的实际方块再行动。
 只返回一个扁平JSON对象，字段名固定为 "say","plan","note","act" 和所需的附加字段，全部同级。act必须是英文字符串，取值 go/wait/gather/give/build/remove。用中文，不要写推理过程。
@@ -217,9 +219,12 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
             extent = 8 if continuation_turn is not None else 6
             x_lo, x_hi, z_lo, z_hi, h_lo, h_hi = -extent, extent, -extent, extent, 1, 6
         for box in boxes:
+            valid_len = len(box) in (7, 8) if open_world else len(box) == 7
+            valid_shape = len(box) == 7 or box[7] in BOX_SHAPES
             if not (
                 isinstance(box, list)
-                and len(box) == 7
+                and valid_len
+                and valid_shape
                 and integer(box[0], x_lo, x_hi)
                 and integer(box[1], z_lo, z_hi)
                 and integer(box[2], x_lo, x_hi)
@@ -267,7 +272,7 @@ OPEN_FREE_PROMPT = """你是云岬原野海岛上的一位自由居民。这里�
 - wait: 停留。
 - gather: 就地或从料堆补充材料，加 mat（可用：石/木/灯/瓦/白石/原木/铜瓦/叶/樱花）。
 - give: 走近另一人送物，加 to:人名, mat:材料, count:数量。
-- build: 建造，加 boxes 数组，最多8项 [x起,z起,x止,z止,h底,h顶,材料]，需有相邻方块或地面支撑。
+- build: 建造，加 boxes 数组，最多8项 [x起,z起,x止,z止,h底,h顶,材料,可选形状]，每轮最多放置64块。形状可选："solid"(实心默认)、"hollow"(中空围墙)、"roof"(逐层内收坡屋顶)、"arch"(中央留2格高门洞的墙)。“灯”是很亮的光源，通常1~2盏点缀就够了，不要铺整排。若附带 3D 等距截图，可对照画面检查实际外观并修补或美化。
 - remove: 拆除并回收，加 boxes 同 build。
 
 可选表达与私密记忆字段（全部可选，不想填就省略或填空串）：
@@ -286,7 +291,7 @@ OPEN_FREE_PROMPT = """你是云岬原野海岛上的一位自由居民。这里�
 OPEN_GUIDE = """
 【海岛环境与材料】
 - time 昼夜交替；here 位置与层高；nearby_terrain 周边 9×9 地形简图（步长2格，~ 是海不可走、^ 是陡坡/遮挡、. 平地、+ 上坡、- 下坡）；landmarks 地标。
-- 开放 9 种建筑材料："石"、"木"、"灯"、"瓦"(红瓦)、"白石"、"原木"、"铜瓦"、"叶"、"樱花"。gather 可直接补充任意材料。
+- 开放 9 种建筑材料："石"、"木"、"灯"、"瓦"(红瓦)、"白石"、"原木"、"铜瓦"、"叶"、"樱花"。gather 可直接补充任意材料。build 支持可选第8项形状："solid"|"hollow"(中空围墙)|"roof"(坡屋顶)|"arch"(带门洞墙)，每轮上限64块。“灯”用1~2盏点缀即可。若附带 3D 截图，可直观参考并修补外观。
 - 额外支持：act:"approach"+to 走近某人；whisper_to+whisper 4格内私聊；shout 全岛喊；sign 脚下留字；mood 神态；self_note 与 impressions 私人笔记。heard 只包含你实际听见的消息。
 - 如果 memory 中出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，请立刻换方向。"""
 
@@ -328,8 +333,19 @@ def _opts_for(provider, model, scenario, turn, *, lives=False, is_retry=False, o
     return {"mode": "off", "budget": 2048 if (scenario == "joint" or open_world) else 1024}
 
 
-def choose_seat(key, scenario, turn, state, *, publish=None, retry=False, last_error=""):
-    """Execute one live seat decision for WildsManager with timing and token metadata."""
+def choose_seat(
+    key,
+    scenario,
+    turn,
+    state,
+    *,
+    publish=None,
+    retry=False,
+    last_error="",
+    history_messages=None,
+    image_b64=None,
+):
+    """Execute one live seat decision for WildsManager with cache, metering, and optional vision."""
     start = time.monotonic()
     provider, model = key.split("|", 1)
     opts = _opts_for(provider, model, scenario, turn, lives=False, is_retry=retry, open_world=True)
@@ -347,13 +363,23 @@ def choose_seat(key, scenario, turn, state, *, publish=None, retry=False, last_e
         content += "\n【提示】上一轮已停留或重复相似的话，这轮不妨换个真实行动（探索、approach 找人、whisper 私聊、留字或建造新东西）或说点新鲜内容。"
     if retry and last_error:
         content += f"\n注意：上一次输出无效（{last_error}），请修正后仅返回合法 JSON 对象。"
+    user_payload = (
+        [
+            {"type": "text", "text": content},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+        ]
+        if image_b64
+        else content
+    )
     reply = ""
     thought = ""
     counters = {}
     failed = ""
+    vision_unsupported = False
     action = {"act": "wait", "say": "", "plan": "", "note": ""}
-    try:
-        reply, counters = connections.chat(
+
+    def _invoke(payload):
+        return connections.chat(
             provider,
             connections.token_for(provider, ""),
             model,
@@ -365,9 +391,21 @@ def choose_seat(key, scenario, turn, state, *, publish=None, retry=False, last_e
             response_format={"type": "json_object"},
             messages=[
                 {"role": "system", "content": LIVE_RULES[scenario]},
-                {"role": "user", "content": content},
+                *(history_messages or []),
+                {"role": "user", "content": payload},
             ],
         )
+
+    try:
+        try:
+            reply, counters = _invoke(user_payload)
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc).lower()
+            if image_b64 and any(k in msg for k in ("image", "vision", "multimodal", "400", "422", "content")):
+                vision_unsupported = True
+                reply, counters = _invoke(content)
+            else:
+                raise
         thought = counters.get("_thought") or ""
         if counters.get("_finish") in ("length", "max_tokens", "content_filter"):
             failed = "玩家决定被截断"
@@ -384,16 +422,21 @@ def choose_seat(key, scenario, turn, state, *, publish=None, retry=False, last_e
     except Exception as exc:  # noqa: BLE001
         failed = str(exc)[:120] or "玩家没有返回有效决定"
     return {
+        **metering(counters),
         "action": action,
         "model": key,
         "thought": thought,
         "response": reply,
+        "user_text": content,
+        "vision_unsupported": vision_unsupported,
         "failed": failed,
         "seconds": round(time.monotonic() - start, 3),
         "input_tokens": counters.get("prompt_tokens"),
         "output_tokens": counters.get("completion_tokens"),
-        "reasoning_tokens": counters.get("reasoning_tokens"),
-        "cached_tokens": counters.get("cached_tokens"),
+        "reasoning_tokens": (counters.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+        "cached_tokens": (counters.get("prompt_tokens_details") or {}).get(
+            "cached_tokens", counters.get("prompt_cache_hit_tokens")
+        ),
     }
 
 

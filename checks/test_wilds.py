@@ -13,7 +13,7 @@ from aiarena.lobby import pages
 from aiarena.matches import history_store
 from aiarena.models import connections, usage_audit
 from aiarena.registry import PLAYER_CATALOG, PUBLIC_GAMES
-from games.wilds import guide, runner
+from games.wilds import guide, runner, snapshot
 
 
 class Residents(unittest.TestCase):
@@ -495,6 +495,77 @@ class Residents(unittest.TestCase):
                 self.body["state"] | {"heard": [{"turn": 4, "by": "小栎", "text": "夜深灯暖，静静陪着"}]},
             )
             self.assertIn("换个真实行动", mock_chat.call_args.kwargs["messages"][1]["content"])
+
+    def test_cache_metering_shapes_and_vision_snapshot(self):
+        import tempfile
+        from pathlib import Path
+
+        # 1) Cache & reasoning tokens extracted from nested OpenAI-compatible usage details.
+        counters = {
+            "prompt_tokens": 1200,
+            "completion_tokens": 200,
+            "prompt_tokens_details": {"cached_tokens": 800},
+            "completion_tokens_details": {"reasoning_tokens": 90},
+        }
+        with patch.object(connections, "chat", return_value=('{"act":"wait"}', counters)):
+            res = guide.choose_seat(guide.KIMI, "free", 1, self.body["state"])
+        self.assertEqual(res["cached_tokens"], 800)
+        self.assertEqual(res["reasoning_tokens"], 90)
+        self.assertEqual(res["input_tokens"], 1200)
+        self.assertEqual(res["output_tokens"], 200)
+
+        # 2) Pure-stdlib isometric PNG snapshot renders valid PNG bytes.
+        png = snapshot.render_isometric_png(
+            [[0, 0, 1, "白石"], [0, 0, 2, "瓦"], [2, 0, 1, "樱花"]],
+            {"小栎": [1, 1, 1]},
+            size=192,
+        )
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        # 3) Vision image_url payload + graceful fallback to text on 400 rejection.
+        calls = []
+
+        def fake_chat(*args, **kwargs):
+            calls.append(kwargs["messages"][-1]["content"])
+            if len(calls) == 1:
+                raise RuntimeError("400 image_url not supported")
+            return '{"act":"wait"}', counters
+
+        with patch.object(connections, "chat", side_effect=fake_chat):
+            out = guide.choose_seat(guide.KIMI, "free", 2, self.body["state"], image_b64="AAAA")
+        self.assertTrue(out["vision_unsupported"])
+        self.assertIsInstance(calls[0], list)
+        self.assertEqual(calls[0][1]["type"], "image_url")
+        self.assertIsInstance(calls[1], str)
+
+        # 4) Geometric shapes (hollow / roof / arch) validate and simulate properly.
+        for shape in ("solid", "hollow", "roof", "arch"):
+            self.assertEqual(
+                guide.decision(
+                    {"act": "build", "boxes": [[0, 0, 4, 4, 1, 3, "白石", shape]]},
+                    guide.PLAYERS[0],
+                    open_world=True,
+                )["boxes"][0][7],
+                shape,
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = runner.WildsManager(Path(tmp) / "wilds.db")
+            try:
+                cur = mgr.frame(mgr.active_id(), 0)["state"]
+                nxt, _ = mgr.simulate(
+                    cur,
+                    {
+                        guide.PLAYERS[0]: {"act": "build", "boxes": [[-5, -5, -1, -1, 1, 2, "白石", "hollow"]], "say": ""},
+                        guide.PLAYERS[1]: {"act": "build", "boxes": [[1, -1, 5, 3, 1, 3, "瓦", "roof"]], "say": ""},
+                        guide.PLAYERS[2]: {"act": "build", "boxes": [[1, -6, 5, -6, 1, 3, "石", "arch"]], "say": ""},
+                    },
+                )
+                # Hollow 5x5x2 perimeter = 16 * 2 = 32 blocks (< 40 solid).
+                self.assertEqual(nxt["players"][guide.PLAYERS[0]]["built"], 32)
+                self.assertGreater(nxt["players"][guide.PLAYERS[1]]["built"], 0)
+                self.assertEqual(nxt["players"][guide.PLAYERS[2]]["built"], 13)  # 5x3=15 minus 2 doorway
+            finally:
+                mgr.close()
 
     def test_metered_route(self):
         db = self.enterContext(closing(sqlite3.connect(":memory:")))

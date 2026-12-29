@@ -10,7 +10,8 @@ import {
   survey,
   people,
 } from '../../public/games/wilds/town.js'
-import { B } from '../../public/games/wilds/world.js'
+import { B, R, H } from '../../public/games/wilds/world.js'
+import { Y, Z } from '../../public/games/wilds/perception.js'
 
 const input = JSON.parse(fs.readFileSync(0, 'utf8'))
 const seed = Number.isInteger(input.seed) ? input.seed : 906
@@ -80,6 +81,28 @@ for (const p of actors) {
   observations[p.name] = observe(world, actors, p)
 }
 
+const matChar = {
+  [B.wood]: '木',
+  [B.brick]: '石',
+  [B.lamp]: '灯',
+  [B.tile]: '瓦',
+  [B.chalk]: '白石',
+  [B.log]: '原木',
+  [B.copper]: '铜瓦',
+  [B.green]: '叶',
+  [B.pink]: '樱花',
+}
+const W = R * 2
+const voxels = []
+for (const id of world.owners.keys()) {
+  const y = id % H
+  const col = (id - y) / H
+  const zz = (col % W) - R
+  const x = Math.floor(col / W) - R
+  voxels.push([x, zz - Z, y - Y + 1, matChar[world.get(x, y, zz)] || '石'])
+  if (voxels.length >= 1500) break
+}
+
 process.stdout.write(
   JSON.stringify({
     turn: allTurns.length,
@@ -87,6 +110,7 @@ process.stdout.write(
     chat: (world.chat || []).slice(-20),
     signs: [...(world.signs?.values() || [])],
     notebooks: Object.fromEntries(actors.map((p) => [p.name, p.notebook])),
+    voxels,
     seed,
     scenario,
     seats: [...people],
