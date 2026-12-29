@@ -5,6 +5,13 @@ import SpriteKit
 final class Battlefield: SKScene {
   private var walls: [[Double]] = []
   var models = [String: String]()
+  private var layout = TankLayout(seats: [], teamMode: false)
+
+  func configure(_ layout: TankLayout) {
+    self.layout = layout
+    size = layout.size
+    lens.position = center
+  }
   private var vehicles = [String: BattleTank]()
   private var shells = [Int: TrackedShot]()
   private var hulls = [[String: HullPose]]()
@@ -18,7 +25,7 @@ final class Battlefield: SKScene {
   private var lastTime = 0.0
   var showTrails = false { didSet { if oldValue != showTrails { drawFrame(animated: false) } } }
   var directed: Bool { (automaticCamera || spotlight) && !reduced }
-  private var center: CGPoint { CGPoint(x: 650, y: 450) }
+  private var center: CGPoint { CGPoint(x: size.width / 2, y: size.height / 2) }
   var onFocusEnd: (() -> Void)?
   func closeUp(_ seat: String?) {
     manual = seat.map { ($0, lastTime) }
@@ -68,14 +75,14 @@ final class Battlefield: SKScene {
   required init?(coder: NSCoder) { fatalError() }
 
   private func point(_ x: Double, _ y: Double) -> CGPoint {
-    .init(x: 50 + 100 * x, y: 850 - 100 * y)
+    .init(x: 50 + 100 * x, y: size.height - 50 - 100 * y)
   }
 
   private func backdrop(_ lines: [[Double]]) {
     guard walls != lines else { return }
     walls = lines
     childNode(withName: "map")?.removeFromParent()
-    let map = SKSpriteNode(texture: TankArt.map(lines))
+    let map = SKSpriteNode(texture: TankArt.map(lines, size: size))
     map.size = size
     map.position = center
     map.zPosition = -2
@@ -84,14 +91,14 @@ final class Battlefield: SKScene {
   }
   private func vehicle(_ seat: String) -> BattleTank {
     if let existing = vehicles[seat] { return existing }
-    let node = BattleTank(seat: seat, model: models[seat] ?? seat)
+    let node = BattleTank(seat: seat, model: models[seat] ?? seat, paintKey: layout.paintKey(seat))
     vehicles[seat] = node
     addChild(node)
     return node
   }
   private func projectile(_ shot: Shot) -> TrackedShot {
     if let node = shells[shot.id] { return node }
-    let node = TrackedShot(seat: shot.seat)
+    let node = TrackedShot(seat: layout.paintKey(shot.seat))
     shells[shot.id] = node
     addChild(node)
     return node
@@ -108,7 +115,7 @@ final class Battlefield: SKScene {
     }
     players[key]?.volume =
       name == "wall" ? 0.19 : name == "destroy" ? 0.78 : name == "win" ? 0.34 : 0.36
-    players[key]?.pan = Float(max(-1, min(1, (x / 12 - 0.5) * 1.35)))
+    players[key]?.pan = Float(max(-1, min(1, (x * 100 / (size.width - 100) - 0.5) * 1.35)))
     players[key]?.enableRate = true
     players[key]?.rate = rate
     players[key]?.currentTime = 0

@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor @Observable final class Playback {
   let scene = Battlefield()
   let library: Library
-  let pilots: TankPilots
+  private(set) var pilots: TankPilots
   private(set) var thinking = Set<String>()
   func isThinking(_ seat: String) -> Bool {
     following && finishedTurn && turn == match.latest && thinking.contains(seat)
@@ -32,6 +32,8 @@ import SwiftUI
     return following && live ? .liveWait : .idle
   }
   var finalSeat: String? { atEnd ? frame?.state.winner ?? match.winner : nil }
+  var winners: [String] { finalSeat?.split(separator: ",").map(String.init) ?? [] }
+  private(set) var layout: TankLayout
   let start: Route
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -43,7 +45,9 @@ import SwiftUI
   init(route: Route, library: Library) {
     self.start = route
     self.library = library
-    pilots = TankPilots(route.match)
+    let initial = TankLayout(seats: route.match.seats, teamMode: route.match.config.team_mode == true)
+    layout = initial
+    pilots = TankPilots(route.match, layout: initial)
     match = route.match
     live = route.live || library.liveID == route.match.id
     following = route.live
@@ -84,6 +88,15 @@ import SwiftUI
         }
         guard let self, !Task.isCancelled, current == self.generation else { return }
         self.loading = false
+        if self.frame == nil {
+          // Archived listings can omit team_mode. Resolve both wings before drawing the first pose.
+          let resolved = TankLayout(seats: m.seats, teamMode: m.config.team_mode == true, teams: value.state.teams)
+          if resolved.teams != self.layout.teams {
+            self.layout = resolved
+            self.pilots = TankPilots(m, layout: resolved)
+          }
+          self.scene.configure(resolved)
+        }
         self.frame = value
         self.hit = nil
         self.casualties = moving ? [] : Set(value.kills.compactMap { $0.seat })

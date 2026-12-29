@@ -100,6 +100,10 @@
         "phase": step == 0 ? "night" : step == 1 ? "signup" : "day_speech",
         "day": 1, "players": players, "speech_limit": 300,
       ]
+      if CommandLine.arguments.contains("-longJournal") {
+        state["log"] = (1...44).map { ["type": "speech", "seat": "H", "day": 1, "turn": $0,
+          "text": "Journal-\($0)"] as [String: Any] }
+      }
       var sample: [String: Any] = [
         "phase": "playing", "seats": seats, "me": "A", "state": state,
         "nightStage": step == 0 ? "wolf" : "",
@@ -145,6 +149,36 @@
             }
           }
       }.preferredColorScheme(.dark)
+    }
+  }
+
+  struct OwnerMatchPreview: View {
+    @State private var done = false
+    @State private var running = CommandLine.arguments.contains("-runningMatch")
+    @State private var restored = false
+
+    var body: some View {
+      if restored {
+        Text("offline-restored")
+      } else if done {
+        Text("offline-created")
+      } else {
+        OwnerMatchSheet(draft: OwnerMatch(.mafia), load: {
+          let seats = Dictionary(uniqueKeysWithValues: "ABCDEFGH".enumerated().map {
+            (String($0.element), $0.offset.isMultiple(of: 2) ? "fixture|a" : "fixture|b")
+          })
+          return Field(["id": 1, "running": running, "busy": false, "spectator": false,
+            "models": ["fixture|a": "Gemini", "fixture|b": "GPT"],
+            "matches": [["id": 1, "config": ["models": seats]]]])
+        }, send: { body in
+          guard body["id"] as? Int == 1 else { throw CancellationError() }
+          if running && body["action"] as? String == "pause" { running = false; return }
+          if !running && body["action"] as? String == "play" { restored = true; return }
+          guard body["action"] as? String == "new",
+            let seats = body["models"] as? [String: String], seats["A"] == "fixture|b", seats.count == 8 else { throw CancellationError() }
+        }, created: { done = true })
+        .preferredColorScheme(.dark).tint(.ice)
+      }
     }
   }
 #endif

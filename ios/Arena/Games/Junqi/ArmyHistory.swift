@@ -16,6 +16,11 @@ struct ArmyHistory: View {
   @State private var picker: Picker?
   @State private var chat = true
   @State private var text = ""
+  @State private var expression = ""
+  private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var canSend: Bool {
+    (!trimmed.isEmpty || !expression.isEmpty) && trimmed.unicodeScalars.count <= 18
+  }
   @State private var recipient = ""
   @State private var quote: Field?
   @State private var sending = false
@@ -53,10 +58,8 @@ struct ArmyHistory: View {
     return [link, face, row["quip"].text].filter { !$0.isEmpty }.joined(separator: " ")
   }
 
-  private func send(_ expression: String = "") {
-    guard let onChat, canChat, !sending else { return }
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty || !expression.isEmpty else { return }
+  private func send() {
+    guard let onChat, canChat, canSend, !sending else { return }
     var payload: [String: Any] = [
       "markGame": markGame, "text": trimmed, "expression": expression, "to": recipient,
     ]
@@ -73,6 +76,7 @@ struct ArmyHistory: View {
       do {
         try await onChat(payload)
         text = ""
+        expression = ""
         recipient = ""
         quote = nil
         piece = nil
@@ -284,10 +288,12 @@ struct ArmyHistory: View {
             HStack(spacing: 2) {
               ForEach(Self.expressions, id: \.key) { item in
                 Button {
-                  send(item.key)
+                  expression = expression == item.key ? "" : item.key
+                  self.picker = nil
                 } label: {
                   Text(item.emoji).font(.system(size: 22)).frame(width: 38, height: 38)
                 }
+                .accessibilityAddTraits(expression == item.key ? .isSelected : [])
                 .accessibilityIdentifier("room-expression-" + item.key)
               }
             }
@@ -317,7 +323,7 @@ struct ArmyHistory: View {
   }
 
   private var input: some View {
-    let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let count = trimmed.unicodeScalars.count
     return HStack(spacing: 4) {
       Button {
         picker = picker == .people ? nil : .people
@@ -348,8 +354,6 @@ struct ArmyHistory: View {
           if value.count > old.count, value.last == "@" || value.last == "＠" {
             text = String(value.dropLast())
             picker = .people
-          } else if value.unicodeScalars.count > 18 {
-            text = String(value.unicodeScalars.prefix(18))
           }
         }
         .onChange(of: composing.wrappedValue) { _, focused in
@@ -358,21 +362,29 @@ struct ArmyHistory: View {
       Button {
         picker = picker == .expressions ? nil : .expressions
       } label: {
-        Image(systemName: "face.smiling").font(.system(size: 20))
-          .foregroundStyle(picker == .expressions ? Color.sand : Color(rgb: 0xc4d5f2))
-          .frame(width: 36, height: 36)
+        Group {
+          if let emoji = Self.emojiMap[expression] { Text(emoji) }
+          else { Image(systemName: "face.smiling") }
+        }
+        .font(.system(size: 20))
+        .foregroundStyle(picker == .expressions ? Color.sand : Color(rgb: 0xc4d5f2))
+        .frame(width: 36, height: 36)
       }
       .accessibilityLabel(tr("表情", "Expressions"))
+      .accessibilityValue(Self.emojiMap[expression] ?? "")
       .accessibilityIdentifier("room-emojis")
       Button {
         send()
       } label: {
-        Text(tr("发送", "Send")).font(.system(size: 14, weight: .bold))
-          .foregroundStyle(Color(rgb: 0x2c2010))
-          .frame(width: 52, height: 36)
-          .background(Color.sand, in: RoundedRectangle(cornerRadius: 8))
+        VStack(spacing: 0) {
+          Text(tr("发送", "Send")).font(.system(size: 14, weight: .bold))
+          if count >= 14 { Text("\(count)/18").font(.caption2.monospacedDigit()) }
+        }
+        .foregroundStyle(Color(rgb: 0x2c2010))
+        .frame(width: 52, height: 36)
+        .background(count > 18 ? Color(rgb: 0xffacae) : .sand, in: RoundedRectangle(cornerRadius: 8))
       }
-      .disabled(blank).opacity(blank ? 0.55 : 1)
+      .disabled(!canSend).opacity(canSend || count > 18 ? 1 : 0.55)
       .accessibilityIdentifier("room-send")
       if composing.wrappedValue {
         Button {

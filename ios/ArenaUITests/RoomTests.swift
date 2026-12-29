@@ -70,6 +70,32 @@ import XCTest
     XCTAssertTrue(app.staticTexts["fixture-hall"].waitForExistence(timeout: 6))
   }
 
+  func testCancelAfterPauseCanRestoreOriginalMatch() {
+    let app = openRoom("-offlineOwnerMatch", extra: ["-runningMatch"])
+    let pause = app.buttons["暂停当前对局"]
+    XCTAssertTrue(pause.waitForExistence(timeout: 8))
+    pause.tap()
+    app.alerts.buttons["确认"].tap()
+    XCTAssertTrue(app.buttons["owner-restore"].waitForExistence(timeout: 5))
+    app.buttons["owner-cancel"].tap()
+    app.buttons["恢复原局并退出"].tap()
+    XCTAssertTrue(app.staticTexts["offline-restored"].waitForExistence(timeout: 5))
+  }
+
+  func testOfflineOwnerNewMatch() {
+    let app = openRoom("-offlineOwnerMatch")
+    let start = app.buttons["owner-start"]
+    XCTAssertTrue(start.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    app.buttons["owner-seat-A"].tap()
+    app.buttons["GPT"].firstMatch.tap()
+    capture("LobbyOwnerMatch")
+    start.tap()
+    XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.alerts.staticTexts["开局后将调用云端模型，可能产生费用。"].exists)
+    app.alerts.buttons["确认"].tap()
+    XCTAssertTrue(app.staticTexts["offline-created"].waitForExistence(timeout: 5))
+  }
+
   func testLandscapeTankEdgeCollapsesBeforeReturning() throws {
     let app = openRoom(nil, extra: ["-selectedGame", "tank"])
     defer { XCUIDevice.shared.orientation = .portrait }
@@ -142,6 +168,7 @@ import XCTest
     let target = app.buttons["room-to-B"]
     XCTAssertTrue(target.waitForExistence(timeout: 4))
     capture("ArmyMention")
+    XCTAssertTrue(app.buttons["room-source-4"].isHittable)
     target.tap()
     input.typeText("Hi")
     XCTAssertTrue(send.isHittable && send.isEnabled)
@@ -149,6 +176,8 @@ import XCTest
       XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
     }
     capture("ArmyKeyboard")
+    XCTAssertTrue(app.buttons["room-source-4"].isHittable)
+    XCTAssertTrue(latest.isHittable)
     send.tap()
     let sent = app.descendants(matching: .any)["room-message-t41"]
     XCTAssertTrue(sent.waitForExistence(timeout: 5))
@@ -156,13 +185,22 @@ import XCTest
     if app.buttons["room-keyboard-hide"].exists { app.buttons["room-keyboard-hide"].tap() }
     app.buttons["room-emojis"].tap()
     app.buttons["room-expression-laugh"].tap()
-    XCTAssertTrue(app.descendants(matching: .any)["room-message-t42"].waitForExistence(timeout: 5))
+    let expression = app.descendants(matching: .any)["room-message-t42"]
+    XCTAssertFalse(expression.exists)
+    XCTAssertTrue(send.isEnabled)
+    send.tap()
+    XCTAssertTrue(expression.waitForExistence(timeout: 5))
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
     capture("ArmyLandscape", delay: 0.65)
     XCTAssertTrue(input.isHittable)
     input.tap()
     input.typeText("ok")
+    app.buttons["room-emojis"].tap()
+    app.buttons["room-expression-laugh"].tap()
+    XCTAssertEqual(input.value as? String, "ok")
+    XCTAssertFalse(app.descendants(matching: .any)["room-message-t43"].exists)
+    XCTAssertTrue(expression.isHittable)
     capture("ArmyLandscapeKeyboard")
     XCTAssertTrue(send.isHittable && send.isEnabled)
     send.tap()
@@ -238,11 +276,29 @@ import XCTest
     field.typeText("hello")
     XCTAssertTrue(app.staticTexts["5 / 300"].exists)
     XCTAssertTrue(send.isHittable)
+    let prior = app.descendants(matching: .any)["council-previous-speaker"]
+    XCTAssertTrue(prior.waitForExistence(timeout: 4))
+    XCTAssertTrue(prior.label.contains("Gemini"))
     capture("CouncilKeyboard")
     send.tap()
     XCTAssertFalse(field.exists)
     app.buttons["自爆"].tap()
     XCTAssertTrue(app.buttons["确认自爆"].waitForExistence(timeout: 4))
+  }
+
+  func testCouncilCanReadPastFortyEntries() {
+    let app = openRoom("-offlineCouncilRoom", extra: ["-longJournal"])
+    XCTAssertTrue(app.buttons["实录"].waitForExistence(timeout: 10))
+    let first = app.staticTexts["Journal-1"]
+    let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.91))
+    let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.54))
+    for _ in 0..<10 {
+      if first.exists && first.isHittable { break }
+      bottom.press(forDuration: 0.02, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+    XCTAssertTrue(first.waitForExistence(timeout: 4))
+    XCTAssertTrue(first.isHittable)
+    capture("CouncilOldest")
   }
 
   func testNightSpeechIsPrivateUntilInserted() {
@@ -253,6 +309,9 @@ import XCTest
     capture("CouncilNight")
     draft.tap()
     draft.typeText("hello")
+    let seats = app.descendants(matching: .any)["council-compact-seats"]
+    XCTAssertTrue(seats.waitForExistence(timeout: 4))
+    XCTAssertFalse(app.descendants(matching: .any)["council-previous-speaker"].exists)
     app.buttons["fixture-dawn"].tap()
     let insert = app.buttons["insert-night-draft"]
     XCTAssertFalse(insert.exists)
@@ -263,6 +322,7 @@ import XCTest
     insert.tap()
     XCTAssertEqual(speech.value as? String, "hello")
     XCTAssertFalse(insert.exists)
+    XCTAssertTrue(seats.waitForExistence(timeout: 4))
     capture("CouncilSpeech")
   }
 }

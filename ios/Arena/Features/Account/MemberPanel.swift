@@ -95,15 +95,48 @@ struct MemberCard: View {
   }
 }
 
+struct LoginDraft {
+  var identifier = "" {
+    didSet {
+      if Self.normalized(oldValue) != email { code = "" }
+    }
+  }
+  var code = ""
+  private var deadlines: [String: Date] = [:]
+
+  private static func normalized(_ value: String) -> String {
+    value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+  var email: String { Self.normalized(identifier) }
+  var validEmail: Bool {
+    let parts = email.split(separator: "@", omittingEmptySubsequences: false)
+    return parts.count == 2 && !parts[0].isEmpty && !email.contains(where: \.isWhitespace)
+      && parts[1].split(separator: ".").count >= 2 && !parts[1].hasSuffix(".")
+  }
+  var canSignIn: Bool {
+    validEmail && code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) }
+  }
+  var resend: Date { deadlines[email] ?? .distantPast }
+
+  mutating func cooldown(for address: String, retry: TimeInterval, now: Date = .now) {
+    guard retry > 0 else { return }
+    deadlines[Self.normalized(address)] = now.addingTimeInterval(retry)
+  }
+
+  mutating func sent(to address: String, retry: TimeInterval, now: Date = .now) {
+    cooldown(for: address, retry: retry > 0 ? retry : 60, now: now)
+    if Self.normalized(address) == email { code = "" }
+  }
+}
+
 struct MemberPanel: View {
   let library: Library
   @Environment(\.dismiss) private var dismiss
   private var account: PlayerAccount { library.account }
   @State private var busy = false
-  @State private var identifier = ""
-  @State private var loginCode = ""
+  @State private var preparingAppleLogin = false
+  @State private var draft = LoginDraft()
   @State private var useCode = false
-  @State private var resend = Date.distantPast
   @State private var password = ""
   @State private var name = ""
   @State private var avatar = ""
@@ -136,6 +169,7 @@ struct MemberPanel: View {
     purpose = action
     let response = try await account.post(
       "member/apple-start", ["purpose": action, "password": action == "link" ? password : ""])
+    try Task.checkCancellation()
     guard purpose == action else { return }
     flow = response
     authorizedAt = Date()
@@ -205,6 +239,10 @@ struct MemberPanel: View {
     VStack(spacing: 18) {
       AppWordmark(size: 42).padding(.vertical, 16)
       appleButton("login")
+        .disabled(preparingAppleLogin)
+        .overlay(alignment: .trailing) {
+          if preparingAppleLogin { ProgressView().tint(.black).padding(.trailing, 12) }
+        }
       HStack {
         Rectangle().frame(height: 1)
         Text(useCode ? tr("邮箱登录 / 注册", "Email sign in / Join") : tr("账号登录", "Sign in")).fixedSize()
@@ -212,24 +250,31 @@ struct MemberPanel: View {
       }
       .foregroundStyle(Color.dim).font(.footnote)
       VStack(spacing: 0) {
-        TextField(useCode ? tr("邮箱", "Email") : tr("邮箱或站主账号", "Email or owner username"), text: $identifier)
+        TextField(useCode ? tr("邮箱", "Email") : tr("邮箱或站主账号", "Email or owner username"), text: $draft.identifier)
           .textContentType(.username).keyboardType(.emailAddress)
+          .onChange(of: draft.email) { error = ""; info = "" }
           .textInputAutocapitalization(.never).autocorrectionDisabled().padding()
         Divider()
         if useCode {
           HStack {
-            TextField(tr("邮箱验证码", "Email code"), text: $loginCode)
+            TextField(tr("邮箱验证码", "Email code"), text: $draft.code)
               .keyboardType(.numberPad).textContentType(.oneTimeCode)
             TimelineView(.periodic(from: .now, by: 1)) { clock in
-              let seconds = max(0, Int(ceil(resend.timeIntervalSince(clock.date))))
+              let seconds = max(0, Int(ceil(draft.resend.timeIntervalSince(clock.date))))
               Button(seconds > 0 ? "\(seconds)s" : tr("发送验证码", "Send code")) {
+                let address = draft.email
                 work {
-                  let data = try await account.post("member/code", [
-                    "email": identifier.trimmingCharacters(in: .whitespacesAndNewlines), "purpose": "login",
-                  ])
-                  resend = Date().addingTimeInterval(max(60, data["retry"].double))
+                  do {
+                    let data = try await account.post("member/code", [
+                      "email": address, "purpose": "login",
+                    ])
+                    draft.sent(to: address, retry: data["retry"].double)
+                  } catch let error as MemberError {
+                    draft.cooldown(for: address, retry: error.retryAfter)
+                    throw error
+                  }
                 }
-              }.disabled(seconds > 0 || !identifier.contains("@"))
+              }.disabled(seconds > 0 || !draft.validEmail)
             }
           }.padding()
         } else {
@@ -240,13 +285,13 @@ struct MemberPanel: View {
         work {
           if useCode {
             _ = try await account.post("member/login", [
-              "email": identifier.trimmingCharacters(in: .whitespacesAndNewlines), "code": loginCode,
+              "email": draft.email, "code": draft.code,
             ], login: true)
           } else {
-            let login = PlayerAccount.passwordLogin(identifier, password: password)
+            let login = PlayerAccount.passwordLogin(draft.identifier, password: password)
             _ = try await account.post(login.path, login.body, login: true)
           }
-          loginCode = ""
+          draft.code = ""
           password = ""
           try await refresh()
         }
@@ -255,10 +300,12 @@ struct MemberPanel: View {
           .frame(maxWidth: .infinity, minHeight: 36)
       }
       .buttonStyle(.borderedProminent).disabled(
-        identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (useCode ? loginCode.count != 6 : password.isEmpty))
+        useCode ? !draft.canSignIn : draft.email.isEmpty || password.isEmpty)
       Button(useCode ? tr("密码 / 站主登录", "Password / Site owner") : tr("验证码登录 / 注册", "Email code / Join")) {
         useCode.toggle()
-        loginCode = ""
+        error = ""
+        info = ""
+        draft.code = ""
         password = ""
       }
       Text(
@@ -415,10 +462,21 @@ struct MemberPanel: View {
       )
       .navigationBarTitleDisplayMode(.inline)
       .task {
-        work {
-          try await refresh()
-          if !account.signedIn { try await prepare("login") }
+        if !account.loaded || account.signedIn {
+          busy = true
+          defer { busy = false }
+          do { try await refresh() }
+          catch is CancellationError { return }
+          catch {
+            self.error = error.localizedDescription
+            return
+          }
         }
+        guard !account.signedIn, !Task.isCancelled else { return }
+        // Apple preflight is optional. A failed preflight leaves the Apple button available to retry.
+        preparingAppleLogin = true
+        defer { preparingAppleLogin = false }
+        try? await prepare("login")
       }
   }
 }

@@ -6,6 +6,7 @@ struct HistoryDialog: View {
   let current: Replay?
   var live = false
   var concealed = false
+  @State var tab: Tab = .all
   let close: () -> Void
   let choose: (HistoryEntry) -> Void
 
@@ -21,7 +22,6 @@ struct HistoryDialog: View {
     }
   }
 
-  @State private var tab = Tab.all
   @State private var query = ""
   @State private var rows = [HistoryEntry]()
   @State private var expanded: String?

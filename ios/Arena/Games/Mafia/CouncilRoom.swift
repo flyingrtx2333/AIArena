@@ -233,6 +233,40 @@ struct CouncilRoom: View {
     return scene.person(director.beat.source)
   }
 
+  private func seatStrip(_ scene: CouncilScene, width: CGFloat) -> some View {
+    let diameter = max(12, min(42, (width - 20) / CGFloat(max(1, scene.people.count)) - 5))
+    return HStack(spacing: 5) {
+      ForEach(scene.people) { person in
+        person.face(size: diameter)
+          .overlay(Circle().stroke(person.id == me ? Color.sand : Color.clear, lineWidth: 2))
+          .opacity(person.alive ? 1 : 0.38)
+          .accessibilityLabel(person.name)
+      }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("council-compact-seats")
+  }
+
+  private func speechStrip(_ scene: CouncilScene, member: CouncilScene.Member, line: String, height: CGFloat) -> some View {
+    HStack(spacing: 10) {
+      member.portrait(index: scene.people.firstIndex { $0.id == member.id } ?? 0,
+        cue: StageCue(mood: .idle), playing: !reduceMotion && appPhase == .active, speed: 1)
+        .frame(width: min(88, height * 0.79), height: min(110, height)).clipped()
+      VStack(alignment: .leading, spacing: 4) {
+        Text(member.name).font(.subheadline.bold()).foregroundStyle(Color.sand).lineLimit(1)
+        Text(gameText(line)).font(.subheadline).foregroundStyle(.white.opacity(0.9))
+          .lineLimit(height >= 100 ? 3 : 2)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(LinearGradient(colors: [Color(rgb: 0x1d243c), Color(rgb: 0x0b0d17)],
+      startPoint: .leading, endPoint: .trailing))
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("council-previous-speaker")
+  }
+
   var body: some View {
     let faces = RoomFaces(seats)
     let scene = CouncilScene(room: room, director: director, faces: faces)
@@ -248,6 +282,16 @@ struct CouncilRoom: View {
           ? geo.size.height
           : min(geo.size.width * 0.88, max(255, geo.size.height * (waiting ? 0.36 : 0.44)))
 
+        // Keep the last public speaker in view without pushing the composer below the keyboard.
+        let prior = editing && state["phase"].text == "day_speech" ? scene.lines.last {
+          $0["type"].text == "speech" && !$0["secret"].flag && !$0["text"].text.isEmpty
+            && $0["day"].int == state["day"].int
+        } : nil
+        let available = max(0, wide ? geo.size.height : geo.size.height - 180)
+        let speaker = available >= 72 ? prior.flatMap { scene.person($0["seat"].text) } : nil
+        let compactWidth = geo.size.width * (wide ? 0.39 : 1)
+        let compactHeight: CGFloat = available < 54 ? 0
+          : speaker == nil ? 54 : min(wide ? 140 : 110, available)
         let layout = wide
           ? AnyLayout(HStackLayout(spacing: 0))
           : AnyLayout(VStackLayout(spacing: 0))
@@ -257,9 +301,14 @@ struct CouncilRoom: View {
           ZStack {
             if !editing {
               stageView(scene: scene, actor: actor, width: stageWidth, height: stageHeight)
+            } else if let speaker, let prior {
+              speechStrip(scene, member: speaker, line: prior["text"].text, height: compactHeight)
+            } else if compactHeight > 0 {
+              seatStrip(scene, width: compactWidth)
             }
           }
-          .frame(width: editing ? 0 : stageWidth, height: editing ? 0 : stageHeight)
+          .frame(width: editing ? (compactHeight > 0 ? compactWidth : 0) : stageWidth,
+            height: editing ? compactHeight : stageHeight)
           .contentShape(Rectangle())
           ScrollViewReader { proxy in
             ScrollView {
@@ -1130,7 +1179,7 @@ struct CouncilRoom: View {
         }
 
         if tab == 0 {
-          let entries = Array(state["log"].rows.suffix(40).reversed())
+          let entries = state["log"].rows
           if entries.isEmpty {
             Text(tr("暂无实录", "No entries yet"))
               .font(.caption)
@@ -1138,7 +1187,7 @@ struct CouncilRoom: View {
               .padding(16)
           } else {
             LazyVStack(alignment: .leading, spacing: 0) {
-              ForEach(entries.indices, id: \.self) { i in
+              ForEach(entries.indices.reversed(), id: \.self) { i in
                 let event = entries[i]
                 let s = event["seat"].text
                 let name = seats[s]["name"].text

@@ -97,8 +97,8 @@ struct HistoryEntry: Identifiable {
       id: replay.id, latest: replay.turns, created: replay.created,
       config: .init(
         models: Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.model) }),
-        seats: players.map(\.id)),
-      result: result, winner: players.first(where: \.won)?.id)
+        seats: players.map(\.id), team_mode: teamMode),
+      result: result, winner: players.filter(\.won).map(\.id).joined(separator: ","))
   }
   let seed: String
   let players: [Player]
@@ -109,14 +109,22 @@ struct HistoryEntry: Identifiable {
   let failed, missing: Int
   var id: String { replay.key }
   var finished: Bool { !result.isEmpty && result != "null" }
+  private let teamMode: Bool?
+  private let winningTeam: TankSide?
   var outcome: String {
     if let kind = replay.kind, [Game.mafia, .sanguo, .junqi, .mystery].contains(kind) { return gameText(result) }
+    if replay.kind == .tank, let winningTeam {
+      return winningTeam.title + tr("胜出", " wins")
+    }
     let names = players.filter(\.won).map(\.label).joined(separator: " / ")
     return names.isEmpty ? gameText(result) : tr("\(names) 获胜", "\(names) won")
   }
 
   func matches(_ query: String) -> Bool {
-    if query.hasPrefix("#") { return query == "#\(replay.id)" || query == "#" }
+    if query.hasPrefix("#") && !query.contains(where: \.isWhitespace) {
+      return query == "#\(replay.id)" || query == "#"
+    }
+    if replay.contains(query) && Int(query) == nil { return true }
     return query.isEmpty || "#\(replay.id)".contains(query) || seed.contains(query)
       || players.contains { $0.matches(query) }
   }
@@ -141,6 +149,9 @@ struct HistoryEntry: Identifiable {
     let winners =
       game == .starorbit
       ? Set(star.map(String.init)) : Set(row["winner"].text.split(separator: ",").map(String.init))
+    teamMode = game == .tank && seats.count == 8 && (config["team_mode"].flag || winners.count == 4)
+      ? true : nil
+    winningTeam = teamMode == true ? TankLayout(seats: seats, teamMode: true).winningSide(Array(winners)) : nil
     if !row.exists {
       result = live ? "" : tr("已完赛", "Finished")
     } else if game == .starorbit {

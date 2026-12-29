@@ -608,8 +608,9 @@ struct FlagRoomCommander: View {
         .font(.system(size: max(8, d * 0.023), weight: .heavy))
         .multilineTextAlignment(.center)
         .foregroundStyle(.white)
+        .fixedSize()
         .padding(.bottom, d * 0.01)
-        .frame(width: d * 0.04, height: d * 0.092)
+        .frame(minWidth: max(12, d * 0.04), minHeight: max(26, d * 0.092))
         .background(
           LinearGradient(
             colors: [Color(rgb: paint.base), Color(rgb: paint.edge)],

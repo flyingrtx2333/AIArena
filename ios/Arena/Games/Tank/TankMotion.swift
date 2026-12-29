@@ -67,15 +67,19 @@ enum TankArt {
     case "A": return UIColor(red: 0.071, green: 0.357, blue: 1, alpha: 1)
     case "B": return UIColor(red: 0.996, green: 0.145, blue: 0.231, alpha: 1)
     case "C": return UIColor(red: 0.522, green: 0.235, blue: 0.996, alpha: 1)
+    case "E": return UIColor(red: 0.961, green: 0.620, blue: 0.043, alpha: 1)
+    case "F": return UIColor(red: 0.024, green: 0.714, blue: 0.831, alpha: 1)
+    case "G": return UIColor(red: 0.902, green: 0.259, blue: 0.682, alpha: 1)
+    case "H": return UIColor(red: 0.392, green: 0.455, blue: 0.545, alpha: 1)
     default: return UIColor(red: 0, green: 0.682, blue: 0.478, alpha: 1)
     }
   }
-  static func map(_ lines: [[Double]]) -> SKTexture {
+  static func map(_ lines: [[Double]], size: CGSize) -> SKTexture {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 2
-    let image = UIGraphicsImageRenderer(size: CGSize(width: 1300, height: 900), format: format)
+    let image = UIGraphicsImageRenderer(size: size, format: format)
       .image { renderer in
-        UIImage(named: "tank-table.webp")?.draw(in: CGRect(x: 0, y: 0, width: 1300, height: 900))
+        UIImage(named: "tank-table.webp")?.draw(in: CGRect(origin: .zero, size: size))
         let c = renderer.cgContext
         c.translateBy(x: 50, y: 50)
         c.setLineCap(.round)
@@ -142,10 +146,10 @@ final class BattleTank: SKNode {
   let cannon = SKNode()
   private var tracks = [SKSpriteNode]()
   private var lastWheel: Double?
-  init(seat: String, model: String) {
+  init(seat: String, model: String, paintKey: String) {
     super.init()
     zPosition = 4
-    let paint = TankArt.paint(seat)
+    let paint = TankArt.paint(paintKey)
     func box(
       _ parent: SKNode, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,
       _ fill: UIColor
@@ -230,7 +234,8 @@ final class TrackedShot: SKNode {
     }
     return SKTexture(image: image)
   }()
-  private static let heads = ["A", "B", "C", "D", "*"].map { seat in
+  private static let colors = ["A", "B", "C", "D", "E", "F", "G", "H", "*"]
+  private static let heads = colors.map { seat in
     let color = seat == "*" ? UIColor.orange : TankArt.paint(seat)
     let format = UIGraphicsImageRendererFormat()
     format.scale = 4
@@ -260,7 +265,7 @@ final class TrackedShot: SKNode {
 
   init(seat: String) {
     paint = TankArt.paint(seat)
-    seatIndex = ["A", "B", "C", "D"].firstIndex(of: seat) ?? 3
+    seatIndex = Self.colors.firstIndex(of: seat) ?? 3
     super.init()
     zPosition = 3
     guide.lineCap = .round
@@ -277,7 +282,7 @@ final class TrackedShot: SKNode {
   func updateTrail(index: Int, long: Bool, gold: Bool, reduced: Bool, point: (Int) -> CGPoint?) {
     let color = gold ? UIColor.orange : paint
     if sampleIndex == nil || self.gold != gold {
-      head.texture = Self.heads[gold ? 4 : seatIndex]
+      head.texture = Self.heads[gold ? Self.heads.count - 1 : seatIndex]
       streak.color = color
       guide.lineWidth = gold ? 6.5 : 3
       guide.strokeColor = color.withAlphaComponent(gold ? 0.96 : 0.46)

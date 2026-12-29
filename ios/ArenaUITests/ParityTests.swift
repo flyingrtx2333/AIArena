@@ -24,6 +24,49 @@ final class ParityTests: XCTestCase {
     XCTAssertTrue(label.label.contains("\(turn) /"))
     return app
   }
+  @MainActor func testBlockMatchNumber() throws {
+    let app = try enter("tetris", 26, 119)
+    XCTAssertEqual(app.staticTexts["stage-match-id"].label, "#26")
+    capture("TetrisNumber")
+  }
+  @MainActor func testTankMatchNumber() throws {
+    let app = try enter("tank", 19, 55)
+    XCTAssertEqual(app.staticTexts["stage-match-id"].label, "#19")
+    capture("TankNumber", delay: 1)
+  }
+  @MainActor func testBlockFocusReturnsToOverview() throws {
+    let app = try enter("tetris", 26, 119)
+    let board = app.buttons["blocks-board-A"]
+    let overview = app.buttons["blocks-overview"]
+    XCTAssertTrue(board.waitForExistence(timeout: 5))
+    let before = board.frame.width
+    board.tap()
+    XCTAssertTrue(overview.waitForExistence(timeout: 3))
+    capture("BlocksFocused")
+    XCTAssertGreaterThan(board.frame.width, before)
+    overview.tap()
+    XCTAssertTrue(app.buttons["blocks-board-B"].waitForExistence(timeout: 3))
+    board.tap()
+    XCTAssertTrue(overview.waitForExistence(timeout: 3))
+    let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.46))
+    left.press(forDuration: 0.08, thenDragTo: left.withOffset(CGVector(dx: 180, dy: 0)))
+    XCTAssertTrue(app.buttons["blocks-board-B"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.staticTexts["stage-position"].exists)
+    board.tap()
+    app.buttons["stage-close"].tap()
+    XCTAssertTrue(app.buttons["blocks-board-B"].waitForExistence(timeout: 3))
+    let slider = app.sliders["stage-slider"]
+    slider.adjust(toNormalizedSliderPosition: 0.5)
+    let position = app.staticTexts["stage-position"]
+    // XCUITest drags to an approximate location. Check the actual slider value.
+    let changed = NSPredicate(format: "label != %@", "119 / 120")
+    let moved = XCTNSPredicateExpectation(predicate: changed, object: position)
+    XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 5), .completed)
+    let turn = try XCTUnwrap(Int(position.label.components(separatedBy: " / ")[0]))
+    XCTAssertTrue((54...66).contains(turn), position.label)
+    XCTAssertEqual(slider.value as? String, String(turn))
+  }
+
   @MainActor func testBoards() throws {
     let app = try enter("tetris", 26, 119)
     XCTAssertTrue(app.staticTexts["blocks-last"].exists)

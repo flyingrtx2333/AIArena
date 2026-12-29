@@ -6,7 +6,7 @@ struct BlocksView: View {
     tr([2: "双人对决", 3: "三人混战", 4: "四人混战"][n] ?? "\(n) 人对决", "\(n) players")
   }
   let s: Spectator
-  @State private var focus = ""
+  @Binding var focus: String
   private enum Panel: Identifiable {
     case rules, actions
     case history(String)
@@ -48,7 +48,9 @@ struct BlocksView: View {
       let wings = wide && seats.count == 2 && g.size.width >= 620
       let portraits = seats.count <= 2 && !wings && slot > 315
       let reserve: CGFloat = wings ? 38 : portraits ? min(226, slot * 0.32) + 82 : 85
-      let width = max(12, min(stride - 15, (slot - reserve) / 2))
+      let width = focus.isEmpty
+        ? max(12, min(stride - 15, (slot - reserve) / 2))
+        : max(12, min(stride * 0.68, (slot - 10) / 2))
       VStack(spacing: 0) {
         header.frame(height: bar)
         ZStack {
@@ -108,7 +110,14 @@ struct BlocksView: View {
   }
   private var header: some View {
     HStack(spacing: 8) {
-      Text(Self.title(s.seats.count))
+      if focus.isEmpty {
+        Text(Self.title(s.seats.count))
+      } else {
+        Button { focus = "" } label: {
+          Label(tr("全局", "All boards"), systemImage: "square.grid.2x2")
+            .foregroundStyle(Color.ice).frame(minHeight: 30).contentShape(Rectangle())
+        }.accessibilityIdentifier("blocks-overview")
+      }
       Spacer(minLength: 2)
       if result {
         Label(outcome, systemImage: "trophy").foregroundStyle(Color.sand)
@@ -226,15 +235,29 @@ struct BlocksView: View {
     }()
     let line = visible["taunt"].text
     let wing = max(0, stride - width - 14)
-    return HStack(spacing: 0) {
+    let focused = !focus.isEmpty
+    let rail = max(1, min(256, wing))
+    let field = board(seat, visible, track, dead, width)
+      .contentShape(Rectangle()).onTapGesture { focus = focus == seat ? "" : seat }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(focus.isEmpty ? tr("放大棋盘", "Enlarge board") + " " + seat : tr("全局", "All boards"))
+      .accessibilityIdentifier("blocks-board-" + seat)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction { focus = focus == seat ? "" : seat }
+    return HStack(spacing: focused ? 12 : 0) {
+      if focused && !side.isMultiple(of: 2) { field }
       if wings && side == 0 { actor(seat, side, mood, line, slot - 6).frame(width: wing) }
       VStack(spacing: 0) {
-        if portraits { actor(seat, side, mood, line, slot - 2 * width - 102) }
+        if focused {
+          actor(seat, side, mood, line, max(30, min(slot - 158, rail * 1.42 + 36)))
+        } else if portraits {
+          actor(seat, side, mood, line, slot - 2 * width - 102)
+        }
         Button {
           present(.history(seat))
         } label: {
           HStack(spacing: 5) {
-            if s.seats.count > 2 {
+            if !focused && !portraits && !wings {
               player(seat, side, mood, line).frame(
                 width: 28, height: 38
               ).frame(height: 28, alignment: .top).clipped()
@@ -255,16 +278,18 @@ struct BlocksView: View {
           value: visible["score"].int)
         .accessibilityIdentifier("blocks-score-" + seat)
         .foregroundStyle(won ? Color.sand : .white).frame(height: portraits ? 35 : 23)
-        board(seat, visible, track, dead, width)
-          .contentShape(Rectangle()).onTapGesture { focus = focus == seat ? "" : seat }
-        HStack(spacing: 3) {
+        if focus.isEmpty { field }
+        let stacked = focused && slot > 300
+        let stats = stacked ? AnyLayout(VStackLayout(spacing: 7)) : AnyLayout(HStackLayout(spacing: 3))
+        stats {
           stat(tr("消行", "Lines"), visible["lines"].int)
-          Spacer(minLength: 1)
+          if !stacked { Spacer(minLength: 1) }
           stat(tr("攻击", "Sent"), visible["garbage_sent"].int)
-          Spacer(minLength: 1)
+          if !stacked { Spacer(minLength: 1) }
           stat(tr("连击", "Combo"), visible["combo"].int, true)
-        }.frame(height: portraits ? 31 : 24).lineLimit(1).minimumScaleFactor(0.55)
-      }.frame(width: wings ? width + 12 : stride - 14)
+        }.frame(height: stacked ? 74 : portraits ? 31 : 24).lineLimit(1).minimumScaleFactor(0.55)
+      }.frame(width: focused ? rail : wings ? width + 12 : stride - 14)
+      if focused && side.isMultiple(of: 2) { field }
       if wings && side == 1 { actor(seat, side, mood, line, slot - 6).frame(width: wing) }
     }
   }

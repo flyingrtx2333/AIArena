@@ -216,14 +216,16 @@ struct ArmyRoom: View {
   var body: some View {
     let faces = RoomFaces(seats)
     GeometryReader { screen in
-      let short = screen.size.height < 190
+      let compactChat = playing && composing && (vertical == .compact || screen.size.height < 440)
+      let short = screen.size.height < 190 || compactChat
       VStack(spacing: 0) {
         if !short { header }
         GeometryReader { geo in
           let wide = vertical == .compact
           let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+          let chatHeight: CGFloat = compactChat ? min(176, max(132, geo.size.height - 145)) : 222
           let panelHeight: CGFloat = waiting && room["credit"].exists
-            ? min(430, geo.size.height * 0.62) : (playing ? 222 : 246)
+            ? min(430, geo.size.height * 0.62) : (playing ? chatHeight : 246)
           let d = wide
             ? min(geo.size.height, geo.size.width * 0.51)
             : min(geo.size.width - 6, 500, max(0, geo.size.height - panelHeight))

@@ -22,7 +22,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     switch self {
     case .mafia: tr("狼人杀 · 6 / 8 / 12 人", "Werewolf · 6 / 8 / 12 players")
     case .junqi: tr("四暗对弈 · 4 人", "Alliances · 4 players")
-    case .tank: tr("战术炮火 · 2 / 4 人", "Tactical battle · 2 / 4 players")
+    case .tank: tr("战术炮火 · 2 / 4 / 8 人", "Tactical battle · 2 / 4 / 8 players")
     case .starorbit: tr("银河战略 · 2–8 国", "4X · 2–8 empires")
     case .bubble: tr("水泡爆破 · 2 / 4 人", "Bubble battle · 2 / 4 players")
     case .tycoon: tr("海岛经营 · 2–4 人", "Island trading · 2–4 players")
@@ -98,10 +98,12 @@ struct Replay: Codable, Identifiable, Hashable {
     players = match.seats.map { Hub.shortName(match.model($0)) }
   }
   func contains(_ query: String) -> Bool {
-    let names = players + players.map(Hub.label) + [game, kind?.title ?? "", kind?.info ?? ""]
+    var names = players + players.map(Hub.label) + [game, kind?.title ?? "", kind?.info ?? ""]
+    if kind == .tank { names.append("坦克大战 钢铁防线 Tank Arena") }
     let text = names.joined(separator: " ").lowercased()
     return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy {
-      $0 == "vs" || $0 == "#\(id)" || $0 == String(id) || text.contains($0)
+      if $0.hasPrefix("#") || Int($0) != nil { return $0 == "#\(id)" || $0 == String(id) }
+      return $0 == "vs" || text.contains($0)
     }
   }
 }

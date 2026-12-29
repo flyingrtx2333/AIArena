@@ -33,6 +33,12 @@ import XCTest
     if camera.label == "开启自动运镜" { camera.tap() }
     XCTAssertEqual(camera.label, "切换全景")
   }
+  func testCouncilMatchNumber() throws {
+    start()
+    try open(6)
+    XCTAssertEqual(app.staticTexts["stage-match-id"].label, "#6")
+    capture("CouncilNumber")
+  }
   func testCouncilFrames() throws {
     start()
     try open(0)

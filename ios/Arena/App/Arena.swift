@@ -6,7 +6,9 @@ import SwiftUI
   var body: some Scene {
     WindowGroup {
       #if DEBUG && targetEnvironment(simulator)
-        if CommandLine.arguments.contains("-offlineArmyRoom") {
+        if CommandLine.arguments.contains("-offlineOwnerMatch") {
+          OwnerMatchPreview()
+        } else if CommandLine.arguments.contains("-offlineArmyRoom") {
           RoomPreview()
         } else if CommandLine.arguments.contains("-offlineCouncilRoom") {
           CouncilPreview()

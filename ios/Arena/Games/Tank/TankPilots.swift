@@ -15,6 +15,7 @@ struct TankRig: Decodable {
   let surfaces = NSHashTable<TankPortraitSurface>.weakObjects()
   private let match: Match
   private let names: [String: String]
+  private let layout: TankLayout
   private(set) var actors = [String: TankPilot]()
   private var stoppedAt: Double?
   private var offset = 0.0
@@ -22,8 +23,9 @@ struct TankRig: Decodable {
   func time(at seconds: Double) -> Double { ((stoppedAt ?? seconds) - offset) * 1000 }
   private(set) var turn: Int?
 
-  init(_ match: Match) {
+  init(_ match: Match, layout: TankLayout? = nil) {
     self.match = match
+    self.layout = layout ?? TankLayout(seats: match.seats, teamMode: match.config.team_mode == true)
     names = match.config.models.mapValues(DuelCast.name)
     guard let rig = TankRig.bundled, let context = JSContext() else { return }
     context.exceptionHandler = { _, error in
@@ -33,7 +35,7 @@ struct TankRig: Decodable {
     }
     context.evaluateScript(rig.script)
     guard let factory = context.objectForKeyedSubscript("makePilot"), !factory.isUndefined else { return }
-    for (index, seat) in match.seats.enumerated() {
+    for (index, seat) in self.layout.portraitOrder.enumerated() {
       let key = Cast.brand(match.model(seat)) ?? ["deepseek", "grok", "openai", "gemini"][index % 4]
       guard let pilot = factory.call(withArguments: [key, index]), pilot.isObject else { continue }
       actors[seat] = TankPilot(key: key, script: pilot, stride: rig.stride)
@@ -62,11 +64,13 @@ struct TankRig: Decodable {
     guard let tanks = try? JSONSerialization.jsonObject(with: encoder.encode(state.tanks)),
       let events = try? JSONSerialization.jsonObject(with: encoder.encode(frame.events))
     else { return }
-    let input: [String: Any] = [
-      "turn": frame.turn, "seats": match.seats, "tanks": tanks, "events": events,
+    var input: [String: Any] = [
+      "turn": frame.turn, "seats": layout.portraitOrder, "tanks": tanks, "events": events,
       "motion": samples, "winner": state.winner ?? "", "result": state.result ?? "",
       "shells": state.shells?.compactMap { $0.payload } ?? [],
     ]
+    if let teams = state.teams { input["teams"] = teams }
+    else if !layout.teams.isEmpty { input["teams"] = layout.teams.mapValues(\.rawValue) }
     let start = now
     turn = frame.turn
     for pilot in actors.values {

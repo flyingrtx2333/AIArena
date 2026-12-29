@@ -201,11 +201,14 @@ struct PlayerScreen: View {
   private func bar(wide: Bool) -> some View {
     HStack(spacing: 1) {
       StageButton("chevron.left", tr("返回", "Back"), leave).accessibilityIdentifier("close")
-      Text("ROUND \(Int(scrubbing ?? Double(player.turn)))").font(
-        .system(size: 16, weight: .heavy).italic()
-      )
-      .lineLimit(1).minimumScaleFactor(0.7)
-      .accessibilityLabel("\(player.turn) / \(match.latest)").accessibilityIdentifier("round")
+      VStack(alignment: .leading, spacing: 0) {
+        Text("ROUND \(Int(scrubbing ?? Double(player.turn)))")
+          .font(.system(size: 16, weight: .heavy).italic())
+          .lineLimit(1).minimumScaleFactor(0.7)
+          .accessibilityLabel("\(player.turn) / \(match.latest)").accessibilityIdentifier("round")
+        Text("#\(match.id)").mono(12).foregroundStyle(ink.opacity(0.76)).lineLimit(1)
+          .accessibilityIdentifier("stage-match-id")
+      }
       if player.following { Text("LIVE").mono(11).foregroundStyle(.red) }
       if wide {
         highlights.padding(.leading, 8)
@@ -295,8 +298,9 @@ struct PlayerScreen: View {
       } else if player.loading && player.frame == nil {
         ProgressView()
       } else if player.atEnd {
-        let seat = player.finalSeat ?? ""
-        Text(seat.isEmpty ? tr("平局", "Draw") : short(seat) + tr("胜出", " wins"))
+        let winners = player.winners
+        let name = player.layout.winningSide(winners)?.title ?? winners.map(short).joined(separator: " · ")
+        Text(winners.isEmpty ? tr("平局", "Draw") : name + tr("胜出", " wins"))
           .font(.headline.bold()).padding(.horizontal, 22).padding(.vertical, 10)
           .background(.white.opacity(0.93), in: Capsule()).shadow(
             color: .black.opacity(0.12), radius: 6, y: 4
@@ -434,9 +438,11 @@ struct PlayerScreen: View {
     GeometryReader { geo in
       let w = max(1, geo.size.width)
       let h = max(1, geo.size.height)
-      let board = wide ? min(h * 13 / 9, w - 2 * min(126, w * 0.19))
-        : max(1, min(w - 12, h * 0.52 * 13 / 9))
-      let height = board * 9 / 13
+      let size = player.layout.size
+      let aspect = size.width / size.height
+      let board = wide ? min(h * aspect, w - 2 * min(126, w * 0.19))
+        : max(1, min(w - 12, h * 0.52 * aspect))
+      let height = board / aspect
       let rail = wide ? (w - board) / 2 : w / 2
       let room = wide ? h : max(1, h - height - (expand ? 0 : 40))
       ZStack {
@@ -457,7 +463,7 @@ struct PlayerScreen: View {
   }
 
   private func wing(_ side: Int, w: CGFloat, h: CGFloat) -> some View {
-    let indices = match.seats.indices.filter { $0 % 2 == side }
+    let indices = player.layout.wing(side)
     let height = h / CGFloat(max(1, indices.count))
     return VStack(spacing: 0) {
       ForEach(indices, id: \.self) { i in
@@ -471,10 +477,11 @@ struct PlayerScreen: View {
     let tank = player.frame?.state.tanks[seat]
     let eliminated = tank?.alive == false && (player.casualties.contains(seat)
       || !(player.frame?.kills.contains { $0.seat == seat } ?? false))
-    let won = player.finalSeat == seat
+    let won = player.winners.contains(seat)
     let waiting = player.isThinking(seat)
-    let mood: DuelPortrait.Mood = eliminated ? .loss : won ? .win : waiting ? .thinking : .idle
-    let tint = Color(uiColor: TankArt.paint(seat))
+    let mood: DuelPortrait.Mood = won ? .win : eliminated ? .loss : waiting ? .thinking : .idle
+    let side = player.layout.teams[seat]
+    let tint = Color(uiColor: TankArt.paint(side?.paintKey ?? seat))
     let compact = h < 206
     let titleH: CGFloat = compact ? 31 : 54
     let footH: CGFloat = compact || expand ? 0 : 33
@@ -493,7 +500,12 @@ struct PlayerScreen: View {
       } label: {
         VStack(spacing: 2) {
           HStack(spacing: 5) {
-            DuelLogo(model: model).frame(width: compact ? 16 : 20, height: compact ? 16 : 20)
+            if side != nil {
+              Text(seat).font(.caption2.bold()).foregroundStyle(.white)
+                .frame(width: 17, height: 17).background(tint, in: Circle())
+            } else {
+              DuelLogo(model: model).frame(width: compact ? 16 : 20, height: compact ? 16 : 20)
+            }
             Text(short(seat)).font(.system(size: compact ? 14 : 19, weight: .heavy).italic())
             if compact && (eliminated || won || waiting) {
               Text(won ? "★" : eliminated ? "OUT" : "…").font(.caption2.bold())
@@ -508,7 +520,7 @@ struct PlayerScreen: View {
           .padding(.horizontal, 5).frame(width: w, height: titleH).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityIdentifier("tank-log-" + seat)
         .accessibilityLabel(short(seat) + " " + tr("思考记录", "History"))
-        .accessibilityValue(status)
+        .accessibilityValue([side?.title, status].compactMap { $0 }.joined(separator: " "))
       Button { focus(seat) } label: {
         ZStack(alignment: .bottom) {
           Text(seat).font(.system(size: min(w, artH) * 0.88, weight: .black).italic())

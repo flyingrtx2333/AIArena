@@ -123,6 +123,29 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 4))
   }
 
+  @MainActor func testEmailChangeClearsThePreviousCode() {
+    let app = openApp("mafia")
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["member-card"].tap()
+    let toggle = app.buttons["验证码登录 / 注册"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+    XCTAssertTrue(toggle.isEnabled)
+    toggle.tap()
+    let address = app.textFields.element(boundBy: 0)
+    let code = app.textFields.element(boundBy: 1)
+    XCTAssertTrue(code.waitForExistence(timeout: 4))
+    address.tap()
+    address.typeText("a@example.org")
+    XCTAssertTrue(app.buttons["发送验证码"].isEnabled)
+    code.tap()
+    code.typeText("123456")
+    XCTAssertEqual(code.value as? String, "123456")
+    address.tap()
+    address.typeText("b")
+    XCTAssertEqual(code.value as? String, code.placeholderValue)
+    capture("ChangedEmail")
+  }
+
   @MainActor func testLibraryProgress() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -690,12 +713,17 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(history.isHittable)
     history.tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-    let top = app.buttons["history-play-19"]
-    XCTAssertTrue(top.waitForExistence(timeout: 22))
-    top.tap()
+    // The bundled match no longer appears on the first page of the live catalog.
+    XCTAssertTrue(app.buttons["history-all"].isSelected)
+    field.tap()
+    field.typeText("#19\n")
+    let match = app.buttons["history-play-19"]
+    XCTAssertTrue(match.waitForExistence(timeout: 22))
+    match.tap()
     XCTAssertTrue(app.buttons["play"].waitForExistence(timeout: 10))
+    XCTAssertEqual(app.staticTexts["stage-match-id"].label, "#19")
     app.buttons["stage-history"].tap()
-    XCTAssertTrue(top.waitForExistence(timeout: 22))
+    XCTAssertTrue(match.waitForExistence(timeout: 22))
     capture("TankHistory")
     app.buttons["dialog-close"].tap()
     app.buttons["stage-speed"].tap()

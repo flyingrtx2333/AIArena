@@ -5,7 +5,11 @@ import Security
 struct MemberError: LocalizedError {
   let message: String
   var errorDescription: String? { message }
-  init(_ message: String) { self.message = message }
+  let retryAfter: TimeInterval
+  init(_ message: String, retryAfter: TimeInterval = 0) {
+    self.message = message
+    self.retryAfter = retryAfter
+  }
 }
 
 // Older installations stored the member cookie alone. The prefix only selects
@@ -114,6 +118,22 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     try await request(path, body: body, login: login)
   }
 
+  func ownerStatus(_ game: Game) async throws -> Field {
+    let denied = MemberError(tr("请重新登录站长账号", "Sign in again as owner"))
+    guard isOwner, credential?.owner == true else { throw denied }
+    let data = try await request("games/\(game.id)/status")
+    guard isOwner, data["spectator"].exists, !data["spectator"].flag,
+      data["id"].int > 0, data["running"].exists, data["busy"].exists, data["models"].exists
+    else { throw denied }
+    return data
+  }
+
+  func controlMatch(_ game: Game, body: [String: Any]) async throws {
+    guard isOwner, credential?.owner == true else { throw CancellationError() }
+    let result = try await post("games/\(game.id)/control", body)
+    guard result["ok"].flag else { throw MemberError(tr("请刷新对局状态", "Refresh match status")) }
+  }
+
   private func request(_ path: String, body: [String: Any]? = nil, login: Bool = false) async throws -> Field {
     if credential == nil { credential = ArenaSession(try SessionKey.read()) }
     let current = credential
@@ -122,7 +142,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     if let body {
       request.httpMethod = "POST"
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      request.httpBody = try JSONSerialization.data(withJSONObject: body)
+      // The game engines validate seat order (A, B, C...) in the models object.
+      request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
     }
     if let cookie = current?.cookie, !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
     let (data, response) = try await session.data(for: request)
@@ -139,7 +160,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         throw MemberError(tr("登录尝试过于频繁，请稍后再试", "Too many attempts. Try again later."))
       }
       throw MemberError(
-        result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : result["error"].text)
+        result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : result["error"].text,
+        retryAfter: result["retry"].double)
     }
     if login {
       if path == "login" && result["setup"].flag {

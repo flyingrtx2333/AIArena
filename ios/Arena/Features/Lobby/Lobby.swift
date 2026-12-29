@@ -82,7 +82,36 @@ struct GameDock: View {
   }
 }
 
+enum LobbyFallback {
+  case practice, demo, history
+
+  init(_ game: Game) {
+    if game.practice { self = .practice }
+    else if game == .tiandao || game == .mystery { self = .demo }
+    else { self = .history }
+  }
+
+  var action: String {
+    switch self {
+    case .practice: tr("亲自上场", "Play")
+    case .demo: tr("观看演示", "Watch demo")
+    case .history: tr("历史对局", "Match history")
+    }
+  }
+
+  var status: String {
+    switch self {
+    case .practice: tr("可试玩", "Practice")
+    case .demo: tr("演示", "Demo")
+    case .history: tr("暂无回放", "No replays yet")
+    }
+  }
+}
+
 struct GameStage: View {
+  @State private var setup: Game?
+  @State private var started: Game?
+  @State private var createdNotice = false
   let library: Library
   let previewEnabled: Bool
   let showRanks: () -> Void
@@ -91,6 +120,7 @@ struct GameStage: View {
   private var game: Game { library.selection }
   private var row: Replay? { library.feature(game) }
   private var live: Bool { library.isLive(game) }
+  private var historyOnly: Bool { !live && row == nil && LobbyFallback(game) == .history }
   private var position: Int {
     guard let row, !live else { return 0 }
     return library.resume(row)
@@ -100,8 +130,7 @@ struct GameStage: View {
     if position > 0 { return tr("继续观看", "Resume") }
     if let row, library.completed(row) { return tr("重新观看", "Watch again") }
     if row != nil { return tr("观看回放", "Watch replay") }
-    if game == .tiandao || game == .mystery { return tr("观看演示", "Watch demo") }
-    return tr("进入游戏", "Enter game")
+    return LobbyFallback(game).action
   }
   private var state: String {
     if live { return tr("直播中", "LIVE") }
@@ -112,7 +141,7 @@ struct GameStage: View {
       }
       return tr("完赛 #\(row.id)", "Match #\(row.id)")
     }
-    return game == .tiandao || game == .mystery ? tr("演示", "Demo") : tr("可试玩", "Practice")
+    return LobbyFallback(game).status
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -140,7 +169,12 @@ struct GameStage: View {
         Text(game.title).font(.system(size: 25, weight: .bold)).lineLimit(1).minimumScaleFactor(
           0.72)
         Spacer()
-        if let count = library.hub.live?[game.id]?.matches, count > 0, !library.hubOffline {
+        if library.account.isOwner {
+          Button { setup = game } label: {
+            Label(tr("新建对局", "New match"), systemImage: "plus.circle.fill")
+              .font(.subheadline.bold()).foregroundStyle(Color.ice).frame(minHeight: 44)
+          }.accessibilityIdentifier("owner-new")
+        } else if let count = library.hub.live?[game.id]?.matches, count > 0, !library.hubOffline {
           Text(tr("\(count) 场", "\(count) matches")).font(.subheadline).foregroundStyle(Color.dim)
         }
       }.padding(.top, 4)
@@ -152,8 +186,10 @@ struct GameStage: View {
       }.font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1).minimumScaleFactor(0.76)
         .padding(.top, 6).padding(.bottom, 10)
       HStack(spacing: 12) {
-        StageButton("clock.arrow.circlepath", tr("历史对局", "Match history"), showHistory)
-          .accessibilityIdentifier("game-history")
+        if !historyOnly {
+          StageButton("clock.arrow.circlepath", tr("历史对局", "Match history"), showHistory)
+            .accessibilityIdentifier("game-history")
+        }
         Button(action: showRanks) {
           Text(tr("查看战绩", "Stats")).frame(minHeight: 44)
         }.accessibilityIdentifier("game-ranks")
@@ -170,7 +206,8 @@ struct GameStage: View {
         }
         Spacer(minLength: 0)
         Button {
-          library.launch(game, replay: row, practice: game.practice && !live && row == nil)
+          if historyOnly { showHistory() }
+          else { library.launch(game, replay: row, practice: game.practice && !live && row == nil) }
         } label: {
           HStack(spacing: 8) {
             Text(action)
@@ -187,6 +224,34 @@ struct GameStage: View {
           .layoutPriority(1)
       }.font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).buttonStyle(
         .plain)
+    }
+    .sheet(item: $setup, onDismiss: {
+      guard let game = started else { return }
+      started = nil
+      Task {
+        await library.refresh()
+        guard library.account.isOwner, library.route == nil, library.stage == nil else { return }
+        if library.isLive(game) && (game != .tank || (!library.offline && library.feature(.tank) != nil)) {
+          library.launch(game)
+        } else {
+          createdNotice = true
+        }
+      }
+    }) { game in
+      OwnerMatchSheet(draft: OwnerMatch(game), load: {
+        try await library.account.ownerStatus(game)
+      }, send: { body in
+        try await library.account.controlMatch(game, body: body)
+      }, created: { started = game })
+    }
+    .alert(tr("对局已创建", "Match created"), isPresented: $createdNotice) {
+      Button(tr("刷新大厅", "Refresh lobby")) { Task { await library.refresh() } }
+      Button(tr("好", "OK"), role: .cancel) {}
+    } message: {
+      Text(tr("暂未获取直播，可刷新大厅或查看历史对局。", "Live view unavailable. Refresh the lobby or check match history."))
+    }
+    .onChange(of: library.account.isOwner) { _, owner in
+      if !owner { setup = nil }
     }
   }
 }
@@ -420,7 +485,7 @@ struct Lobby: View {
   @State private var ranking: Game?
   @State private var showingMember = false
   @State private var showingRooms = false
-  @State private var history: Game?
+  @State private var history: (game: Game, tab: HistoryDialog.Tab)?
   @State private var confirm = false
   @State private var clearOwner = ""
   @State private var retryIndex = 0
@@ -496,10 +561,15 @@ struct Lobby: View {
     page {
       header
       GameStage(library: library, previewEnabled: previewEnabled) {
-        ranking = library.selection.isPlayerGame ? library.selection : nil
-        library.screen = 2
+        let game = library.selection
+        if game.isPlayerGame {
+          ranking = game
+          library.screen = 2
+        } else {
+          history = (game, .ranks)
+        }
       } showHistory: {
-        history = library.selection
+        history = (library.selection, .all)
       }
       RoomEntry { showingRooms = true }
       Divider()
@@ -677,7 +747,15 @@ struct Lobby: View {
         ContentUnavailableView {
           Label(tr("暂无完赛回放", "No replays yet"), systemImage: "play.rectangle")
         } actions: {
-          Button(tr("进入游戏", "Open game")) { library.launch(game, practice: game.practice) }
+          if library.isLive(game) {
+            Button(tr("观看直播", "Watch live")) { library.launch(game) }
+          } else {
+            let fallback = LobbyFallback(game)
+            Button(fallback.action) {
+              if fallback == .history { history = (game, .all) }
+              else { library.launch(game, practice: fallback == .practice) }
+            }
+          }
         }
       } else if !query.isEmpty {
         ContentUnavailableView.search(text: query)
@@ -847,8 +925,10 @@ struct Lobby: View {
           }.background(.white.opacity(0.04))
         }
       } else if let history {
-        HistoryDialog(game: history, library: library, current: nil, close: { self.history = nil })
-        { row in
+        HistoryDialog(
+          game: history.game, library: library, current: nil, tab: history.tab,
+          close: { self.history = nil }
+        ) { row in
           self.history = nil
           library.openHistory(row, continuing: true)
         }

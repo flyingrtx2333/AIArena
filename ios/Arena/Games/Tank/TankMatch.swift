@@ -1,7 +1,63 @@
 import Foundation
 
+enum TankSide: String {
+  case blue, red
+
+  init?(seat: String) {
+    switch seat {
+    case "A", "B", "C", "D": self = .blue
+    case "E", "F", "G", "H": self = .red
+    default: return nil
+    }
+  }
+
+  var title: String { self == .blue ? tr("蓝队", "Blue team") : tr("红队", "Red team") }
+  var paintKey: String { self == .blue ? "A" : "B" }
+}
+
+struct TankLayout {
+  let seats: [String]
+  let teams: [String: TankSide]
+
+  init(seats: [String], teamMode: Bool, teams: [String: String]? = nil) {
+    self.seats = seats
+    let sides = teams?.compactMapValues(TankSide.init(rawValue:)) ?? [:]
+    if seats.count == 8 && seats.allSatisfy({ sides[$0] != nil }) {
+      self.teams = sides
+    } else if teamMode && seats.count == 8 {
+      self.teams = seats.reduce(into: [:]) { $0[$1] = TankSide(seat: $1) }
+    } else { self.teams = [:] }
+  }
+
+  var size: CGSize {
+    seats.count == 8 ? CGSize(width: 1900, height: 1300) : CGSize(width: 1300, height: 900)
+  }
+  func paintKey(_ seat: String) -> String { teams[seat]?.paintKey ?? seat }
+  func wing(_ side: Int) -> [Int] {
+    seats.indices.filter { index in
+      guard let team = teams[seats[index]] else { return index % 2 == side }
+      return (team == .blue ? 0 : 1) == side
+    }
+  }
+  // The shared actor rig numbers seats left, right, left, right down the screen.
+  var portraitOrder: [String] {
+    guard !teams.isEmpty else { return seats }
+    let left = wing(0), right = wing(1)
+    guard left.count == right.count else { return seats }
+    return zip(left, right).flatMap { [seats[$0.0], seats[$0.1]] }
+  }
+  func winningSide(_ winners: [String]) -> TankSide? {
+    guard let first = winners.first, let side = teams[first],
+      winners.allSatisfy({ teams[$0] == side }) else { return nil }
+    return side
+  }
+}
+
 struct Match: Decodable, Identifiable, Hashable {
-  struct Config: Decodable, Hashable { let models: [String: String], seats: [String] }
+  struct Config: Decodable, Hashable {
+    let models: [String: String], seats: [String]
+    var team_mode: Bool?
+  }
   let id: Int
   var latest: Int
   let created: Int
@@ -161,6 +217,7 @@ struct Frame: Decodable {
       }
     }
     let shells: [Shell]?
+    var teams: [String: String]?
     let result: String?
     let walls: [[Double]]
     let tanks: [String: Tank]

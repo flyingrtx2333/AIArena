@@ -49,6 +49,12 @@ struct Theater: View {
   @State private var resume = false
   @State private var mixing = false
   @State private var actor = "deepseek"
+  @State private var blockFocus = ""
+
+  private func back() {
+    if s.game == .tetris && !blockFocus.isEmpty { blockFocus = "" }
+    else { dismiss() }
+  }
   @State private var s: Spectator
   init(route: StageRoute, library: Library) {
     self.route = route
@@ -86,7 +92,7 @@ struct Theater: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(.black).preferredColorScheme(.dark)
-    .arenaSwipeBack(enabled: route.movie != nil || !s.ready || s.game != .mafia) { dismiss() }
+    .arenaSwipeBack(enabled: route.movie != nil || !s.ready || s.game != .mafia) { back() }
     .arenaDialog(presented: panel != nil || s.error) { dialog }
     .onAppear {
       s.autoCamera = track
@@ -185,14 +191,19 @@ struct Theater: View {
     VStack(spacing: 0) {
       if s.game != .junqi {
         HStack(spacing: 2) {
-          StageButton("chevron.left", tr("返回大厅", "Close")) { dismiss() }
+          StageButton("chevron.left", blockFocus.isEmpty ? tr("返回大厅", "Close") : tr("返回全局", "All boards"), back)
             .accessibilityIdentifier("stage-close")
           if s.game == .tycoon {
             Artwork(name: "riviera").frame(maxWidth: 110, maxHeight: 38)
           } else {
             if s.game == .tetris { GameIcon(game: s.game) }
-            Text(s.game == .mafia ? tr("狼人杀", "Werewolf") : s.game.title)
-              .font(.headline).lineLimit(1).minimumScaleFactor(0.68)
+            VStack(alignment: .leading, spacing: 0) {
+              Text(s.game.title).font(.headline).lineLimit(1).minimumScaleFactor(0.68)
+              if let m = s.match, s.game == .mafia || s.game == .tetris {
+                Text("#\(m.id)").mono(11).foregroundStyle(Color.dim).lineLimit(1)
+                  .accessibilityIdentifier("stage-match-id")
+              }
+            }
           }
           if let m = s.match, s.game != .mafia && s.game != .tetris {
             Text("#\(m.id)").mono(11)
@@ -312,7 +323,7 @@ struct Theater: View {
       case .bubble: SplashReplay(s: s)
       case .tiandao: AscensionView(s: s)
       case .tycoon: BayView(s: s)
-      case .tetris: BlocksView(s: s)
+      case .tetris: BlocksView(s: s, focus: $blockFocus)
       case .sanguo: SignalFires(s: s)
       case .mystery: MysteryReplay(s: s)
       case .tank: EmptyView()
@@ -340,10 +351,10 @@ struct Scrubber: View {
   let speed: ReplaySpeedButton
   @State private var preview: Double?
   var body: some View {
-    let position = s.position
+    let position = min(s.last, preview.map { Int($0) } ?? s.position)
     VStack(spacing: 0) {
       Slider(
-        value: Binding(get: { preview ?? Double(position) }, set: { preview = $0.rounded() }),
+        value: Binding(get: { Double(position) }, set: { preview = $0.rounded() }),
         in: 0...Double(max(s.last, 1)), step: 1
       ) { editing in
         if editing {
@@ -353,7 +364,7 @@ struct Scrubber: View {
           s.seek(Int(p))
         }
       }.controlSize(.mini).frame(height: 26).accessibilityLabel(tr("播放进度", "Progress"))
-        .onChange(of: position) { _, _ in preview = nil }
+        .accessibilityIdentifier("stage-slider")
       HStack(spacing: 1) {
         VStack(alignment: .leading, spacing: 2) {
           Text(
