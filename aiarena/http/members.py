@@ -73,10 +73,10 @@ def credits(request, body):
     operation = body.get("operation", "read")
     identity = network = None
     if access.role(request) == "owner":
-        if operation not in ("summary", "samples", "setBudget", "read", "grant", "revoke"):
+        if operation not in ("summary", "samples", "setBudget", "setRules", "read", "grant", "revoke"):
             return request.send({}, 403)
         player = body.get("id")
-        if operation not in ("summary", "samples", "setBudget"):
+        if operation not in ("summary", "samples", "setBudget", "setRules"):
             with players.lock:
                 if not isinstance(player, str) or not players.db.execute(
                     "SELECT 1 FROM players WHERE id=?", (player,)
@@ -97,6 +97,8 @@ def credits(request, body):
         if operation == "summary":
             result = wallet.summary(rooms.db, days=body.get("days", 7), game=body.get("game", ""),
                                     code=body.get("code", ""), page=body.get("page", 1))
+        elif operation == "setRules":
+            result = wallet.set_rules(rooms.db, body, int(time.time()))
         elif operation == "setBudget":
             now = int(time.time())
             budget.update(rooms.db, body.get("limitFen"), body.get("version"), now)

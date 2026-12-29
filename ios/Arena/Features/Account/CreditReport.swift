@@ -17,6 +17,8 @@ private func total(_ row: Field) -> String {
 
 struct CreditReport: View {
   let account: PlayerAccount
+  @State private var section = 0
+  @State private var editing = false
   @State private var stats = Field()
   @State private var daily = Field()
   @State private var samples = Field()
@@ -44,90 +46,155 @@ struct CreditReport: View {
   }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 15) {
-        if daily.exists {
-          BudgetPanel(account: account, daily: $daily, giftLimit: stats["limit"].int)
-          Divider()
-          Text(tr("积分对局 · 按开局日期", "Credit games by start date")).font(.headline)
-        }
-        HStack {
-          Picker(tr("日期", "Period"), selection: $days) {
-            Text(tr("今天", "Today")).tag(1)
-            Text(tr("近七日", "7 days")).tag(7)
-            Text(tr("近 30 日", "30 days")).tag(30)
-            Text(tr("全部", "All")).tag(0)
-          }
-          Picker(tr("游戏", "Game"), selection: $game) {
-            Text(tr("全部游戏", "All games")).tag("")
-            Text(tr("狼人杀", "Mafia")).tag("mafia")
-            Text(tr("四国军棋", "Junqi")).tag("junqi")
-          }
-        }.onChange(of: days) { _, _ in Task { await load() } }
-          .onChange(of: game) { _, _ in Task { await load() } }
-        HStack {
-          TextField(tr("六位房间号", "6-digit room code"), text: $code)
-            .onSubmit { Task { await load() } }
-          if !code.isEmpty {
-            Button { code = ""; Task { await load() } } label: { Image(systemName: "xmark.circle") }
-          }
-          Button(tr("查询", "Search")) { Task { await load() } }
-        }.padding(10).plate(10)
-        if !error.isEmpty { Text(error).foregroundStyle(.orange) }
-        if stats.exists {
-          overview
-          DisclosureGroup(tr("按模型汇总", "By model")) {
-            ForEach(stats["costs"].rows.indices, id: \.self) { i in
-              model(stats["costs"][i], showGame: true)
-            }
-          }
-          Divider()
-          Text(tr("逐局明细", "Game ledger")).font(.headline)
-          if stats["games"].int == 0 { Text(tr("暂无积分对局", "No credit games")).foregroundStyle(Color.dim) }
-          ForEach(stats["matches"].rows, id: \.reportID) { row in
-            match(row)
+    VStack(spacing: 0) {
+      Picker(tr("经营看板", "Dashboard"), selection: $section) {
+        Text(tr("今日概览", "Today")).tag(0)
+        Text(tr("对局明细", "Games")).tag(1)
+        Text(tr("历史试算", "Compare")).tag(2).accessibilityIdentifier("credit-samples")
+      }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8).disabled(busy)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+          if section == 0 && daily.exists {
+            BudgetPanel(account: account, daily: $daily, giftLimit: stats["limit"].int)
             Divider()
+            rules
+            Divider()
+            rates
+          } else if section == 1 && stats.exists {
+            ledger
+          } else if section == 2 && samples.exists {
+            history
           }
-          if stats["games"].int > stats["size"].int {
-            let page = stats["page"].int
-            HStack {
-              Button(tr("上一页", "Previous")) { Task { await load(page - 1) } }.disabled(page <= 1)
-              Spacer()
-              Text(String(page))
-              Spacer()
-              Button(tr("下一页", "Next")) { Task { await load(page + 1) } }
-                .disabled(page * stats["size"].int >= stats["games"].int)
-            }
-          }
-          Button(tr("历史对局换模试算", "Compare models on past games")) {
-            Task { await load(history: true) }
-          }.accessibilityIdentifier("credit-samples")
-          if samples.exists { history }
-        }
-      }.padding().font(.subheadline).monospacedDigit().disabled(busy)
-    }.overlay { if busy { ProgressView() } }
-      .navigationTitle(tr("经营看板", "Business dashboard"))
-      .toolbar {
-        Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
-          .accessibilityLabel(tr("刷新", "Refresh")).disabled(busy)
+        }.padding().font(.subheadline).monospacedDigit().disabled(busy)
+      }.id(section)
+    }
+    .overlay { if busy { ProgressView() } }
+    .navigationTitle(tr("经营看板", "Business dashboard"))
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      Button { Task { await load(history: section == 2) } } label: { Image(systemName: "arrow.clockwise") }
+        .accessibilityLabel(tr("刷新", "Refresh")).disabled(busy)
+    }
+    .task { await load() }
+    .onChange(of: section) { _, current in
+      if current == 2 { Task { await load(history: true) } }
+    }
+    .sheet(isPresented: $editing) {
+      CreditRuleEditor(account: account, rules: stats["rules"], pack: stats["packPoints"].int) {
+        editing = false
+        Task { await load() }
       }
-      .task { await load() }
+    }
+  }
+
+  private var rules: some View {
+    let r = stats["rules"]
+    return VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text(tr("赠分规则", "Free credits")).font(.headline)
+        Spacer()
+        if r.exists {
+          Button { editing = true } label: {
+            Label(tr("积分设置", "Settings"), systemImage: "slider.horizontal.3")
+          }.accessibilityIdentifier("credit-rules-edit")
+        }
+      }
+      if r.exists {
+        LabeledContent(tr("新人首次领取", "Welcome"), value: ArenaCredits.amount(r["welcome"].int))
+        LabeledContent(tr("每周一补至", "Monday balance"), value: ArenaCredits.amount(r["weekly"].int))
+        LabeledContent(tr("每日赠分用量上限", "Daily usage cap"), value: ArenaCredits.amount(r["giftLimit"].int))
+      }
+    }
+  }
+
+  private var rates: some View {
+    let unit = stats["packFen"].double / 100 / max(1, stats["packPoints"].double)
+    return VStack(alignment: .leading, spacing: 12) {
+      Text(tr("每席参考价", "Per AI seat")).font(.headline)
+      Text(yuan(stats["packFen"].double / 100, 2) + " / " + ArenaCredits.amount(stats["packPoints"].int)
+        + "  ·  " + yuan(unit, 6) + tr("/分", "/credit")).foregroundStyle(Color.ice)
+      Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+        GridRow {
+          Text(tr("游戏", "Game"))
+          Text(tr("基础", "Basic"))
+          Text("Pro")
+        }.foregroundStyle(Color.dim)
+        ForEach(["mafia","junqi"], id: \.self) { key in
+          let n = stats["seats"][key].int
+          GridRow {
+            Text(title(Field(["game": key])))
+            rate(n, unit)
+            rate(n * stats["proFactor"].int, unit)
+          }
+        }
+      }
+    }
+  }
+
+  private func rate(_ points: Int, _ unit: Double) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(ArenaCredits.amount(points))
+      Text("≈ " + yuan(Double(points) * unit, 2)).foregroundStyle(Color.dim).font(.caption)
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private var ledger: some View {
+    HStack {
+      Picker(tr("日期", "Period"), selection: $days) {
+        Text(tr("今天", "Today")).tag(1)
+        Text(tr("近七日", "7 days")).tag(7)
+        Text(tr("近 30 日", "30 days")).tag(30)
+        Text(tr("全部", "All")).tag(0)
+      }
+      Picker(tr("游戏", "Game"), selection: $game) {
+        Text(tr("全部游戏", "All games")).tag("")
+        Text(tr("狼人杀", "Mafia")).tag("mafia")
+        Text(tr("四国军棋", "Junqi")).tag("junqi")
+      }
+    }.onChange(of: days) { _, _ in Task { await load() } }
+      .onChange(of: game) { _, _ in Task { await load() } }
+    HStack {
+      TextField(tr("六位房间号", "6-digit room code"), text: $code)
+        .onSubmit { Task { await load() } }
+      if !code.isEmpty {
+        Button { code = ""; Task { await load() } } label: { Image(systemName: "xmark.circle") }
+      }
+      Button(tr("查询", "Search")) { Task { await load() } }
+    }.padding(10).plate(10)
+    if stats["games"].int > 0 {
+      overview
+      DisclosureGroup(tr("按模型汇总", "By model")) {
+        ForEach(stats["costs"].rows.indices, id: \.self) { i in
+          model(stats["costs"][i], showGame: true)
+        }
+      }
+      Divider()
+      Text(tr("逐局明细", "Game ledger")).font(.headline)
+      ForEach(stats["matches"].rows, id: \.reportID) { row in
+        match(row)
+        Divider()
+      }
+      if stats["games"].int > stats["size"].int {
+        let page = stats["page"].int
+        HStack {
+          Button(tr("上一页", "Previous")) { Task { await load(page - 1) } }.disabled(page <= 1)
+          Spacer()
+          Text(String(page))
+          Spacer()
+          Button(tr("下一页", "Next")) { Task { await load(page + 1) } }
+            .disabled(page * stats["size"].int >= stats["games"].int)
+        }
+      }
+
+    } else {
+      ContentUnavailableView(tr("暂无积分对局", "No credit games"), systemImage: "tray")
+    }
   }
 
   private var overview: some View {
-    let unit = stats["packFen"].double / 100 / stats["packPoints"].double
     let priced = stats["priced"].int
     return VStack(alignment: .leading, spacing: 8) {
-      Text(tr("参考价", "Reference") + "  " + yuan(stats["packFen"].double/100, 2) +
-           " / " + ArenaCredits.amount(stats["packPoints"].int) + "  ·  " + yuan(unit, 6) + tr("/分", "/credit"))
-      Text(tr("每席 · 基础 / Pro", "Per seat · Basic / Pro")).foregroundStyle(Color.dim)
-      ForEach(["mafia", "junqi"], id: \.self) { key in
-        let n = stats["seats"][key].int
-        LabeledContent(title(Field(["game": key])),
-          value: "\(n) " + yuan(unit * Double(n), 2) + " / \(n * stats["proFactor"].int) " +
-            yuan(unit * Double(n) * stats["proFactor"].double, 2))
-      }
-      Divider()
       LabeledContent(tr("模型成本 · \(stats["games"].int) 局", "Model cost · \(stats["games"].int) games"),
                      value: total(stats)).font(.headline)
       breakdown(stats)
@@ -311,7 +378,13 @@ private struct BudgetPanel: View {
         Text(tr("另有 \(daily["missing"].int) 次调用缺价或用量，未计入预算",
                 "\(daily["missing"].int) unpriced calls excluded")).foregroundStyle(.orange)
       }
-      trend
+      if daily["trend"].rows.contains(where: { $0["cost"].double > 0 || $0["missing"].int > 0 }) {
+        trend
+      } else {
+        Label(tr("近七日暂无模型费用", "No model spend in the last 7 days"), systemImage: "chart.bar")
+          .foregroundStyle(Color.dim).font(.caption).padding(.vertical, 4)
+      }
+      Divider()
       LabeledContent(tr("今日开局", "Started today"),
         value: tr("\(daily["players"].int) 人 · \(daily["games"].int) 局 · 当前 \(daily["active"].int) 局未结算",
                   "\(daily["players"].int) hosts · \(daily["games"].int) games · \(daily["active"].int) open"))
@@ -369,5 +442,103 @@ private struct BudgetPanel: View {
         }
       }
     }.padding(.vertical, 5)
+  }
+}
+
+extension ArenaCredits {
+  static func ruleValue(_ input: String, field: String) -> Int? {
+    if field == "packFen" {
+      guard let fen = budgetFen(input), fen > 0 else { return nil }
+      return fen
+    }
+    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard value.wholeMatch(of: #/[0-9]{1,8}/#) != nil, let n = Int(value),
+      n <= (field == "giftLimit" ? 99999999 : 999999) else { return nil }
+    return n
+  }
+}
+
+private struct CreditRuleEditor: View {
+  let account: PlayerAccount
+  let rules: Field
+  let pack: Int
+  let saved: () -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var draft: [String:String] = [:]
+  @State private var saving = false
+  @State private var error = ""
+  private let keys = ["welcome", "weekly", "giftLimit", "packFen"]
+
+  private var values: [String:Int] {
+    var result: [String:Int] = [:]
+    for key in keys { result[key] = ArenaCredits.ruleValue(draft[key] ?? "", field: key) }
+    return result
+  }
+
+  private func field(_ key: String, _ label: String) -> some View {
+    LabeledContent(label) {
+      TextField(label, text: Binding(get: { draft[key] ?? "" }, set: { draft[key] = $0 }))
+        .keyboardType(key == "packFen" ? .decimalPad : .numberPad)
+        .multilineTextAlignment(.trailing).monospacedDigit()
+        .foregroundStyle(values[key] == nil ? Color.orange : Color.primary)
+        .accessibilityIdentifier("credit-" + key)
+        .frame(maxWidth: 128)
+    }
+  }
+
+  private func save() async {
+    guard !saving, values.count == keys.count else { return }
+    saving = true
+    defer { saving = false }
+    do {
+      var body: [String:Any] = values
+      body["operation"] = "setRules"
+      body["version"] = rules["version"].int
+      _ = try await account.post("member/credits", body)
+      saved()
+    } catch { self.error = error.localizedDescription }
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          field("welcome", tr("新人首次领取", "Welcome credits"))
+          field("weekly", tr("每周一补至", "Monday balance"))
+          field("giftLimit", tr("每日赠分用量上限", "Daily usage cap"))
+        } header: {
+          Text(tr("赠分", "Free credits"))
+        } footer: {
+          Text(tr("填 0 暂停对应规则。保存后保留已有余额。", "Zero disables the rule. Existing balances stay intact."))
+        }
+        Section {
+          field("packFen", tr("\(pack) 分参考价（元）", "CNY per \(pack) credits"))
+        } footer: {
+          Text(tr("用于新对局折价和历史试算，已开局价格不变。", "For new games and simulations. Existing prices stay intact."))
+        }
+        if values.count != keys.count {
+          Text(tr("赠分须为非负整数，参考价须大于零，最多两位小数。", "Enter whole credits and a positive price with up to two decimals."))
+            .foregroundStyle(.orange)
+        }
+        if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+      }.disabled(saving)
+      .navigationTitle(tr("积分设置", "Credit settings"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(tr("取消", "Cancel")) { dismiss() }.disabled(saving)
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(tr("保存", "Save")) { Task { await save() } }
+            .disabled(saving || values.count != keys.count || keys.allSatisfy { values[$0] == rules[$0].int })
+            .accessibilityIdentifier("credit-rules-save")
+        }
+      }
+      .onAppear {
+        for key in keys where draft[key] == nil {
+          draft[key] = key == "packFen" ? String(format: "%.2f", rules[key].double/100) : String(rules[key].int)
+        }
+      }
+    }.interactiveDismissDisabled(saving)
   }
 }

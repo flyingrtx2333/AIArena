@@ -3,6 +3,16 @@ import XCTest
 @testable import AIArena
 
 final class CreditTests: XCTestCase {
+  func testCreditRulesRejectInvalidUnits() {
+    XCTAssertEqual(ArenaCredits.ruleValue("0", field: "welcome"), 0)
+    XCTAssertEqual(ArenaCredits.ruleValue("100", field: "welcome"), 100)
+    XCTAssertEqual(ArenaCredits.ruleValue("29.90", field: "packFen"), 2990)
+    XCTAssertNil(ArenaCredits.ruleValue("0", field: "packFen"))
+    XCTAssertNil(ArenaCredits.ruleValue("1.5", field: "weekly"))
+    XCTAssertNil(ArenaCredits.ruleValue("1000000", field: "welcome"))
+    XCTAssertEqual(ArenaCredits.ruleValue("1000000", field: "giftLimit"), 1000000)
+  }
+
   func testBudgetUsesWholeFen() {
     XCTAssertEqual(ArenaCredits.budgetFen("0"), 0)
     XCTAssertEqual(ArenaCredits.budgetFen("50"), 5000)

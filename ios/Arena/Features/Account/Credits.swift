@@ -115,7 +115,10 @@ struct CreditWallet: View {
             Text(label + " +\(wallet["reward"].int)").frame(maxWidth: .infinity, minHeight: 34)
           }.buttonStyle(.borderedProminent).accessibilityIdentifier("wallet-claim")
         }
-        Text(tr("赠分仅限基础模型，每周一可补至 150 分", "Free credits cover basic models. Refill to 150 on Mondays."))
+        let weekly = wallet["weekly"].exists ? wallet["weekly"].int : 150
+        Text(weekly > 0
+          ? tr("赠分仅限基础模型，每周一可补至 \(weekly) 分", "Free credits cover basic models. Refill to \(weekly) on Mondays.")
+          : tr("赠分仅限基础模型，每周补分已暂停", "Free credits cover basic models. Weekly refills are paused."))
           .font(.caption).foregroundStyle(Color.dim)
         DisclosureGroup(tr("积分明细", "Activity"), isExpanded: $expanded) {
           ForEach(entries, id: \.sequence) { row in

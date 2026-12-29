@@ -83,9 +83,10 @@ def summary(db, *, days=7, game="", page=1, code=""):
                  reported=reported, estimated=estimated, input=inp, output=out, cached=hit, noTokens=unknown)
             for m,n,f,u,a,e,reported,estimated,inp,out,hit,unknown in parts]
     daily = budget.overview(db, now)
-    return dict(totals, cash=0, packFen=pricing.PACK_FEN, packPoints=pricing.PACK_POINTS,
+    policy = wallet.rules(db)
+    return dict(totals, cash=0, rules=policy, packFen=policy["packFen"], packPoints=pricing.PACK_POINTS,
                 usdCny=pricing.USD_CNY, seats=pricing.SEAT, proFactor=pricing.PRO_FACTOR,
-                budget=daily, today=daily["gift"], limit=wallet.daily_limit(), costs=costs,
+                budget=daily, today=daily["gift"], limit=policy["giftLimit"], costs=costs,
                 days=days, page=page, size=PAGE, matches=items)
 
 
@@ -96,6 +97,7 @@ def samples(db):
     receipt for the old model. Never read the prompt/response blobs.
     """
     result = []
+    pack_fen = wallet.rules(db)["packFen"]
     for game, archive, key, table, field in (
         ("mafia", "mafia_replays", "trace_key", "mafia_traces", "game_key"),
         ("junqi", "junqi_replays", "json_extract(audience,'$.matchTag')", "junqi_usage", "tag"),
@@ -140,7 +142,7 @@ def samples(db):
                         continue
                     points = ai * pricing.SEAT[game] * (pricing.PRO_FACTOR if offer.pro else 1)
                     scenarios.append(dict(model=model, points=points,
-                        face=points * pricing.PACK_FEN / 100 / pricing.PACK_POINTS,
+                        face=points * pack_fen / 100 / pricing.PACK_POINTS,
                         cost=sum(value for _, value in rates)))
             result.append(dict(game=game, number=number, stamp=stamp, seats=len(roster), ai=ai,
                                calls=calls, actual=actual, estimate=estimate, missing=qty["missing"],

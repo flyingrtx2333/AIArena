@@ -40,6 +40,9 @@ def initialize(db):
     CREATE TABLE IF NOT EXISTS credit_welcome(
         identity TEXT PRIMARY KEY, network TEXT NOT NULL, stamp INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS credit_network ON credit_welcome(network,stamp);
+    CREATE TABLE IF NOT EXISTS credit_rules(
+        version INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, welcome INTEGER NOT NULL,
+        weekly INTEGER NOT NULL, gift_limit INTEGER NOT NULL, pack_fen INTEGER NOT NULL);
     """)
     budget.initialize(db)
 
@@ -49,6 +52,31 @@ def daily_limit():
         return max(0, int(os.getenv("ARENA_DAILY_GIFT_LIMIT", "30000")))
     except ValueError:
         return 0
+
+
+def rules(db):
+    row = db.execute("""SELECT version,welcome,weekly,gift_limit,pack_fen
+        FROM credit_rules ORDER BY version DESC LIMIT 1""").fetchone()
+    version, welcome, weekly, cap, fen = row or (0, WELCOME, WEEKLY, daily_limit(), pricing.PACK_FEN)
+    return dict(version=version, welcome=welcome, weekly=weekly, giftLimit=cap, packFen=fen)
+
+
+def set_rules(db, body, now):
+    version = body.get("version")
+    welcome, weekly, cap, fen = (body.get(key) for key in ("welcome", "weekly", "giftLimit", "packFen"))
+    for label, value, maximum in (("新人赠分", welcome, 999999), ("每周补至", weekly, 999999),
+                                  ("每日赠分用量上限", cap, 99999999)):
+        if type(value) is not int or not 0 <= value <= maximum:
+            raise ValueError(f"{label}须为 0 至 {maximum} 的整数")
+    if type(fen) is not int or not 1 <= fen <= budget.MAX_FEN:
+        raise ValueError("积分参考价须在 0.01 至 999999.99 元之间")
+    # Compare and append all four values together, independently of budget edits.
+    if type(version) is not int or not 0 <= version < 2**63 or not db.execute("""
+        INSERT INTO credit_rules(stamp,welcome,weekly,gift_limit,pack_fen)
+        SELECT ?,?,?,?,? WHERE coalesce((SELECT max(version) FROM credit_rules),0)=?
+    """, (now, welcome, weekly, cap, fen, version)).rowcount:
+        raise ValueError("积分设置已在其他设备修改，请刷新后重试")
+    return rules(db)
 
 
 def change(db, player, now, kind, gift=0, trial=0, match=None, game=None):
@@ -68,9 +96,10 @@ def balance(db, player, now=None):
         (player,)).fetchone()
     week = (day(now) + 3) // 7  # Monday 00:00, UTC+8
     trial = trial if until > now else 0
-    reward = WELCOME if not welcomed else 0 if claimed == week else max(0, WEEKLY - gift - held_gift)
+    policy = rules(db)
+    reward = policy["welcome"] if not welcomed else 0 if claimed == week else max(0, policy["weekly"] - gift - held_gift)
     return dict(balance=gift+trial, gift=gift, trial=trial, pro=until > now, until=until,
-                frozen=frozen, welcome=not welcomed, reward=reward, week=week,
+                frozen=frozen, welcome=not welcomed, reward=reward, week=week, weekly=policy["weekly"],
                 nextWeek=((week+1)*7-3)*DAY-8*3600)
 
 
@@ -145,7 +174,8 @@ def reserve(db, room, keys, confirmed, now):
     if not info["pro"] and info["frozen"]:
         raise ValueError("请先完成正在进行的云模型对局")
     gift, trial = price["giftUsed"], price["trialUsed"]
-    if gift and spent_today(db, now) + gift > daily_limit():
+    policy = rules(db)
+    if gift and spent_today(db, now) + gift > policy["giftLimit"]:
         raise ValueError("今日免费模型额度已用完，请明日再试")
     mid = room["matchTag"]
     db.execute("INSERT INTO credit_games VALUES(?,?,?,?,?,?,?,?, 'hold')",
@@ -153,7 +183,7 @@ def reserve(db, room, keys, confirmed, now):
     cloud = [k for k in keys if k and k != "local"]
     db.execute("INSERT INTO credit_lineups VALUES(?,?,?,?,?,?)",
                (mid, room.get("code"), len(room["models"]), json.dumps(cloud),
-                pricing.PACK_FEN, pricing.PACK_POINTS))
+                policy["packFen"], pricing.PACK_POINTS))
     change(db, player, now, "hold", -gift, -trial, mid, room["game"])
 
 
