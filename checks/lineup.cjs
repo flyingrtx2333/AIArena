@@ -206,6 +206,60 @@ async function checkSettings(page, seats, game) {
   }
 }
 
+async function checkTankTeams(page) {
+  const picker = page.locator('#shared-model-picker')
+  const blue = page.locator('[data-pick-team=blue]')
+  const red = page.locator('[data-pick-team=red]')
+  const seats = page.locator('#new-body [data-pick-seat]')
+  const lineup = () => seats.evaluateAll(nodes => nodes.map(node => node.title))
+  const solar = 'openrouter|upstage/solar-mini-4-5'
+  const inkling = 'openrouter|thinkingmachines/inkling-2-mini'
+  async function setTeam(button, key) {
+    await button.click()
+    assert.equal(await picker.locator('[data-mp=applyAll]').count(), 0)
+    await picker.locator(`[data-mp=pick][data-key="${key}"]`).click()
+    await picker.waitFor({state:'hidden'})
+    assert(await button.evaluate(node => node === document.activeElement))
+  }
+
+  await page.selectOption('#nm-count', '4v4')
+  const before = await lineup()
+  await setTeam(blue, solar)
+  assert.deepEqual(await lineup(), [...Array(4).fill(solar), ...before.slice(4)])
+  await setTeam(red, inkling)
+  const split = [...Array(4).fill(solar), ...Array(4).fill(inkling)]
+  assert.deepEqual(await lineup(), split)
+  assert.match(await page.innerText('#mode-note'), /× 2/)
+  await red.click()
+  assert.equal(await picker.locator('.mp-m-btn.active').getAttribute('data-key'), inkling)
+  await page.keyboard.press('Escape')
+
+  await page.setViewportSize({width:320, height:640})
+  await setTeam(red, solar)
+  assert.deepEqual(await lineup(), Array(8).fill(solar))
+  assert.match(await page.innerText('#mode-note'), /× 1/)
+  await page.click('.lineup-undo button')
+  assert.deepEqual(await lineup(), split)
+  assert(await red.evaluate(node => node === document.activeElement))
+  await seats.first().click()
+  assert.match(await picker.locator('[data-mp=applyAll]').innerText(), /8 席改用/)
+  await picker.locator(`[data-mp=pick][data-key="${inkling}"]`).click()
+  const mixed = [inkling, ...split.slice(1)]
+  assert.deepEqual(await lineup(), mixed)
+  await blue.click()
+  assert.equal(await picker.locator('.mp-m-btn.active').count(), 0)
+  await page.keyboard.press('Escape')
+  await page.click('.tank-modes label:has([value=realtime])')
+  await setTeam(blue, inkling)
+  assert.deepEqual(await lineup(), Array(8).fill(inkling))
+  await page.click('.lineup-undo button')
+  assert.deepEqual(await lineup(), mixed)
+  await page.selectOption('#nm-count', '8')
+  assert.equal(await page.locator('[data-pick-team]').count(), 0)
+  assert.deepEqual(await lineup(), mixed)
+  await page.setViewportSize({width:1440, height:900})
+}
+
 async function checkSeed(page, game) {
   const seed = page.locator('#nm-seed'), start = page.locator('#btn-start-match')
   for (const invalid of ['', '2.5']) {
@@ -357,6 +411,7 @@ async function check(page, game) {
     assert.deepEqual((await lineup()).slice(2), before.slice(2))
     assert.equal(await page.locator('.lineup-undo').count(), 0)
     await checkSeed(page, game)
+    if (game === 'tank') await checkTankTeams(page)
   }
   console.log('PASS', game)
 }
