@@ -190,13 +190,10 @@ _TOPIC = re.compile(r"查杀|金水|警徽|刀口|被刀|救|解药|毒|验了|�
 
 def _speech_sources(view, seat, names):
     """Quote only public statements, in order. A quote is not a verified claim."""
-    # The transcript stays verbatim. Highlighting the same claim a second
-    # time invites an uninvolved listener to repeat a question already asked.
     if not (
         view["phase"] == "day_speech" and view.get("speaker") == seat
         and view["day"] == 1 and not view.get("pending_dawn")
         and not view.get("pk") and not view.get("election")
-        and not protocol.can_skip_echo(view, seat)
         and len(view["seats"]) == len(e.alive_seats(view)) == 6
         and view["lineup"]["wolves"] == 2
         and set(view["lineup"]["specials"]) == {"seer", "witch"}
@@ -267,30 +264,26 @@ _VOICES = (
 )
 
 
-def _on_mic(view, seat):
-    """React to public conversation without feeding another copy of its wording."""
-    voice = _VOICES[view["seats"].index(seat)]
-    cue = ""
-    if not view.get("pk") and not view.get("election"):
-        heard = [
-            row.get("mentions", ())
-            for row in view["log"]
-            if row["type"] == "speech" and not row.get("secret") and row["day"] == view["day"]
-            and not row.get("campaign") and not row.get("defense")
-        ]
-        if any(seat in refs for refs in heard):
-            cue = "有人提到你，接不接茬你自己定。"
-        elif protocol.can_skip_echo(view, seat):
-            cue = "这轮有人接过话了。没新东西直接过，别再问一遍。"
-        elif len(heard) >= 2 and set(heard[-2]).intersection(heard[-1]):
-            cue = "前面连续点了同一个人，你赞成也不用跟着点名。"
-    return (
-        f"现在开麦。{cue}没话可以过。报信息、替自己辩解时尽管说清楚。\n"
-        f"{voice}随口说，十来个字也行。不学别人开头和口误，不总结，不安排下一位。"
-    )
+def _conversation(view, seat):
+    """Return a private mic cue and whether repeating a public excerpt would be redundant."""
+    if view.get("pk") or view.get("election"):
+        return "", False
+    heard = [
+        row.get("mentions", ())
+        for row in view["log"]
+        if row["type"] == "speech" and not row.get("secret") and row["day"] == view["day"]
+        and not row.get("campaign") and not row.get("defense")
+    ]
+    if any(seat in refs for refs in heard):
+        return "有人提到你，接不接茬你自己定。想回票就说清投谁，别说成跟他的票。", False
+    if protocol.can_skip_echo(view, seat):
+        return "这轮有人接过话了。过了麦的人投票前开不了口，没新话就过。", True
+    if len(heard) >= 2 and set(heard[-2]).intersection(heard[-1], e.alive_seats(view)):
+        return "前面连续点了同一个人。别再拿他名字起头。说说关你自己的事就行。", True
+    return "", False
 
 
-def _task(view, seat, phase, extra, spec, names):
+def _task(view, seat, phase, extra, spec, names, mic):
     if phase == "day_speech":
         label = _stage(view, phase)
         after = view.get("order", [])[1:]
@@ -305,7 +298,11 @@ def _task(view, seat, phase, extra, spec, names):
             cue = "你先开麦。没事可以直接过，过就行，不必另找理由。"
         else:
             cue = ""
-        return f"{label}。{timing}{cue}\n{_on_mic(view, seat)}"
+        voice = _VOICES[view["seats"].index(seat)]
+        return (
+            f"{label}。{timing}{cue}\n现在开麦。{mic}没话可以过。报信息、替自己辩解时尽管说清楚。\n"
+            f"{voice}随口说，十来个字也行。不学别人开头和口误，不总结，不安排下一位。"
+        )
     if phase == "whisper":
         turn = extra.get("round", 1)
         next_step = "想听队友回话就选再谈一轮。" if "more" in spec.fields else "这是最后一轮。"
@@ -326,6 +323,8 @@ def _task(view, seat, phase, extra, spec, names):
         "wolf_vote": "选今晚的刀口，可自刀或空刀。狼队同时投票，最高票生效，并列随机。",
         "use_potion": "今晚怎么用药？每夜最多用一瓶，或不用药。",
     }[spec.name]
+    if spec.name == "vote" and not view.get("election") and len(view["seats"]) == 6:
+        task += f"开局共{view['lineup']['wolves']}狼。理由按本局实际情况写，别把打算做的事写成已经做了。"
     if "target" in spec.fields:
         targets = [f"{s}({names[s]})" for s in spec.fields["target"].choices if s in names]
         if targets:
@@ -342,7 +341,9 @@ def build_messages(view, seat, phase, extra, *, spec=None):
     alive = e.alive_seats(view)
     lines = [f"你是{names[seat]}（{me['role_name']}）"]
     board = [f"第{view['day']}天 · {_stage(view, phase)}", "存活（顺时针）：" + "、".join(names[s] for s in alive)]
-    if phase == "day_speech" and (sources := _speech_sources(view, seat, names)):
+    mic, repeated = _conversation(view, seat) if phase == "day_speech" else ("", False)
+    # Keep the full transcript, but do not amplify an exchange by quoting it again.
+    if phase == "day_speech" and not repeated and (sources := _speech_sources(view, seat, names)):
         board.append(sources)
     if phase == "day_speech" and "seer" in view["lineup"]["specials"]:
         board.append("查验结果只有预言家知道，被验的人并不知情。")
@@ -418,7 +419,7 @@ def build_messages(view, seat, phase, extra, *, spec=None):
         ]
         if prior:
             lines += ["\n【赛后讨论】", *prior[-12:]]
-    lines += ["\n【轮到你行动】", _task(view, seat, phase, extra, spec, names)]
+    lines += ["\n【轮到你行动】", _task(view, seat, phase, extra, spec, names, mic)]
     return [
         {"role": "system", "content": _system(view, seat, phase)},
         {"role": "user", "content": "\n".join(lines)},

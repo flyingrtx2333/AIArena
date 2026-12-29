@@ -255,6 +255,7 @@ class TableContext(unittest.TestCase):
         st = table(6)
         st.update(day=2, phase="day_speech", remaining_speakers=["F"])
         names = st["_cast"]["names"]
+
         def cue(**changes):
             return request(dict(st, **changes), "F", "day_speech").split("【轮到你行动】")[-1]
 
@@ -268,9 +269,36 @@ class TableContext(unittest.TestCase):
         self.assertIn(repeated, cue())
         for change in (dict(day=3), dict(pk=["A", "F"]), dict(election=["F"])):
             self.assertNotIn(repeated, cue(**change))
+        e._kill_player(st, "A", "狼刀")
+        self.assertNotIn(repeated, cue())
         e._append_log(st, "speech", names["A"] + "和" + names["F"], seat="C")
         self.assertIn("有人提到你", cue())
+        self.assertIn("说清投谁", cue())
         self.assertNotIn(repeated, cue())
+
+    def test_last_speaker_keeps_the_claim_without_an_extra_excerpt_or_pass_nudge(self):
+        st = table(6)
+        me = seats(st, "witch")[0]
+        a, b = seats(st, "villager")
+        other = seats(st, "wolf")[0]
+        name = st["_cast"]["names"][other]
+        st.update(phase="day_speech", remaining_speakers=[me])
+        e._append_log(st, "speech", name + "查杀。", seat=a)
+        e._append_log(st, "speech", "今天出" + name, seat=b)
+        text = request(st, me, "day_speech")
+        self.assertIn(name + "查杀。", text)
+        self.assertNotIn("相关短句", text)
+        self.assertNotIn("这轮有人接过话了", text)
+        self.assertIn("前面连续点了同一个人", text)
+
+    def test_ballot_reminds_six_seat_players_only_of_initial_wolf_count(self):
+        st = table(6)
+        me = seats(st, "villager")[0]
+        e._kill_player(st, seats(st, "wolf")[0], "放逐")
+        st.update(day=2, phase="day_vote")
+        self.assertIn("开局共2狼", request(st, me))
+        self.assertNotIn("开局共", request(st, me, "day_speech"))
+        self.assertNotIn("开局共", request(table(8), "A"))
 
     def test_only_previous_speakers_are_marked_and_quoted_questions_stay_questions(self):
         st = table(6)
