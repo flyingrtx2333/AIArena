@@ -61,10 +61,10 @@ class ReturnFireTests(unittest.TestCase):
             _, events = ricochet.step(st, {"A": {"fire": False}, "B": {"fire": False}})
             self.assertEqual(len(events), bounces)
 
-    def test_relative_motion_and_range_describe_facts_only(self):
+    def test_relative_motion_and_distance_without_shot_advice(self):
         st = match34()
         text = prompts.build_prompts(st, "A")[1]
-        for fact in ("上轮向90°移0.85", "相距11.78", "上轮拉近", "车心连线有墙", "本回合新弹够不到"):
+        for fact in ("上轮向90°移0.85", "相距11.78", "上轮拉近"):
             self.assertIn(fact, text)
-        st["tanks"]["B"].update(x=2, y=2)
-        self.assertNotIn("本回合新弹够不到", prompts.build_prompts(st, "A")[1])
+        for term in ("车心连线", "本回合新弹够不到", "方位"):
+            self.assertNotIn(term, text)

@@ -42,6 +42,7 @@ def tool_reply(raw):
 class ObservationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(connections, "token_for", return_value=""))
+        self.enterContext(patch.object(connections, "game_options", return_value={}))
         self.enterContext(patch.dict(connections.profiles, {}, clear=True))
 
     def test_airborne_shells_do_not_change_the_budget(self):
@@ -164,6 +165,37 @@ class ObservationTests(unittest.TestCase):
         self.assertIn("|ABD ", prompts._ascii_map(st))
         self.assertNotIn("C", prompts._ascii_map(st))
 
+    def test_map_marks_eight_current_shell_directions_and_keeps_exact_velocities(self):
+        st = ricochet.create(1, list("AB"), 80)
+        velocities = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+        st["shells"] = [
+            dict(id=i + 8, owner="B", x=i + .5, y=2.5, vx=vx, vy=vy, bounces=i)
+            for i, (vx, vy) in enumerate(velocities)
+        ]
+        chart = prompts._ascii_map(st)
+        self.assertTrue(chart.isascii())
+        row = chart.splitlines()[6]
+        self.assertEqual([row[5 + 5*i:9 + 5*i].strip() for i in range(8)],
+                         ["8>", "9v>", "10v", "11v<", "12<", "13^<", "14^", "15^>"])
+        for seat in st["seats"]:
+            text = prompts.build_prompts(st, seat)[1]
+            self.assertIn(chart, text)
+            self.assertIn("B#15 7.500,2.500 1.000,-1.000 7", text)
+            self.assertNotIn("方位", text)
+
+    def test_map_spills_crowded_shells_without_moving_tanks_or_walls(self):
+        st = ricochet.create(1, list("AB"), 80)
+        st["tanks"]["A"].update(x=.5, y=1.5)
+        empty = prompts._ascii_map(st).splitlines()
+        st["shells"] = [dict(id=1, x=.2, y=1.6, vx=1, vy=1)]
+        self.assertIn("|A1v>", prompts._ascii_map(st))
+        st["shells"].append(dict(id=123, x=.6, y=1.9, vx=-1, vy=-1))
+        chart = prompts._ascii_map(st).splitlines()
+        self.assertEqual(chart[-1], "* (0,1) 1v> 123^<")
+        self.assertIn("| A* ", chart[4])
+        self.assertEqual(chart[4][9:], empty[4][9:])
+        self.assertEqual(chart[:4] + chart[5:-1], empty[:4] + empty[5:])
+
     def test_match_38_first_valid_order_is_executed_without_tactical_feedback(self):
         st = ricochet.create(658529, list("ABCD"), 80)
         history = []
@@ -188,7 +220,7 @@ class ObservationTests(unittest.TestCase):
             prompt = messages[1]["content"]
             for fact in ("ASCII 地图", "我(C) 10.500,2.350", "B#5 ", *history):
                 self.assertIn(fact, prompt)
-            for term in ("危险", "安全", "反弹回自己", "预警", "复核", "最近(", "墙段", "移动角 "):
+            for term in ("危险", "安全", "反弹回自己", "预警", "复核", "最近(", "墙段", "移动角 ", "方位"):
                 self.assertNotIn(term, prompt)
             self.assertEqual(result["action"], prompts.direct_action(order))
             self.assertEqual(before_call, view)

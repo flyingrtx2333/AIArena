@@ -11,7 +11,6 @@ from games.tank.physics import (
     TANK_R,
     bearing,
     heading,
-    reach,
     shell_speed,
 )
 
@@ -54,8 +53,14 @@ def direct_action(args):
     }
 
 
+def _shell_marker(shell):
+    angle = bearing(shell["vx"], shell["vy"])
+    arrow = (">", "v>", "v", "v<", "<", "^<", "^", "^>")[(angle + 22) // 45 % 8]
+    return f"{shell['id']}{arrow}"
+
+
 def _ascii_map(st):
-    """Draw walls on tile edges. Four seats can share a cell without hiding a wall."""
+    """Place current tanks and shells inside cells, keeping wall edges intact."""
     width, height = st["width"], st["height"]
     grid = [[" "] * (width * 5 + 1) for _ in range(height * 2 + 1)]
     for x, y, u, v in st["walls"]:
@@ -68,19 +73,31 @@ def _ascii_map(st):
             for j in range(top, bottom + 1):
                 grid[j][left] = "+" if j % 2 == 0 else "|"
 
-    cells = {}
+    seats = {}
     for seat, tank in st["tanks"].items():
         if tank["alive"]:
             cell = int(tank["x"]), int(tank["y"])
-            cells[cell] = cells.get(cell, "") + seat
-    for (x, y), seats in cells.items():
-        grid[2 * y + 1][5 * x + 1:5 * x + 5] = seats.center(4)
+            seats[cell] = seats.get(cell, "") + seat
+    shells = {}
+    for shell in st["shells"]:
+        cell = int(shell["x"]), int(shell["y"])
+        shells.setdefault(cell, []).append(_shell_marker(shell))
+
+    overflow = []
+    for x, y in sorted(seats.keys() | shells.keys()):
+        tanks = seats.get((x, y), "")
+        markers = shells.get((x, y), ())
+        label = tanks + "".join(markers)
+        if len(label) > 4:
+            label = (tanks + "*")[:4]
+            overflow.append(f"* ({x},{y}) " + " ".join(markers))
+        grid[2 * y + 1][5 * x + 1:5 * x + 5] = label.center(4)
 
     lines = ["y\\x " + "".join(f"{i:<5}" for i in range(width + 1)).rstrip()]
     for j, row in enumerate(grid):
         label = f"{j // 2:>3} " if j % 2 == 0 else "    "
         lines.append(label + "".join(row).rstrip())
-    return "\n".join(lines)
+    return "\n".join(lines + overflow)
 
 
 def _shells(shells):
@@ -91,24 +108,6 @@ def _shells(shells):
         lines.append(f"{b['owner']}#{b['id']} {b['x']:.3f},{b['y']:.3f} "
                      f"{b['vx']:.3f},{b['vy']:.3f} {b['bounces']}")
     return "\n".join(lines)
-
-
-def _screened(a, b, walls):
-    """Whether a wall touches the line between the two current tank centres."""
-    x, y = a["x"], a["y"]
-    dx, dy = b["x"] - x, b["y"] - y
-    left, right = sorted((x, b["x"]))
-    top, bottom = sorted((y, b["y"]))
-    for x1, y1, x2, y2 in walls:
-        # For an axis-aligned wall, overlapping bounds plus endpoints on
-        # opposite sides of the sight line also covers collinear contact.
-        if max(x1, x2) < left or min(x1, x2) > right:
-            continue
-        if max(y1, y2) < top or min(y1, y2) > bottom:
-            continue
-        if (dx * (y1 - y) - dy * (x1 - x)) * (dx * (y2 - y) - dy * (x2 - x)) <= 0:
-            return True
-    return False
 
 
 def _motion(tank):
@@ -151,7 +150,8 @@ def build_prompts(st, seat, *, protocol="tool"):
     lines = [
         f"场地{st['width']}×{st['height']}，每回合移动{MOVE_DIST}，{bounce_rule}",
         f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
-        "【ASCII 地图】横向x，纵向y。- 和 | 是墙，+ 是墙端或接点，字母标所在格，坐标以数值为准。",
+        "【ASCII 地图】横向x，纵向y。- 和 | 是墙，+ 是墙端或接点，大写字母是车。"
+        "格内数字是弹号，后缀 > v < ^ 表示右下左上，可组合为斜向。* 格的炮弹另列。精确位置和速度见下方。",
         _ascii_map(st),
     ]
     if st.get("recent_report"):
@@ -172,10 +172,8 @@ def build_prompts(st, seat, *, protocol="tool"):
                                 dy - t.get("vy", 0) + me.get("vy", 0))
             if abs(before - gap) >= .01:
                 change = f"（上轮{'拉近' if before > gap else '拉远'}{abs(before - gap):.2f}）"
-        out_of_range = "，本回合新弹够不到" if gap > reach(st) else ""
-        sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
         lines.append(f"敌({s}) {t['x']:.3f},{t['y']:.3f}{_motion(t)} 炮口{t['angle']}° "
-                     f"相距{gap:.2f}{change} 我看敌方位{bearing(dx, dy)}° 车心连线{sight}{out_of_range}")
+                     f"相距{gap:.2f}{change}")
     lines.append(_shells(st["shells"]))
     return JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT, "\n".join(lines)
 
