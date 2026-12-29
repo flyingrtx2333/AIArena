@@ -324,6 +324,8 @@ async function checkCupPicker(page) {
     'flyingrtx|workbuddy_4080:hy4.1-flash':'FlyingRTX / hy4.1-flash',
     'openrouter|openai/gpt-6-luna':'OpenRouter / gpt-6-luna',
     'claude@openai|gpt-6-luna':'Claude',
+    'grok@openai|gpt-6-luna':'Grok',
+    'kimi@openrouter|disabled':'Kimi',
     local:'本地',
   }
   const fixture = route => route.fulfill({json:{models, matches:[]}})
@@ -335,9 +337,9 @@ async function checkCupPicker(page) {
     const rows = page.locator('.cup-models .mp-series:visible')
     const search = page.locator('#cup-search')
     await search.waitFor()
-    assert.equal(await rows.count(), 2)
+    assert.equal(await rows.count(), 4)
     assert.equal(await rows.first().locator('.mp-face img').getAttribute('src'), '/shared/actors/faces/openai.webp')
-    assert.equal(await rows.locator('.mp-identity strong .model-logo:visible').count(), 2)
+    assert.equal(await rows.locator('.mp-identity strong .model-logo:visible').count(), 4)
     assert.equal(await rows.first().locator('input').count(), 2)
     assert.equal(await rows.first().locator('label small .model-logo:visible').count(), 2)
     await search.fill('混元')
@@ -361,6 +363,27 @@ async function checkCupPicker(page) {
     assert.deepEqual(body.models, ['flyingrtx|workbuddy_4080:hy4.1-flash', 'openrouter|openai/gpt-6-luna'])
     await page.click('#cup-clear')
     assert.equal(await page.locator('.cup-models :checked').count(), 0)
+    await search.fill('grok')
+    assert.equal(await rows.count(), 1)
+    assert.match(await rows.innerText(), /代演.*gpt-6-luna/)
+    await rows.locator('label').click()
+    await search.fill('Anthropic')
+    assert.match(await rows.innerText(), /Claude/)
+    assert.match(await rows.innerText(), /同一模型已选 Grok/)
+    await rows.locator('label').click()
+    assert.equal(await page.innerText('#player-count'), '1 / 3')
+    await search.fill('')
+    await page.click('#cup-all')
+    assert.equal(await page.innerText('#player-count'), '3 / 3')
+    assert.equal(await page.locator('.cup-models :checked').count(), 3)
+    const again = page.waitForRequest(control)
+    await page.click('#cup-form [type=submit]')
+    assert.deepEqual((await again).postDataJSON().models, [
+      'claude@openai|gpt-6-luna', 'openrouter|openai/gpt-6-luna', 'flyingrtx|workbuddy_4080:hy4.1-flash',
+    ])
+    await page.click('#cup-clear')
+    await page.click('#cup-all')
+    assert.equal(await page.locator('.cup-models label:has(.cup-standin) :checked').count(), 0)
   } finally {
     await page.unroute(status, fixture)
     await page.unroute(control, intercept)

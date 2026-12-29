@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS tank_cups (
 CREATE TABLE IF NOT EXISTS cup_players (
     cup INTEGER NOT NULL, player INTEGER NOT NULL, model TEXT NOT NULL, label TEXT NOT NULL,
     phase TEXT NOT NULL DEFAULT 'pending', error TEXT NOT NULL DEFAULT '',
-    started INTEGER, repaired INTEGER NOT NULL DEFAULT 0, receipt INTEGER,
+    started INTEGER, repaired INTEGER NOT NULL DEFAULT 0, receipt INTEGER, cast_model TEXT,
     PRIMARY KEY (cup, player)
 );
 CREATE TABLE IF NOT EXISTS cup_games (
@@ -51,7 +51,7 @@ def _pack(state):
 
 
 def _entry(key):
-    return isinstance(key, str) and "|" in key and key == route_key(key) and key in MODELS
+    return isinstance(key, str) and "|" in key and key in MODELS and route_key(key) in MODELS
 
 
 def _duel_pool():
@@ -98,6 +98,8 @@ class Cups:
         # Legacy cups settled strictly by game number. Leave their records untouched.
         if "settled" not in {r[1] for r in self.db.execute("PRAGMA table_info(cup_games)")}:
             self.db.execute("ALTER TABLE cup_games ADD COLUMN settled INTEGER")
+        if "cast_model" not in {r[1] for r in self.db.execute("PRAGMA table_info(cup_players)")}:
+            self.db.execute("ALTER TABLE cup_players ADD COLUMN cast_model TEXT")
         self.playing = set()
         self._archived_activity = {}
         self.wake = threading.Event()
@@ -129,7 +131,8 @@ class Cups:
             raise ValueError("赛事名称最多 60 个字")
         if not isinstance(models, list) or not 2 <= len(models) <= 32 or not all(map(_entry, models)):
             raise ValueError("请选择 2 至 32 个已启用的模型")
-        if len(set(models)) != len(models):
+        routes = [route_key(model) for model in models]
+        if len(set(routes)) != len(models):
             raise ValueError("请勿重复选择同一模型")
         if (not isinstance(seeds, list) or not 1 <= len(seeds) <= 10
                 or any(type(s) is not int or abs(s) >= 2**53 for s in seeds)
@@ -158,8 +161,11 @@ class Cups:
             ).lastrowid
             self.db.executemany("INSERT INTO cup_maps VALUES(?,?,?)",
                                 [(cid, seed, frame) for seed, frame in openings])
-            self.db.executemany("INSERT INTO cup_players(cup,player,model,label) VALUES(?,?,?,?)",
-                                [(cid, i, key, MODELS[key]) for i, key in enumerate(models)])
+            # Scores and receipts always use the underlying route. Pin the selected
+            # portrait separately so a later binding change cannot recast a cup.
+            self.db.executemany("INSERT INTO cup_players(cup,player,model,label,cast_model) VALUES(?,?,?,?,?)",
+                                [(cid, i, route, MODELS[route], key if key != route else None)
+                                 for i, (key, route) in enumerate(zip(models, routes))])
             self.db.executemany(
                 "INSERT INTO cup_games(cup,number,round,seed,a,b) VALUES(?,?,?,?,?,?)",
                 ((cid, n, *game) for n, game in enumerate(cup_rules.schedule(len(models), seeds), 1)),
@@ -245,7 +251,7 @@ class Cups:
             if not self._running(cid):
                 return
         try:
-            if not _entry(model):
+            if not _entry(route_key(model)):
                 raise ValueError
             program.generate(state, str(index + 1), model, validate, save, progress, can_repair=not repaired)
             return
@@ -260,7 +266,7 @@ class Cups:
     def _run(self, cid, pool):
         with self.lock:
             pending = self.db.execute(
-                "SELECT player,model,repaired FROM cup_players WHERE cup=? AND phase='pending' ORDER BY player", (cid,)
+                "SELECT player,coalesce(cast_model,model),repaired FROM cup_players WHERE cup=? AND phase='pending' ORDER BY player", (cid,)
             ).fetchall()
         if pending:
             opening = self.frame(cid, 1, 0)["state"]
@@ -348,7 +354,7 @@ class Cups:
 
     def _players(self, cid, owner):
         players = []
-        rows = self.db.execute("""SELECT p.player,p.model,p.label,p.phase,p.error,p.started,p.repaired,
+        rows = self.db.execute("""SELECT p.player,coalesce(p.cast_model,p.model),p.label,p.phase,p.error,p.started,p.repaired,
             count(c.seq),sum(c.seconds),sum(c.input_tokens + c.output_tokens)
             FROM cup_players p LEFT JOIN calls c ON c.match_id=? AND c.seat=cast(p.player+1 AS TEXT)
             WHERE p.cup=? GROUP BY p.player ORDER BY p.player""", (-cid, cid))

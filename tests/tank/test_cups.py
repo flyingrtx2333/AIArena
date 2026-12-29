@@ -130,6 +130,32 @@ class CupTests(unittest.TestCase):
         self.assertEqual(self.chat.call_count, 2)
         self.assertEqual(self.cups.detail(cid, True)["done"], 4)
 
+    def test_standins_keep_their_portrait_but_compete_and_bill_by_route(self):
+        luna, kimi = self.body["models"]
+        grok, claude = "grok@" + luna, "claude@" + luna
+        with patch.dict(MODELS, {grok: ROUTES[luna], claude: ROUTES[luna]}):
+            for invalid in ([luna, grok], [grok, claude], ["claude@" + kimi, luna]):
+                with self.assertRaises(ValueError):
+                    self.cups.create({**self.body, "models": invalid})
+            cid = self.cups.create({**self.body, "models": [grok, kimi]})
+        # A change to the live bindings cannot redirect an existing entry.
+        self.restart()
+        self.cups._run(cid, self.pool)
+        data = self.cups.detail(cid, True)
+        self.assertEqual(data["status"], "finished")
+        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(data["players"][0]["model"], grok)
+        self.assertIn(grok, self.cups.duel(cid, 1, True)["matches"][0]["config"]["models"].values())
+        guest = self.cups.detail(cid, False)
+        self.assertEqual(guest["players"][0]["label"], "Grok")
+        self.assertNotIn("gpt-6-luna", json.dumps([guest, self.cups.duel(cid, 1, False)]))
+        db = self.manager.db
+        self.assertEqual(db.execute("SELECT model,cast_model FROM calls WHERE match_id=? AND seat='1'",
+                                    (-cid,)).fetchone(), (luna, grok))
+        self.assertEqual(sqlite_token_totals(db, game="tank"), {luna: 130, kimi: 130})
+        self.assertEqual({r["model"]: r["matches"] for r in totals("tank", db, int(time.time()))},
+                         {luna: 2, kimi: 2})
+
     def test_all_models_can_write_before_any_returns(self):
         # Block every response until the whole field has entered the transport.
         # Even a single queued writer would prevent this barrier from opening.

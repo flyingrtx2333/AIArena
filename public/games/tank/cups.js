@@ -2,7 +2,7 @@ import {
   describeModel, escHtml as esc, modelLogoSvg, pickerIdentity, pickerSearchKey, pickerSeries, providerIconSvg, shortModelName,
 } from '/shared/providers-modal.js'
 import { english, localPath, t } from '/shared/locale.js'
-import { modelSearchTerms, routeKey } from '/shared/model-names.js'
+import { family, modelSearchTerms, routeKey, standIn } from '/shared/model-names.js'
 import { upstreamVendors } from '/shared/model-text.js'
 import { drawArena } from './ricochet.js'
 
@@ -97,15 +97,17 @@ function preview(canvas, state, label = seat => seat) {
   else mapResize.observe(canvas)
 }
 
+const standInLabel = english ? 'Stand-in' : '代演'
 function cupModels(data) {
-  return Object.keys(data.models).filter(key => key.includes('|') && routeKey(key) === key).map((key, index) => {
+  const keys = Object.keys(data.models).filter(key => key.includes('|') && Object.hasOwn(data.models, routeKey(key)))
+  return keys.map((key, index) => {
     const { provider, providerLabel, model, source } = describeModel(key, data.models, data.profiles)
-    const { brand, label, name } = pickerIdentity(key, model)
+    const { brand, label, name, actor } = pickerIdentity(key, model)
     const vendors = [[provider, providerLabel]]
     if (source) vendors.push(upstreamVendors.get(source) || [source, source])
-    const search = [key, label, t(label), ...vendors.flatMap(([id, text]) => [id, text, t(text)]), ...modelSearchTerms(key)]
-      .map(pickerSearchKey).join('\n')
-    return { key, index, brand, label, name, provider, vendors, search }
+    const terms = [key, label, t(label), ...vendors.flatMap(([id, text]) => [id, text, t(text)]), ...modelSearchTerms(key)]
+    if (actor) terms.push(standInLabel, ...modelSearchTerms(actor))
+    return { key, index, route:routeKey(key), brand, label, name, actor, provider, vendors, search:terms.map(pickerSearchKey).join('\n') }
   })
 }
 
@@ -114,7 +116,8 @@ async function setup() {
   const data = await request('/api/games/tank/status')
   if (data.spectator) throw Error('请以站长身份登录后创建锦标赛')
   const models = cupModels(data)
-  const selected = new Set(), maps = new Map()
+  const routeCount = new Set(models.map(m => m.route)).size
+  const selected = new Map(), maps = new Map()
   const history = data.matches.filter(m => m.config.seats?.length <= 4 && Number.isSafeInteger(m.seed))
   const current = history.find(m => m.id === data.id)
   find('#cup-content').innerHTML = `<form id="cup-form">
@@ -130,8 +133,9 @@ async function setup() {
         </div>
         <div class="cup-models">${pickerSeries(models, m => `
           <label title="${esc(m.key)}"><input type="checkbox" value="${m.index}">
-            <span><strong>${esc(m.name)}</strong>
+            <span><strong>${m.actor ? `<b class="cup-standin">${standInLabel}</b> ${modelLogoSvg(m.route)}` : ''}${esc(m.name)}</strong>
               <small>${m.vendors.map(([id, text]) => `<span>${providerIconSvg(id)}${esc(t(text))}</span>`).join('')}</small>
+              <small class="cup-alternate" hidden></small>
             </span>
           </label>`)}</div>
         <p class="cup-empty" role="status" id="cup-none" hidden>没有匹配的模型</p>
@@ -178,13 +182,17 @@ async function setup() {
   function update() {
     const n = selected.size, m = maps.size
     find('#map-count').textContent = m + ' / 10'
-    find('#player-count').textContent = n + ' / ' + models.length
+    find('#player-count').textContent = n + ' / ' + routeCount
     find('#cup-total').textContent = sizeText(n,m) + ' · ' + gameCount(n * (n-1) * m)
     find('#cup-cost').textContent = english ? `${n} initial calls · Repairs extra` : `初始请求 ${n} 次 · 自修另计`
     submit.disabled = saving || n < 2 || n > 32 || !m || [...maps.values()].includes(null)
     for (const box of boxes) {
-      box.checked = selected.has(box.value)
-      box.disabled = !box.checked && n >= 32
+      const choice = selected.get(models[box.value].route)
+      box.checked = choice?.index === Number(box.value)
+      box.disabled = !choice && n >= 32
+      const alternate = box.parentElement.querySelector('.cup-alternate')
+      alternate.hidden = !choice || box.checked
+      if (!alternate.hidden) alternate.textContent = english ? `Selected as ${t(choice.label)}` : `同一模型已选 ${t(choice.label)}`
     }
   }
   const list = find('#cup-maps')
@@ -246,14 +254,19 @@ async function setup() {
     find('#cup-none').hidden = !boxes.length || boxes.some(box => !box.parentElement.hidden)
   }
   find('#cup-all').onclick = () => {
-    boxes.forEach(b => { if (!b.parentElement.hidden && selected.size < 32) selected.add(b.value) })
+    // Prefer the native portrait, preserving any explicit choice already made.
+    const visible = boxes.filter(b => !b.parentElement.hidden).map(b => models[b.value])
+    for (const model of visible.sort((a,b) => Boolean(a.actor) - Boolean(b.actor))) {
+      if (selected.size >= 32) break
+      if (!selected.has(model.route)) selected.set(model.route, model)
+    }
     update()
   }
   find('#cup-clear').onclick = () => { selected.clear(); update() }
   roster.onchange = e => {
-    const box = e.target
-    if (box.checked) selected.add(box.value)
-    else selected.delete(box.value)
+    const model = models[e.target.value]
+    if (e.target.checked) selected.set(model.route, model)
+    else selected.delete(model.route)
     update()
   }
   find('#cup-search').onkeydown = e => {
@@ -267,7 +280,7 @@ async function setup() {
     try {
       const created = await post({action:'cup_new', name:find('#cup-name').value.trim(),
         shell_speed:Number(find('#cup-speed').value), max_bounces:Number(find('#cup-bounces').value),
-        seeds:[...maps.keys()], models:[...selected].map(i => models[i].key)})
+        seeds:[...maps.keys()], models:[...selected.values()].map(m => m.key)})
       location.replace('?cup=' + created.cup)
     } catch (ex) { saving = false; update(); error(ex.message) }
   }
@@ -276,11 +289,16 @@ async function setup() {
 
 
 function name(p) {
-  return shortModelName(p.label)
+  const actor = standIn(p.model)
+  const model = shortModelName(p.label)
+  if (!actor) return model
+  const role = family(actor)
+  if (model === role) return role + ' · ' + standInLabel
+  return english ? `${role} via ${model}` : `${role}（${model} 代演）`
 }
 
 function player(p, compact = false) {
-  return `<span class="cup-player" title="${esc(p.label)}">${modelLogoSvg(p.model)}
+  return `<span class="cup-player" title="${esc(p.label)}">${modelLogoSvg(standIn(p.model) || p.model)}
     <span>${compact ? '' : esc(name(p))} <em>#${p.id + 1}</em></span></span>`
 }
 
@@ -386,8 +404,8 @@ const views = {rank:rankings, matrix, games:schedule, stats:statistics, code:pro
 
 async function showUsage(c, modal) {
   const {rows} = await request('/api/games/tank/calls?id=-' + c.id)
-  const models = Object.fromEntries(c.players.map(p => [p.model,p.label]))
-  const seats = Object.fromEntries(c.players.map(p => [String(p.id+1),p.model]))
+  const models = Object.fromEntries(c.players.map(p => [routeKey(p.model),p.label]))
+  const seats = Object.fromEntries(c.players.map(p => [String(p.id+1),routeKey(p.model)]))
   modal.open({
     match:{id:-c.id, config:{models:seats}}, models, calls:rows, matches:[], currentOnly:true,
     loadDetail:async (seq,signal) => {
