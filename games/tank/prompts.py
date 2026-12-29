@@ -13,12 +13,13 @@ from games.tank.physics import (
     arena_obstacles,
     bearing,
     heading,
+    reach,
     shell_speed,
 )
 
-_ROLE = "你操控一辆坦克，目标击毁对手并存活。对局程序已计算来弹。按直觉立即出招，别列算式。"
+_ROLE = "你操控一辆坦克，目标击毁对手并存活。到回合上限仍有多辆车存活则平局。直接出招。"
 _RULES = (
-    "一击淘汰。各车同时先射后移，碰墙反弹可自伤，遇墙滑行。"
+    "一击淘汰。各车从起点同时开火，车弹同步移动。炮弹可跨回合飞行，碰墙反弹可自伤，车遇墙滑行。"
     "左上原点，右0°下90°左180°上270°顺时针。"
 )
 _CONTROLS = "移动角move与炮口角aim独立，均为0至359的整数，move=-1原地。fire决定是否开火。"
@@ -91,6 +92,38 @@ def _screened(a, b, walls):
     return False
 
 
+def _motion(tank):
+    if "vx" not in tank or "vy" not in tank:
+        return ""
+    vx, vy = tank["vx"], tank["vy"]
+    dist = math.hypot(vx, vy)
+    return f" 上轮向{bearing(vx, vy)}°移{dist:.2f}" if dist > .01 else " 上轮静止"
+
+
+def turn_report(frame):
+    """Summarize a settled frame, using only public motion and projectile IDs."""
+    if not frame.get("motion"):
+        return ""
+    _, starts, shells = frame["motion"][0]
+    # Tick zero contains existing shells followed by this turn's launches.
+    launched = {owner: sid for sid, owner, *_ in shells}
+    parts = []
+    for seat, (x, y) in starts.items():
+        tank = frame["tanks"][seat]
+        # Motion starts are serialized at three decimals. Avoid double rounding
+        # them to two, which can make a stationary tank appear to move.
+        start, end = f"{x:.3f},{y:.3f}", f"{tank['x']:.3f},{tank['y']:.3f}"
+        drive = f"{start}→{end}" if start != end else f"{start}原地"
+        shot = f"发#{launched[seat]}@{tank['angle']}°" if tank.get("fired") else "停火"
+        parts.append(f"{seat} {drive} {shot}")
+        if miss := tank.get("near_miss"):
+            parts.append(f"{miss['owner']}#{miss['shell_id']}擦过{seat}")
+    for hit in frame.get("events", ()):
+        if hit["type"] == "kill":
+            parts.append(f"{hit['owner']}#{hit['shell_id']}击毁{hit['seat']}")
+    return f"第{frame['turn']}回合 " + " | ".join(parts)
+
+
 def build_prompts(st, seat, *, protocol="tool", scan=None, arena=None):
     """Every model and retry sees the same battlefield for a given seat."""
     me = st["tanks"][seat]
@@ -103,20 +136,28 @@ def build_prompts(st, seat, *, protocol="tool", scan=None, arena=None):
         f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
         _wall_map(st["walls"]),
     ]
+    if st.get("recent_report"):
+        lines.append("【已结算战报】起点→终点，#弹号@开火角\n" + st["recent_report"])
     lines.extend((
         f"【对局程序·第{st['turn'] + 1}回合】上限{st['max_turns']}，新弹速度{shell_speed(st):g}",
-        f"我({seat}) {me['x']:.2f},{me['y']:.2f} 炮口{me['angle']}° {radar.clearance(st, seat, arena=arena)}",
+        f"我({seat}) {me['x']:.2f},{me['y']:.2f}{_motion(me)} "
+        f"炮口{me['angle']}° {radar.clearance(st, seat, arena=arena)}",
     ))
     for s, t in st["tanks"].items():
         if s == seat or not t["alive"]:
             continue
         dx, dy = t["x"] - me["x"], t["y"] - me["y"]
-        vx, vy = t.get("vx", 0), t.get("vy", 0)
-        dist = math.hypot(vx, vy)
-        motion = f"上轮向{bearing(vx, vy)}°移{dist:.1f}" if dist > .01 else "上轮静止"
+        gap = math.hypot(dx, dy)
+        change = ""
+        if st["turn"]:
+            before = math.hypot(dx - t.get("vx", 0) + me.get("vx", 0),
+                                dy - t.get("vy", 0) + me.get("vy", 0))
+            if abs(before - gap) >= .01:
+                change = f"（上轮{'拉近' if before > gap else '拉远'}{abs(before - gap):.2f}）"
+        out_of_range = "，本回合新弹够不到" if gap > reach(st) else ""
         sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
-        lines.append(f"敌({s}) {t['x']:.2f},{t['y']:.2f} {motion} 炮口{t['angle']}° "
-                     f"相距{math.hypot(dx, dy):.2f} 我看敌方位{bearing(dx, dy)}° 车心连线{sight}")
+        lines.append(f"敌({s}) {t['x']:.2f},{t['y']:.2f}{_motion(t)} 炮口{t['angle']}° "
+                     f"相距{gap:.2f}{change} 我看敌方位{bearing(dx, dy)}° 车心连线{sight}{out_of_range}")
     arcs = radar.return_arcs(st, seat, None, arena=arena)
     if arcs:
         lines.append(f"原地开火时，aim={arcs}°会反弹回自己(未计拦截，移动后范围会变)")
@@ -164,4 +205,4 @@ def retry_notice(warning, truncated):
 
 
 def confirm_hint(warning):
-    return warning + "由你决定，重复原动作即确认。只提交一次指令。"
+    return warning + "请核对风险，重新提交一次最终动作。"

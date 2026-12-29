@@ -106,7 +106,11 @@ def submission(platform, model, preference, *, radio=False, faces=()):
             "json_schema": {"name": "submit_turn", "schema": tool["function"]["parameters"]},
         }
         return "json", tool, {"response_format": output}
-    return "tool", tool, {"tools": [tool], "tool_choice": "auto"}
+    return "tool", tool, {
+        "tools": [tool],
+        "tool_choice": {"type": "function", "function": {"name": "submit_turn"}},
+        "parallel_tool_calls": False,
+    }
 
 
 def _valid(args, tool):

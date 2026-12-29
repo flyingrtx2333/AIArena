@@ -139,10 +139,6 @@ class RequestFrame:
 
     def feedback(self, reply, raw, hint, *, warning=False):
         self.messages = _with_feedback(self.messages, reply.text, reply.calls, raw, hint, warning=warning)
-        if "tools" in self.request and len(self.messages) > 2:
-            self.request["tool_fallback"] = turn_tool.plain_history(
-                self.messages, self.tool, prompts.JSON_SYSTEM_PROMPT
-            )
 
 
 def _build_request_frame(turn, route, action_only, notice=""):
@@ -180,6 +176,10 @@ class Reply:
 
 
 def _invoke_model(route, frame, limit, on_chunk):
+    if "tools" in frame.request:
+        frame.request["tool_fallback"] = turn_tool.plain_history(
+            frame.messages, frame.tool, prompts.JSON_SYSTEM_PROMPT
+        )
     try:
         text, usage = connections.chat(
             route.platform, route.token, route.model, "", limit,
@@ -215,6 +215,10 @@ def _review_order(turn, act, attempt):
     # A new line, expression or idle barrel angle does not change the trajectory.
     proposal = (act["move"], act["aim"] if act["fire"] else None)
     if proposal == attempt.previous or attempt.reviews >= MAX_REVIEWS:
+        return ""
+    # A full set of dangerous bearings alone says nothing about holding,
+    # interception or an earlier kill. Require a single proven forced hit.
+    if len(turn.scan.own_danger) == 360 and radar.forced_hit(turn.state, turn.seat, arena=turn.arena):
         return ""
     warning = ricochet.action_warning(turn.state, turn.seat, act, check_stall=not attempt.reviews, arena=turn.arena)
     if not warning:
@@ -289,6 +293,12 @@ def _run_decision(turn, route, attempt, record, publish, speak):
         record(start, sends, thought=thought, response=json.dumps(rejected, ensure_ascii=False), usage=reply.usage)
         if publish:
             publish(turn.seat, warning + "等待原模型重新决定…")
+        if turn.moment and not attempt.action_only:
+            # Do not ask the model to repeat a performance or replay a tool
+            # call whose radio and expression no longer belong to the schema.
+            attempt.action_only = True
+            frame = _build_request_frame(turn, route, True, prompts.resume_notice(warning, ""))
+            continue
         if attempt.reviews == MAX_REVIEWS:
             # Earlier feedback can contain obsolete angles or the same call ID.
             frame = _build_request_frame(turn, route, attempt.action_only)

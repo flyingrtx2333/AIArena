@@ -109,11 +109,12 @@ def action_warning(state, seat, action, *, check_stall=True, arena=None):
                 f"会在本回合第{hit['tick']}/{STEPS}步击中自己。{reason}")
     # Warn while the model can still change this drive. Only extrapolate
     # rounds already in flight, never the opponent's pending order.
-    trap = radar.forced_enemy_hit(state, seat, after=action, arena=arena)
+    trap = radar.forced_hit(state, seat, after=action, arena=arena)
     if trap:
-        shell_id, tick = trap
-        return (f"下回合敌弹预警，{action['plan']}尚未执行。若按此走位到达终点、对局继续且"
-                f"{shell_id}号敌弹未被拦截，下一回合第{tick}步以内所有走位（含原地）"
+        shell, tick = trap
+        label, source = ("自伤", "己弹") if shell["owner"] == seat else ("敌弹", "敌弹")
+        return (f"下回合{label}预警，{action['plan']}尚未执行。若按此走位到达终点、对局继续且"
+                f"{shell['id']}号{source}未被拦截，下一回合第{tick}步以内所有走位（含原地）"
                 "都会与它相交。本回合仍可改招。")
     # An early win ends the simulated drive, and a useful slide is not a stall.
     if check_stall and action["move"] is not None and not preview.get("result"):

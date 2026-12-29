@@ -763,6 +763,7 @@ def chat(
     *,
     router_preview=None,
     tool_fallback=None,
+    parallel_tool_calls=None,
     single_attempt=False,
 ):
     if not VALID.fullmatch(model) or (token and token in model):
@@ -780,7 +781,9 @@ def chat(
     if tools:
         body["tools"] = tools
         body["tool_choice"] = tool_choice or "auto"
-        if tool_fallback is None and not single_attempt:
+        if parallel_tool_calls is not None:
+            body["parallel_tool_calls"] = parallel_tool_calls
+        elif tool_fallback is None and not single_attempt:
             body["parallel_tool_calls"] = True
     limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
     body[limit_key] = limit
@@ -846,7 +849,10 @@ def chat(
                 raise
             time.sleep(1.5)
             data = send(body)
-        elif exc.status == 400 and (tools or response_format) and failure_kind(exc) == "parameters":
+        elif (exc.status == 400 and (tools or response_format) and failure_kind(exc) == "parameters") or (
+            exc.status == 422 and tools and parallel_tool_calls is False and failure_kind(exc) != "reasoning"
+            and any(name in str(exc).lower() for name in ("tool_choice", "parallel_tool_calls", "tools"))
+        ):
             # Retry schema incompatibility once, without modifying reasoning or budget.
             drop = {"response_format", "tools", "tool_choice", "parallel_tool_calls"}
             fallback = {k: v for k, v in body.items() if k not in drop}

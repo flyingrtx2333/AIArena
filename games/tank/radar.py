@@ -201,7 +201,7 @@ def rebound_risk(st, seat, move, aim, *, arena=None):
     )
 
 
-def _covers_drive(start, others, speed, pts):
+def _covers_drive(start, others, speed, pts, *, own=False):
     """A sufficient bound, including staying still, without ranking moves.
 
     At tick i the hull centre cannot have moved farther than i drive steps.
@@ -209,7 +209,7 @@ def _covers_drive(start, others, speed, pts):
     shot could reach another tank first. Never infer this from 360 angles
     alone: those exclude holding and ignore interceptions.
     """
-    for i, (x, y, _) in enumerate(pts[1:], 1):
+    for i, (x, y, bounces) in enumerate(pts[1:], 1):
         reach = MOVE_DIST * i / STEPS
         if reach >= HIT_R:
             break
@@ -218,12 +218,12 @@ def _covers_drive(start, others, speed, pts):
             if (math.dist(other, (x, y)) <= HIT_R + reach
                     or math.dist(other, start) <= HIT_R + reach + speed * i / STEPS):
                 return None
-        if math.dist(start, (x, y)) + reach < HIT_R - 1e-9:
+        if (not own or bounces) and math.dist(start, (x, y)) + reach < HIT_R - 1e-9:
             return i
     return None
 
 
-def forced_enemy_hit(st, seat, *, shell_id=None, after=None, arena=None):
+def forced_hit(st, seat, *, shell_id=None, after=None, arena=None, enemy_only=False):
     """Check this frame or the end of one submitted drive if play continues.
 
     A stationary opponent may die in the preview but move in the actual
@@ -242,13 +242,19 @@ def forced_enemy_hit(st, seat, *, shell_id=None, after=None, arena=None):
     wall = arena.shell_blocked
     speed = shell_speed(st, ahead=int(after is not None))
     for b in st["shells"]:
-        if b["owner"] == seat or (shell_id is not None and b["id"] != shell_id):
+        own = b["owner"] == seat
+        if (enemy_only and own) or (shell_id is not None and b["id"] != shell_id):
             continue
         pts = track(b, wall, offset + STEPS, st.get("max_bounces"))[offset:]
-        tick = _covers_drive(start, others, speed, pts)
+        tick = _covers_drive(start, others, speed, pts, own=own)
         if tick:
-            return b["id"], tick
+            return b, tick
     return None
+
+
+def forced_enemy_hit(st, seat, *, shell_id=None, after=None, arena=None):
+    hit = forced_hit(st, seat, shell_id=shell_id, after=after, arena=arena, enemy_only=True)
+    return (hit[0]["id"], hit[1]) if hit else None
 
 
 def observe(st, seat, *, arena=None):
