@@ -16,7 +16,7 @@ class ValueTests(unittest.TestCase):
         self.now = 2 * WEEK
         self.db.executescript("""
             CREATE TABLE matches(id INTEGER PRIMARY KEY, latest, result, config);
-            INSERT INTO matches VALUES(1,5,'winner','{}'),(2,1,'','{}'),(3,3,'null','{}'),
+            INSERT INTO matches VALUES(1,5,'winner','{"decision_mode":"program"}'),(2,1,'','{}'),(3,3,'null','{}'),
                 (4,1,'winner','{"demo":true}'),(5,0,'winner','{}');
             CREATE TABLE calls(match_id, model, created, failed, input_tokens, output_tokens,
                                cached_tokens, reasoning_tokens, thought, response, seconds,
@@ -52,6 +52,15 @@ class ValueTests(unittest.TestCase):
         for game, ok in (("mafia", 2), ("junqi", 1)):
             row, = totals(game, self.db, self.now)
             self.assertEqual((row["calls"], row["ok"]), (3, ok))
+
+    def test_tank_value_excludes_old_modes_only_for_tank(self):
+        self.db.executescript("""
+            INSERT INTO matches VALUES(6,5,'winner','{}'),(7,5,'winner','{"decision_mode":"realtime"}');
+        """)
+        for mid in (1, 6, 7):
+            self.record(mid)
+        self.assertEqual(totals("tank", self.db, self.now)[0]["matches"], 1)
+        self.assertEqual(totals("tetris", self.db, self.now)[0]["matches"], 3)
 
     def test_legacy_adjustment_and_cutoff(self):
         self.record(reply='{"adjusted":true}')

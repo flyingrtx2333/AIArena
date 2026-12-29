@@ -36,9 +36,10 @@ class TestGamesPlatform(unittest.TestCase):
             {
                 "winner": "A",
                 "result": "A 胜出（生存胜利）",
-                "config": {"models": {"A": "p|m1", "B": "p|m2"}},
+                "config": {"decision_mode": "program", "models": {"A": "p|m1", "B": "p|m2"}},
             }
         ]
+        tk.extend(te)  # Legacy tanks are excluded, while Tetris still counts.
         lb = games.global_leaderboard(so, te, tk, {"p|m1": "Model One", "p|m2": "Model Two"})
         self.assertEqual(lb[0]["model_key"], "p|m1")
         self.assertEqual(lb[0]["wins"], 2)

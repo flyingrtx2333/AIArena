@@ -140,7 +140,7 @@ class Standins(unittest.TestCase):
         self.assertEqual((call["model"], call["cast_model"]), (LUNA, CLAUDE))
         self.assertEqual(game._resume_calls(mid, 1, lineup)[0]["B"]["model"], CLAUDE)
         self.assertFalse(game._resume_calls(mid, 1, {"B": LUNA})[0])
-        match = dict(config={"models": lineup}, winner="B")
+        match = dict(config={"models": lineup, "decision_mode": "program"}, winner="B")
         rows = leaderboard({"tank": [match]}, catalog.MODELS, {"tank": {LUNA: 135}})
         self.assertEqual([(r["model_key"], r["matches"], r["wins"], r["tokens"]) for r in rows],
                          [(LUNA, 2, 1, 135)])

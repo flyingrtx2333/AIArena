@@ -3,6 +3,7 @@
 import sqlite3
 from pathlib import Path
 
+from aiarena.matches.replay_cache import PUBLIC_MATCH
 from aiarena.models.model_names import route_key
 from aiarena.registry import schema
 
@@ -39,12 +40,22 @@ def _extract_simple_winners(match):
     return {w for w in str(winner).split(",") if w}
 
 
-def sqlite_token_totals(db_path, in_col="input_tokens", out_col="output_tokens"):
+def ranked_match_sql(game):
+    """The tank rankings share one pool of finished programming matches."""
+    if game == "tank":
+        return PUBLIC_MATCH + " AND json_extract(config, '$.decision_mode') = 'program'"
+    return PUBLIC_MATCH
+
+
+def sqlite_token_totals(db_path, in_col="input_tokens", out_col="output_tokens", *, game=None):
     """Read cumulative input+output tokens per model from a game SQLite DB (read-only)."""
     def totals(conn):
+        scope = ""
+        if game == "tank":
+            scope = f" AND match_id IN (SELECT id FROM matches WHERE {ranked_match_sql(game)})"
         rows = conn.execute(
             f"SELECT model, SUM(COALESCE({in_col},0)+COALESCE({out_col},0)) FROM calls "
-            "WHERE model IS NOT NULL AND model != '' GROUP BY model"
+            f"WHERE model IS NOT NULL AND model != ''{scope} GROUP BY model"
         )
         return {m: int(total) for m, total in rows if total}
 
@@ -115,6 +126,10 @@ def leaderboard(archives, labels=None, tokens_by_game=None):
                 continue
             cfg = m.get("config") or {}
             if cfg.get("demo"):
+                continue
+            if game_id == "tank" and (
+                cfg.get("decision_mode") != "program" or m.get("latest") == 0 or m.get("result") == "null"
+            ):
                 continue
             models = cfg.get("models") or {}
             if not models:

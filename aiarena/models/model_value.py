@@ -3,7 +3,8 @@
 import threading
 import time
 
-from aiarena.matches.replay_cache import PUBLIC_MATCH, revision
+from aiarena.lobby.leaderboard import ranked_match_sql
+from aiarena.matches.replay_cache import revision
 from aiarena.models import router_pricing
 from aiarena.registry import schema
 
@@ -48,7 +49,7 @@ def _window(game, db, now):
                {prompt} AS inp, {completion} AS outp, {cache} AS hits, {reasoning} AS reasoning,
                {verdict_sql(game)} AS ok
         FROM calls
-        WHERE match_id IN (SELECT id FROM matches WHERE {PUBLIC_MATCH})
+        WHERE match_id IN (SELECT id FROM matches WHERE {ranked_match_sql(game)})
           AND {stamp} > ?
     """
     return _aggregate(db, source, (game, now - WEEK), now)

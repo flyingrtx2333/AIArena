@@ -44,11 +44,11 @@ class PublicLobby(unittest.TestCase):
         self.writer.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE matches(id INTEGER PRIMARY KEY, created, latest, result, winner, config);
-            CREATE TABLE calls(model, input_tokens, output_tokens);
+            CREATE TABLE calls(model, input_tokens, output_tokens, match_id);
             CREATE TABLE meta(key, value);
             INSERT INTO meta VALUES('active','7');
-            INSERT INTO matches VALUES(7, 10, 3, 'won', 'A', '{"models":{"A":"local"}}');
-            INSERT INTO calls VALUES('local', 8, 2);
+            INSERT INTO matches VALUES(7, 10, 3, 'won', 'A', '{"models":{"A":"local"},"decision_mode":"program"}');
+            INSERT INTO calls VALUES('local', 8, 2, 7);
         """)
         self.guard = threading.Condition()
         self.reader = PublicArchive("tank", self.writer, self.guard)
@@ -65,8 +65,28 @@ class PublicLobby(unittest.TestCase):
         self.assertNotIn("private", first[0][0]["config"])
         self.assertIs(self.reader.summary()[0], first)
         with self.writer:
-            self.writer.execute("INSERT INTO calls VALUES('local', 3, NULL)")
+            self.writer.execute("INSERT INTO calls VALUES('local', 3, NULL, 7)")
         self.assertEqual(self.reader.summary()[0][1], {"local": 13})
+
+    def test_tank_standings_keep_only_finished_programs_without_hiding_history(self):
+        from aiarena.lobby.leaderboard import leaderboard
+
+        with self.writer:
+            self.writer.executescript("""
+                INSERT INTO matches VALUES
+                  (1,1,2,'won','A','{"models":{"A":"local"}}'),
+                  (2,2,5,'won','A','{"models":{"A":"local"},"decision_mode":"realtime"}'),
+                  (3,3,4,'','','{"models":{"A":"local"},"decision_mode":"program"}'),
+                  (4,4,7,'won','A','{"models":{"A":"local"},"decision_mode":"program","demo":true}'),
+                  (5,5,8,'draw','','{"models":{"A":"local"},"decision_mode":"program"}');
+                INSERT INTO calls SELECT 'local', 100, 5, id FROM matches WHERE id < 7;
+            """)
+        (matches, tokens, _), _ = self.reader.summary()
+        self.assertEqual(len(matches), 6)
+        self.assertEqual(tokens, {"local": 115})
+        rows = leaderboard({"tank": matches}, tokens_by_game={"tank": tokens})
+        self.assertEqual([(r["wins"], r["matches"], r["tokens"]) for r in rows], [(1, 2, 115)])
+        self.assertEqual({m["id"] for m in self.reader.matches(limit=None)}, {1, 2, 5, 7})
 
     def test_memory_summary_does_not_cache_uncommitted_rows(self):
         with closing(sqlite3.connect(":memory:")) as db:

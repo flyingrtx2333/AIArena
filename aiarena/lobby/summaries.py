@@ -104,16 +104,18 @@ class PublicArchive:
         # Project only public standings fields, never frames or transcripts.
         game = schema(self.game)
         winner = "NULL" if game.json_result else "winner"
+        mode = "json_extract(config, '$.decision_mode')" if self.game == "tank" else "NULL"
         rows = self.db.execute(
             f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
-            "json_extract(config, '$.demo') FROM matches ORDER BY id DESC"
+            f"json_extract(config, '$.demo'), {mode} FROM matches ORDER BY id DESC"
         )
         matches = [
             dict(id=mid, created=created, latest=latest, result=json.loads(result) if game.json_result else result,
-                 winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo))
-            for mid, created, latest, result, won, models, demo in rows
+                 winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo,
+                                         **({"decision_mode": decision} if decision else {})))
+            for mid, created, latest, result, won, models, demo, decision in rows
         ]
-        totals = sqlite_token_totals(self.db, game.prompt, game.completion)
+        totals = sqlite_token_totals(self.db, game.prompt, game.completion, game=self.game)
         row = self.db.execute(game.active).fetchone()
         mid = int(row[0]) if row else None
         latest = next((m["latest"] for m in matches if m["id"] == mid), 0)
