@@ -70,6 +70,35 @@ class CupTests(unittest.TestCase):
         self.assertFalse(self.cups.listing(True)["cups"])
         self.chat.assert_not_called()
 
+    def test_all_models_can_write_before_any_returns(self):
+        # Block every response until the whole field has entered the transport.
+        # Even a single queued writer would prevent this barrier from opening.
+        models = [f"demo|bot-{i}" for i in range(32)]
+        barrier = threading.Barrier(len(models) + 1, timeout=8)
+        release = threading.Event()
+
+        def write(*args, **kwargs):
+            barrier.wait()
+            release.wait(8)
+            return CODE, USAGE
+
+        self.chat.side_effect = write
+        with patch.dict(MODELS, {key: key for key in models}):
+            cid = self.cups.create({**self.body, "models": models})
+            self.manager.start()
+            try:
+                barrier.wait()
+                players = self.cups.detail(cid, True, after=0)["players"]
+                self.assertEqual([p["phase"] for p in players], ["writing"] * len(models))
+                self.cups.control(dict(action="cup_pause", cup=cid))
+            finally:
+                release.set()
+                self.cups.close()
+            data = self.cups.detail(cid, True, after=0)
+            self.assertEqual(self.chat.call_count, len(models))
+            self.assertEqual((data["status"], data["done"]), ("paused", 0))
+            self.assertTrue(all(p["phase"] == "ready" and p["attempts"] == 1 for p in data["players"]))
+
     def test_frozen_scripts_no_active_change_and_usage_privacy(self):
         before = self.manager.status_payload()
         cid = self.cups.create({**self.body, "models": list(ROUTES), "seeds": [5, 7]})

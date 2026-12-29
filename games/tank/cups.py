@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_names import family, program_cast, route_key
@@ -142,7 +142,7 @@ class Cups:
     def _loop(self):
         # One tournament game at a time, two isolated sandbox seats. Never run
         # physics, network requests or sandbox workers under the free-play lock.
-        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="Cup") as pool:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="CupDuel") as pool:
             while not self.stop.is_set():
                 self.wake.clear()
                 if self.stop.is_set():
@@ -162,7 +162,7 @@ class Cups:
                         self.db.execute("""UPDATE tank_cups SET status='failed',error='赛事中断，请检查沙盒或存储后继续'
                             WHERE id=? AND status='running'""", (cid,))
 
-    def _prepare(self, cid, state, player):
+    def _prepare(self, cid, state, views, player):
         index, model, repaired = player
 
         def progress(started, repairing):
@@ -193,8 +193,6 @@ class Cups:
         try:
             if not _entry(model):
                 raise ValueError
-            features = program.check_sandbox()
-            views = {s: features(state, s) for s in "AB"}
             program.generate(state, str(index + 1), model, validate, save, progress, can_repair=not repaired)
             return
         except program.BadStrategy as exc:
@@ -212,10 +210,14 @@ class Cups:
             ).fetchall()
         if pending:
             opening = self.frame(cid, 1, 0)["state"]
-            jobs = [pool.submit(self._prepare, cid, opening, p) for p in pending]
-            wait(jobs)
-            for job in jobs:
-                job.result()
+            # Validation serializes the same two opening views into fresh sandboxes.
+            # Compute them once and start every pending model in the same batch.
+            features = program.check_sandbox()
+            views = {s: features(opening, s) for s in "AB"}
+            with ThreadPoolExecutor(max_workers=len(pending), thread_name_prefix="CupWriter") as writers:
+                jobs = [writers.submit(self._prepare, cid, opening, views, p) for p in pending]
+                for job in jobs:
+                    job.result()
         with self.lock, self.db:
             if not self._running(cid):
                 return

@@ -11,235 +11,361 @@
   .mini .arena-bar .game-brand { display:none }
 }
 
+/* The tournament shares the lobby's dark surfaces; the battlefield stays light. */
 #cup-hall {
-  --blue:#154fe4;
-  --soft:#5b6986;
-  --border:#dfe5f1;
+  --page-margin:clamp(20px,3.125vw,64px);
+  --space:clamp(18px,1.9vw,32px);
+  --line:#ffffff24;
+  --soft:#a7a7b1;
+  --cyan:#66e1ff;
+  --ink:#f7f7f8;
+  --surface:#0e0e11;
   height:100dvh;
   overflow:auto;
-  background:radial-gradient(ellipse 74% 410px at 70% -100px,#dce5ff,transparent),#f3f6fc;
-  color:#171f37;
-  font-size:14px;
+  color-scheme:dark;
+  color:var(--ink);
+  background:#000001;
+  font:400 .875rem/1.4 -apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif;
   font-variant-numeric:tabular-nums;
-  padding-bottom:45px;
+  padding:0 var(--page-margin) max(16px,env(safe-area-inset-bottom));
 }
-#cup-hall :is(button,select,input,.cup-primary) {
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  min-height:36px;
-  padding:7px 13px;
-  font:inherit;
-  font-weight:550;
-  background:#fff;
-  border:1px solid #d7def0;
-  border-radius:9px;
-  cursor:pointer;
-  transition:background .12s, border-color .12s;
-}
-#cup-hall :is(button,select,input,.cup-primary):hover { border-color:#819de8 }
-#cup-hall :focus-visible { outline:3px solid #88b1ff; outline-offset:2px }
-#cup-hall input { min-width:0; cursor:text; font-weight:450 }
-#cup-hall button:disabled { opacity:.5; cursor:default }
-#cup-hall .cup-primary { color:white; border:1px solid var(--blue); background:var(--blue); font-weight:700 }
-#cup-hall .cup-primary:hover { background:#083ac4 }
 #cup-hall :is(h1,h2,figure) { margin:0 }
-#cup-hall h1 { font-size:clamp(23px,3vw,32px); letter-spacing:-.035em; overflow-wrap:anywhere }
-#cup-hall h2, #cup-hall label[for=cup-name] { flex:1; font-weight:750; font-size:16px }
-#cup-hall small { display:block; color:var(--soft); font-size:12px; font-weight:450 }
-#cup-hall h2 small { display:inline-block; margin-left:5px; font-size:13px }
-#cup-hall svg { flex:none; width:22px; height:22px }
-.cup-top { background:#ffffffed; border-bottom:1px solid var(--border) }
-#cup-content, .cup-top>div, #cup-error { width:min(1150px,93%); margin-inline:auto }
-.cup-top>div,.cup-brand,.cup-actions,.cup-heading,.cup-row,.cup-progress,.cup-map-picker,#cup-form footer,.cup-archive a,.cup-filters {
-  display:flex;
-  align-items:center;
-  gap:10px;
+#cup-hall h1 { font-weight:600; font-size:clamp(1.375rem,1.85vw,1.75rem); line-height:1.25; overflow-wrap:anywhere }
+#cup-hall h2 { font-size:1.0625rem; font-weight:600; white-space:nowrap }
+#cup-hall small { display:block; color:var(--soft); font-size:.75rem; font-weight:400 }
+#cup-hall h2 small { display:inline; font-size:.8125rem; margin-left:6px }
+#cup-hall svg { flex:none; width:20px; height:20px }
+#cup-hall :is(button,select,input,.cup-primary) {
+  color:inherit;
+  font:inherit;
+  background:none;
+  border:0;
+  min-width:0;
+  padding:0;
 }
-.cup-top>div { min-height:64px; font-weight:650; gap:16px }
-.cup-top a:hover, .cup-link { color:var(--blue) }
-.cup-top>div>span { color:#b2bad1 }
-.cup-brand { font-size:18px; letter-spacing:-.045em; font-weight:900; font-style:italic }
-.cup-actions { margin-left:auto }
-#cup-error { position:sticky; top:8px; z-index:4; margin-top:10px; background:#fff1e9; color:#ab2809; border:1px solid #ffc6ae; padding:12px 16px; border-radius:10px }
-.cup-heading { margin:30px 0 20px; gap:20px }
-.cup-heading span, .cup-filters { color:var(--soft) }
+#cup-hall :is(select,input:not([type=checkbox]),.cup-map-picker button,.cup-actions button,.cup-primary,.cup-filters button) {
+  border:1px solid #333338;
+  border-radius:8px;
+  padding:0 12px;
+  min-height:36px;
+  background:var(--surface);
+}
+#cup-hall :is(button,select,summary,.cup-primary,input[type=checkbox]) { cursor:pointer }
+#cup-hall :is(button,.cup-primary) { display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; font-weight:500 }
+#cup-hall :is(button,a,select,input,summary,.cup-models label,tbody tr) {
+  transition:color .16s,background-color .16s,border-color .16s,transform .16s,opacity .16s;
+}
+#cup-hall :is(button:enabled,a,summary,select):hover { color:var(--cyan); border-color:#666672 }
+#cup-hall :is(button:enabled,.cup-primary):active { transform:scale(.97) }
+#cup-hall :focus-visible { outline:2px solid var(--cyan); outline-offset:-2px }
+#cup-hall input::placeholder { color:#9696a2 }
+#cup-hall .cup-primary:is(button,a) { background:var(--ink); color:#0b0b0e; border-color:transparent; padding-inline:18px; min-height:39px; font-weight:600 }
+#cup-hall .cup-primary:hover:not(:disabled) { background:#d8f6ff; color:#07070a }
+#cup-hall :disabled { opacity:.45; cursor:default }
 .cup-grow { flex:1; min-width:0; overflow-wrap:anywhere }
-.cup-panel, #cup-form footer {
-  background:white;
-  border:1px solid var(--border);
-  border-radius:16px;
-  box-shadow:0 5px 18px #384d8107;
-  overflow:hidden;
-}
-#cup-form { display:grid; grid-template-columns:minmax(325px, 36%) 1fr; gap:18px }
-#cup-form .cup-panel { padding:22px; min-width:0 }
-#cup-form .cup-row { min-height:36px; margin-bottom:14px }
-#cup-form .cup-row button { border:none; padding:5px; color:var(--blue); font-size:13px; min-height:30px }
-#cup-form .cup-row button:hover { background:#edf2ff }
-#cup-name, #cup-search { width:100%; height:41px; background:#f8faff!important }
-#cup-name { margin:13px 0 20px }
-#cup-form footer { grid-column:1 / -1; position:sticky; bottom:10px; padding:15px 22px; box-shadow:0 4px 24px #2a3a6f15 }
-#cup-form footer small, .cup-archive small { margin-top:4px }
-#cup-form .cup-primary { padding:12px 25px }
-.cup-map-picker { gap:6px }
-#cup-seed { flex:1 }
-#cup-hall .cup-map-picker :is(input,button,select) { font-size:13px; padding:6px 9px }
-#cup-history { width:108px }
-#cup-maps { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:9px; margin-top:15px }
-#cup-maps figure { position:relative; padding:9px; text-align:center; font:600 12px var(--mono); color:var(--soft); background:#f2f5ff; border-radius:11px }
-#cup-maps figure:only-child { grid-column:span 2 }
-#cup-maps figcaption { overflow:hidden; text-overflow:ellipsis }
-#cup-maps canvas, .cup-live canvas { width:100%; aspect-ratio:1.4; display:block; margin:0 auto 5px; max-width:275px }
-#cup-hall #cup-maps button { position:absolute; top:4px; right:4px; padding:0; min-height:25px; width:25px; font-size:18px; border-radius:50% }
-.cup-rules { margin-top:16px; color:var(--soft); font-size:13px; line-height:1.65 }
-.cup-rules summary { cursor:pointer; font-weight:650 }
+.cup-top,.cup-top a,.cup-actions,.cup-heading,.cup-row,.cup-field,.cup-map-picker,#cup-form footer,
+.cup-archive a,.cup-filters,#cup-hero,.cup-progress div,.cup-winner { display:flex; align-items:center; gap:12px }
+.cup-top { gap:24px; height:clamp(58px,7dvh,72px); font-weight:500; border-bottom:1px solid var(--line) }
+.cup-top a { min-height:40px; gap:7px; white-space:nowrap }
+.cup-brand img { display:block; width:clamp(128px,10vw,147px); height:auto }
+.cup-brand::after { content:''; height:20px; width:1px; background:#ffffff40; margin-left:14px }
+.cup-top a[aria-current] { height:100%; box-shadow:inset 0 -2px var(--cyan) }
+.cup-history-link { margin-left:auto }
+#cup-hall :is(.cup-history-link,.cup-search) svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+#cup-content { padding-top:20px }
+#cup-error { position:sticky; top:4px; z-index:3; margin-top:10px; padding:9px 12px; background:#280e13; border-left:2px solid #ff8087; color:#ffacb0; overflow-wrap:anywhere }
+.cup-heading { margin-bottom:18px }
+.cup-heading span,.cup-filters,.cup-info { color:var(--soft); font-size:.8125rem }
+.cup-empty { padding:28px 0; margin:0; color:var(--soft); text-align:center }
+.cup-archive { border-top:1px solid var(--line) }
+.cup-archive a { gap:24px; padding:15px 10px; border-bottom:1px solid var(--line) }
+.cup-archive a:hover,#cup-hall tbody tr:hover,.cup-highlights a:hover { background:#ffffff0a }
+.cup-archive strong { font-size:1rem; font-weight:550 }
+.cup-archive i,.cup-winner svg { display:flex; color:#ffcc6e }
+.cup-archive b { font-size:22px; color:var(--soft); font-weight:400 }
+.cup-track { width:22% }
+#cup-hall progress { display:block; appearance:none; width:100%; height:4px; overflow:hidden; border:none; background:#29292f; border-radius:3px }
+#cup-hall progress::-webkit-progress-bar { background:transparent }
+#cup-hall progress::-webkit-progress-value { background:var(--cyan); transition:width .22s }
+#cup-hall progress::-moz-progress-bar { background:var(--cyan) }
+.cup-track small,.cup-archive small,#cup-cost { margin-top:4px }
+
+/* A continuous roster, with the launch action in the settings column. */
+#cup-form,.cup-layout { display:grid; grid-template-columns:minmax(0,1fr) max(355px,34%); gap:var(--space); align-items:start }
+.cup-roster,.cup-results,.cup-settings,.cup-aside { min-width:0 }
+.cup-settings,.cup-aside { border-left:1px solid var(--line); padding-left:var(--space) }
+.cup-row { gap:14px; min-height:36px }
+.cup-roster .cup-row { margin:12px 0 10px }
+#cup-form .cup-row button { min-height:34px; padding-inline:4px; font-size:.8125rem }
+.cup-search { position:relative; flex:1; min-width:0; max-width:325px; margin-right:auto }
+.cup-search svg { position:absolute; left:11px; top:50%; transform:translateY(-50%); color:var(--soft); pointer-events:none }
+#cup-form #cup-search { width:100%; padding-left:36px; font-size:.8125rem }
 .cup-models {
-  margin-top:15px;
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));
-  max-height:clamp(350px, 100dvh - 460px, 725px);
+  column-gap:var(--space);
   overflow:auto;
-  padding:3px 5px;
-  gap:9px;
+  max-height:max(330px,100dvh - 192px);
+  scrollbar-width:thin;
+  border-top:1px solid var(--line);
 }
 .cup-models label {
   display:flex;
   align-items:center;
-  border:1px solid var(--border);
-  padding:13px;
-  border-radius:10px;
   cursor:pointer;
-  min-width:0;
   gap:12px;
+  padding:4px 9px 4px 6px;
+  min-width:0;
+  min-height:clamp(46px,6.5dvh,59px);
+  border-bottom:1px solid var(--line);
 }
-.cup-models label:hover { border-color:#96affd }
-.cup-models label:has(:checked) { border-color:var(--blue); background:#f0f5ff }
-#cup-hall .cup-models input { order:3; flex:none; margin:0 0 0 auto; width:16px; min-height:16px; accent-color:var(--blue); cursor:pointer }
-.cup-panel :is(.mark-openai,.mark-kimi,.mark-grok) { color:#202740!important }
+.cup-models label:hover { background:#ffffff0d }
+.cup-models label:has(:checked) { background:#66e1ff08 }
+.cup-models label:has(:checked):hover { background:#66e1ff14 }
+.cup-models label:has(:focus-visible) { outline:2px solid var(--cyan); outline-offset:-2px }
+.cup-models label:has(:disabled) { cursor:default; opacity:.5 }
+#cup-hall .cup-models input {
+  flex:none;
+  order:3;
+  appearance:none;
+  width:16px;
+  height:16px;
+  margin:0 0 0 auto;
+  border:1px solid #52525c;
+  border-radius:4px;
+  display:grid;
+  place-content:center;
+  outline:none;
+}
+#cup-hall .cup-models input:checked { border-color:transparent }
+.cup-models input::after {
+  content:'';
+  width:12px;
+  height:6px;
+  border:solid var(--cyan);
+  border-width:0 0 2px 2px;
+  transform:translateY(-2px) rotate(-45deg) scale(0);
+  transition:transform .17s ease-out;
+}
+.cup-models input:checked::after { transform:translateY(-2px) rotate(-45deg) scale(1) }
+#cup-hall .cup-models svg { width:25px; height:25px }
 .cup-models label span { min-width:0 }
-.cup-models :is(strong,small) { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.cup-models small { margin-top:4px }
-.cup-archive a { gap:24px; padding:22px 26px; border-bottom:1px solid var(--border) }
-.cup-archive a:last-child { border:0 }
-.cup-archive a:hover, #cup-hall tbody tr:hover { background:#f8faff }
-.cup-archive strong { font-size:16px }
-.cup-archive i { display:grid; place-items:center; width:42px; height:42px; background:#fff5db; color:#c08008; border-radius:12px }
-#cup-hall progress { appearance:none; display:block; height:6px; width:100%; border:0; background:#e2e8fa; border-radius:6px; overflow:hidden }
-#cup-hall progress::-webkit-progress-bar { background:#e2e8fa }
-#cup-hall progress::-webkit-progress-value { border-radius:6px; background:#3467f7 }
-.cup-track { width:18% }
-.cup-empty { padding:34px; color:var(--soft); text-align:center }
-#cup-hero {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:5%;
-  padding:25px 34px;
-  color:#fff;
-  margin:26px 0 18px;
-  border-radius:19px;
-  background:radial-gradient(ellipse at right bottom,#224edba8,transparent 65%),
-    repeating-linear-gradient(120deg,#ffffff03 0 12px,transparent 12px 32px),#121f48;
+.cup-models :is(strong,small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.25 }
+.cup-models strong { font-weight:550 }
+.cup-field label,.cup-rules summary { font-weight:550; white-space:nowrap }
+.cup-field input { flex:1 }
+.cup-rules { margin-top:8px; border-bottom:1px solid var(--line); padding-bottom:10px }
+.cup-rules summary { list-style:none; display:flex; align-items:center; min-height:34px; gap:12px }
+.cup-rules summary::-webkit-details-marker { display:none }
+.cup-rules summary span { color:var(--soft); font-size:.8125rem; font-weight:400; margin-left:auto }
+.cup-rules summary::after { content:''; width:7px; height:7px; border:solid var(--soft); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin:-4px 5px 0 0; transition:transform .18s }
+.cup-rules[open] summary::after { transform:rotate(225deg) }
+.cup-rules p { font-size:.8125rem; line-height:1.65; color:#bfbfc9; margin:8px 0 }
+.cup-settings .cup-row { margin:10px 0 7px; justify-content:space-between }
+.cup-map-picker { gap:7px }
+#cup-seed { flex:1 }
+#cup-history { width:33% }
+#cup-hall .cup-map-picker :is(input,select,button) { padding:0 10px; font-size:.8125rem }
+#cup-maps { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 14px; overflow:auto; margin-top:14px; max-height:max(240px,100dvh - 365px) }
+#cup-maps figure { position:relative; min-width:0 }
+#cup-maps figure:only-child { grid-column:span 2; width:min(100%,275px); justify-self:center }
+#cup-maps figcaption { color:#cacad3; font:500 .75rem/28px var(--mono); padding-right:30px; overflow:hidden; text-overflow:ellipsis }
+#cup-hall #cup-maps button { position:absolute; right:0; bottom:0; min-height:28px; width:30px; font:400 18px/1 var(--font); border-radius:5px; color:var(--soft) }
+#cup-hall #cup-maps button:hover { color:#ff8888; background:#ffffff10 }
+#cup-maps canvas,#cup-index canvas,.cup-live canvas {
+  display:block;
+  aspect-ratio:1.4;
+  width:100%;
+  height:auto;
+  border-radius:7px;
+  background:#f2f5ff;
 }
-#cup-hero h1 { margin:12px 0 5px }
-.cup-summary { width:50%; min-width:0 }
-.cup-summary .cup-row,.cup-info { color:#c4d0f3; font-size:13px }
-.cup-progress { justify-content:space-between; margin:23px 0 9px; font-size:13px }
-#cup-hero progress::-webkit-progress-bar { background:#435380 }
-#cup-hero progress::-webkit-progress-value { background:#84daff }
-.cup-status { display:inline-flex; justify-content:center; align-items:center; gap:6px; padding:4px 9px; background:#eceff6; color:#445574; font-size:12px; font-weight:650; border-radius:20px; white-space:nowrap }
-.cup-status::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor }
-.cup-status:is(.running,.ready) { background:#dcf9ee; color:#007758 }
-.cup-status:is(.writing,.repairing) { background:#e7eeff; color:#164fce }
-.cup-status.failed { background:#ffebe8; color:#b92e18 }
-.cup-winner, .cup-live { display:flex; align-items:center; flex:1; min-width:0; justify-content:center; gap:21px }
-#cup-hero .cup-winner svg { width:74px; height:74px; color:#ffce69; stroke-width:1.4 }
-#cup-hero small { color:#d0dbff; margin-bottom:6px }
-.cup-winner strong { font-size:21px; overflow-wrap:anywhere }
-.cup-live canvas { width:46%; background:#edf1ff; border-radius:11px; margin:0 }
-.cup-live>div { min-width:0; display:grid; gap:4px }
-.cup-live strong { font-size:13px; margin-top:6px; color:#91ecff }
-#cup-hero em { color:#b4c9ff }
-.cup-tabs { display:flex; align-items:center; overflow:auto; border-bottom:1px solid var(--border); padding:0 15px; gap:4px }
-#cup-hall .cup-tabs button { border:none; white-space:nowrap; color:var(--soft); padding:17px 15px; border-radius:0; border-bottom:3px solid transparent; font-weight:650 }
-#cup-hall .cup-tabs [aria-pressed=true] { color:var(--blue); border-color:var(--blue) }
+#cup-maps canvas[aria-busy] { opacity:.3 }
+#cup-form footer { border-top:1px solid var(--line); margin-top:12px; padding-top:16px; flex-wrap:wrap }
+#cup-form footer strong { font-weight:550 }
+#cup-form footer .cup-grow { flex-basis:160px }
+#cup-form footer .cup-primary { min-height:44px; padding-inline:20px }
+
+/* Keep controls and real progress in a single short header. */
+#cup-hero { gap:var(--space); margin-bottom:20px; flex-wrap:wrap }
+#cup-hero .cup-grow { flex-basis:240px }
+.cup-info { margin-top:5px }
+.cup-progress { width:clamp(200px,20vw,320px) }
+.cup-progress div { margin-bottom:7px; justify-content:space-between; font-size:.8125rem }
+.cup-progress strong { font-weight:550 }
+.cup-actions:empty,#cup-hall .cup-record { display:none }
+.cup-status { display:inline-flex; align-items:center; gap:7px; font-size:.8125rem; font-weight:500; white-space:nowrap; color:var(--soft) }
+.cup-status::before { content:''; width:6px; height:6px; background:currentColor; border-radius:50% }
+.cup-status:is(.writing,.running,.repairing),.cup-link { color:var(--cyan) }
+.cup-status:is(.ready,.finished) { color:#66e4b8 }
+.cup-status.failed,.cup-code td small { color:#ff9191 }
+.cup-status.paused { color:#f0bf70 }
+.cup-layout { grid-template-columns:minmax(0,1fr) 28% }
+.cup-aside h2 { display:flex; align-items:center; min-height:43px; border-bottom:1px solid var(--line) }
+#cup-hall #cup-index button {
+  display:grid;
+  grid-template-columns:clamp(86px,8vw,128px) minmax(0,1fr) auto 10px;
+  gap:12px;
+  min-height:44px;
+  width:100%;
+  padding:7px 0;
+  border-bottom:1px solid var(--line);
+  text-align:left;
+}
+#cup-index button span:first-of-type { overflow:hidden; text-overflow:ellipsis }
+#cup-index button span:last-child { font-size:18px; color:var(--soft) }
+#cup-index button:hover span:last-child,#cup-index .current small { color:var(--cyan) }
+#cup-index button.current { background:#66e1ff09 }
+.cup-layout.wide { grid-template-columns:minmax(0,1fr) }
+.cup-layout.wide .cup-aside { padding:0; border:none }
+.cup-layout.wide #cup-index { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:0 var(--space) }
+.cup-winner { padding:10px 0 20px; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
+#cup-hall .cup-winner svg { width:26px; height:26px }
+.cup-live { display:grid; grid-template-columns:38% 1fr; gap:6px 14px; padding:6px 0 14px; border-bottom:1px solid var(--line) }
+.cup-live canvas { grid-row:span 2; align-self:center; background:#edf1ff }
+.cup-live>span { display:grid; align-content:center; gap:5px; min-width:0 }
+.cup-live .cup-player { white-space:normal }
+.cup-live strong { font-size:.8125rem; color:var(--cyan); font-weight:550 }
+.cup-live i { display:none }
+.cup-tabs { display:flex; position:relative; gap:clamp(14px,2.3vw,42px); overflow:auto; scrollbar-width:none; border-bottom:1px solid var(--line) }
+#cup-hall .cup-tabs button { min-height:42px; color:var(--soft); position:relative }
+#cup-hall .cup-tabs button:is(:hover,[aria-pressed=true]) { color:var(--ink) }
+.cup-tabs button::after { content:''; position:absolute; inset:auto 0 0; height:2px; background:var(--cyan); transform:scaleX(0); transition:transform .2s ease-out }
+.cup-tabs button[aria-pressed=true]::after { transform:scaleX(1) }
 .cup-scroll { width:100%; overflow:auto }
-#cup-hall table { border-collapse:collapse; width:100%; white-space:nowrap; font-size:14px }
-#cup-hall :is(th,td) { padding:15px 17px; text-align:center }
-#cup-hall th { background:#f7f9fd; color:var(--soft); font-size:12px; font-weight:550 }
-#cup-hall td { border-top:1px solid #eaf0f7 }
+#cup-hall table { border-collapse:collapse; width:100%; white-space:nowrap; font-size:.875rem }
+#cup-hall :is(th,td) { padding:5px 9px; height:45px; text-align:center; border-bottom:1px solid var(--line) }
+#cup-hall th { height:37px; color:var(--soft); font-weight:500; font-size:.75rem }
+#cup-hall .cup-player { display:inline-flex; align-items:center; vertical-align:middle; gap:8px; font-weight:550; max-width:100% }
+.cup-player span { min-width:0; overflow-wrap:anywhere }
+.cup-player em { font-family:var(--mono); color:var(--soft); font-size:.6875rem; font-weight:400; font-style:normal; white-space:nowrap }
+#cup-hall .cup-player svg { width:19px; height:19px }
 #cup-hall :is(.cup-ranks,.cup-schedule) :is(th,td):nth-child(2),
 #cup-hall .cup-detail :is(th,td):first-child,
 #cup-hall .cup-schedule :is(th,td):is(:nth-child(3),:nth-child(4)) { text-align:left }
-#cup-hall .cup-points { font-size:17px; color:var(--blue); font-weight:750 }
-.cup-player { display:inline-flex; gap:9px; align-items:center; font-weight:650; vertical-align:middle; max-width:100% }
-.cup-player span { overflow-wrap:anywhere }
-.cup-player em { color:var(--soft); font-size:11px; font-weight:500; font-style:normal }
-.cup-player svg { flex:none }
-#cup-hall .rank { font:italic 750 15px var(--font); color:var(--soft); display:inline-block; padding:4px; min-width:29px; border-radius:8px }
-#cup-hall .rank.r1 { background:#fff0bf; color:#976000 }
-#cup-hall .rank.r2 { background:#e7eaf3; color:#45506d }
-#cup-hall .rank.r3 { background:#ffe1d0; color:#a75024 }
-.cup-note { padding:14px 21px; margin:0; border-top:1px solid var(--border); font-size:12px; color:var(--soft) }
-#cup-hall .cup-matrix td { padding:6px }
-#cup-hall .cup-matrix :is(th,td):first-child { position:sticky; left:0; z-index:1; background:white; text-align:left; padding:14px 22px; box-shadow:1px 0 var(--border) }
-#cup-hall .cup-matrix button { width:100%; font-size:13px; border-color:transparent; background:#f1f4fa; padding:10px }
-#cup-hall .cup-matrix button:hover { border-color:#6897ff }
-#cup-hall .cup-matrix .better { background:#e1f8f1; color:#007856 }
-#cup-hall .cup-matrix .worse { background:#ffebef; color:#ba3049 }
-.cup-filters { padding:13px 16px; flex-wrap:wrap; font-size:13px }
+#cup-hall .cup-detail td:first-child,.cup-ranks td:nth-child(2) { max-width:19vw; white-space:normal }
+#cup-hall .cup-code td:nth-child(2) small { max-width:174px; margin:auto; white-space:normal; overflow-wrap:anywhere }
+.cup-points { color:var(--cyan); font-size:1rem; font-weight:650 }
+#cup-hall .rank { font:600 .875rem var(--mono); color:var(--soft) }
+#cup-hall .rank.r1 { color:#ffd585 }
+#cup-hall .rank.r2 { color:#dee5ef }
+#cup-hall .rank.r3 { color:#ffac86 }
+.cup-note { margin:12px 0; font-size:.75rem; color:var(--soft) }
+#cup-hall .cup-matrix td { padding:4px }
+#cup-hall .cup-matrix :is(th,td):first-child { position:sticky; left:0; z-index:1; padding:6px 10px 6px 0; background:#000001; text-align:left; box-shadow:1px 0 var(--line) }
+#cup-hall .cup-matrix button { min-height:34px; border-radius:4px; font-size:.8125rem; background:#161619; width:100%; padding:6px 8px; color:#c4c4cf }
+#cup-hall .cup-matrix .better { background:#102b24; color:#7de3b7 }
+#cup-hall .cup-matrix .worse { background:#32181e; color:#ff9aa4 }
+#cup-hall .cup-matrix button:hover { box-shadow:inset 0 0 0 1px var(--cyan); color:var(--ink) }
+.cup-filters { flex-wrap:wrap; gap:8px; padding:12px 0 }
 .cup-filters span { margin-right:auto }
-.side-A { color:#154fe4 }
-.side-B { color:#db2f44 }
-.cup-highlights { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); padding:18px; gap:14px }
-.cup-highlights a { border:1px solid var(--border); border-radius:12px; padding:20px; display:grid; gap:10px }
-.cup-highlights a:hover { border-color:#699aff }
-.cup-highlights strong { font-size:20px }
-.cup-highlights b { float:right; color:var(--blue) }
-.cup-highlights a>div { display:flex; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px }
-.cup-highlights i, .cup-live i { font-weight:800; color:#8394c1; font-size:11px }
-@media (max-width:970px) {
+.side-A { color:#81b0ff }
+.side-B { color:#ff9292 }
+.cup-highlights { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(325px,100%),1fr)); gap:0 var(--space) }
+.cup-highlights a { display:grid; gap:8px; border-bottom:1px solid var(--line); padding:16px 4px }
+.cup-highlights strong { font-size:1.25rem }
+.cup-highlights b { float:right; color:var(--cyan) }
+.cup-highlights a>div { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:.8125rem }
+.cup-highlights i { font-size:.75rem; color:var(--soft) }
+@media (min-width:981px) {
+  .cup-models label { min-height:clamp(41px,(100dvh - 194px) / 13,59px); padding-block:3px }
+}
+@media (min-width:761px) {
+  #cup-maps figure:not(:only-child) { width:100%; max-width:max(128px,70dvh - 304px); justify-self:center }
+}
+@media (max-width:1140px) {
+  #cup-form { grid-template-columns:minmax(0,1fr) 345px }
+  .cup-layout { grid-template-columns:minmax(0,1fr) 265px }
+  #cup-hall #cup-index button { gap:6px; grid-template-columns:72px minmax(0,1fr) auto 10px }
+  .cup-models { column-gap:12px }
+  .cup-models label { gap:9px; font-size:.8125rem }
+  #cup-hall .cup-models svg { width:21px; height:21px }
+  .cup-row { gap:9px }
+  #cup-hall :is(td,th) { padding-inline:6px }
+  .cup-tabs { gap:20px }
+}
+@media (max-width:980px) {
   .cup-models { grid-template-columns:1fr }
-  #cup-hero { padding:21px; gap:18px }
-  #cup-hall .cup-winner svg { width:46px; height:46px }
+  .cup-layout { grid-template-columns:minmax(0,1fr) }
+  .cup-aside { padding:0; border:none }
+  #cup-index { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:0 var(--space) }
+  .cup-layout:has(.cup-live) .cup-aside { display:contents }
+  #cup-feature:has(.cup-live) { grid-row:1 }
+  .cup-live { display:flex; align-items:center; gap:12px; font-size:.8125rem }
+  .cup-live canvas { width:98px }
+  .cup-live strong { margin-left:auto; white-space:nowrap }
+  .cup-roster .cup-row { flex-wrap:wrap }
+  .cup-search { order:1; max-width:none; flex-basis:100% }
+  #cup-hall .cup-row h2 { margin-right:auto }
+  .cup-models { max-height:max(340px,100dvh - 230px) }
+  #cup-hall .cup-detail td:first-child,.cup-ranks td:nth-child(2) { max-width:28vw }
 }
-@media (max-width:740px) {
-  #cup-form { grid-template-columns:1fr; gap:12px }
-  #cup-form .cup-panel, #cup-form footer { padding:15px }
-  #cup-form .cup-primary { padding:11px 13px }
-  .cup-models { max-height:none }
-  .cup-track, .cup-archive i { display:none }
-  .cup-archive a { padding:18px 14px; gap:8px }
-  .cup-top>div { gap:8px; min-height:56px }
-  .cup-actions { gap:5px }
-  #cup-hall .cup-actions>* { padding:6px 9px; font-size:13px }
-  .cup-brand { gap:4px; font-size:15px }
-  .cup-heading { margin:20px 0 14px; gap:10px; justify-content:space-between; font-size:12px }
-  #cup-hero { display:grid; margin:15px 0; padding:18px }
-  .cup-summary { width:100% }
-  .cup-progress { margin-top:14px }
-  .cup-winner,.cup-live { justify-content:flex-start; gap:13px; border-top:1px solid #ffffff28; padding-top:16px }
-  .cup-winner strong { font-size:16px }
-  .cup-live canvas { width:41% }
-  .cup-live>div { font-size:12px }
-  #cup-hall .cup-tabs button { padding:14px 9px; font-size:13px }
-  #cup-hall :is(th,td) { padding:12px; font-size:13px }
-  #cup-hall .cup-matrix :is(th,td):first-child { padding:10px; white-space:normal; min-width:110px; max-width:123px }
-  .cup-tabs { padding:0 4px }
-}
-
-
-@media (max-width:740px) {
+@media (max-width:760px) {
+  #cup-hall { --page-margin:clamp(14px,4vw,20px); --space:16px }
+  .cup-top { gap:14px; height:56px; font-size:.8125rem }
+  #cup-hall .cup-top .cup-primary { min-height:36px; padding-inline:10px; font-size:.75rem }
+  .cup-top .cup-brand img { width:clamp(85px,25vw,122px) }
+  .cup-brand::after,.cup-history-link span,.cup-archive i,.cup-track { display:none }
+  .cup-archive a { padding:14px 0; gap:8px }
+  .cup-top:has(.cup-primary) .cup-history-link { display:none }
+  .cup-top .cup-primary { margin-left:auto }
+  #cup-content { padding-top:15px }
+  #cup-form { grid-template-columns:minmax(0,1fr) }
+  .cup-settings { border-left:none; padding:0; border-top:1px solid var(--line); padding-top:14px }
+  .cup-models { grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); max-height:clamp(230px,36dvh,385px); overscroll-behavior:auto }
+  .cup-models label { min-height:52px; font-size:.875rem }
+  #cup-hall .cup-models svg { width:24px; height:24px }
+  #cup-hall :is(.cup-map-picker button,.cup-map-picker input,.cup-map-picker select,#cup-name,#cup-search,.cup-actions button,.cup-actions a,.cup-filters button,.cup-filters select) { min-height:44px }
+  #cup-form #cup-search,#cup-hall .cup-map-picker input,#cup-name { font-size:1rem }
+  #cup-form .cup-row button,#cup-hall .cup-tabs button,.cup-rules summary { min-height:44px }
+  #cup-maps { max-height:none; gap:8px 12px }
+  #cup-maps figcaption { line-height:38px; padding-right:38px }
+  #cup-hall #cup-maps button { min-height:38px; width:38px }
+  #cup-form footer { margin-top:8px; padding:12px 0; gap:8px }
+  #cup-form footer .cup-primary { padding-inline:14px }
+  #cup-hero { gap:12px; margin-bottom:10px }
+  #cup-hero .cup-grow { flex:1 0 100% }
+  .cup-progress { flex:1; width:auto }
+  .cup-progress div { gap:5px; flex-wrap:wrap; font-size:.75rem }
+  .cup-actions { gap:6px }
+  #cup-hall .cup-actions :is(button,.cup-primary) { font-size:.8125rem; padding-inline:9px }
+  .cup-tabs { gap:18px; font-size:.8125rem }
+  #cup-hall :is(td,th) { font-size:.8125rem; padding-inline:6px }
+  #cup-hall th { font-size:.75rem }
+  #cup-hall .cup-player { gap:5px }
+  #cup-hall .cup-player svg { width:16px; height:16px }
   #cup-hall .cup-ranks :is(td,th):nth-child(n+4):not(:last-child) { display:none }
-  #cup-hall .cup-ranks :is(td,th) { padding-inline:7px }
-  #cup-hall .cup-ranks td:nth-child(2) { max-width:37vw; white-space:normal }
-  #cup-hall .cup-ranks .cup-player { gap:5px }
-  #cup-hall .cup-ranks em { white-space:nowrap }
-  #cup-hall #cup-form footer { bottom:0; padding-bottom:max(15px, env(safe-area-inset-bottom)) }
-  #cup-form .cup-models { padding-bottom:54px }
+  #cup-hall .cup-ranks td:nth-child(2) { max-width:40vw; white-space:normal }
+  #cup-hall .cup-code td:first-child { min-width:39vw; max-width:42vw }
+  #cup-hall .cup-code td:nth-child(2) { min-width:26vw }
+  #cup-hall .cup-code td:nth-child(2) small { max-width:29vw }
+  #cup-hall .cup-record { display:block; margin-top:3px; font-size:.6875rem }
+  #cup-hall .cup-matrix :is(th,td):first-child { min-width:108px; max-width:32vw; white-space:normal }
+  #cup-hall .cup-matrix button { min-height:44px }
+  #cup-hall .cup-detail :is(th,td):first-child { position:sticky; left:0; background:#000001; box-shadow:1px 0 var(--line) }
+  .cup-filters { font-size:.75rem }
 }
-#cup-hall .cup-record { display:none }
-@media (max-width:740px) {
-  #cup-hall .cup-record { display:block; margin-top:3px; font-size:11px }
+@media (max-width:480px) {
+  .cup-top:has(.cup-primary) .cup-brand { width:26px; overflow:hidden; flex:none }
+  .cup-top:has(.cup-primary) .cup-brand img { width:119px; max-width:none; flex:none }
+  .cup-top { gap:12px }
+  #cup-hall .cup-top .cup-primary { text-align:center; white-space:normal; line-height:1.2; padding-inline:6px }
+  #cup-form footer .cup-grow { flex-basis:146px; font-size:.8125rem }
+  #cup-hall .cup-actions .cup-primary { padding-inline:8px }
+  .cup-live { gap:8px }
+  .cup-live canvas { width:70px }
+  .cup-live strong { font-size:.75rem }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes cup-appear {
+    from { transform:translateY(4px); opacity:.35 }
+    to { transform:none; opacity:1 }
+  }
+  #cup-maps figure,.cup-rules[open] p,.cup-winner,.cup-live,#cup-error,.cup-archive,.cup-roster,.cup-settings {
+    animation:cup-appear .19s ease-out;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  #cup-hall *,#cup-hall *::before,#cup-hall *::after { transition:none!important; animation:none!important }
+  #cup-hall progress::-webkit-progress-value { transition:none }
 }
