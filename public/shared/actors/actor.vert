@@ -35,15 +35,16 @@ vec3 portrait(){
  bend+=extra*(13.*sway+.48*tip+3.7*sin(phase+strand.w));
  vec2 v=(src-vec2(shouldersFit.x,180.))*sizeFit.z;
  v+=strand.xy+vec2(bend,-.0031*bend*bend+lock*2.05*sin(phase+.86));
- // Ellipsoidal skull, cheeks, nose, chin hinge and the nearer plane of the fringe.
- float relief=80.*sqrt(max(.015,1.-dot(face*vec2(.76,.91),face*vec2(.76,.91))));
- relief+=14.*bell((face-vec2(.04,.21))/vec2(.17,.2))+12.*bangs;
+ // The portrait already contains perspective. Keep the eyes, temples
+ // and glasses on one plane, rolling off gently towards the outer hair.
+ float relief=67.-32.*smoothstep(.52,2.25,dot(face,face))+3.*bangs;
  // The mandible drops back as the jaw opens. A smile raises the cheek
  // pads under the eyes, with the corners pulling towards the cheekbones.
- float hinge=bell((face-vec2(.03,.88))/vec2(.58,.26))*lip.x;
- float liftCheek=bell((vec2(abs(face.x),face.y)-vec2(.49,.29))/vec2(.32,.26))*max(0.,lip.w);
- vec2 muscle=vec2(3.6*face.x*liftCheek,8.5*hinge-4.8*liftCheek);
- vec3 headPoint=pivot+skull*vec3(v+muscle,relief-5.*hinge+3.4*liftCheek);
+ float hinge=bell((face-vec2(.03,.88))/vec2(.50,.22))*lip.x;
+ float liftCheek=bell((vec2(abs(face.x),face.y)-vec2(.42,.34))/vec2(.26,.18))*max(0.,lip.w);
+ float lower=smoothstep(.15,.42,face.y);
+ vec2 muscle=lower*vec2(1.3*face.x*liftCheek,3.1*hinge-1.35*liftCheek);
+ vec3 headPoint=pivot+skull*vec3(v+muscle,relief-1.8*lower*hinge);
  float throat=bell((src-vec2(jaw.x,jaw.y+jaw.w))/vec2(45.,42.));
  vec3 neckPoint=root+neckFrame*vec3(v.x,v.y-74.,21.);
  // The neckline follows the clavicles. The sleeve lags a shoulder lift,

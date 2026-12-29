@@ -31,6 +31,8 @@ float bell(vec2 v){return exp(-dot(v,v));}
 uniform sampler2D sheet;
 uniform vec4 inkNear,inkFar,inkLip,ink;
 uniform vec3 paint; // aperture, leading cel, progress to the main cel
+uniform vec4 lidArt; // near and far closure, closed lash cel, underlying squint
+uniform vec3 lashFit;
 // The 5x5 expression sheet has a fixed camera. Sample separate landmarks
 // on the animated head mesh so hair, earrings and silhouette stay untouched.
 vec3 cel(float id,vec2 point){
@@ -40,7 +42,8 @@ vec3 cel(float id,vec2 point){
  return textureLod(sheet,(tile+uv)*.2,max(0.,detail-.32)).rgb;
 }
 vec3 drawnEyes(vec3 rgb,bool far){
- if(ink.y<=.001)return rgb;
+ float shut=far?lidArt.y:lidArt.x;
+ if(ink.y<=.001&&shut<=.001)return rgb;
  vec4 edge=far?farEdge:nearEdge;
  vec4 fit=far?inkFar:inkNear;
  vec4 curve=far?farCurve:nearCurve;
@@ -50,18 +53,48 @@ vec3 drawnEyes(vec3 rgb,bool far){
  float across=abs(q.x)/halfEye;
  float high=(mid.y-curve.z)/sizeFit.w;
  float low=(curve.y-mid.y)/sizeFit.w;
- float mask=fade(1.03,1.46,across)*smoothstep(-high-6.,-high+1.2,q.y)*fade(low+2.,low+6.,q.y);
+ float mask=fade(1.02,1.42,across)*smoothstep(-high-5.,-high+1.5,q.y)*fade(low+2.,low+6.,q.y);
  if(mask<.001)return rgb;
  vec2 at=fit.xy+q*fit.zw;
  mask*=fade(239.,247.,at.x);
- vec3 brush=cel(ink.x,at);
  if(shouldersFit.w>.5){
    vec4 lens=far?farLens:nearLens;
    float rim=length((p/sizeFit.w-lens.xy)/lens.zw);
    // The metal rim belongs to the portrait and stays on top of the eye.
    mask*=1.-smoothstep(.82,.94,rim)*fade(1.03,1.19,rim);
  }
- return mix(rgb,brush,mask*smoothstep(.31,.5,ink.y));
+ // A blink is clipped between the brow and the lower lash. Never cut
+ // the whole expression (or its overhanging fringe) back to the base.
+ float top=(curve.x-mid.y)/sizeFit.w;
+ float slope=(edge.w-edge.z)/(edge.y-edge.x);
+ float y=q.y-slope*q.x;
+ // Clear the original lash tips, leaving a gap below low brows.
+ float pad=clamp(.58*(high+top),3.2,6.4);
+ float lid=smoothstep(top-pad,top-.41*pad,y)*fade(low+.85,low+4.1,y)*fade(1.01,1.29,across);
+ bool closing=ink.x==lidArt.z&&ink.y>.001;
+ if(ink.y>.001){
+   // Sighs and laughing tears already have shut eyes. Bring in their
+   // brows separately, so the iris never dissolves through the lash.
+   float area=closing?1.-lid:1.;
+   rgb=mix(rgb,cel(ink.x,at),area*mask*smoothstep(.18,.69,ink.y));
+ }
+ if(shut<=.001||lid<=.001)return rgb;
+ // Sweep the painted lash across the stationary iris. The upper lid
+ // travels further on a blink, the lower one rises more for a wink.
+ float arc=pow(max(0.,1.-across*across),.69);
+ bool wink=(far?nuance.y:nuance.x)>.0;
+ float level=wink?lashFit.z:(far?lashFit.y:lashFit.x);
+ if(closing&&mood.y>.1)level=mix(level,0.,smoothstep(.1,.5,mood.y));
+ float meet=mix(level*.68,level,arc);
+ float rise=(level-top)*arc*(1.-shut);
+ float lower=mix(low*arc,meet,shut*shut);
+ float upper=meet-rise;
+ float cover=fade(upper+.65,upper+2.1,y);
+ cover=max(cover,smoothstep(lower-1.,lower+.47,y)*smoothstep(.52,.88,shut));
+ cover=mix(cover,1.,smoothstep(.71,.94,shut));
+ vec2 lash=at;
+ lash.y+=rise*fit.w*smoothstep(top-pad,top+.2,y);
+ return mix(rgb,cel(lidArt.z,lash),mask*lid*cover*smoothstep(.01,.29,shut));
 }
 vec3 lipCel(vec3 clear,vec3 skin,float id,vec2 pos,float height,float radius){
  vec2 at=inkLip.xy+pos*inkLip.zw;
@@ -290,6 +323,11 @@ vec3 eyes(vec3 rgb,bool far){
  if(y<high-39.)return rest;
  float wink=far?nuance.y:nuance.x;
  float lid=sat(max(wink,eye.x)+eye.z*.044*fade(.5,1.,eye.x));
+ #ifdef PAINTED
+ // The painted eyelid is composited once, after the expression.
+ if((far?lidArt.y:lidArt.x)>0.)wink=0.;
+ lid=sat(max(wink,lidArt.w)+eye.z*.044*fade(.5,1.,lidArt.w));
+ #endif
  float joy=max(mood.y,.94*wink);
  float resting=mix(low-3.4*f,mix(high,low,.48)+f*13.8,.38);
  float meet=mix(resting,high+6.9*f,joy);

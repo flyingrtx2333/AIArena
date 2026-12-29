@@ -58,8 +58,13 @@ async function pack(browser) {
       while(eyes(blink)<.99 && blink<10) blink+=.004
       let idle=blink+.6
       while(Array.from({length:16},(_,i)=>eyes(idle+i*.04)).some(v=>v>.01)) idle+=.1
+      // The native view animates breathing separately. For painted faces
+      // pin the head, gaze and hair to one instant throughout a blink.
+      const portrait=rigNames.includes(name)
+      const resting=portrait ? [0,0,.52,1].map(blink=>[idle,{blink}])
+        : [[idle], [idle+.52], [blink-.043], [blink]]
       const frames=[
-        [idle], [idle+.52], [blink-.043], [blink],
+        ...resting,
         [idle,{talk:.16}], [idle,{talk:.27}], [idle,{talk:.44}], [idle,{talk:.67}],
         [idle,{effect:'attack'}], [idle,{effect:'clear'}], [idle,{effect:'hit'}], [idle,{effect:'block',reaction:'wink'}],
         [idle,{outcome:'win'}], [idle,{outcome:'loss'}], [idle,{danger:true}], [idle,{think:1}]
@@ -70,12 +75,26 @@ async function pack(browser) {
       ])
       if(renderer.needsFallback(name))throw new Error('WebGL unavailable '+name)
       for(const [i,[t,settings={}]] of frames.entries()){
-        const now=(t+0.04*(i>=4?i:0))*1000
+        // Reuse the resting pixels outside the eye band. Even drawing
+        // an identical mesh twice can round a translucent strand differently.
+        const x=(i%4)*w,y=Math.floor(i/4)*h
+        const restingFrame=portrait && i>0 && i<4
+        if(restingFrame){
+          ctx.drawImage(canvas,0,0,w,h,x,y,w,h)
+          if(i===1)continue
+          ctx.save()
+          ctx.globalCompositeOperation='source-atop'
+          ctx.beginPath()
+          ctx.rect(x+80,60,150,112)
+          ctx.clip()
+        }
+        const now=(t+0.04*(i>=4 && !(portrait && settings.talk) ? i : 0))*1000
         const cue={turn:1,start:now-(settings.talk ?? (settings.effect ? .124 : 1.6))*1000,
           line:dialogue(settings.talk?'好了，轮到我上场！':''),reply:dialogue(),impact:0,rate:1,power:1,...settings}
         const actor={id:i+1,seat:'A',name,current:cue,side:0,attention:settings.think||0}
         renderer.renderActors([actor],now,w)
-        if(!renderer.drawActor(ctx,actor,(i%4)*w,Math.floor(i/4)*h,w,h)) throw new Error(name)
+        if(!renderer.drawActor(ctx,actor,x,y,w,h)) throw new Error(name)
+        if(restingFrame)ctx.restore()
       }
       return canvas.toDataURL('image/webp',.88)
     }

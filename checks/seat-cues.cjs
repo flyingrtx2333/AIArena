@@ -68,6 +68,57 @@ test('public rigs have fitted eyes, fabric and separate hair geometry for every 
   }
 })
 
+test('a natural blink changes only the eyelids, including during a painted expression', () => {
+  const cue = {line:dialogue(), reply:dialogue(), start:null, turn:0, rate:1, impact:0, power:.7}
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,2)
+    assert.equal(rig.uniforms.lashFit.length, 3)
+    assert.ok(rig.uniforms.lashFit.every(Number.isFinite))
+    for (const expression of expressionNames) {
+      if (expression === 'wink') continue
+      const sample = blink => perform({...cue,expression,blink},3500,0,cast.length+rig.index,0,rig.energy,createMotion(key))
+      const open = sample(0)
+      for (const blink of [.52,1]) {
+        const shut = sample(blink)
+        const alreadyClosed = ['sigh','cackle'].includes(expression)
+        assert.deepEqual(shut.lidArt.slice(0,2), alreadyClosed ? [1,1] : [blink,blink], key + ' ' + expression)
+        assert.equal(shut.lidArt[2], expressionNames.indexOf(alreadyClosed ? expression : 'sigh'))
+        assert.equal(shut.lidArt[3], open.lidArt[3])
+        assert.equal(shut.eye[0], Math.max(open.eye[0],blink))
+        assert.deepEqual({...shut,eye:[open.eye[0],...shut.eye.slice(1)],lidArt:open.lidArt},open,key + ' ' + expression)
+      }
+    }
+  }
+})
+
+test('a painted wink closes the eye in the drawing once without moving the skull', () => {
+  const idle = {preview:true, line:dialogue(), reply:dialogue(), start:null, turn:0, rate:1, impact:0, power:.7}
+  const cue = {...idle, start:1000, duration:2.25, poses:[{at:0,expression:'wink',intensity:1}]}
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,2)
+    const side = ['qingshan','wutong','nanxing','shian','zhixia'].includes(key) ? 1 : 0
+    const frame = (cue,time) => perform(cue,1000+time,0,cast.length+rig.index,0,rig.energy,createMotion(key))
+    let peak = 0, duration = 0
+    for (let ms=0; ms<2250; ms+=25) {
+      const actual = frame({...cue,blink:1},ms)
+      const rest = frame(idle,ms)
+      for (const joint of ['skull','pivot','neckFrame','chest','waist','shoulders']) {
+        assert.deepEqual(actual[joint],rest[joint],key + ' ' + joint)
+      }
+      const amount = actual.lidArt[side]
+      assert.equal(actual.lidArt[1-side],0,key)
+      assert.deepEqual(actual.lidArt.slice(0,2), actual.nuance.slice(0,2), key)
+      assert.equal(actual.ink[1],0)
+      if (amount) assert.equal(actual.lidArt[2],expressionNames.indexOf('wink'))
+      if (amount > 0) duration+=25
+      if (amount === 1) peak++
+    }
+    assert.ok(peak>=5 && duration>=400 && duration<=475,key)
+    const nod = {...cue, poses:[{...cue.poses[0],gesture:'nod'}]}
+    assert.notDeepEqual(frame(nod,240).skull,frame(cue,240).skull,key)
+  }
+})
+
 test('public laughter lifts the corners before the jaw and settles in two breaths', () => {
   const cue = {line:dialogue(), reply:dialogue(), start:0, duration:2.25, turn:1, impact:0,
     power:.7, rate:1, poses:[{at:0, expression:'cackle', intensity:1, gesture:'back'}]}

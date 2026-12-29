@@ -80,12 +80,15 @@ const portraitStyles = {
   tangli:    [.36, .57, .23, -2.6,    0],
   aliya:     [1.1, .78, .32,  3.5, -.03],
 }
+// In texture space, before the whole seat is mirrored.
+const farWink = new Set(['qingshan', 'wutong', 'nanxing', 'shian', 'zhixia'])
 
 export function stageExpression(cue, clocks, actor) {
   const [name, strength, age, span] = direct(cue, clocks)
   const weight = Number.isFinite(strength) ? clamp(strength) : 0
   const scene = { name, weight, age, span, tilt:0, bounce:0 }
   if (!Object.hasOwn(portraitStyles, actor)) return scene
+  scene.portrait = true
   const [lid, jaw, spread, lean, delay] = portraitStyles[actor]
   const tears = name === 'cackle'
   // An untimed direction is a held pose.
@@ -109,7 +112,14 @@ export function stageExpression(cue, clocks, actor) {
       scene.detail = { squeeze:Math.min(1,lid)*stress, jaw:.38*stress,
         stretch:spread, sweat:.7*cool, slant:.8, close:.12 + .28*stress }
     } else if (name === 'wink') {
-      scene.detail = { star:.32*stress, skew:-lean*.21*stress }
+      // Keep a single short closure even over a long spoken line.
+      const seconds = (t - .38) * Math.max(1.5, span || 0)
+      scene.wink = beat(seconds + .18, .11, .27, .44) * weight
+      scene.reserveBlink = span <= 2.5 || Math.abs(seconds) < .5
+      scene.side = farWink.has(actor) ? 1 : 0
+      const smile = beat(t, .29, .48, .85)
+      scene.detail = { wink:0, star:0, skew:0, brow:0, joy:0,
+        smile:.56*smile, jaw:.21*jaw*smile, flush:.26*smile }
     }
     return scene
   }
@@ -122,8 +132,8 @@ export function stageExpression(cue, clocks, actor) {
   const second = beat(t - .46, .13, .16, .35)
   const breath = first + (tears ? .82 : .53) * second
   const lift = .31 * eyes + .69 * breath
-  scene.tilt = lean * corners * weight
-  scene.bounce = (breath - .54 * corners) * jaw * weight
+  scene.tilt = .32 * lean * corners * weight
+  scene.bounce = .42 * (breath - .54 * corners) * jaw * weight
   scene.laughter = {
     close: Math.min(1, lid * eyes + (1 - Math.min(lid,1)) * squint + .036 * lift),
     joy: .78 * eyes + .21 * corners,
@@ -294,7 +304,7 @@ function inflect(name, age, span, clocks, tension, celebrate) {
 // Cell 0 is the unaltered portrait. The 25 drawings in the atlas are
 // ordered by expressionNames, row major. Keep the eyelids independent of
 // articulation so a smile can stay in the eyes through a spoken pause.
-function paintedPose(scene, { speaking, blink = 0 }, motion, lip) {
+function paintedPose(scene, { speaking, blink = 0 }, motion, lip, restLid) {
   const {name, age, span, weight} = scene
   const slot = Math.max(0, expressionNames.indexOf(name))
   const [, jawRange,,, delay] = portraitStyles[motion.name]
@@ -321,8 +331,24 @@ function paintedPose(scene, { speaking, blink = 0 }, motion, lip) {
     lead = expressionNames.indexOf('pout')
     accent = beat(t - .13, .16, .51, .72)
   }
-  if (name === 'wink') eyes *= beat(t - .19, .105, .27, .42)
-  if (!['wink', 'cackle', 'sigh', 'squeeze'].includes(name)) eyes *= 1 - ramp((blink - .35) / .45)
+  // The eye drawing (including the brow) stays in place during a blink.
+  // Only the moving lid samples the closed lash from the other drawing.
+  const closed = name === 'cackle' || name === 'sigh'
+  const both = closed ? Math.max(blink,eyes) : blink
+  const lash = closed && eyes > 0 ? slot : expressionNames.indexOf('sigh')
+  // Open drawings such as 'squeeze' and 'grit' must not reveal a
+  // procedural squint when their ink fades back to the resting gaze.
+  const lidArt = [both, both, lash, slot ? Math.min(.12,restLid) : restLid]
+  if (scene.wink != null) {
+    eyes = 0
+    if (scene.wink > 0) {
+      lidArt[scene.side] = scene.wink
+      lidArt[2] = slot
+    }
+    lead = expressionNames.indexOf('agree')
+    accent = beat(t - .15, .16, .46, .64)
+    open = .78
+  }
   if (speaking) {
     const [jaw, round, wide, smile] = lip
     // Keep the same drawing through a vowel. Only the aperture follows
@@ -330,9 +356,9 @@ function paintedPose(scene, { speaking, blink = 0 }, motion, lip) {
     const vowel = round > .5 ? 'startle' : wide > .5 ? 'relief'
       : smile > .4 ? 'laugh' : smile < -.4 ? 'fury' : 'star'
     const shape = expressionNames.indexOf(vowel)
-    return { ink:[slot, eyes, shape, ramp(jaw / .15)], paint:[.32 + .68 * jaw, shape, 1] }
+    return { lidArt, ink:[slot, eyes, shape, ramp(jaw / .15)], paint:[.32 + .68 * jaw, shape, 1] }
   }
-  return { ink:[slot, eyes, slot, mouth], paint:[open, lead, accent] }
+  return { lidArt, ink:[slot, eyes, slot, mouth], paint:[open, lead, accent] }
 }
 
 export function express(cue, clocks, motion, { eye, lip, mood, nuance }, scene = stageExpression(cue, clocks, motion.name)) {
@@ -391,6 +417,10 @@ export function express(cue, clocks, motion, { eye, lip, mood, nuance }, scene =
   mood[3] += motion.follow('arch', (clocks.variant % 2 ? 1 : -1) * (.36 * notice + .91 * accent), .063)
   lidFx[3] = Math.max(lidFx[3], motion.follow('alert', .52 * notice, .044))
   nuance[0] = clamp(Math.max(nuance[0], channel('wink')))
+  if (scene.wink != null) {
+    nuance[0] = 0
+    nuance[scene.side] = scene.wink
+  }
   lip[3] = mix(lip[3], 'smile', .079)
   // Do not open the mouth during a pause in the line or on its tail.
   const { speaking } = clocks
@@ -400,6 +430,9 @@ export function express(cue, clocks, motion, { eye, lip, mood, nuance }, scene =
     lip[0] = Math.max(lip[0], jaw)
     lip[1] = Math.max(lip[1], round)
   }
-  if (!Object.hasOwn(portraitStyles, motion.name)) return { lidFx, irisFx, cheekFx, lipFx }
-  return { lidFx, irisFx, cheekFx, lipFx, ...paintedPose(scene, clocks, motion, lip) }
+  if (!scene.portrait) return { lidFx, irisFx, cheekFx, lipFx }
+  const drawn = paintedPose(scene, clocks, motion, lip, eye[0])
+  // Preserve procedural blinking when the optional sheet fails to load.
+  eye[0] = Math.max(eye[0], clocks.blink ?? 0)
+  return { lidFx, irisFx, cheekFx, lipFx, ...drawn }
 }

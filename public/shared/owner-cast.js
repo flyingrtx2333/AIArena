@@ -69,7 +69,7 @@ let preview
 function mountPreview(panel, key) {
   const canvas = panel.querySelector('canvas'), ctx = canvas.getContext('2d')
   const still = panel.querySelector('img')
-  const idle = {turn:0, start:null, rate:1, impact:0, power:.7, line:dialogue(), reply:dialogue()}
+  const idle = {preview:true, turn:0, start:null, rate:1, impact:0, power:.7, line:dialogue(), reply:dialogue()}
   const actor = {id:'owner', seat:'A', name:key, side:0, attention:0, current:idle}
   let frame, stopped = false
   function wake() {

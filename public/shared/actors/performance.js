@@ -130,7 +130,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const phase = t * (0.67 + (id % 9) * 0.021) + index * 1.2 + seat * 2.1
   const cycle = phase * 2 + index * 0.74 + 0.18 * Math.sin(phase * 0.47)
   const breath = Math.sin(cycle) + 0.13 * Math.sin(2 * cycle)
-  const sway = energy * (1.05 * Math.sin(phase) + 0.63 * Math.cos(cycle))
+  const idleMotion = cue.preview ? .23 : 1
+  const sway = idleMotion * energy * (1.05 * Math.sin(phase) + 0.63 * Math.cos(cycle))
   const shock = effect === 'hit' ? pulse(impact, 0, 0.109, 0.54) : 0
   const win = outcome === 'win' ? ease((impact - 0.13) / 0.34) : 0
   const loss = outcome === 'loss' ? ease((impact - 0.15) / 0.48) : 0
@@ -210,8 +211,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const slump = loss * pulse(finish, 0.37, 0.69, 1.54)
   const direction = variant % 2 ? -1 : 1
   const restClock = (t + id * 1.27) % 9.3
-  const rest = pulse(restClock, 1, 2.18, 3.74) * (1 - Math.max(contact, focus, loss, shock))
-  const stretch = pulse(restClock, 6.35, 7.41, 8.77) * (1 - Math.max(contact, loss, shock))
+  const rest = idleMotion * pulse(restClock, 1, 2.18, 3.74) * (1 - Math.max(contact, focus, loss, shock))
+  const stretch = idleMotion * pulse(restClock, 6.35, 7.41, 8.77) * (1 - Math.max(contact, loss, shock))
   // Walk-on direction is optional. Keep the normal match clock and reactions independent.
   const greeting = cue.greeting
   const hello = greeting?.strength || 0
@@ -299,7 +300,11 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     -1,
     1,
   )
-  const eyesClosed = Math.max(aim.blink, exchangeAt?.blink ?? 0, salute * 1.16, automaticLaugh * 0.98, pulse(finish, 0.62, 0.775, 1.06) * loss)
+  // A directed wink owns just one lid. The native sprite baker samples
+  // several lid positions on exactly the same head, gaze and breath.
+  const blink = Number.isFinite(cue.blink) ? clamp(cue.blink) : Math.max(aim.blink, exchangeAt?.blink ?? 0)
+  clocks.blink = scene.reserveBlink ? 0 : blink
+  const eyesClosed = Math.max(scene.portrait ? 0 : clocks.blink, salute * 1.16, automaticLaugh * 0.98, pulse(finish, 0.62, 0.775, 1.06) * loss)
   const eye = [
     clamp(Math.max(eyesClosed, 0.042 + 0.19 * smug + 0.095 * focus + 0.2 * loss + 0.12 * teased) - shock * 0.6),
     clamp(gx - 0.19 * tracking - 0.06 * shake, -0.8, 1.1),
@@ -316,7 +321,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   ]
   const nuance = [wink, 0, clamp(0.4 * proud + 0.39 * win + 0.44 * laugh), bold - 0.48 * shock]
   if (greeting) {
-    eye[0] = Math.max(greeting.blink, eye[0] * (1 - hello))
+    clocks.blink = Math.max(greeting.blink, clocks.blink * (1 - hello))
+    eye[0] = Math.max(scene.portrait ? 0 : greeting.blink, eye[0] * (1 - hello))
     eye[1] += (-0.39 - eye[1]) * hello
     eye[2] *= 1 - hello
     nuance[0] = Math.max(wink, greeting.wink)
@@ -327,7 +333,6 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     mood[1] = 0.58 * hello
   }
   const secondary = motion.sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy)
-  clocks.blink = Math.max(aim.blink, exchangeAt?.blink ?? 0)
   const face = express(cue, clocks, motion, { eye, lip, mood, nuance }, scene)
   return {
     waist,

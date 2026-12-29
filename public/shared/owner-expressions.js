@@ -2,16 +2,16 @@ import { expressionNames } from './actors/expressions.js'
 import { english } from './locale.js'
 
 const faces = {
-  wink:['眨眼','Wink','nod'], laugh:['开怀','Laugh','back'], fury:['炸毛','Furious','lean'],
-  startle:['吃惊','Surprise','back'], star:['佩服','Admire','nod'],
-  agree:['赞同','Agree','nod'], ponder:['思考','Ponder','lower'], wary:['警惕','Wary','back'],
-  hesitate:['犹豫','Hesitate','shake'], annoyed:['不悦','Annoyed','shake'],
-  relief:['释然','Relief','nod'], squeeze:['憋气','Hold breath','lower'], pout:['委屈','Pout','lower'],
-  sigh:['无奈','Sigh','shake'], cackle:['笑出泪','Cackle','back'],
-  cry:['泪目','Tears','lower'], sweat:['心虚','Nervous','back'], doubt:['质疑','Doubt','lean'],
-  smug:['得意','Smug','back'], fierce:['认真','Serious','lean'],
-  love:['心动','Love','nod'], dizzy:['晕眩','Dizzy','shake'], blank:['石化','Stunned','back'],
-  bashful:['害羞','Blush','lower'], grit:['咬牙','Grit','lean'], neutral:['平静','Calm','nod'],
+  wink:['眨眼','Wink'], laugh:['开怀','Laugh'], fury:['炸毛','Furious'],
+  startle:['吃惊','Surprise'], star:['佩服','Admire'],
+  agree:['赞同','Agree'], ponder:['思考','Ponder'], wary:['警惕','Wary'],
+  hesitate:['犹豫','Hesitate'], annoyed:['不悦','Annoyed'],
+  relief:['释然','Relief'], squeeze:['憋气','Hold breath'], pout:['委屈','Pout'],
+  sigh:['无奈','Sigh'], cackle:['笑出泪','Cackle'],
+  cry:['泪目','Tears'], sweat:['心虚','Nervous'], doubt:['质疑','Doubt'],
+  smug:['得意','Smug'], fierce:['认真','Serious'],
+  love:['心动','Love'], dizzy:['晕眩','Dizzy'], blank:['石化','Stunned'],
+  bashful:['害羞','Blush'], grit:['咬牙','Grit'], neutral:['平静','Calm'],
 }
 const order = Object.keys(faces).filter(name => expressionNames.includes(name))
 const loopText = active => active ? (english ? 'Stop' : '停止') : (english ? 'Cycle' : '轮播')
@@ -39,7 +39,7 @@ export function mountExpressions(panel, actor, idle, wake) {
   const buttons = [...controls.querySelectorAll('[data-expression]')]
   const error = controls.querySelector('[role=alert]')
   const expand = panel.querySelector('.mc-expand')
-  let active = -1, cycling = false, turn = 0
+  let active = -1, cycling = false
   function select(index, cycle = false) {
     active = index
     cycling = cycle
@@ -51,8 +51,9 @@ export function mountExpressions(panel, actor, idle, wake) {
       actor.current = idle
     } else {
       const expression = order[index]
-      actor.current = {...idle, turn:++turn, duration:2.25,
-        poses:[{at:0, expression, intensity:1, gesture:faces[expression]?.[2]}]}
+      // Keep the idle clock and posture. A facial cue is not a new game turn.
+      actor.current = {...idle, duration:2.25,
+        poses:[{at:0, expression, intensity:1}]}
     }
     wake()
   }
