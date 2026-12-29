@@ -394,3 +394,16 @@
   .cup-trials>div>:nth-child(2) { grid-column:1/-1; grid-row:2 }
   .cup-trial-choice { grid-area:1/2 }
 }
+
+#cup-hall .cup-retry { margin-left:8px; color:var(--cyan); min-height:28px; font-size:.8125rem }
+#cup-hall .cup-retry:hover { text-decoration:underline }
+#cup-hall .cup-row-skip {
+  color:var(--ink); font-size:.8125rem; margin-left:8px; padding-inline:8px;
+  border:1px solid var(--line); border-radius:7px;
+  min-height:32px; vertical-align:middle;
+}
+#cup-hall .cup-row-skip:is(:hover,:focus-visible) { color:#ff9191; border-color:currentColor }
+@media(max-width:760px) {
+  #cup-hall .cup-row-skip { min-height:42px }
+  #cup-hall .cup-code td:has(.cup-row-skip) { min-width:36vw; white-space:normal }
+}

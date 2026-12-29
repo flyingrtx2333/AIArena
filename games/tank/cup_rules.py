@@ -95,7 +95,7 @@ def accumulate(stats, state, elapsed):
             stats["bounces"] = hit["bounces"]
 
 
-def standings(size, games):
+def standings(size, games, entrants=None):
     rows = [
         dict(id=i, points=0, head=0, played=0, wins=0, draws=0, losses=0, kills=0,
              self=0, shots=0, turns=0, grazes=0, ms=0, faults=0, winTurns=0, combatWins=0)
@@ -124,6 +124,8 @@ def standings(size, games):
             row["kills"] += int(values.get("kill", False))
             for key in ("self", "shots", "grazes", "ms"):
                 row[key] += values.get(key, 0)
+    if entrants is not None:
+        rows = [rows[i] for i in entrants]
     # Count only games within each tied group, even for a three-way tie.
     for row in rows:
         row["head"] = sum(head[row["id"]][r["id"]] for r in rows if r["points"] == row["points"])

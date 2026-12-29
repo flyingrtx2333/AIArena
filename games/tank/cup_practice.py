@@ -76,7 +76,9 @@ def control(db, cid, body):
             raise ValueError("请选择要修改策略的参赛者")
         for i in players:
             changed = db.execute("""UPDATE cup_trials SET revision='queued',started=NULL
-                                    WHERE cup=? AND player=? AND revision='' AND json_array_length(reports)=2""",
+                                    WHERE cup=? AND player=? AND revision='' AND json_array_length(reports)=2
+                                    AND EXISTS (SELECT 1 FROM cup_players p WHERE p.cup=cup_trials.cup
+                                                AND p.player=cup_trials.player AND p.phase='ready')""",
                                  (cid, i))
             if not changed.rowcount:
                 raise ValueError("未完成试跑或已使用修改机会")
@@ -152,6 +154,9 @@ def run(cups, cid, pool, step, parallel):
         with cups.lock, cups.db:
             while todo and cups._running(cid) and len(jobs) < parallel:
                 i, code = todo.popleft()
+                if not cups.db.execute("SELECT 1 FROM cup_players WHERE cup=? AND player=? AND phase='ready'",
+                                       (cid, i)).fetchone():
+                    continue
                 n = len(reports[i])
                 cups.db.execute("UPDATE cup_trials SET started=coalesce(started,?) WHERE cup=? AND player=?",
                                 (int(time.time()), cid, i))
@@ -175,6 +180,8 @@ def describe(db, cid, players, owner):
     stage, version = row
     for i, raw, revision, started, error in db.execute(
             "SELECT player,reports,revision,started,error FROM cup_trials WHERE cup=?", (cid,)):
+        if players[i]["phase"] == "skipped":
+            continue
         reports = json.loads(raw)
         if not owner:
             for info in reports:
