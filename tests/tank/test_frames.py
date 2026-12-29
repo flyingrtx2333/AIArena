@@ -19,8 +19,8 @@ def replay_digest(seed, arcade):
             raise AssertionError("snapshot must exercise all 15 turns")
         if arcade:
             actions = {
-                s: dict(move=rng.choice([None, rng.randrange(360)]),
-                        aim=rng.randrange(360), fire=rng.random() < .28)
+                s: {"move": rng.choice([None, rng.randrange(360)]),
+                        "aim": rng.randrange(360), "fire": rng.random() < .28}
                 for s in state["seats"]
             }
         else:
@@ -38,8 +38,8 @@ def rebound():
         (161, 30, 318, 210), (100, 23, 120, 203),
     ]:
         state, _ = ricochet.step(state, {
-            "A": dict(move=ma, aim=aa, fire=aa is not None),
-            "B": dict(move=mb, aim=ab, fire=ab is not None),
+            "A": {"move": ma, "aim": aa, "fire": aa is not None},
+            "B": {"move": mb, "aim": ab, "fire": ab is not None},
         })
     return state
 

@@ -12,12 +12,12 @@ from tests.tank.test_frames import rebound
 
 
 def reply(move, fire=True):
-    return json.dumps(dict(move=move, aim=24, fire=fire)), {}
+    return json.dumps({"move": move, "aim": 24, "fire": fire}), {}
 
 
 def tool_reply(move, fire=True):
-    call = dict(id="request1", type="function",
-                function=dict(name="submit_turn", arguments=reply(move, fire)[0]))
+    call = {"id": "request1", "type": "function",
+                "function": {"name": "submit_turn", "arguments": reply(move, fire)[0]}}
     return "", {"_tool_calls": [call], "_finish": "tool_calls"}
 
 
@@ -47,9 +47,9 @@ class ProtocolTests(unittest.TestCase):
                         self.assertEqual(request["response_format"]["type"], "json_schema")
 
     def test_400_during_review_keeps_the_warning_without_orphaned_calls(self):
-        first = dict(choices=[dict(message={"tool_calls": tool_reply(45)[1]["_tool_calls"]},
-                                   finish_reason="tool_calls")])
-        last = dict(choices=[dict(message={"content": reply(60, False)[0]}, finish_reason="stop")])
+        first = {"choices": [{"message": {"tool_calls": tool_reply(45)[1]["_tool_calls"]},
+                                   "finish_reason": "tool_calls"}]}
+        last = {"choices": [{"message": {"content": reply(60, False)[0]}, "finish_reason": "stop"}]}
         with (patch.object(connections, "call", side_effect=[
                 first, connections.PlatformError("http", "schema", 400), last]) as send,
               patch.object(turn_tool, "plain_history", wraps=turn_tool.plain_history) as history):
@@ -67,7 +67,7 @@ class ProtocolTests(unittest.TestCase):
             rows = []
             with self.subTest(answers=answers), patch.object(connections, "chat", side_effect=answers) as chat:
                 row = ai._decide_seat(rebound(), "A", "demo|test",
-                                      on_attempt=lambda _, record: rows.append(record))
+                                      on_attempt=lambda _, record, rows=rows: rows.append(record))
                 self.assertEqual(chat.call_count, len(answers))
                 self.assertEqual(json.loads(row["response"])["raw"], answers[-1][0])
                 self.assertEqual(len(rows), len(answers))

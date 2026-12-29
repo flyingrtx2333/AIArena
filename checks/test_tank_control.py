@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from aiarena.matches.arcade import TurnPaused
 from games.tank import ai, engine, ricochet, tactics
+from games.tank.bots import classic
 
 
 class TankControlTests(unittest.TestCase):
@@ -33,7 +34,7 @@ class TankControlTests(unittest.TestCase):
             patch.object(tactics.Options, "choose", side_effect=AssertionError)
         )
         self.enterContext(
-            patch.object(ai, "choose_heuristic", side_effect=AssertionError)
+            patch.object(classic, "choose_heuristic", side_effect=AssertionError)
         )
 
     def step(self, mgr):

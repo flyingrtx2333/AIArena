@@ -135,3 +135,49 @@ def track(shell, blocked, horizon, limit):
             break
         horizon -= STEPS
     return pts
+
+
+def path(start, angle, blocked, others):
+    dx, dy = vector(angle, MOVE_DIST)
+    x, y = start
+    points = [start]
+    for _ in range(STEPS):
+        x, y = drive(x, y, dx / STEPS, dy / STEPS, blocked, others)
+        points.append((x, y))
+    return points
+
+
+MISS = STEPS + 1
+# Also a conservative bound for older, slower shells.
+MAX_CLOSING_SPEED = (MAX_SHELL_SPEED + MOVE_DIST) / STEPS
+
+
+def hit_tick(path, pts, own, offset=0):
+    end = min(STEPS, len(pts) - 1 - offset)
+    if end < 1 or (own and not pts[offset + end][2]):
+        return MISS
+    # Even a head-on approach cannot close the gap faster than this.
+    # Wall bounces and sliding only reduce the displacement in a tick.
+    i = 1
+    while i <= end:
+        bx, by, bounces = pts[offset + i]
+        x, y = path[i]
+        d = math.hypot(bx - x, by - y)
+        if d < HIT_R and (not own or bounces):
+            return i
+        i += max(1, int((d - HIT_R) / MAX_CLOSING_SPEED))
+    return MISS
+
+
+def bearing(dx, dy):
+    return round(math.degrees(math.atan2(dy, dx))) % 360
+
+
+def heading(angle):
+    return (
+        "原地"
+        if angle is None
+        else ("右", "右下", "下", "左下", "左", "左上", "上", "右上")[
+            int((angle + 22.5) // 45) % 8
+        ]
+    )

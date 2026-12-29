@@ -5,7 +5,7 @@ import random
 from copy import deepcopy
 
 from aiarena.cast import expressions
-from games.tank import radar, tactics
+from games.tank import radar
 from games.tank.engine import new_state
 from games.tank.physics import (
     HIT_R,
@@ -69,7 +69,10 @@ def create(seed, seats, max_turns):
 
 
 def suggest(st, seat):
-    return tactics.options(st, seat).choose()
+    """Legacy local-only entry point for replay tools."""
+    from games.tank.bots import choose_local_action
+
+    return choose_local_action(st, seat)[0]
 
 
 def action_warning(state, seat, action, *, check_stall=True):

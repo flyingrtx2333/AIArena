@@ -3,18 +3,19 @@
 import math
 from dataclasses import dataclass
 
-from games.tank import escape, exchange
 from games.tank.physics import (
     HIT_R,
     MOVE_DIST,
     SHELL_R,
     STEPS,
     TANK_R,
+    hit_tick,
     obstacles,
     shell_speed,
     track,
     vector,
 )
+from games.tank.physics import path as drive_path
 
 
 def _sectors(angles):
@@ -80,10 +81,10 @@ def _danger(start, tanks, walls, threats):
     blocked = obstacles(walls, TANK_R)
     own_danger, enemy_danger = set(), set()
     for angle in range(360):
-        path = escape.path(start, angle, blocked, tanks)
+        path = drive_path(start, angle, blocked, tanks)
         for pts, own in threats:
             danger = own_danger if own else enemy_danger
-            if angle not in danger and exchange.hit_tick(path, pts, own) <= STEPS:
+            if angle not in danger and hit_tick(path, pts, own) <= STEPS:
                 danger.add(angle)
     return frozenset(own_danger), frozenset(enemy_danger)
 
@@ -101,7 +102,7 @@ def return_moves(st, seat, aim):
     others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
     pts = _shot(start, aim, shell_speed(st), obstacles(st["walls"], SHELL_R), st.get("max_bounces"))
     moves, _ = _danger(start, others, st["walls"], [(pts, True)])
-    hold = exchange.hit_tick([start] * (STEPS + 1), pts, True) <= STEPS
+    hold = hit_tick([start] * (STEPS + 1), pts, True) <= STEPS
     return moves, hold
 
 
@@ -114,13 +115,13 @@ def return_arcs(st, seat, move):
     me = st["tanks"][seat]
     start = me["x"], me["y"]
     others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
-    path = escape.path(start, move, obstacles(st["walls"], TANK_R), others)
+    path = drive_path(start, move, obstacles(st["walls"], TANK_R), others)
     wall = obstacles(st["walls"], SHELL_R)
     speed = shell_speed(st)
     arcs = set()
     for aim in range(360):
         pts = _shot(start, aim, speed, wall, st.get("max_bounces"))
-        if exchange.hit_tick(path, pts, True) <= STEPS:
+        if hit_tick(path, pts, True) <= STEPS:
             arcs.add(aim)
     return _sectors(arcs)
 
@@ -175,7 +176,7 @@ def forced_enemy_hit(st, seat, *, shell_id=None, after=None):
     offset = 0
     if after is not None:
         offset = STEPS
-        start = escape.path(start, after["move"], obstacles(st["walls"], TANK_R), others)[-1]
+        start = drive_path(start, after["move"], obstacles(st["walls"], TANK_R), others)[-1]
     wall = obstacles(st["walls"], SHELL_R)
     speed = shell_speed(st, ahead=int(after is not None))
     for b in st["shells"]:
@@ -259,7 +260,7 @@ def clearance(st, seat):
     blocked = obstacles(st["walls"], TANK_R)
     limits = []
     for angle, name in ((0, "右"), (90, "下"), (180, "左"), (270, "上")):
-        end = escape.path(start, angle, blocked, ())[-1]
+        end = drive_path(start, angle, blocked, ())[-1]
         distance = math.dist(start, end)
         if distance < MOVE_DIST - 1e-6:
             limits.append(f"{name}{distance:.2f}")

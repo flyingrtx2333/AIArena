@@ -58,6 +58,8 @@
 !/games/strike/*.py
 !/games/tank/
 !/games/tank/*.py
+!/games/tank/bots/
+!/games/tank/bots/*.py
 !/games/mafia/
 !/games/mafia/*.py
 !/games/mystery/
