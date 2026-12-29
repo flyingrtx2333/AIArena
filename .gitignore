@@ -136,6 +136,7 @@
 !/tools/web/
 !/tools/web/*.cjs
 !/tools/web/compact-art.py
+!/tools/web/edge-transport.conf
 !/tools/web/guest-maps.conf
 !/tools/web/guest-location.conf
 !/tools/web/check-guest-cache.py

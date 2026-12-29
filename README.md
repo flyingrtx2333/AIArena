@@ -342,6 +342,12 @@ python3 server.py
 - 游客直接访问首页时，HTML 已带公开对局、游戏状态、排行榜和集锦列表。带有登录或房间 Cookie，或浏览器标记为跨站跳转时，页面会另行请求 `/api/hub/summary` 校验身份并加载个人数据。排查重复请求时请区分这两种路径。
 - 账号、房间和战报的小头像位于 `public/shared/actors/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/shared/actors/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv poses/openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
 
+### yunyou 公网连接
+
+在拒绝未知域名的默认 HTTPS `server` 和 `arena.flyingrtx.com` 的 HTTPS `server` 中，都引入同一份 [edge-transport.conf](tools/web/edge-transport.conf)，替换已有的同名指令。TLS 握手会先用到默认站点的配置。只在域名站点设置缓存，会导致当前入口上的 TLS 1.2 和 1.3 重新连接时无法恢复会话。默认站点保留 `ssl_reject_handshake on`，域名站点保留证书和 HTTP/2。用 `nginx -t` 校验后平滑重载。
+
+从客户端执行 `node tools/web/check-transport.cjs`，用匿名大厅请求分别检查两个 TLS 版本的会话恢复和 HTTP/2 连接复用。加 `--idle` 会再等待 74 秒，检查是否仍能使用同一条连接。入口允许空闲 180 秒，客户端也可能主动断开。输出耗时单位为毫秒。比较首字节时同时看缓存状态，区分新连接、恢复会话和沿用现有连接。
+
 ### yunyou 回源配置
 
 1. 主 FRP 的 HTTP 入口为 `127.0.0.1:18080`。媒体使用独立的 frpc 进程，避免下载视频时阻塞游戏请求。启动前确认 yunyou 的 frps 只绑定私网，且 `proxyBindAddr = "127.0.0.1"`，强制 TLS。不要对公网开放 18080、18081。
