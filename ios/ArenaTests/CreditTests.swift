@@ -41,6 +41,17 @@ final class CreditTests: XCTestCase {
     XCTAssertEqual(ArenaCredits.start("Start", premium), "Start · " + ArenaCredits.amount(750))
   }
 
+  func testPublishedUnpricedActor() {
+    let room = Field([
+      "options": ["tangli": "棠梨"],
+      "offers": ["tangli": ["brand": "tangli", "pro": false, "rate": 0]],
+      "credit": ["metered": true, "points": 1, "noCharge": true]
+    ] as [String: Any])
+    XCTAssertEqual(roomModelOptions(room).keys, ["tangli"])
+    XCTAssertEqual(ArenaCredits.offerLabel(room["offers"]["tangli"]), tr("暂不扣积分", "No credit charge"))
+    XCTAssertEqual(ArenaCredits.start("Start", room), "Start" + tr(" · 暂不扣积分", " · No credit charge"))
+  }
+
   func testEndConfirmationMatchesServerHold() {
     let normal = Field(["phase": "playing", "heldPoints": 100])
     let failed = Field(["phase": "playing", "heldPoints": 100, "refundable": true])

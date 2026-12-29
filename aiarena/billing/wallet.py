@@ -201,6 +201,8 @@ def reserve(db, room, keys, confirmed, now):
     db.execute("INSERT INTO credit_games VALUES(?,?,?,?,?,0,0,?, 'hold')",
                (mid, player, room["id"], room["game"], now, info["until"]))
     cloud = [route_key(k) for k in keys if k and k != "local"]
+    # Preserve the zero rate for this match if pricing is added during play.
+    room["unpriced"] = sorted({model for model in cloud if not pricing.billable(model)})
     db.execute("INSERT INTO credit_lineups VALUES(?,?,?,?,?,?)",
                (mid, room.get("code"), len(room["models"]), json.dumps(cloud),
                 policy["packFen"], pricing.PACK_POINTS))
@@ -259,7 +261,7 @@ def meter(db, room, model, row):
     kind, amount = pricing.cost(model, row)
     if room.get("charge") == "metered":
         from .usage import debit
-        if not debit(db, room["matchTag"], model, row, amount):
+        if not debit(db, room, model, row, amount):
             return
     db.execute("""INSERT INTO credit_cost VALUES(?,?,?,1,?,?,?,?)
         ON CONFLICT(match,day,model) DO UPDATE SET calls=calls+1,failed=failed+excluded.failed,

@@ -130,7 +130,8 @@ def _clear_legacy_seats(room):
 def _lobby(room):
     if "finished_at" in room:
         room["last_ended_at"] = room.pop("finished_at")
-    for key in ("charge", "creditFailure", "creditRetries", "matchTag", "model_changes", "again", "pause_reason", "capture", "replay_id",
+    for key in ("charge", "unpriced", "creditFailure", "creditRetries", "matchTag", "model_changes",
+                "again", "pause_reason", "capture", "replay_id",
                 *getattr(hooks(room), "match_fields", ())):
         room.pop(key, None)
     room.update(
@@ -491,7 +492,7 @@ class Rooms:
             if "_reserve" in room:
                 wallet.reserve(self.db, room, _desk(room).values(), room.pop("_reserve"), int(now))
             if room.get("charge") == "metered" and room["phase"] == "playing":
-                if error := usage.reason(self.db, room["matchTag"], int(now)):
+                if error := usage.reason(self.db, room, int(now)):
                     room.update(paused=True, pause_reason=error)
             elif room.get("charge") and room["phase"] == "playing" and room["paused"]:
                 room["creditFailure"] = True
@@ -1077,7 +1078,7 @@ class Rooms:
                 self.visitors.clear(rid)
             elif action == "resume" and room["paused"]:
                 if room.get("charge") == "metered":
-                    if reason := usage.reason(self.db, room["matchTag"], int(time.time())):
+                    if reason := usage.reason(self.db, room, int(time.time())):
                         raise ValueError(reason)
                 elif room.get("charge"):
                     if room.get("creditRetries", 0) >= 3:

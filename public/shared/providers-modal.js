@@ -2,6 +2,7 @@ import { escHtml, shortModelName, upstreamSource, upstreamVendors } from './mode
 import { characters, family, routeKey, standIn } from './model-names.js'
 import { bindDialogKeys, confirmRemoveProvider } from './dialog.js'
 import { english, t } from './locale.js'
+import { offerLabel } from './credits.js'
 import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
 import { routingControls, limitButton, editLimits, providerButton, editProviders } from './router-settings.js'
 import { providerSync, cachedModels, cacheModels } from './provider-sync.js'
@@ -895,10 +896,10 @@ function pickerChoices(models, profiles, current, localName, assignments, owner 
       const offer = offers?.[key]
       if (!offer || !characters[key]?.publicName || offer.brand !== key) continue
       const label = characters[key].publicName
-      const caption = (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
+      const caption = offerLabel(offer)
       choices.set(key, { key, locked: offer.pro && !pro, provider: 'other',
         name:label, caption, brand:key, label, keys:[key],
-        applyLabel: label + ' · ' + caption + (english ? ' per seat' : '/席'),
+        applyLabel: label + ' · ' + caption + (offer.rate === 0 ? '' : english ? ' per seat' : '/席'),
         search:[key, label, ...assignments.filter(s => s.key === key).flatMap(s => [s.name,s.position])] })
       continue
     }

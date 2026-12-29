@@ -159,7 +159,7 @@ function heading({key, name, voice, style}) {
     </div>` : `<strong>${name}</strong>`
 }
 
-function tile({ key, name, models, primary, standin, binding, external, tier, opened }) {
+function tile({ key, name, models, primary, standin, binding, external, opened }) {
   const route = !key && models.length === 1 && models[0].enabled ? models[0] : standin || primary
   const status = external ? (binding ? (english ? 'Model disabled' : '模型已停用') : (english ? 'Choose a model' : '待选模型'))
     : !key && models.length > 1 ? count(models.length, '个模型配置', 'configuration')
@@ -171,7 +171,7 @@ function tile({ key, name, models, primary, standin, binding, external, tier, op
     </span>
     <span class="mc-model" translate="no">${esc(route.model)}</span>`
     : `<span class="mc-inactive">${status}</span>`
-  const live = opened && tier
+  const live = opened && standin
   const badge = external
     ? `<small class="mc-badge ${live ? 'mc-live' : 'mc-closed'}">${live ? (english ? 'Open' : '已开放') : (english ? 'Closed' : '未开放')}</small>`
     : binding ? `<small class="mc-badge">${standin
@@ -224,15 +224,15 @@ function routes(row) {
   if (row.external) {
     const { tier, opened, standin } = row
     const hint = !standin ? (english ? 'Choose an enabled model' : '请选择已启用的模型')
-      : !tier ? (english ? 'Usage billing unavailable' : '该模型暂不支持按量计费')
+      : !tier ? (english ? 'No credit charge' : '暂不扣积分')
       : tier === 'pro' ? 'Pro' : (english ? 'Basic' : '普通')
     return `<div class="mc-models mc-public">
       ${standinPicker(row)}
       <div class="mc-route">
         <b>${english ? 'Available to players' : '向玩家开放'}</b>
         <button type="button" role="switch" data-publish="${row.key}" aria-label="${english ? 'Available to players' : '向玩家开放'}"
-          aria-checked="${opened}" ${!tier && !opened ? 'disabled' : ''}>
-          <small class="${tier && opened ? 'oc-green' : ''}">${hint}</small><i aria-hidden="true"></i>
+          aria-checked="${opened}" ${!standin && !opened ? 'disabled' : ''}>
+          <small class="${standin && opened ? 'oc-green' : ''}">${hint}</small><i aria-hidden="true"></i>
         </button>
       </div>
     </div>`
@@ -478,7 +478,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     const matches = (...fields) => fields.some(s => s?.toLowerCase().includes(q))
     visible = []
     for (const row of rows) {
-      if (only && row.external && !row.opened) continue
+      if (only && row.external && !(row.standin && row.opened)) continue
       const parent = matches(row.key, row.name, row.voice, row.style, BRAND_META[row.key]?.label, row.key && family(row.key))
       const models = row.models.filter(m => (!only || m.enabled) && (!provider.value || provider.value === m.provider) &&
         (parent || matches(m.id, m.alias, m.label, m.provider, m.name)))
@@ -490,7 +490,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     const num = visible.filter(row => row.key).length
     const missing = visible.find(row => !row.key)?.models.length || 0
     const total = visible.reduce((sum, row) => sum + row.models.length, 0)
-    const open = visible.filter(row => row.tier && row.opened).length
+    const open = visible.filter(row => row.standin && row.opened).length
     get('.mc-summary').innerHTML = external
       ? count(num, '个形象', 'character') + ' · ' + open + (english ? ' open' : ' 个已开放')
       : visible.length
@@ -540,7 +540,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     const publish = detail.querySelector('[data-publish]')
     if (publish) {
       const row = rows.find(r => r.key === selected)
-      publish.disabled = !!saving || !row?.tier && !row?.opened
+      publish.disabled = !!saving || !row?.standin && !row?.opened
     }
     for (const button of detail.querySelectorAll('[data-route],[data-grip]')) {
       button.disabled = !!saving
@@ -573,7 +573,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     const select = e.target
     if (select.id !== 'mc-standin' || saving) return
     const actor = select.dataset.actorKey
-    if (external) return publish(actor, select.value, !!(traits.publicCast?.[actor]?.open && traits.tiers?.[select.value]), '#mc-standin')
+    if (external) return publish(actor, select.value, !!(traits.publicCast?.[actor]?.open && select.value), '#mc-standin')
     const before = bindings[actor] || ''
     saving = actor
     lockControls()

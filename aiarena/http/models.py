@@ -60,10 +60,7 @@ def providers(request, body):
     if action in ("characters", "set-public-character"):
         with request.app.model_lock:
             if action == "set-public-character":
-                route = body.get("route")
-                if body.get("open") and (not isinstance(route, str) or not pricing.billable(route)):
-                    raise ValueError("该模型暂不支持按量计费，无法向玩家开放")
-                catalog.set_public_actor(body.get("actor"), route, body.get("open"), body.get("before"))
+                catalog.set_public_actor(body.get("actor"), body.get("route"), body.get("open"), body.get("before"))
             result = {"overrides": characters.overrides(), "limits": characters.LIMITS,
                       "standins": catalog.standins(), "publicCast": catalog.public_cast(),
                       "tiers": {k: "pro" if pricing.premium(k) else "basic"

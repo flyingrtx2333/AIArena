@@ -16,6 +16,7 @@ from checks.test_rooms import request
 
 BASIC = "tencent|hy4-flash"
 PRO = "tencent|glm-5.4"
+UNPRICED = "flyingrtx|workbuddy_4080:minimax-m3.1-flash"
 PLAYER = {"id": "player-one", "name": "阿一", "avatar": "yi"}
 FRIEND = {"id": "player-two", "name": "阿二", "avatar": "kimi"}
 
@@ -282,12 +283,11 @@ class Credits(unittest.TestCase):
         with self.assertRaises(service._RoomPause):
             self.rooms._bot(locked, ("B", "deploy", {}), {"B": "xiaobai@" + cheap})
 
-    def test_no_implicit_publication_or_fallback_for_closed_unpriced_or_invalid_entries(self):
-        primary = "flyingrtx|workbuddy_4080:glm-5.3-flash"
-        service.MODELS[primary] = "private"
+    def test_no_implicit_publication_or_fallback_for_closed_disabled_or_invalid_entries(self):
+        service.MODELS[UNPRICED] = "private"
         lobby = self.choose(self.lobby())
         self.bindings["xiaoyu"]["open"] = False
-        self.bindings["xiaobai"]["route"] = primary
+        self.bindings["xiaobai"]["route"] = "flyingrtx|disabled"
         connections._write_json(catalog._public_path(), self.bindings)
         view = self.send("read", lobby, seen=lobby["stamp"])
         self.assertEqual(view["offers"], {})
@@ -304,6 +304,63 @@ class Credits(unittest.TestCase):
         self.assertEqual(pricing.cast_routes(), {})
         catalog._public_path().unlink()
         self.assertEqual(pricing.cast_routes(), {})
+
+    def test_unpriced_actor_needs_explicit_publication_and_keeps_zero_rate_for_this_match(self):
+        service.MODELS[UNPRICED] = "private"
+        lobby = self.lobby("junqi")
+        self.assertNotIn("tangli", lobby["options"])
+        self.bindings["tangli"] = {"route": UNPRICED, "open": True}
+        connections._write_json(catalog._public_path(), self.bindings)
+        lobby = self.choose(self.send("read", lobby, seen=lobby["stamp"]), model="tangli")
+        self.assertEqual(lobby["offers"]["tangli"], dict(brand="tangli", pro=False, rate=0))
+        self.assertTrue(lobby["credit"]["noCharge"])
+        self.assertNotIn("workbuddy", str(lobby))
+        with self.assertRaisesRegex(ValueError, "1 积分"):
+            self.send("start", lobby, points=1)
+        self.account("claim")
+        with patch.object(budget, "blocked", return_value=True), self.assertRaisesRegex(ValueError, "暂停新开"):
+            self.send("start", lobby, points=1)
+        start = self.send("start", lobby, points=1)
+        self.assertNotIn("workbuddy", str(start))
+        self.rooms.close()
+        self.open()
+        start = self.send("resume", self.send("read", start))
+        live = self.rooms._load(start["id"])
+        with metering.capture(self.rooms, live):
+            with connections.usage_guard.get()(UNPRICED, {"max_tokens": 8192}):
+                self.assertEqual(next(iter(self.rooms.credit_gate.pending.values()))[2:], (0, 0))
+                connections.usage_observer.get()(*UNPRICED.split("|"), {"prompt_tokens": 300, "completion_tokens": 20}, False)
+        self.assertFalse(self.rooms.credit_gate.pending)
+        match = wallet.summary(self.db)["matches"][0]
+        self.assertFalse(match["known"])
+        self.assertEqual((match["costs"][0]["input"], match["costs"][0]["output"]), (300, 20))
+        with patch.dict(pricing.OFFERS, {UNPRICED: pricing.OFFERS[PRO]}):
+            with self.rooms.credit_gate.request(live, UNPRICED, {"max_tokens": 8192}) as key:
+                self.rooms.meter_credit(live, UNPRICED, dict(input=1000, output=100, receiptId=key))
+            self.assertEqual(self.account()["balance"], 100)
+            self.assertEqual(self.db.execute("SELECT sum(rate),sum(gift+trial) FROM credit_receipts").fetchone(), (0, 0))
+            self.assertAlmostEqual(wallet.summary(self.db)["budget"]["cost"], .0108)
+            self.send("close", start)
+            new = self.lobby()
+            self.assertTrue(new["offers"]["tangli"]["pro"])
+            with self.assertRaisesRegex(ValueError, "Pro"):
+                self.choose(new, model="tangli")
+
+    def test_mixed_lineup_only_bills_priced_calls(self):
+        self.account("claim")
+        service.MODELS[UNPRICED] = "private"
+        self.bindings["tangli"] = {"route": UNPRICED, "open": True}
+        connections._write_json(catalog._public_path(), self.bindings)
+        lobby = self.choose(self.choose(self.lobby()), model="tangli", all=False)
+        self.assertFalse(lobby["credit"]["noCharge"])
+        start = self.send("start", lobby, points=1)
+        live = self.rooms._load(start["id"])
+        for model in (UNPRICED, BASIC, UNPRICED):
+            self.rooms.meter_credit(live, model, dict(input=1000, output=100, receiptId=model))
+        self.send("close", start)
+        summary = wallet.summary(self.db)
+        self.assertEqual((summary["calls"], summary["missing"], summary["charged"]), (2, 1, .14))
+        self.assertEqual(self.account()["balance"], 99.86)
 
     def test_distinct_actors_share_one_route_without_double_metering(self):
         self.claim_legacy_gift()

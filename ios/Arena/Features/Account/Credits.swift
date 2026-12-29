@@ -17,10 +17,12 @@ enum ArenaCredits {
   static func rate(_ field: Field) -> String { number(field.double / 100) + "×" }
 
   static func offerLabel(_ offer: Field) -> String {
-    offer["rate"].exists ? rate(offer["rate"]) : amount(offer["points"].int)
+    guard offer["rate"].exists else { return amount(offer["points"].int) }
+    return offer["rate"].int == 0 ? tr("暂不扣积分", "No credit charge") : rate(offer["rate"])
   }
 
   static func start(_ title: String, _ room: Field) -> String {
+    if room["credit"]["noCharge"].flag { return title + tr(" · 暂不扣积分", " · No credit charge") }
     let points = room["credit"]["points"].int
     if room["credit"]["metered"].flag && points > 0 { return title + tr(" · 按量计费", " · Pay per use") }
     return points > 0 ? title + " · " + amount(points) : title

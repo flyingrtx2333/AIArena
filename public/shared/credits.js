@@ -15,6 +15,11 @@ export const creditNumber = n => n && Math.abs(n) < .01 ? (n < 0 ? '−' : '') +
   Number(n).toLocaleString(english ? 'en' : 'zh-CN', {maximumFractionDigits: 2, useGrouping: false})
 const points = n => creditNumber(n) + tr(' 积分', ' credits')
 
+export function offerLabel(offer) {
+  if (offer.rate === 0) return tr('暂不扣积分', 'No credit charge')
+  return (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
+}
+
 export function claimText(info) {
   return (info.welcome ? tr('领取新人积分', 'Welcome') : tr('每周补充', 'Weekly refill')) + ' +' + creditNumber(info.reward)
 }

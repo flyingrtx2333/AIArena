@@ -25,8 +25,8 @@ def usd(*rates):
     return tuple(v * USD_CNY for v in rates)
 
 
-# Known per-route tiers and cost estimates. Other primaries use the basic
-# seat price. Never infer their provider cost from a different route.
+# Publication is independent of pricing. Never infer an unpriced route's
+# provider cost from a similarly named model on another platform.
 OFFERS = {
     "tencent|hy4-flash": Offer("HY4 Flash", False, (.5, .02, 2)),
     "tencent|glm-5.3-flash": Offer("GLM-5.3 Flash", False, (.8, .23, 2.8)),
@@ -65,7 +65,7 @@ def cast_routes(*, owner=False):
     enabled = MODELS.copy()
     return {f"{actor}@{item['route']}": actor for actor in model_names.PUBLIC_CAST
             if (item := bindings.get(actor)) and item["route"] in enabled
-            and (owner or (item["open"] and billable(item["route"])))}
+            and (owner or item["open"])}
 
 
 def routes(room):
@@ -88,7 +88,8 @@ def menu(room, enabled, policy):
     items = {}
     for key, actor in enabled.items():
         pro = premium(key)
-        items[actor] = dict(pro=pro, rate=policy["proRate" if pro else "basicRate"], brand=actor)
+        rate = policy["proRate" if pro else "basicRate"] if billable(key) else 0
+        items[actor] = dict(pro=pro, rate=rate, brand=actor)
     return items
 
 
@@ -115,7 +116,8 @@ def quote(room, keys, wallet):
         error = "Pro 试用积分不足 1 分"
     elif keys and wallet["balance"] < 1:
         error = "余额满 1 积分可开局"
-    return dict(points=int(bool(keys)), metered=True, error=error)
+    # The admission minimum and usage audit apply to all cloud games.
+    return dict(points=int(bool(keys)), metered=True, noCharge=bool(keys) and not any(map(billable, keys)), error=error)
 
 
 def billable(key):

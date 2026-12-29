@@ -1,5 +1,5 @@
 import { roomRequest as request } from './room-api.js'
-import { claimText, creditNumber } from './credits.js'
+import { claimText, creditNumber, offerLabel } from './credits.js'
 import { confirmAction, confirmReset } from './dialog.js'
 import { roomSocial } from './room-social.js'
 import { gameReady } from './game-loading.js'
@@ -108,6 +108,7 @@ export function createRoomTable({
     const fill = open && data.canFill && players.every(p => !p.human || p.ready || p.byCode)
     const prompt = !data.canManageModels ? '请选择 AI 形象或邀请真人' : game === 'mafia' ? '请选择大模型或邀请真人' : '请更换已停用模型'
     const title = disabled ? prompt : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
+    const billing = credit?.noCharge ? (english ? 'No credit charge' : '暂不扣积分') : (english ? 'Pay per use' : '按量计费')
     panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="members">成员</button><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
       ${
         data.sizes?.length > 1
@@ -128,7 +129,7 @@ export function createRoomTable({
         ${credit.error ? '<strong>' + esc(credit.error) + '</strong>' : credit.points ? '<span>' + (english?'1 credit minimum':'满 1 分可开局') + '</span>' : ''}
       </div>` : ''}
       <input hidden readonly aria-label="邀请链接" id="room-link">
-      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled || credit?.error) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}${credit?.points && !disabled ? (english?' · Pay per use':' · 按量计费') : ''}</button>`
+      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled || credit?.error) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}${credit?.points && !disabled ? ' · ' + billing : ''}</button>`
   }
   const claim = btn => withButton(btn, () => guard(async () => {
       const response = await fetch('/api/member/credits', {
@@ -166,7 +167,7 @@ export function createRoomTable({
     people = roomPlayers(next.seats, next.canManageModels)
     if (next.offers) for (const [s, model] of Object.entries(next.models)) {
       const offer = next.offers[model]
-      if (offer) people[s].detail = (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
+      if (offer) people[s].detail = offerLabel(offer)
       else if (model && !Object.hasOwn(next.options, model)) people[s].detail = english ? 'Choose again' : '请重新选择'
     }
     if (old?.ticket !== next.ticket || JSON.stringify(old?.offers) !== JSON.stringify(next.offers)) picker.close()

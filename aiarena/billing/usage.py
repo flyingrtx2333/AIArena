@@ -29,15 +29,15 @@ def amounts(db, player, now):
     return units(info["gift"]), units(info["trial"]), max(0, cap)
 
 
-def reason(db, mid, now):
+def reason(db, room, now):
     row = db.execute("""SELECT player,models FROM credit_games JOIN credit_lineups USING(match)
-        WHERE match=? AND status='hold'""", (mid,)).fetchone()
+        WHERE match=? AND status='hold'""", (room["matchTag"],)).fetchone()
     if not row:
         return "本局已结束"
     player, models = row
     gift, trial, cap = amounts(db, player, now)
     if not trial:
-        if any(pricing.premium(model) for model in json.loads(models)):
+        if any(pricing.premium(model) for model in json.loads(models) if model not in room.get("unpriced", ())):
             return PRO_EMPTY
         if not gift:
             return EMPTY
@@ -46,8 +46,9 @@ def reason(db, mid, now):
     return ""
 
 
-def debit(db, mid, model, row, amount):
+def debit(db, room, model, row, amount):
     """Called inside the same transaction as cost and token accounting."""
+    mid = room["matchTag"]
     key = row.get("receiptId") or secrets.token_hex(16)
     now = int(row.get("received", time.time()))
     player, game, status, basic, pro, bill, prev, fen, pack = db.execute("""
@@ -55,7 +56,7 @@ def debit(db, mid, model, row, amount):
         FROM credit_games JOIN credit_meters USING(match) JOIN credit_lineups USING(match)
         WHERE match=?""", (mid,)).fetchone()
     premium = pricing.premium(model)
-    rate = pro if premium else basic
+    rate = 0 if model in room.get("unpriced", ()) else (pro if premium else basic)
     bill += amount * rate * pack / fen
     total = units(bill)
     gift, trial, cap = amounts(db, player, now)
@@ -97,11 +98,16 @@ class Gate:
                         active["paused"] or active["phase"] != "playing" or active["ticket"] != room["ticket"]):
                     raise _RoomPause("对局状态已改变")
                 now = int(time.time())
-                if error := reason(db, mid, now):
+                if error := reason(db, room, now):
                     raise _RoomPause(error)
                 player, basic, pro, fen, pack = db.execute("""SELECT player,basic,pro,pack_fen,pack_points
                     FROM credit_games JOIN credit_lineups USING(match) JOIN credit_meters USING(match)
                     WHERE match=?""", (mid,)).fetchone()
+                if model in room.get("unpriced", ()):
+                    # Track the in-flight call without holding the whole wallet
+                    # as a missing estimate on a chargeable route would.
+                    self.pending[key] = (mid, player, 0, 0)
+                    break
                 gift, trial, cap = amounts(db, player, now)
                 for _, owner, g, t in self.pending.values():
                     cap -= g
@@ -111,29 +117,32 @@ class Gate:
                 premium = pricing.premium(model)
                 free = 0 if premium else max(0, min(gift, cap))
                 available = free + max(0, trial)
-                if available:
-                    break
-                self.changed.wait(timeout=0.5)
-            # Reserve the estimated request envelope, shortening output on
-            # a near-empty wallet. No prompt is retained by the ledger.
-            limit = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
-            maximum = payload.get(limit) or 4096
-            size = len(json.dumps(payload, ensure_ascii=False).encode())
-            scale = (pro if premium else basic) * pack / fen * SCALE
-            kind, prompt = pricing.cost(model, dict(input=size, output=0, cached=0))
-            _, full = pricing.cost(model, dict(input=size, output=maximum, cached=0))
-            if kind == "missing":
-                hold = available
-            else:
-                hold = min(available, max(1, ceil(full * scale)))
-                if full > prompt and full * scale > available:
-                    tokens = int((available / scale - prompt) * maximum / (full - prompt))
-                    payload[limit] = min(maximum, max(128, tokens))
-            reserved = min(free, hold)
-            self.pending[key] = (mid, player, reserved, hold - reserved)
+                if not available:
+                    self.changed.wait(timeout=0.5)
+                    continue
+                scale = (pro if premium else basic) * pack / fen * SCALE
+                hold = _estimate_hold(model, payload, available, scale)
+                reserved = min(free, hold)
+                self.pending[key] = (mid, player, reserved, hold - reserved)
+                break
         try:
             yield key
         finally:
             with self.changed:
                 self.pending.pop(key, None)
                 self.changed.notify_all()
+
+
+def _estimate_hold(model, payload, available, scale):
+    # Shorten output on a near-empty wallet. No prompt is retained by the ledger.
+    limit = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
+    maximum = payload.get(limit) or 4096
+    size = len(json.dumps(payload, ensure_ascii=False).encode())
+    kind, prompt = pricing.cost(model, dict(input=size, output=0, cached=0))
+    _, full = pricing.cost(model, dict(input=size, output=maximum, cached=0))
+    if kind == "missing":
+        return available
+    if full > prompt and full * scale > available:
+        tokens = int((available / scale - prompt) * maximum / (full - prompt))
+        payload[limit] = min(maximum, max(128, tokens))
+    return min(available, max(1, ceil(full * scale)))
