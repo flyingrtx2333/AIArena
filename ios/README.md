@@ -77,6 +77,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (21)
+
+2026-12-29 从提交 `3687a52` 构建。应用更名为「AI游戏厅」，英文名称为 AI Game Night。对照 App Store Connect 的 50 个语言和地区版本，核对签名安装包中的 44 组图标名称。游戏界面仍为简体中文和英文。
+
+搜索测试改为先查可见结果、再按局号查第 6 局，测试提交 `e8ceef3`。复测的应用源码与签名包构建输入一致。73 项单元测试和 3 项模拟器界面测试通过，覆盖简中、繁中、英文、日文和韩文大厅名称、游戏入口、目录搜索和登录页。真机体验待验证。
+
+Apple 交付编号 `75c2b168-09fe-47f3-b686-2b80b82ae014`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。中英文说明已核对，记录见 `build/TestFlight-1.0-21/testflight.json`。
+
 ## TestFlight 1.0 (20)
 
 2026-12-29 从提交 `2edb1ee` 构建。站主可以在经营看板调整新人赠分、每周补分目标、每日赠分用量上限和积分参考价。今日概览、对局明细和历史试算分开查看。调整赠分保留原有余额，调价保留既有对局的开局价格。未接入支付。
