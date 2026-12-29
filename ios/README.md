@@ -85,6 +85,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 Apple 交付编号 `221f585f-6ac3-4c34-8ab3-11119737d64e`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。已核对中英文测试说明，内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。记录见 `build/TestFlight-1.0-23/testflight.json`。
 
+## TestFlight 1.0 (22)
+
+2026-12-29 从提交 `06d043e` 构建，配套网页及服务端提交 `750a968`。狼人杀和四国军棋的云模型对局满 1 分可开局，按每次调用的模型费用扣分。房主可见余额和本局用量，低于 5 分提醒，耗尽后暂停。站主可在「经营看板 → 积分设置」分别调整基础和 Pro 倍率。开局时锁定折算价和倍率，已开旧局沿用原计费规则。未接入支付。
+
+74 项单元测试和 3 项模拟器界面测试通过，覆盖计费字段、应用名称、目录搜索和账号与房间入口。另跑完整测试，134 项中 129 项首次通过，包含 4 项房间交互测试。历史弹窗复测通过。旧视频、坦克历史列表、狼人杀回放席位和关闭弹窗 4 项在同一台模拟器的构建 21 和 22 上均失败。未做真机验收。
+
+Apple 交付编号 `fbbd1fa8-c3fd-44a5-8e04-5cabe5b7a327`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。中英文说明已核对，记录见 `build/TestFlight-1.0-22/testflight.json`。
+
 ## TestFlight 1.0 (21)
 
 2026-12-29 从提交 `3687a52` 构建。应用更名为「AI游戏厅」，英文名称为 AI Game Night。对照 App Store Connect 的 50 个语言和地区版本，核对签名安装包中的 44 组图标名称。游戏界面仍为简体中文和英文。
