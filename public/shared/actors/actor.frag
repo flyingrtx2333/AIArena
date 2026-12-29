@@ -31,6 +31,7 @@ float bell(vec2 v){return exp(-dot(v,v));}
 uniform sampler2D sheet;
 uniform vec4 inkNear,inkFar,inkLip,ink;
 uniform vec3 paint; // aperture, leading cel, progress to the main cel
+uniform vec4 lipMotion; // spread, corner lift, minimum height, seam offset
 uniform vec4 lidArt; // near and far closure, closed lash cel, underlying squint
 uniform vec3 lashFit;
 // The 5x5 expression sheet has a fixed camera. Sample separate landmarks
@@ -76,15 +77,25 @@ vec3 drawnEyes(vec3 rgb,bool far){
    // Sighs and laughing tears already have shut eyes. Bring in their
    // brows separately, so the iris never dissolves through the lash.
    float area=closing?1.-lid:1.;
-   rgb=mix(rgb,cel(ink.x,at),area*mask*smoothstep(.18,.69,ink.y));
+   // Keep the linework at the corners and the brow still. Only the
+   // exposed iris tracks a glance under an open expression.
+   vec2 sampleAt=at;
+   if(!closing){
+     float socket=fade(.48,.96,across)*smoothstep(top,top+2.,y)*fade(low-2.,low,y);
+     sampleAt-=eye.yz*vec2(.92,.42)*socket*fit.zw;
+   }
+   // Hand the iris over quickly. A long dissolve between two different
+   // sight lines leaves two pupils superimposed during a soft expression.
+   float iris=smoothstep(.2,.39,ink.y);
+   float weight=mix(smoothstep(.04,.82,ink.y),iris,lid);
+   rgb=mix(rgb,cel(ink.x,sampleAt),area*mask*weight);
  }
  if(shut<=.001||lid<=.001)return rgb;
  // Sweep the painted lash across the stationary iris. The upper lid
  // travels further on a blink, the lower one rises more for a wink.
  float arc=pow(max(0.,1.-across*across),.69);
- bool wink=(far?nuance.y:nuance.x)>.0;
+ bool wink=!closing&&(far?nuance.y:nuance.x)>.0;
  float level=wink?lashFit.z:(far?lashFit.y:lashFit.x);
- if(closing&&mood.y>.1)level=mix(level,0.,smoothstep(.1,.5,mood.y));
  float meet=mix(level*.68,level,arc);
  float rise=(level-top)*arc*(1.-shut);
  float lower=mix(low*arc,meet,shut*shut);
@@ -125,14 +136,26 @@ vec3 drawnMouth(vec3 rgb){
  vec3 clear=mix(rgb,skin,seam);
  // Animate the aperture about the upper lip, preserving the painted
  // line and the width of both corners.
- float phase=smoothstep(.34,.66,paint.z);
- float aperture=mix(.54,paint.x,smoothstep(.06,.78,ink.w));
- aperture=mix(.28,aperture,paint.z);
- float height=localY/aperture;
- vec2 pos=vec2(q.x,height+slope*q.x);
+ float phase=smoothstep(.04,.71,paint.z);
+ float travel=smoothstep(.03,.86,ink.w);
+ float aperture=mix(lipMotion.z,paint.x,travel);
+ aperture=mix(.22,aperture,paint.z);
+ float x=q.x/lipMotion.x;
+ float corner=min(1.,abs(x)/radius);
+ // Draw through one moving seam. Sample the resting and incoming ink
+ // on opposite sides of the same offset, even when a smile leads a laugh.
+ float offset=lipMotion.w;
+ float incoming=(1.-travel)*offset;
+ float height=(localY+incoming+lipMotion.y*corner*corner)/aperture;
+ vec2 pos=vec2(x,height+slope*x);
  vec3 drawn=lipCel(clear,skin,ink.z,pos,height,radius);
- if(phase<1.)drawn=mix(lipCel(clear,skin,paint.y,q,localY,radius),drawn,phase);
- return mix(rgb,drawn,smoothstep(.05,.28,ink.w));
+ if(phase<1.){
+   float shift=incoming+phase*travel*offset;
+   drawn=mix(lipCel(clear,skin,paint.y,q+vec2(0.,shift),localY+shift,radius),drawn,phase);
+ }
+ float reveal=smoothstep(.015,.42,ink.w);
+ if(reveal<1.&&offset!=0.)rgb=mix(rgb,tex(p-vec2(0.,travel*offset*sizeFit.w)).rgb,seam);
+ return mix(rgb,drawn,reveal);
 }
 #endif
 
@@ -392,6 +415,11 @@ vec3 eyes(vec3 rgb,bool far){
  // Keep the optical axis inside the corners. The spherical projection
  // foreshortens the iris in the direction of gaze beneath fixed lashes.
  offset.x=clamp(center.x+offset.x,left+.29*span,left+.729*span)-center.x;
+ #ifdef PAINTED
+ // Bring the underlying pupil towards the cel's gaze before the handoff.
+ // A blink over the live eye must leave its optical axis alone.
+ if(ink.x!=lidArt.z)offset=mix(offset,eye.yz*vec2(2.76,1.26),smoothstep(.01,.24,ink.y));
+ #endif
  float pin=sat(-lidFx.z*1.52+irisFx.z);
  offset=mix(offset,vec2(left+span*.5-center.x+.06*span*eye.y,0.),pin);
  vec2 uv=(p-center-offset)/radius/((1.-eye.w*.123+.018*nuance.w-extra.z)*(1.+lidFx.z));

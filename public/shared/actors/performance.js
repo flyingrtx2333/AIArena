@@ -196,7 +196,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     }
   }
   const speaking = line.text && spoken >= 0 && spoken < line.duration + .2
-  const clocks = { impact, time, spoken, variant, playful, lively, serene, accent: faceAccent, pose, speaking, exchangeAt, style }
+  const clocks = { now, impact, time, spoken, variant, playful, lively, serene, accent: faceAccent, pose, speaking, exchangeAt, style }
   const scene = stageExpression(cue, clocks, motion.name)
   // A staged laugh already sets the aperture and lid timing. Keep the
   // generic win reaction from forcing them open or shut a second time.

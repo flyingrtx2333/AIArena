@@ -1,4 +1,5 @@
 import { delivery, expressionFor } from './expressions.js'
+import { blinkAt } from './gaze.js'
 
 // Reaction delay (seconds), strength of eyebrow accents, tendency to break
 // eye contact and how this character takes a boast. Each seat still has its
@@ -163,7 +164,7 @@ export function exchange(cue, spoken, heard, style, variant) {
     : talking ? Math.max(pause, reflect) * avert : avert * ease((age - span * .63) / .26)
   const contact = turn * (1 - away) * (1 - release)
   const weight = ease(t / .13) * ease((d + .36 - t) / .17)
-  const blink = d > 1.2 && talking && variant % 2 === 0 ? pulse(t - d - .07, .063, .119) : 0
+  const blink = d > 1.2 && talking && variant % 2 === 0 ? blinkAt(t - d, .91) : 0
   const strength = line.expression === 'neutral' ? 0 : line.intensity ?? 1
   const notice = addressed ? ease((t - point) / .08) * pulse(age + .06, .12, .21) * lift * strength : 0
   return {

@@ -394,10 +394,9 @@ export function createActorRenderer() {
       if (entry.sheet) {
         // The drawing already supplies the iris highlights and lashes.
         // Don't flash a second set of symbols as the eyelids open.
-        if (pose.ink[0]) {
-          pose.irisFx.fill(0)
-          pose.lidFx[0] = 0
-        }
+        // This also applies to the easing tail after returning to neutral.
+        pose.irisFx.fill(0)
+        pose.lidFx[0] = 0
         gl.activeTexture(gl.TEXTURE1)
         gl.bindTexture(gl.TEXTURE_2D, entry.sheet)
         gl.activeTexture(gl.TEXTURE0)

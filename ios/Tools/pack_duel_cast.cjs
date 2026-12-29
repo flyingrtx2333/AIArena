@@ -58,10 +58,10 @@ async function pack(browser) {
       while(eyes(blink)<.99 && blink<10) blink+=.004
       let idle=blink+.6
       while(Array.from({length:16},(_,i)=>eyes(idle+i*.04)).some(v=>v>.01)) idle+=.1
-      // The native view animates breathing separately. For painted faces
-      // pin the head, gaze and hair to one instant throughout a blink.
+      // The native view animates breathing separately. Keep one camera,
+      // gaze and head pose for all the sampled lids and vowels.
       const portrait=rigNames.includes(name)
-      const resting=portrait ? [0,0,.52,1].map(blink=>[idle,{blink}])
+      const resting=portrait ? [0,.21,.54,1].map(blink=>[idle,{blink}])
         : [[idle], [idle+.52], [blink-.043], [blink]]
       const frames=[
         ...resting,
@@ -78,19 +78,31 @@ async function pack(browser) {
         // Reuse the resting pixels outside the eye band. Even drawing
         // an identical mesh twice can round a translucent strand differently.
         const x=(i%4)*w,y=Math.floor(i/4)*h
-        const restingFrame=portrait && i>0 && i<4
+        const restingFrame=portrait && i>0 && i<8
         if(restingFrame){
           ctx.drawImage(canvas,0,0,w,h,x,y,w,h)
-          if(i===1)continue
           ctx.save()
           ctx.globalCompositeOperation='source-atop'
           ctx.beginPath()
-          ctx.rect(x+80,60,150,112)
+          if(i<4)ctx.rect(x+80,y+60,150,112)
+          else ctx.rect(x+120,y+110,76,64)
           ctx.clip()
         }
         const now=(t+0.04*(i>=4 && !(portrait && settings.talk) ? i : 0))*1000
         const cue={turn:1,start:now-(settings.talk ?? (settings.effect ? .124 : 1.6))*1000,
           line:dialogue(settings.talk?'好了，轮到我上场！':''),reply:dialogue(),impact:0,rate:1,power:1,...settings}
+        if(portrait && i<8){
+          // Sample the centre of the same beat. A synthetic envelope sets
+          // aperture without changing the timing of the head or brows.
+          cue.start=now-75
+          cue.expression='neutral'
+          cue.line=dialogue(['一','哦','啊','啊'][i-4] || '啊')
+          cue.line.envelope=new Float32Array(8).fill((settings.talk || 0)/.83)
+          cue.blink=settings.blink || 0
+        }else if(portrait && (settings.outcome || settings.danger || settings.reaction)){
+          // Capture the expression at its peak, before it returns to idle.
+          cue.start=now-(settings.reaction ? 420 : settings.danger ? 930 : 710)
+        }
         const actor={id:i+1,seat:'A',name,current:cue,side:0,attention:settings.think||0}
         renderer.renderActors([actor],now,w)
         if(!renderer.drawActor(ctx,actor,x,y,w,h)) throw new Error(name)

@@ -5,7 +5,7 @@ const { junqiCue } = require('../public/games/junqi/performance.js')
 const { createBubbles } = require('../public/games/junqi/bubbles.js')
 const { perform, dialogue, turnCue, say } = require('../public/shared/actors/performance.js')
 const { createMotion } = require('../public/shared/actors/dynamics.js')
-const { gaze } = require('../public/shared/actors/gaze.js')
+const { gaze, blinkAt } = require('../public/shared/actors/gaze.js')
 const cast = require('../public/shared/actors/cast.json')
 const { publicCast } = require('../public/shared/model-names.js')
 const { publicRig, hasRig } = require('../public/shared/actors/public-rigs.js')
@@ -68,6 +68,82 @@ test('public rigs have fitted eyes, fabric and separate hair geometry for every 
   }
 })
 
+test('a blink has a faster downstroke, a shut frame at 30 Hz and a gentle reopening', () => {
+  const lids = Array.from({length:321},(_,i)=>blinkAt(i/1000))
+  assert.equal(lids[0],0)
+  assert.equal(lids.at(-1),0)
+  const shut = lids.indexOf(1)
+  const lift = lids.lastIndexOf(1)
+  assert.ok(shut > 50 && lift - shut > 1000/30)
+  assert.ok(lids.findLastIndex(v => v>0) - lift > 1.5 * shut)
+  for (let i=1;i<lids.length;i++) {
+    assert.ok(i<=lift ? lids[i]>=lids[i-1] : lids[i]<=lids[i-1])
+  }
+  assert.ok(lids[260] < .1)
+})
+
+test('every painted beat recovers on time, with fast surprise and slower reflection', () => {
+  const cue = {preview:true,line:dialogue(),reply:dialogue(),start:0,turn:0,impact:0,rate:1,power:.7,blink:0}
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,2)
+    const at = (expression,ms,duration=2.25) => perform({...cue,duration,poses:[{at:0,expression,intensity:1}]},
+      ms,0,cast.length+rig.index,0,rig.energy,createMotion(key))
+    for (const name of expressionNames) {
+      for (const ms of [0,2249]) {
+        const frame = at(name,ms)
+        assert.ok(frame.ink[1]<.001 && frame.ink[3]<.001 && Math.max(...frame.lidArt.slice(0,2))<.001,key+' '+name)
+      }
+    }
+    assert.ok(at('startle',210).ink[1] > at('ponder',210).ink[1],key)
+    assert.ok(at('startle',500).paint[0] > at('startle',1450).paint[0],key)
+    assert.ok(at('sigh',850,8).lidArt[0] > .98,key)
+    assert.equal(at('sigh',2400,8).lidArt[0],0,key)
+  }
+})
+
+test('painted speech changes width and corner lift without switching mouths mid-vowel', () => {
+  const line = dialogue('啊哦一啊')
+  line.envelope = new Float32Array(35).fill(.64)
+  const cue = {line,reply:dialogue(),turn:0,rate:1,start:0,impact:0,power:.7,expression:'neutral'}
+  for (const key of publicCast) {
+    const motion = createMotion(key)
+    const frames = Array.from({length:120},(_,i)=>{
+      motion.advance(.005)
+      return perform(cue,i*5,0,1,0,1,motion)
+    })
+    assert.equal(new Set(frames.map(p=>p.ink[2])).size,1,key)
+    const widths = frames.map(p=>p.lipMotion[0])
+    assert.ok(Math.max(...widths)-Math.min(...widths)>.3,key)
+    assert.ok(widths.slice(1).every((v,i)=>Math.abs(v-widths[i])<.05),key)
+    assert.ok(frames.every(p=>p.lip[0]===.83*line.envelope[0]),key)
+  }
+})
+
+test('interrupting a smile releases the drawing locally without holding the mouth over speech', () => {
+  const cue = {preview:true,start:0,duration:2.25,turn:0,rate:1,impact:0,power:.7,line:dialogue(),reply:dialogue(),blink:0}
+  for (const key of publicCast) {
+    const motion = createMotion(key)
+    const sample = (expression,ms,options={})=>{
+      motion.advance(1/30)
+      return perform({...cue,start:expression==='cackle'?0:934,poses:[{at:0,expression,intensity:1}],...options},
+        ms,0,1,0,1,motion)
+    }
+    const peak = sample('cackle',900)
+    const first = sample('fierce',934)
+    assert.ok(first.ink[3]>0 && first.ink[3]<peak.ink[3],key)
+    assert.ok(first.lidArt[0]>0 && first.lidArt[0]<peak.lidArt[0],key)
+    const line = dialogue('啊')
+    line.envelope = new Float32Array(10)
+    const pause = sample('fierce',967,{line,blink:1})
+    assert.deepEqual(pause.lidArt.slice(0,2),[1,1])
+    assert.equal(pause.ink[3],0,key)
+    const next = sample('fierce',1034)
+    assert.equal(next.ink[0],expressionNames.indexOf('fierce'),key)
+    assert.equal(next.ink[2],next.ink[0],key)
+    assert.equal(next.lidArt[0],0,key)
+  }
+})
+
 test('a natural blink changes only the eyelids, including during a painted expression', () => {
   const cue = {line:dialogue(), reply:dialogue(), start:null, turn:0, rate:1, impact:0, power:.7}
   for (const key of publicCast) {
@@ -80,7 +156,8 @@ test('a natural blink changes only the eyelids, including during a painted expre
       const open = sample(0)
       for (const blink of [.52,1]) {
         const shut = sample(blink)
-        const alreadyClosed = ['sigh','cackle'].includes(expression)
+        const alreadyClosed = ['sigh','cackle'].includes(expression) ||
+          (expression === 'relief' && ['xiaobai','tangli','qingshan','nanxing','shian'].includes(key))
         assert.deepEqual(shut.lidArt.slice(0,2), alreadyClosed ? [1,1] : [blink,blink], key + ' ' + expression)
         assert.equal(shut.lidArt[2], expressionNames.indexOf(alreadyClosed ? expression : 'sigh'))
         assert.equal(shut.lidArt[3], open.lidArt[3])

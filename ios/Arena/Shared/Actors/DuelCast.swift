@@ -72,10 +72,20 @@ struct DuelPortrait: View {
   private func tile(_ time: Double) -> Int {
     guard active && !reduce else { return mood.rawValue }
     if talking && mood != .loss && mood != .hit && mood != .win {
+      if Cast.publicNames[actor] != nil {
+        let speech = [4, 6, 5, 4, 0, 4, 7, 6, 4, 5, 6, 4, 0, 0]
+        return speech[Int(time * 12) % speech.count]
+      }
       return [4, 5, 6, 7, 4, 6, 5, 0][Int(time * 9) % 8]
     }
     guard mood == .idle else { return mood.rawValue }
     let age = (time + Double(index) * 1.47).truncatingRemainder(dividingBy: 4.1)
+    if Cast.publicNames[actor] != nil {
+      // One frame down, one shut, two to open at 15 Hz.
+      let blink = [2, 3, 2, 1]
+      let frame = Int(age * 15)
+      return frame < blink.count ? blink[frame] : 0
+    }
     if age < 0.22 { return age > 0.058 && age < 0.16 ? 3 : 2 }
     return age < 2.5 ? 0 : 1
   }
