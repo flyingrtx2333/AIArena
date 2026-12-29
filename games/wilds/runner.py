@@ -1,0 +1,198 @@
+"""Live backend runtime for Cloudcape (wilds). Manual end only."""
+
+import json
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from aiarena.matches.arcade import ArcadeManager, TurnPaused
+from aiarena.models import connections
+from aiarena.paths import database_path
+from games.wilds import guide
+
+SIM_PATH = Path(__file__).with_name("sim.mjs")
+
+
+def _run_sim(payload):
+    proc = subprocess.run(
+        ["node", str(SIM_PATH)],
+        input=json.dumps(payload, ensure_ascii=False),
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        raise RuntimeError(f"云岬原野模拟失败: {err[:240]}")
+    return json.loads(proc.stdout)
+
+
+def _finish_summary(latest, site):
+    blocks = site.get("blocks", 0)
+    highest = site.get("highest", 0)
+    covered = site.get("covered", 0)
+    text = f"手动结束 · {latest} 轮 · {blocks} 块 · 最高 {highest} 层"
+    if covered:
+        text += f" · 城门 {covered} 格"
+    return text
+
+
+class WildsManager(ArcadeManager):
+    title = "云岬原野"
+    player_key = "players"
+    summary_keys = ("built", "alive")
+    default_seed = 906
+    default_turns = 0
+
+    def __init__(self, db_path=None):
+        super().__init__(db_path or database_path("wilds"), game="wilds")
+
+    @staticmethod
+    def default_models(count=3):
+        labels = connections.labels()
+        if guide.KIMI in labels:
+            key = guide.KIMI
+        elif guide.FREE in labels:
+            key = guide.FREE
+        elif labels:
+            key = next(iter(labels))
+        else:
+            key = guide.KIMI
+        return dict.fromkeys(guide.PLAYERS[:count], key)
+
+    def available(self, key):
+        return isinstance(key, str) and key in connections.labels()
+
+    def validate_models(self, models):
+        if not isinstance(models, dict) or list(models) != list(guide.PLAYERS):
+            raise ValueError("云岬原野须为小栎、阿澈、南星三人")
+        if any(not self.available(key) for key in models.values()):
+            raise ValueError("存在不可用的模型")
+
+    def initial_match(self):
+        self.create(self.default_seed, self.default_models(3), max_turns=0, scenario="joint")
+
+    def new_options(self, body):
+        scenario = body.get("scenario", "joint")
+        if scenario not in ("joint", "free"):
+            raise ValueError("无效初始条件")
+        return {"scenario": scenario}
+
+    def new_state(self, seed, seats, max_turns=0, scenario="joint"):
+        return _run_sim(
+            {
+                "seed": seed,
+                "scenario": scenario,
+                "history_turns": [],
+                "next_decisions": None,
+            }
+        )
+
+    def acting_seats(self, state):
+        return list(guide.PLAYERS)
+
+    def simulate(self, cur, actions):
+        next_decisions = [actions[name] for name in guide.PLAYERS]
+        nxt = _run_sim(
+            {
+                "seed": cur.get("seed", self.default_seed),
+                "scenario": cur.get("scenario", "joint"),
+                "history_turns": cur.get("all_turns", []),
+                "next_decisions": next_decisions,
+            }
+        )
+        events = nxt.pop("events", [])
+        return nxt, events
+
+    def decide_turn(self, state, config, publish=None, on_done=None):
+        scenario = config.get("scenario", state.get("scenario", "joint"))
+        models = config["models"]
+        next_turn = state["turn"] + 1
+        observations = state.get("observations") or {}
+
+        def run_seat(seat):
+            key = models[seat]
+            obs = observations[seat]
+            last_decision = None
+            for attempt in range(2):
+                def _pub(text, seat=seat):
+                    if publish:
+                        publish(seat, text)
+
+                decision = guide.choose_seat(
+                    key,
+                    scenario,
+                    next_turn,
+                    obs,
+                    publish=_pub if publish else None,
+                    retry=attempt > 0,
+                )
+                last_decision = decision
+                if not decision["failed"]:
+                    break
+            if on_done:
+                on_done(seat, last_decision)
+            return seat, last_decision
+
+        decisions = {}
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for seat, decision in pool.map(run_seat, guide.PLAYERS):
+                decisions[seat] = decision
+        failed_seats = [s for s in guide.PLAYERS if decisions[s]["failed"]]
+        if failed_seats:
+            raise TurnPaused(
+                " · ".join(failed_seats) + " 决策失败或无效，请点击继续重试",
+                public_error="本轮决策中断，请等待重试",
+            )
+        return decisions
+
+    def control(self, body):
+        action = body.get("action")
+        if action == "new":
+            with self.lock:
+                if self.status["busy"]:
+                    raise ValueError("正在结算当前回合，请稍候")
+                raw_models = body.get("models") or self.default_models(3)
+                self.validate_models(raw_models)
+                seed = int(body.get("seed", int(time.time()) % 1000000))
+                if not -(2**63) <= seed < 2**63:
+                    raise ValueError("种子超出范围")
+                self.create(seed, raw_models, max_turns=0, **self.new_options(body))
+                self.status.update(running=True, single=False, error="", streams={})
+                self.lock.notify_all()
+                return
+        if action == "finish":
+            with self.lock:
+                if self.status["busy"]:
+                    raise ValueError("正在结算当前回合，请稍候")
+                mid = self.active_id()
+                m = self.match_info(mid)
+                if m["result"]:
+                    raise ValueError("对局已结束")
+                row = self.db.execute(
+                    "SELECT state FROM frames WHERE match_id=? AND turn=?",
+                    (mid, m["latest"]),
+                ).fetchone()
+                state = json.loads(row[0]) if row else {}
+                result = _finish_summary(m["latest"], state.get("site") or {})
+                state["result"] = result
+                with self.db:
+                    if row:
+                        self.db.execute(
+                            "UPDATE frames SET state=? WHERE match_id=? AND turn=?",
+                            (json.dumps(state, ensure_ascii=False), mid, m["latest"]),
+                        )
+                    self.db.execute(
+                        "UPDATE matches SET winner='', result=? WHERE id=?",
+                        (result, mid),
+                    )
+                self.status.update(running=False, single=False, error="", streams={})
+                self.lock.notify_all()
+                return
+        super().control(body)
+
+
+def create_manager():
+    return WildsManager()

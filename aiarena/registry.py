@@ -159,7 +159,6 @@ _GAMES = [
             "desc": "旁观三名 AI 在海湾安家，看它们会不会合建城堡。",
             "players": "3 名 AI · 自主生活",
         },
-        local=True,
     ),
     Game(
         {

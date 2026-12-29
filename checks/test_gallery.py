@@ -776,7 +776,7 @@ class ViewerHTTP(unittest.TestCase):
                          "/api/games/tank/status", "/api/games/tetris/status"):
                 self.assertEqual(self.request(path, cookie=cookie)[0], 200, path)
             for path in ("/games/tycoon", "/en/games/bubble/index.html", "/index.html", "/games/strike",
-                         "/games/wilds", "/games/wilds/game.js"):
+                         "/games/wilds"):
                 code, headers, _ = self.request(path, cookie=cookie)
                 self.assertEqual(code, 303)
                 self.assertTrue(headers["Location"].endswith("/#all-games"))

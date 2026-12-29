@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 
 from aiarena.models import connections
 
@@ -209,6 +210,80 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
     return result
 
 
+LIVE_RULES = {
+    "free": PROMPT.replace("共8轮，", "持续进行直到站长手动结束，"),
+    "joint": JOINT_PROMPT.replace("共8轮，", "持续进行直到站长手动结束，"),
+}
+
+
+def _scene_payload(scenario, turn, state):
+    nearby = scenario in ("nearby", "traces")
+    scene = dict(state, turn=turn)
+    if not nearby and (
+        scenario in ("joint", "free") or (isinstance(state["land"], list) and state["land"] != ["空草地"])
+    ):
+        scene["map"] = _ascii_map(state["land"])
+    return scene
+
+
+def _opts_for(provider, model, scenario, turn, *, lives=False, is_retry=False):
+    dawn = lives and (turn - 1) % 5 == 0 and not is_retry
+    if scenario == "joint" and not is_retry:
+        return connections.game_settings(provider, model, game="wilds", ceiling=4096)
+    if dawn:
+        return connections.game_settings(provider, model, game="wilds", ceiling=1024)
+    return {"mode": "off", "budget": 2048 if scenario == "joint" else 1024}
+
+
+def choose_seat(key, scenario, turn, state, *, publish=None, retry=False):
+    """Execute one live seat decision for WildsManager with timing and token metadata."""
+    start = time.monotonic()
+    provider, model = key.split("|", 1)
+    opts = _opts_for(provider, model, scenario, turn, lives=False, is_retry=retry)
+    scene = _scene_payload(scenario, turn, state)
+    reply = ""
+    thought = ""
+    counters = {}
+    failed = ""
+    action = {"act": "wait", "say": "", "plan": "", "note": ""}
+    try:
+        reply, counters = connections.chat(
+            provider,
+            connections.token_for(provider, ""),
+            model,
+            "",
+            opts["budget"],
+            opts,
+            publish=publish,
+            single_attempt=True,
+            response_format={"type": "json_object"} if scenario == "joint" else None,
+            messages=[
+                {"role": "system", "content": LIVE_RULES[scenario]},
+                {"role": "user", "content": json.dumps(scene, ensure_ascii=False, separators=(",", ":"))},
+            ],
+        )
+        thought = counters.get("_thought") or ""
+        if counters.get("_finish") in ("length", "max_tokens", "content_filter"):
+            failed = "玩家决定被截断"
+        else:
+            data = json.loads(reply[reply.index("{") : reply.rindex("}") + 1])
+            action = decision(data, state["name"], days=False, continuation_turn=None, scenario=scenario)
+    except Exception as exc:  # noqa: BLE001
+        failed = str(exc)[:120] or "玩家没有返回有效决定"
+    return {
+        "action": action,
+        "model": key,
+        "thought": thought,
+        "response": reply,
+        "failed": failed,
+        "seconds": round(time.monotonic() - start, 3),
+        "input_tokens": counters.get("prompt_tokens"),
+        "output_tokens": counters.get("completion_tokens"),
+        "reasoning_tokens": counters.get("reasoning_tokens"),
+        "cached_tokens": counters.get("cached_tokens"),
+    }
+
+
 def choose(body, *, chat):
     key = body.get("model")
     if not isinstance(key, str) or key not in connections.labels():
@@ -220,34 +295,25 @@ def choose(body, *, chat):
     days = scenario in LIFE
     nearby = scenario in ("nearby", "traces")
     lives = scenario in PREVIOUS_TURNS
+    max_turn = CONTINUATION if lives else 15 if days else 9999
     fields = {"name", "bag", "players", "land", "stock", "memory"}
     if days:
         fields.add("life")
     if not (
         isinstance(state, dict)
         and state.get("name") in PLAYERS
-        and integer(body.get("turn"), 1, CONTINUATION if lives else 15 if days else 8)
+        and integer(body.get("turn"), 1, max_turn)
         and set(state) == fields
         and (not days or isinstance(state.get("life"), dict))
         and len(json.dumps(state, ensure_ascii=False)) < 9000
     ):
         raise ValueError("无效游戏状态")
-    scene = dict(state, turn=body["turn"])
-    if not nearby and (
-        scenario in ("joint", "free") or (isinstance(state["land"], list) and state["land"] != ["空草地"])
-    ):
-        scene["map"] = _ascii_map(state["land"])
+    scene = _scene_payload(scenario, body["turn"], state)
     provider, model = key.split("|", 1)
     is_retry = body.get("retry") is True
     # Use the model center's longer setting for joint builds and at dawn.
     # Retries stay focused with reasoning disabled.
-    dawn = lives and (body["turn"] - 1) % 5 == 0 and not is_retry
-    if scenario == "joint" and not is_retry:
-        opts = connections.game_settings(provider, model, game="wilds", ceiling=4096)
-    elif dawn:
-        opts = connections.game_settings(provider, model, game="wilds", ceiling=1024)
-    else:
-        opts = {"mode": "off", "budget": 2048 if scenario == "joint" else 1024}
+    opts = _opts_for(provider, model, scenario, body["turn"], lives=lives, is_retry=is_retry)
     reply, counters = chat(
         provider,
         connections.token_for(provider, ""),

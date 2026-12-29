@@ -188,6 +188,25 @@ export function spectate(world, scene, game) {
     live = false,
     decisions = []
   let turns = replays[mode]
+  let serverMode = false,
+    serverStatus = null,
+    activeMatch = null,
+    targetId = null,
+    pollTimer = 0,
+    isOwner = false
+  const modeNames = {
+    kimi: '合建 · Kimi',
+    team: '合建 · 推理',
+    joint: '约好合建',
+    castle: '一人想建城堡',
+    free: '自由生活',
+    traces: '海湾足迹',
+    nearby: '身边见闻',
+    lives: '自由探索',
+    days: '海湾三日',
+    feast: '乔迁宴',
+  }
+  const totalTurns = () => (serverMode ? turns.length : duration(mode))
   // Keep each life experiment in its own tab. Save accepted decisions, even
   // when a peer hasn't responded. Reloading never makes a model call.
   const slot = (id) => 'arena.wilds.life.v1.' + id
@@ -266,15 +285,17 @@ export function spectate(world, scene, game) {
   })
   $('trail').onclick = () => trails.open(live ? turns.slice(0, turn - 1) : turns, turn, live, focus)
   function updateTrack() {
-    if ($('track').dataset.mode === mode) return
-    $('track').dataset.mode = mode
+    const key = serverMode ? 'match-' + targetId + '-' + turns.length : mode
+    if ($('track').dataset.mode === key) return
+    $('track').dataset.mode = key
     $('track').replaceChildren()
     track.length = 0
-    for (let n = 1; n <= duration(mode); n++) {
+    const count = totalTurns()
+    for (let n = 1; n <= count; n++) {
       const el = control('track', '<i></i>', () => seek(n))
       el.title = stamp(n)
       el.setAttribute('aria-label', el.title)
-      if (world.life && n > 1 && phaseOf(n) === phases[0]) el.className = 'dawn'
+      if (!serverMode && world.life && n > 1 && phaseOf(n) === phases[0]) el.className = 'dawn'
       track.push(el)
     }
   }
@@ -288,17 +309,68 @@ export function spectate(world, scene, game) {
   }
   let selectedModel = defaultModel,
     modelLabels = {}
+  function updateMatchBar() {
+    const dot = $('liveDot'),
+      label = $('matchLabel'),
+      ownerBar = $('ownerBar')
+    ownerBar.hidden = !isOwner
+    if (serverMode && activeMatch) {
+      const scenarioLabel = t(activeMatch.config?.scenario === 'free' ? '自由生活' : '约好合建')
+      const liveNow = targetId === serverStatus?.id && !activeMatch.result
+      const busy = !!(liveNow && serverStatus?.busy)
+      const activeRun = !!(liveNow && serverStatus?.running)
+      dot.hidden = !(activeRun || busy)
+      const stateText = activeMatch.result
+        ? activeMatch.result
+        : busy || activeRun
+          ? t('直播中') + ' · ' + (turns.length ? t('回合') + ' ' + turns.length : t('思考中'))
+          : turns.length
+            ? t('已暂停') + ' · ' + t('回合') + ' ' + turns.length
+            : t('待开始')
+      label.textContent = '#' + activeMatch.id + ' · ' + scenarioLabel + ' · ' + stateText
+      $('liveToggle').textContent = t(activeRun ? '暂停' : '开始')
+      $('liveToggle').disabled = !liveNow || busy
+      $('liveStep').disabled = !liveNow || busy || activeRun
+      $('liveFinish').disabled = !liveNow || busy
+    } else {
+      dot.hidden = true
+      label.textContent = t(modeNames[mode] || mode)
+      $('liveToggle').disabled = true
+      $('liveStep').disabled = true
+      $('liveFinish').disabled = true
+    }
+  }
   function caption() {
     $('play').textContent = ended ? '↻' : running ? 'Ⅱ' : '▶'
     $('play').setAttribute('aria-label', t(ended ? '重播' : running ? '暂停' : '播放'))
     updateTrack()
-    $('round').textContent = ended ? t('结果') : world.life ? stamp(turn) : turn + ' / ' + duration(mode)
-    $('sight').hidden = !local(mode)
-    $('profiles').hidden = !extended(mode)
-    $('source').textContent = live
-      ? (modelLabels[selectedModel] || selectedModel) + ' · ' + t('实时')
-      : (mode === 'kimi' ? 'Kimi K3.2 · ' : 'Nemotron 3.5 · ') + t('实录')
-    $('end').disabled = live && !ended
+    const count = totalTurns()
+    $('round').textContent = ended
+      ? t('结果')
+      : serverMode
+        ? count
+          ? turn + ' / ' + count
+          : t('待开始')
+        : world.life
+          ? stamp(turn)
+          : turn + ' / ' + count
+    $('sight').hidden = serverMode || !local(mode)
+    $('profiles').hidden = serverMode || !extended(mode)
+    if (serverMode) {
+      const mKey = activeMatch?.config?.models?.[actors[0]?.name] || selectedModel
+      const mLabel = serverStatus?.models?.[mKey] || modelLabels[mKey] || mKey.split('|').pop()
+      const stateTag =
+        targetId === serverStatus?.id && !activeMatch?.result && (serverStatus?.running || serverStatus?.busy)
+          ? '实时'
+          : '对局'
+      $('source').textContent = mLabel + ' · ' + t(stateTag)
+    } else {
+      $('source').textContent = live
+        ? (modelLabels[selectedModel] || selectedModel) + ' · ' + t('实时')
+        : (mode === 'kimi' ? 'Kimi K3.2 · ' : 'Nemotron 3.5 · ') + t('实录')
+    }
+    $('end').disabled = (live && !ended) || !turns.length
+    updateMatchBar()
     modes.forEach((el) => {
       el.setAttribute('aria-pressed', el.dataset.id === mode)
       el.title = t(descriptions[el.dataset.id])
@@ -363,20 +435,28 @@ export function spectate(world, scene, game) {
       if (badge.textContent !== label) badge.textContent = label
       const row = rows[i],
         d = p.job?.d
-      const status = ready
-        ? ended
-          ? p.life
-            ? t('摘果') + ' ' + p.life.picked + ' · ' + t('休息') + ' ' + p.life.rests
-            : t('累计搭建') + ' ' + p.built
-          : d.act === 'missing'
-            ? t('未返回动作')
-            : t(verbs[d.act]) +
-              (d.mat ? t(d.mat) : '') +
-              (!['go', 'wait', 'rest', 'offer', 'accept'].includes(d.act) ? ' +' + p.job.n : '')
-        : decisions[i]
-          ? t('已决定')
-          : t('思考中')
-      const issue = ready && !ended && (p.job.reason || (!p.job.n && p.job.skipped))
+      const stream =
+        serverMode && targetId === serverStatus?.id && serverStatus?.busy
+          ? serverStatus.streams?.[p.name]
+          : null
+      const status = stream
+        ? t(stream.done ? '已决定' : '思考中')
+        : ready
+          ? ended
+            ? p.life
+              ? t('摘果') + ' ' + p.life.picked + ' · ' + t('休息') + ' ' + p.life.rests
+              : t('累计搭建') + ' ' + p.built
+            : !d || d.act === 'missing'
+              ? t('未返回动作')
+              : t(verbs[d.act]) +
+                (d.mat ? t(d.mat) : '') +
+                (!['go', 'wait', 'rest', 'offer', 'accept'].includes(d.act) ? ' +' + p.job.n : '')
+          : serverMode && !turns.length
+            ? t('待开始')
+            : decisions[i]
+              ? t('已决定')
+              : t('思考中')
+      const issue = ready && !ended && p.job && (p.job.reason || (!p.job.n && p.job.skipped))
       row.querySelector('em').textContent = issue ? t(issue) : status
       const needs = row.querySelector('.needs')
       needs.hidden = !p.life
@@ -670,31 +750,43 @@ export function spectate(world, scene, game) {
     serial++
     requesting = false
     $('problem').hidden = true
-    ;({ actors, world } = settlement(mode))
+    ;({ actors, world } = settlement(serverMode ? 'free' : mode))
     scene.reset(world)
     // Edits are restricted to these four chunks, including both stockpiles.
     for (const x of [-1, 0]) for (const z of [0, 1]) world.dirty.add(x + ',' + z)
-    turn = target
+    if (!turns.length) {
+      turn = 0
+      step = 0
+      time = 0
+      ended = false
+      running = false
+      ready = false
+      decisions = []
+      figures = actors.map((p) => ({ ...p }))
+      refresh()
+      return
+    }
+    turn = clamp(target, 1, turns.length)
     step = 0
     time = world.life && !live ? -1.35 : 0
     ended = finish
     running = !finish
     decisions = partial
-    for (let i = 1; i < target + (finish ? 1 : 0); i++) {
+    for (let i = 1; i < turn + (finish ? 1 : 0); i++) {
       begin(actors, turns[i - 1])
       for (let k = 0; k < steps; k++) tick(world, actors, i, k)
     }
     if (finish) {
-      if (local(mode)) snapshot()
+      if (!serverMode && local(mode)) snapshot()
       step = steps
       ready = true
       follow(-1)
       refresh()
-    } else if (turns[target - 1]) setTurn()
+    } else if (turns[turn - 1]) setTurn()
     else {
       ready = false
       refresh()
-      request(partial.some(Boolean))
+      if (!serverMode) request(partial.some(Boolean))
     }
     figures = actors.map((p) => ({ ...p }))
   }
@@ -722,36 +814,190 @@ export function spectate(world, scene, game) {
     $('collapse').textContent = closed ? '+' : '−'
     $('collapse').setAttribute('aria-label', t(closed ? '展开动态' : '收起动态'))
   }
+  async function serverControl(payload) {
+    const res = await fetch('/api/games/wilds/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || '操作失败')
+    return data
+  }
+  async function loadServerMatch(wantedId = null, silent = false) {
+    const res = await fetch('/api/games/wilds/status', { cache: 'no-store' })
+    if (!res.ok) throw new Error('status')
+    const data = await res.json()
+    serverStatus = data
+    isOwner = !data.spectator
+    modelLabels = data.models || modelLabels
+    const pickId = wantedId || data.id
+    const match = (data.matches || []).find((m) => m.id === pickId) || (data.matches || [])[0]
+    if (!match) {
+      updateMatchBar()
+      if (!serverMode && !ready && turns.length) setTurn()
+      return
+    }
+    const frameChanged = !serverMode || targetId !== match.id || match.latest !== turns.length
+    serverMode = true
+    live = false
+    targetId = match.id
+    activeMatch = match
+    mode = match.config?.scenario === 'free' ? 'free' : 'joint'
+    if (frameChanged) {
+      const fRes = await fetch(
+        '/api/games/wilds/frame?id=' + match.id + '&turn=' + match.latest,
+        { cache: 'no-store' },
+      )
+      if (!fRes.ok) throw new Error('frame')
+      const frame = await fRes.json()
+      turns = frame.state?.all_turns || []
+      if (!silent) {
+        follow(-1)
+        if (match.result && turns.length) seek(turns.length, true)
+        else seek(turns.length || 1)
+      } else if (turns.length) {
+        seek(turns.length)
+      }
+    } else {
+      refresh()
+    }
+    if (data.error && targetId === data.id && !match.result) {
+      $('problem').textContent = data.error
+      $('problem').hidden = false
+    } else {
+      $('problem').hidden = true
+    }
+    schedulePoll()
+  }
+  function schedulePoll() {
+    clearTimeout(pollTimer)
+    if (!serverMode || !activeMatch) return
+    const liveNow = targetId === serverStatus?.id && !activeMatch.result
+    if (!liveNow) return
+    const delay = serverStatus?.running || serverStatus?.busy ? 1200 : 3000
+    pollTimer = setTimeout(() => {
+      if (serverMode && targetId === serverStatus?.id && !activeMatch?.result) {
+        loadServerMatch(targetId, true).catch(() => {})
+      }
+    }, delay)
+  }
+  function renderMatchList() {
+    const list = $('matchList')
+    list.replaceChildren()
+    const matches = serverStatus?.matches || []
+    if (!matches.length) {
+      const p = document.createElement('p')
+      p.textContent = t('暂无对局')
+      list.append(p)
+      return
+    }
+    for (const m of matches) {
+      const row = document.createElement('div')
+      row.className = 'match-row'
+      row.setAttribute('aria-current', serverMode && m.id === targetId)
+      const info = document.createElement('button')
+      info.className = 'match-row-info'
+      const title = document.createElement('strong')
+      const scenarioLabel = t(m.config?.scenario === 'free' ? '自由生活' : '约好合建')
+      const mKey = m.config?.models?.[guideName()] || ''
+      const mName = serverStatus?.models?.[mKey] || mKey.split('|').pop()
+      title.textContent = '#' + m.id + ' · ' + scenarioLabel + (mName ? ' · ' + mName : '')
+      const sub = document.createElement('small')
+      const stateLabel = m.result || (m.id === serverStatus?.id && serverStatus?.running ? t('直播中') : t('已暂停'))
+      sub.textContent = t('回合') + ' ' + m.latest + ' · ' + stateLabel
+      info.append(title, sub)
+      info.onclick = async () => {
+        $('sheet').close()
+        try {
+          await loadServerMatch(m.id, false)
+        } catch (err) {
+          game.notify(err.message)
+        }
+      }
+      row.append(info)
+      if (isOwner) {
+        const del = document.createElement('button')
+        del.className = 'match-row-del'
+        del.textContent = t('删除')
+        del.onclick = async () => {
+          try {
+            await serverControl({ action: 'delete', target: m.id })
+            await loadServerMatch(null, false)
+            renderMatchList()
+          } catch (err) {
+            game.notify(err.message)
+          }
+        }
+        row.append(del)
+      }
+      list.append(row)
+    }
+  }
+  const guideName = () => actors[0]?.name || '小栎'
+  $('matchesBtn').onclick = async () => {
+    if (serverStatus) {
+      try {
+        const res = await fetch('/api/games/wilds/status', { cache: 'no-store' })
+        if (res.ok) {
+          serverStatus = await res.json()
+          isOwner = !serverStatus.spectator
+        }
+      } catch {
+        /* keep cached status */
+      }
+    }
+    renderMatchList()
+    game.open('matchesPanel')
+  }
+  $('liveToggle').onclick = async () => {
+    if (!serverMode || !isOwner) return
+    try {
+      await serverControl({ action: serverStatus?.running ? 'pause' : 'play' })
+      await loadServerMatch(targetId, true)
+    } catch (err) {
+      game.notify(err.message)
+    }
+  }
+  $('liveStep').onclick = async () => {
+    if (!serverMode || !isOwner) return
+    try {
+      await serverControl({ action: 'step' })
+      await loadServerMatch(targetId, true)
+    } catch (err) {
+      game.notify(err.message)
+    }
+  }
+  $('liveFinish').onclick = async () => {
+    if (!serverMode || !isOwner) return
+    try {
+      await serverControl({ action: 'finish' })
+      await loadServerMatch(targetId, false)
+      game.notify(t('手动结束'))
+    } catch (err) {
+      game.notify(err.message)
+    }
+  }
   modes.forEach(
     (el) =>
       (el.onclick = () => {
+        clearTimeout(pollTimer)
+        serverMode = false
+        targetId = null
+        activeMatch = null
         mode = el.dataset.id
         turns = replays[mode]
         live = false
+        if ($('sheet').open) $('sheet').close()
         follow(-1)
         seek(1)
       }),
   )
   $('condition').onchange = () => {
     const id = $('condition').value
-    $('rule').textContent = t(descriptions[id])
-    const cached = savedRun(id)
-    const resume = $('continue')
-    resume.hidden = !cached
-    if (cached) {
-      const done = cached.rows.length === duration(id)
-      const pending =
-        actors.length * (duration(id) - cached.rows.length) - cached.partial.filter(Boolean).length
-      resume.textContent = done ? t('回看本页上局') : t('继续上局') + ' · ' + pending + ' ' + t('次待请求')
-      resume.disabled = !done && $('launch').disabled
-    }
-    $('requests').textContent = t(
-      extended(id)
-        ? '3 名玩家 × 25 轮，共 75 次模型请求。失败后可手动重试。'
-        : isLife(id)
-          ? '3 名玩家 × 15 轮，共 45 次模型请求。失败后可手动重试。'
-          : '3 名玩家 × 8 轮，共 24 次模型请求。失败后可手动重试。',
-    )
+    $('rule').textContent = t(descriptions[id] || '')
+    $('requests').textContent = t('每轮 3 次模型请求，持续进行直到站长手动结束。')
+    $('continue').hidden = true
   }
   $('model').onchange = () => {
     selectedModel = $('model').value
@@ -761,9 +1007,7 @@ export function spectate(world, scene, game) {
     game.open('experiment')
     $('condition').value = [...$('condition').options].some((option) => option.value === mode)
       ? mode
-      : mode === 'kimi'
-        ? 'joint'
-        : 'traces'
+      : 'joint'
     $('launch').disabled = true
     $('condition').onchange()
     $('unavailable').hidden = true
@@ -797,28 +1041,29 @@ export function spectate(world, scene, game) {
     $('unavailable').hidden = !$('launch').disabled
     $('condition').onchange()
   }
-  $('continue').onclick = () => {
-    const id = $('condition').value
-    const cached = savedRun(id)
-    if (!cached) return
-    mode = id
-    turns = cached.rows
-    live = turns.length < duration(mode)
-    $('sheet').close()
-    follow(-1)
-    seek(live ? turns.length + 1 : 1, false, cached.partial)
-  }
-  $('launch').onclick = () => {
-    mode = $('condition').value
+  $('continue').onclick = () => {}
+  $('launch').onclick = async () => {
+    const scenario = $('condition').value
+    const model = $('model').value || selectedModel
+    if (isOwner) {
+      $('launch').disabled = true
+      try {
+        const models = Object.fromEntries(actors.map((p) => [p.name, model]))
+        await serverControl({ action: 'new', scenario, models })
+        $('sheet').close()
+        await loadServerMatch(null, false)
+      } catch (err) {
+        game.notify(err.message)
+      } finally {
+        $('launch').disabled = false
+      }
+      return
+    }
+    clearTimeout(pollTimer)
+    serverMode = false
+    mode = scenario
     live = true
     turns = []
-    if (isLife(mode)) {
-      try {
-        sessionStorage.removeItem(slot(mode))
-      } catch {
-        game.notify('无法保存，请检查浏览器存储空间')
-      }
-    }
     $('sheet').close()
     follow(-1)
     seek(1)
@@ -920,17 +1165,17 @@ export function spectate(world, scene, game) {
         }
       }
       if (step === steps) {
-        if (turn === (live ? duration(mode) : turns.length)) {
+        if (turn === totalTurns()) {
           running = false
-          ended = true
-          if (local(mode)) snapshot()
+          ended = !serverMode || Boolean(activeMatch?.result)
+          if (!serverMode && local(mode)) snapshot()
           live = false
           if (focus < 0) follow(-1)
           refresh()
         } else {
           turn++
           step = 0
-          if (live) {
+          if (live && !serverMode) {
             decisions = []
             ready = false
             request()
@@ -948,9 +1193,17 @@ export function spectate(world, scene, game) {
   }
   $('watch').hidden = false
   $('wide').setAttribute('aria-pressed', 'true')
-  if (query.has('end')) seek(turns.length, true)
-  else if (query.has('turn')) seek(clamp(parseInt(query.get('turn'), 10) || 1, 1, turns.length))
-  else setTurn()
+  if (query.has('experiment')) {
+    if (query.has('end')) seek(turns.length, true)
+    else if (query.has('turn')) seek(clamp(parseInt(query.get('turn'), 10) || 1, 1, turns.length))
+    else setTurn()
+  } else {
+    loadServerMatch(Number(query.get('match')) || null, false).catch(() => {
+      if (query.has('end')) seek(turns.length, true)
+      else if (query.has('turn')) seek(clamp(parseInt(query.get('turn'), 10) || 1, 1, turns.length))
+      else setTurn()
+    })
+  }
   const initial = Number(query.get('follow')) - 1
   if (actors[initial]) follow(initial)
   camera(1)

@@ -10,9 +10,10 @@ from unittest.mock import Mock, patch
 
 from aiarena.http import auth, games
 from aiarena.lobby import pages
+from aiarena.matches import history_store
 from aiarena.models import connections, usage_audit
 from aiarena.registry import PLAYER_CATALOG, PUBLIC_GAMES
-from games.wilds import guide
+from games.wilds import guide, runner
 
 
 class Residents(unittest.TestCase):
@@ -39,13 +40,12 @@ class Residents(unittest.TestCase):
         )
 
     def test_page_and_player_catalog(self):
-        self.assertNotIn("wilds", PUBLIC_GAMES)
+        self.assertIn("wilds", PUBLIC_GAMES)
         self.assertEqual(next(g for g in PLAYER_CATALOG if g["id"] == "wilds")["route"], "")
         for lang in pages.LANGUAGES:
-            html = pages.render(lang, "/games/wilds", "replay&match=1", None, spectator=False)
-            self.assertIn(b"noindex,follow", html)
+            html = pages.render(lang, "/games/wilds", "replay&match=1", lambda *_a, **_k: [], spectator=False)
             self.assertIn(b"/games/wilds/game.js", html)
-            self.assertNotIn(b"/wilds/status", html)
+            self.assertIn(b"/api/games/wilds/status", html)
 
     def test_locked_to_owner(self):
         req = Mock(path="/api/games/wilds/plan")
@@ -64,7 +64,7 @@ class Residents(unittest.TestCase):
             {"model": "wrong"},
             {"scenario": "unknown"},
             {"turn": True},
-            {"turn": 9},
+            {"turn": 10000},
             {"model": guide.FREE.removesuffix(":free")},
             {"state": self.body["state"] | {"name": "陌生人"}},
             {"state": self.body["state"] | {"memory": ["a" * 9000]}},
@@ -292,6 +292,47 @@ class Residents(unittest.TestCase):
                         ),
                         action | {"note": "", "plan": ""},
                     )
+
+    def test_manager_unlimited_turns_and_manual_finish(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = runner.WildsManager(Path(tmp) / "wilds.db")
+            try:
+                mid = mgr.active_id()
+                self.assertEqual(mgr.match_info(mid)["config"]["max_turns"], 0)
+                cur = mgr.frame(mid, 0)["state"]
+                for _ in range(9):
+                    actions = {
+                        name: {"act": "build", "boxes": [[-5, i - 4, -5, i - 4, 1, 1, "石"]], "say": ""}
+                        if cur["turn"] == i
+                        else {"act": "wait", "say": ""}
+                        for i, name in enumerate(guide.PLAYERS)
+                    }
+                    nxt, _ = mgr.simulate(cur, actions)
+                    self.assertEqual(nxt["result"], "")
+                    with mgr.db:
+                        mgr.db.execute(
+                            "INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,?,?,?)",
+                            (mid, nxt["turn"], json.dumps(nxt, ensure_ascii=False), "[]"),
+                        )
+                        mgr.db.execute("UPDATE matches SET latest=? WHERE id=?", (nxt["turn"], mid))
+                    cur = nxt
+                self.assertEqual(cur["turn"], 9)
+                self.assertGreater(cur["site"]["blocks"], 0)
+                # Before manual finish, it must NOT appear in finished recent matches.
+                self.assertEqual(history_store.recent_matches({"wilds": mgr.listing()}), [])
+                # Manual finish marks it done and exposes it in recent matches.
+                mgr.control({"action": "finish"})
+                info = mgr.match_info(mid)
+                self.assertIn("手动结束", info["result"])
+                recent = history_store.recent_matches({"wilds": mgr.listing()})
+                self.assertEqual(len(recent), 1)
+                self.assertEqual(recent[0]["game"], "wilds")
+                self.assertEqual(recent[0]["turns"], 9)
+            finally:
+                mgr.close()
 
     def test_metered_route(self):
         db = self.enterContext(closing(sqlite3.connect(":memory:")))

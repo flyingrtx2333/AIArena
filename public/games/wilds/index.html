@@ -25,17 +25,16 @@
         <button id="menu" class="plate" title="设置" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </nav>
       <div id="watch" hidden>
-        <div id="modes" class="plate">
-          <button data-id="traces">海湾足迹</button>
-          <button data-id="nearby">身边见闻</button>
-          <button data-id="lives">自由探索</button>
-          <button data-id="days">海湾三日</button>
-          <button data-id="feast">乔迁宴</button>
-          <button data-id="free">自由生活</button>
-          <button data-id="castle">一人想建城堡</button>
-          <button data-id="joint">约好合建</button>
-          <button data-id="team">合建 · 推理</button>
-          <button data-id="kimi">合建 · Kimi</button>
+        <div id="matchBar" class="plate">
+          <span id="liveDot" hidden></span>
+          <b id="matchLabel"></b>
+          <div id="ownerBar" hidden>
+            <button id="liveToggle">开始</button>
+            <button id="liveStep">单步</button>
+            <button id="liveFinish">结束本局</button>
+            <button id="new" class="gold">开新局</button>
+          </div>
+          <button id="matchesBtn">对局列表</button>
         </div>
         <div id="tags"></div>
         <button id="trail" class="plate" hidden aria-label="查看足迹">
@@ -52,7 +51,6 @@
           <b id="round"></b><div id="track"></div>
           <button id="speed">1×</button>
           <button id="end" aria-label="看结果" title="看结果"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM19 5v14"/></svg></button>
-          <button id="new">新实验</button>
         </div>
         <button id="problem" hidden></button>
       </div>
@@ -140,13 +138,31 @@
         <div id="dimensions"></div>
       </figure>
     </section>
+    <section id="matchesPanel" hidden>
+      <div id="matchList"></div>
+      <details id="archiveBox">
+        <summary>内置早期实验档案</summary>
+        <div id="modes">
+          <button data-id="kimi">合建 · Kimi</button>
+          <button data-id="team">合建 · 推理</button>
+          <button data-id="joint">约好合建</button>
+          <button data-id="castle">一人想建城堡</button>
+          <button data-id="free">自由生活</button>
+          <button data-id="traces">海湾足迹</button>
+          <button data-id="nearby">身边见闻</button>
+          <button data-id="lives">自由探索</button>
+          <button data-id="days">海湾三日</button>
+          <button data-id="feast">乔迁宴</button>
+        </div>
+      </details>
+    </section>
     <section id="experiment" hidden>
       <label><span>模型</span><select id="model"></select></label>
-      <label><span>初始条件</span><select id="condition"><option value="traces">海湾足迹</option><option value="nearby">身边见闻</option><option value="lives">自由探索</option><option value="days">海湾三日</option><option value="free">自由生活</option><option value="joint">约好合建</option></select></label>
+      <label><span>初始条件</span><select id="condition"><option value="joint">约好合建</option><option value="free">自由生活</option></select></label>
       <p id="rule"></p>
-      <p id="requests"></p>
+      <p id="requests">每轮 3 次模型请求，持续进行直到站长手动结束。</p>
       <button id="continue" hidden></button>
-      <button class="gold" id="launch">开始实验</button>
+      <button class="gold" id="launch">开始对局</button>
       <output id="unavailable" hidden>请在模型中心启用至少一个模型</output>
     </section>
     <section id="inventory" hidden>

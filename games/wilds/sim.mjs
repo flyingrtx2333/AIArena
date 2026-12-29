@@ -1,0 +1,101 @@
+import fs from 'node:fs'
+import {
+  meadow,
+  residents,
+  observe,
+  begin,
+  tick,
+  steps,
+  structures,
+  survey,
+  people,
+} from '../../public/games/wilds/town.js'
+import { B } from '../../public/games/wilds/world.js'
+
+const input = JSON.parse(fs.readFileSync(0, 'utf8'))
+const seed = Number.isInteger(input.seed) ? input.seed : 906
+const scenario = input.scenario || 'joint'
+const historyTurns = Array.isArray(input.history_turns) ? input.history_turns : []
+const nextDecisions = Array.isArray(input.next_decisions) ? input.next_decisions : null
+
+function sanitize(d) {
+  if (!d || typeof d !== 'object') return { act: 'wait', say: '' }
+  const copy = { ...d }
+  delete copy.plan
+  delete copy.note
+  return copy
+}
+
+const world = meadow()
+const actors = residents()
+
+const allTurns = []
+for (let i = 0; i < historyTurns.length; i++) {
+  const choices = historyTurns[i].map(sanitize)
+  allTurns.push(choices)
+  begin(actors, choices)
+  for (let k = 0; k < steps; k++) tick(world, actors, i + 1, k)
+}
+
+const events = []
+if (nextDecisions) {
+  const clean = nextDecisions.map(sanitize)
+  const turnNum = allTurns.length + 1
+  allTurns.push(clean)
+  begin(actors, clean)
+  for (let k = 0; k < steps; k++) tick(world, actors, turnNum, k)
+  for (const p of actors) {
+    events.push({
+      type: 'action',
+      seat: p.name,
+      act: p.job?.d?.act || 'wait',
+      n: p.job?.n || 0,
+      result: p.result || '',
+      reason: p.job?.reason || '',
+      say: p.say || '',
+    })
+  }
+}
+
+const groups = structures(world)
+const s = survey(world)
+const players = {}
+for (const p of actors) {
+  players[p.name] = {
+    alive: true,
+    built: p.built,
+    say: p.say || '',
+    result: p.result || '',
+    stone: p.bag[B.brick],
+    wood: p.bag[B.wood],
+    lamp: p.bag[B.lamp],
+  }
+}
+const observations = {}
+for (const p of actors) {
+  observations[p.name] = observe(world, actors, p)
+}
+
+process.stdout.write(
+  JSON.stringify({
+    turn: allTurns.length,
+    seed,
+    scenario,
+    seats: [...people],
+    decisions: nextDecisions ? allTurns.at(-1) : null,
+    all_turns: allTurns,
+    observations,
+    players,
+    site: {
+      blocks: world.owners.size,
+      structures: groups.length,
+      largest: groups[0]?.size || 0,
+      highest: s.highest,
+      enclosed: s.enclosed,
+      covered: s.covered,
+    },
+    events,
+    winner: '',
+    result: '',
+  }),
+)

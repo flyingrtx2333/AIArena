@@ -542,7 +542,13 @@ async function browserTest() {
       page.on('console', (e) => {
         if (e.type() === 'error') errors.push(e.text().slice(-180))
       })
-      await page.goto(url)
+      const selectArchive = async (id) => {
+        await page.click('#matchesBtn')
+        const open = await page.locator('#archiveBox').evaluate((el) => el.open)
+        if (!open) await page.click('#archiveBox summary')
+        await page.click(`[data-id=${id}]`)
+      }
+      await page.goto(url + '?experiment=traces')
       const ready = () => page.waitForSelector('#loading', { state: 'hidden' })
       const bag = (slot) =>
         page
@@ -551,6 +557,8 @@ async function browserTest() {
           .innerText()
       await ready()
       assert(await page.isVisible('#watch'))
+      assert(await page.isVisible('#matchBar'))
+      assert(!(await page.isVisible('#modes')))
       assert(!(await page.isVisible('#dock')))
       assert.equal(await page.locator('#people button').count(), 3)
       assert.equal(await page.locator('#track button').count(), 25)
@@ -577,7 +585,7 @@ async function browserTest() {
       assert.equal(await page.locator('#entries .talk:visible').count(), 0)
       assert(!(await page.innerText('#entries')).includes('第十二天'))
       await page.click('#close')
-      await page.click('[data-id=nearby]')
+      await selectArchive('nearby')
       assert(!(await page.isVisible('#trail')))
       assert.equal(await page.innerText('#round'), '第九天 · 清晨')
       assert.equal(await page.getAttribute('#track button:last-child', 'title'), '第十三天 · 夜晚')
@@ -603,7 +611,7 @@ async function browserTest() {
       assert((await page.innerText('#entries')).includes('小栎 听见了'))
       assert((await page.innerText('#entries')).includes('附近无人听见'))
       await page.click('#close')
-      await page.click('[data-id=lives]')
+      await selectArchive('lives')
       assert(!(await page.isVisible('#sight')))
       assert.equal(await page.getAttribute('#track button:last-child', 'title'), '第八天 · 夜晚')
       assert.equal(await page.innerText('#round'), '第四天 · 清晨')
@@ -628,10 +636,7 @@ async function browserTest() {
       await page.click('#history')
       await page.click('#dates button:first-child')
       await page.click('#close')
-      await page.click('#new')
-      assert((await page.innerText('#requests')).includes('75 次'))
-      await page.click('#close')
-      await page.click('[data-id=days]')
+      await selectArchive('days')
       assert.equal(await page.locator('#track button').count(), 15)
       assert.equal(await page.locator('#people meter').count(), 6)
       assert.equal(await page.innerText('#round'), '第一天 · 清晨')
@@ -646,30 +651,21 @@ async function browserTest() {
       assert.equal(await page.innerText('#round'), '第一天 · 夜晚')
       await page.click('#end')
       assert((await page.innerText('#evidence')).includes('现存方块 54'))
-      await page.click('[data-id=feast]')
-      await page.click('#new')
-      assert.equal(await page.inputValue('#condition'), 'traces')
-      assert.deepEqual(
-        await page.locator('#condition option').evaluateAll((els) => els.map((el) => el.value)),
-        ['traces', 'nearby', 'lives', 'days', 'free', 'joint'],
-      )
-      await page.selectOption('#condition', 'days')
-      assert((await page.innerText('#requests')).includes('45 次'))
-      await page.click('#close')
+      await selectArchive('feast')
       await page.click('#end')
       assert((await page.innerText('#evidence')).includes('围住的空格 1'))
-      await page.click('[data-id=days]')
+      await selectArchive('days')
       await page.click('#play')
       assert.equal(await page.getAttribute('#play', 'aria-label'), '播放')
       await page.click('#people button:nth-child(2)')
       assert.equal(await page.getAttribute('#people button:nth-child(2)', 'aria-pressed'), 'true')
-      await page.click('[data-id=free]')
+      await selectArchive('free')
       assert.equal(await page.locator('#track button').count(), 8)
       await page.click('#end')
       assert.equal(await page.innerText('#round'), '结果')
       assert((await page.innerText('#people')).includes('累计搭建 10'))
       assert((await page.innerText('#evidence')).includes('多人建造 0'))
-      await page.click('[data-id=joint]')
+      await selectArchive('joint')
       await page.click('#end')
       assert((await page.innerText('#evidence')).includes('最大结构 66'))
       await page.click('#history')
@@ -677,71 +673,100 @@ async function browserTest() {
       assert((await page.innerText('#dimensions')).includes('最高层数 6'))
       await page.click('#entries button:nth-child(7)')
       assert((await page.innerText('#people')).includes('阿澈在加固城门两侧'))
-      await page.click('[data-id=team]')
+      await selectArchive('team')
       await page.click('#end')
       assert((await page.innerText('#people')).includes('本轮未返回动作'))
       await page.click('#history')
       assert((await page.innerText('#entries')).includes('无路可达'))
       await page.click('#close')
-      await page.click('[data-id=kimi]')
+      await selectArchive('kimi')
       await page.click('#end')
       assert((await page.innerText('#evidence')).includes('最大结构 103'))
       await page.click('#history')
       assert((await page.innerText('#dimensions')).includes('可穿行的架空格 4'))
       await page.click('#close')
-      await page.click('[data-id=castle]')
+      await selectArchive('castle')
       await page.click('#track button:nth-child(4)')
       assert((await page.innerText('#people')).includes('我来帮忙搭灯塔'))
-      await page.click('#new')
-      await page.waitForSelector('#unavailable', { state: 'visible' })
-      assert(await page.isDisabled('#launch'))
-      await page.click('#close')
       assert.equal(await page.evaluate(() => localStorage.getItem('arena.wilds.1.world.906')), null)
       if (!mobile) {
-        const { free } = await import('../public/games/wilds/town.js')
-        const calls = []
+        const { defaultModel } = await import('../public/games/wilds/town.js')
+        const controls = []
+        let finishedResult = ''
+        const sampleTurns = [
+          [
+            { act: 'build', boxes: [[-5, 0, -5, 0, 1, 1, '石']], say: '先放西墙' },
+            { act: 'wait', say: '' },
+            { act: 'wait', say: '' },
+          ],
+        ]
         await page.route('**/api/hub/summary', (route) =>
-          route.fulfill({ json: { models: { [free]: 'mock' } } }),
+          route.fulfill({ json: { models: { [defaultModel]: 'WorkBuddy Kimi' } } }),
         )
-        await page.route('**/api/games/wilds/plan', (route) => {
+        await page.route('**/api/games/wilds/status', (route) =>
+          route.fulfill({
+            json: {
+              spectator: false,
+              id: 7,
+              running: !finishedResult,
+              busy: false,
+              error: '',
+              streams: {},
+              models: { [defaultModel]: 'WorkBuddy Kimi' },
+              matches: [
+                {
+                  id: 7,
+                  seed: 906,
+                  latest: 1,
+                  winner: '',
+                  result: finishedResult,
+                  created: 1700000000,
+                  config: {
+                    scenario: 'joint',
+                    models: { 小栎: defaultModel, 阿澈: defaultModel, 南星: defaultModel },
+                  },
+                },
+              ],
+            },
+          }),
+        )
+        await page.route('**/api/games/wilds/frame**', (route) =>
+          route.fulfill({
+            json: {
+              turn: 1,
+              state: {
+                turn: 1,
+                scenario: 'joint',
+                all_turns: sampleTurns,
+                site: { blocks: 1, highest: 1, covered: 0 },
+              },
+              events: [],
+            },
+          }),
+        )
+        await page.route('**/api/games/wilds/control', (route) => {
           const body = route.request().postDataJSON()
-          calls.push(body)
-          const invalid =
-            body.state.name === '阿澈' && calls.filter((c) => c.state.name === '阿澈').length === 1
-          return route.fulfill({
-            json: invalid ? {} : { act: 'wait', say: '<test>', plan: 'mine', note: 'ok' },
-          })
+          controls.push(body)
+          if (body.action === 'finish') finishedResult = '手动结束 · 1 轮 · 1 块 · 最高 1 层'
+          return route.fulfill({ json: { ok: true } })
         })
-        await page.click('#new')
-        await page.selectOption('#condition', 'free')
-        await page.click('#launch')
-        await page.waitForSelector('#problem')
-        assert.equal(calls.length, 3)
-        await page.click('#problem')
-        await page.waitForFunction(() => document.querySelector('#people').textContent.includes('<test>'))
-        assert.equal(calls.length, 4)
-        assert.equal(calls.at(-1).state.name, '阿澈')
-        assert(calls.every((c) => c.model === free && c.scenario === 'free' && c.turn === 1))
-        assert.equal(await page.locator('#people test').count(), 0)
-        await page.click('[data-id=joint]')
-        calls.length = 0
-        await page.click('#new')
-        await page.selectOption('#condition', 'days')
-        await page.click('#launch')
-        await page.waitForSelector('#problem')
-        assert.equal(calls.length, 3)
-        assert(calls.every((c) => c.scenario === 'days' && c.state.life.第几天 === 1))
-        await page.reload()
+        await page.goto(url)
         await ready()
-        assert.equal(calls.length, 3)
+        await page.waitForFunction(() => document.querySelector('#matchLabel').textContent.includes('#7'))
+        assert(await page.isVisible('#ownerBar'))
+        assert(await page.isVisible('#liveDot'))
+        assert((await page.innerText('#matchLabel')).includes('直播中'))
+        await page.click('#liveFinish')
+        await page.waitForFunction(() => document.querySelector('#matchLabel').textContent.includes('手动结束'))
+        assert.equal(controls.at(-1).action, 'finish')
+        assert(!(await page.isVisible('#liveDot')))
         await page.click('#new')
-        await page.selectOption('#condition', 'days')
-        assert((await page.innerText('#continue')).includes('43'))
-        await page.click('#continue')
-        await page.waitForFunction(() => document.querySelector('#people').textContent.includes('<test>'))
-        assert.equal(calls.length, 4)
-        assert.equal(calls.at(-1).state.name, '阿澈')
-        await page.click('[data-id=joint]')
+        await page.click('#launch')
+        await page.waitForFunction(() => !document.querySelector('#sheet').open)
+        assert.equal(controls.at(-1).action, 'new')
+        assert.equal(controls.at(-1).scenario, 'joint')
+        assert.equal(controls.at(-1).models['小栎'], defaultModel)
+        await selectArchive('joint')
       }
       await Promise.all([page.waitForEvent('load'), page.click('#switch')])
       await ready()

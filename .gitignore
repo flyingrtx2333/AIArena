@@ -59,6 +59,7 @@
 !/games/strike/*.py
 !/games/wilds/
 !/games/wilds/*.py
+!/games/wilds/sim.mjs
 !/checks/wilds.cjs
 !/docs/wilds.md
 !/games/tank/

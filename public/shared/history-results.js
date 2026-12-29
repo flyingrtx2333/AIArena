@@ -16,6 +16,7 @@ function stats(game, p, rank, culprit) {
     case 'bubble': return [tr('击倒 ', 'KOs ') + p.kills, tr('破箱 ', 'Crates ') + p.crates]
     case 'tycoon': return [tr('地产 ', 'Plots ') + p.plots, tr('租金 ', 'Rent ') + p.income]
     case 'tiandao': return [t(p.realm), tr('灵石 ', 'Stones ') + p.stones]
+    case 'wilds': return [tr('建造 ', 'Built ') + (p.built || 0) + tr(' 块', '')]
     default: return []
   }
 }

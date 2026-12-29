@@ -69,6 +69,19 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/hub/summary":
             return self.send({"models": connections.labels() if self.server.ledger else {}})
+        if path == "/api/games/wilds/status":
+            return self.send(
+                {
+                    "spectator": True,
+                    "models": {},
+                    "matches": [],
+                    "id": 0,
+                    "running": False,
+                    "busy": False,
+                    "error": "",
+                    "streams": {},
+                }
+            )
         if self.path == pages.EN_URL:
             return self.send(pages.EN_BYTES)
         if self.path == pages.HANT_URL:
