@@ -11,6 +11,21 @@ export function avatars(scene, material) {
   mesh.frustumCulled = false
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   scene.add(mesh)
+  // Five glowing thought cubes per resident: 2 rising bubbles + 3 orbiting dots.
+  const thinkMesh = new T.InstancedMesh(
+    new T.BoxGeometry(),
+    new T.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    outfits.length * 5,
+  )
+  thinkMesh.frustumCulled = false
+  thinkMesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  const thinkColors = [0xffe38a, 0x8af5d7, 0xffe38a, 0x8af5d7, 0x7ecbff]
+  for (let i = 0; i < outfits.length; i++) {
+    for (let k = 0; k < 5; k++) thinkMesh.setColorAt(i * 5 + k, new T.Color(thinkColors[k]))
+  }
+  thinkMesh.instanceColor.needsUpdate = true
+  scene.add(thinkMesh)
+  const thinkNode = new T.Object3D()
   let count = 0
   const figures = outfits.map(([coat, trim, hair, skin, pants], i) => {
     const body = new T.Group(),
@@ -90,7 +105,9 @@ export function avatars(scene, material) {
   mesh.count = count
   return (players, time, dt) => {
     mesh.visible = !!players.length
+    thinkMesh.visible = !!players.length
     let n = 0
+    let tn = 0
     players.forEach((p, i) => {
       const { body, head, limbs, parts } = figures[i]
       const k = Math.min(1, dt * 17)
@@ -99,9 +116,12 @@ export function avatars(scene, material) {
       const figure = figures[i]
       const sit = (figure.sit =
         (figure.sit || 0) + ((p.job?.d.act === 'rest' ? 1 : 0) - (figure.sit || 0)) * Math.min(1, dt * 7))
+      const think = (figure.think =
+        (figure.think || 0) + ((p.thinking ? 1 : 0) - (figure.think || 0)) * Math.min(1, dt * 8))
       body.position.set(p.x, p.y + 0.05 * Math.abs(walk) - 0.52 * sit, p.z)
       head.rotation.x = 0.058 * Math.sin(time * 2 + i) + 0.24 * p.swing + 0.23 * sit
       head.rotation.y = 0.15 * Math.sin(time * 1.4 + i)
+      head.rotation.z = 0.08 * think * Math.sin(time * 2.4 + i)
       for (const { leg, arm, s } of limbs) {
         leg.rotation.x += (-walk * s * 0.68 - 1.53 * sit - leg.rotation.x) * k
         arm.rotation.x +=
@@ -110,8 +130,42 @@ export function avatars(scene, material) {
       }
       body.updateMatrixWorld(true)
       for (const part of parts) mesh.setMatrixAt(n++, part.matrixWorld)
+      const baseY = p.y - 0.52 * sit
+      if (think > 0.02) {
+        for (let b = 0; b < 2; b++) {
+          const cycle = (time * 0.9 + b * 0.45 + i * 0.2) % 1
+          const sc = (b === 0 ? 0.075 : 0.105) * think * (0.75 + 0.25 * Math.sin(time * 4 + b))
+          thinkNode.position.set(
+            p.x + (b === 0 ? 0.16 : 0.26) * Math.sin(time * 1.5 + b),
+            baseY + 2.08 + b * 0.18 + cycle * 0.09,
+            p.z + (b === 0 ? 0.06 : -0.05),
+          )
+          thinkNode.rotation.set(time * 1.2, time * 1.7 + b, 0)
+          thinkNode.scale.setScalar(sc)
+          thinkNode.updateMatrix()
+          thinkMesh.setMatrixAt(tn++, thinkNode.matrix)
+        }
+        for (let c = 0; c < 3; c++) {
+          const ang = time * 1.9 + (c * Math.PI * 2) / 3 + i
+          const bob = 0.08 * Math.sin(time * 5.2 - c * 1.05)
+          thinkNode.position.set(
+            p.x + Math.cos(ang) * 0.30,
+            baseY + 2.52 + bob,
+            p.z + Math.sin(ang) * 0.30,
+          )
+          thinkNode.rotation.set(time * 1.8 + c, time * 2.2, c * 0.7)
+          thinkNode.scale.setScalar(0.145 * think)
+          thinkNode.updateMatrix()
+          thinkMesh.setMatrixAt(tn++, thinkNode.matrix)
+        }
+      } else {
+        thinkNode.scale.setScalar(0)
+        thinkNode.updateMatrix()
+        for (let k = 0; k < 5; k++) thinkMesh.setMatrixAt(tn++, thinkNode.matrix)
+      }
     })
     if (n) mesh.instanceMatrix.needsUpdate = true
+    if (tn) thinkMesh.instanceMatrix.needsUpdate = true
   }
 }
 

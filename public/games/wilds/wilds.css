@@ -6,6 +6,11 @@
   --muted: #bbcfcd;
   --edge: 1px solid #ecfff835;
   --shadow: 0 3px 0 #0a192461, 0 4px 12px #07182418;
+  --text: #f3f7f6;
+  --bg-panel: #10252d;
+  --line: #ecfff824;
+  --line-strong: #ecfff844;
+  --accent: #79e1bd;
   --unit: clamp(45px, 4.1vw, 64px);
   --gap: clamp(14px, 1.7vw, 28px);
   font:
@@ -770,6 +775,136 @@ select {
 #archiveBox #modes button {
   height: 32px;
   padding: 0 10px;
+}
+.actor-face {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.actor-face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.model-slot {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.model-logo {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex-shrink: 0;
+}
+#people .row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#people .row-model {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+}
+.model-tag {
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 1px 7px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-tag.editable {
+  cursor: pointer;
+}
+.model-tag.editable:hover {
+  color: var(--paper);
+  border-color: var(--gold);
+}
+#tags .tag .think-pill {
+  font-style: normal;
+  font-size: 10px;
+  color: #162932;
+  background: var(--gold);
+  border-radius: 999px;
+  padding: 1px 6px;
+  margin-left: 2px;
+  animation: pulse 1s ease-in-out infinite;
+}
+.seat-models {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.seat-model-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--paper);
+  text-align: left;
+  cursor: pointer;
+}
+.seat-model-btn:hover {
+  border-color: var(--gold);
+  background: rgba(255, 224, 130, 0.08);
+}
+.seat-model-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.seat-model-btn em {
+  font-style: normal;
+  color: var(--muted);
+}
+.ar-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(3, 6, 12, 0.72);
+  backdrop-filter: blur(8px);
+}
+.ar-modal[hidden] {
+  display: none;
+}
+.ar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  cursor: pointer;
+}
+.ar-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
 }
 #watch .gold,
 #modes button[aria-pressed='true'] {

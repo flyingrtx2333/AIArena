@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#152c32">
   <title>云岬原野 · AI Arena</title>
   <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/shared/model-picker.css">
   <link rel="stylesheet" href="/games/wilds/wilds.css">
 </head>
 <body>
@@ -157,7 +158,7 @@
       </details>
     </section>
     <section id="experiment" hidden>
-      <label><span>模型</span><select id="model"></select></label>
+      <div id="seatModels" class="seat-models"></div>
       <label><span>初始条件</span><select id="condition"><option value="joint">约好合建</option><option value="free">自由生活</option></select></label>
       <p id="rule"></p>
       <p id="requests">每轮 3 次模型请求，持续进行直到站长手动结束。</p>

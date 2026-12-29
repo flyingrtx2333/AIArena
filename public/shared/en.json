@@ -188,6 +188,8 @@
   "暂无对局": "No matches yet",
   "确认结束本局并保存为最近对局记录？": "End this match and save it to Recent Matches?",
   "确认删除该对局？": "Delete this match?",
+  "选择模型": "Select model",
+  "点击切换模型": "Click to change model",
   "约好合建": "Shared goal",
   "合建 · 推理": "Goal + reasoning",
   "合建 · Kimi": "Goal + Kimi",

@@ -1,4 +1,6 @@
 import { t } from '/shared/locale.js'
+import { matchModelBrand, brandSvg } from '/logos.js'
+import { createModelPicker, shortModelName } from '/shared/providers-modal.js'
 import { B, clamp, mix } from './world.js'
 import {
   steps,
@@ -235,11 +237,12 @@ export function spectate(world, scene, game) {
       return
     }
   }
+  const picker = createModelPicker()
   const modes = [...$('modes').children]
   const rows = actors.map((p, i) => {
     const row = control(
       'people',
-      '<span><b></b><em></em><small></small></span><span class="needs"><label></label><meter min="0" max="5"></meter><label></label><meter min="0" max="5"></meter><strong></strong></span><span class="speech"></span>',
+      '<span class="row-head"><span class="actor-face"><img alt=""></span><span class="model-slot"></span><b></b><em></em><small></small></span><span class="row-model"></span><span class="needs"><label></label><meter min="0" max="5"></meter><label></label><meter min="0" max="5"></meter><strong></strong></span><span class="speech"></span>',
       () => follow(i),
     )
     row.querySelector('b').textContent = t(p.name)
@@ -247,9 +250,13 @@ export function spectate(world, scene, game) {
       row.querySelectorAll('label')[k].textContent = t(title)
       row.querySelectorAll('meter')[k].setAttribute('aria-label', t(title))
     }
-    const tag = control('tags', '<i></i><b></b><span hidden></span>', () => follow(i))
+    row.querySelector('.actor-face img').onerror = function () {
+      this.parentElement.hidden = true
+    }
+    const tag = control('tags', '<i></i><span class="model-slot"></span><b></b><em class="think-pill" hidden></em><span hidden></span>', () => follow(i))
     tag.className = 'tag'
     tag.querySelector('b').textContent = t(p.name)
+    tag.querySelector('.think-pill').textContent = t('思考中')
     return row
   })
   const track = []
@@ -308,7 +315,85 @@ export function spectate(world, scene, game) {
     $('wide').setAttribute('aria-pressed', focus < 0)
   }
   let selectedModel = defaultModel,
-    modelLabels = {}
+    modelLabels = {},
+    serverProfiles = {}
+  let draftModels = Object.fromEntries(actors.map((p) => [p.name, defaultModel]))
+  function seatModelKey(index) {
+    if (serverMode) return activeMatch?.config?.models?.[actors[index].name] || defaultModel
+    if (live) return draftModels[actors[index].name] || selectedModel
+    return mode === 'kimi' ? defaultModel : free
+  }
+  function updateIdentity(row, tag, modelKey, isThinking) {
+    const brand = matchModelBrand(modelKey)
+    const faceImg = row.querySelector('.actor-face img')
+    const faceSrc = '/shared/actors/faces/' + brand + '.webp'
+    if (faceImg.dataset.brand !== brand) {
+      faceImg.dataset.brand = brand
+      faceImg.parentElement.hidden = false
+      faceImg.src = faceSrc
+    }
+    const logoHtml = brandSvg(brand, 'model-logo')
+    const rSlot = row.querySelector('.model-slot')
+    const tSlot = tag.querySelector('.model-slot')
+    if (rSlot.dataset.brand !== brand) {
+      rSlot.dataset.brand = brand
+      rSlot.innerHTML = logoHtml
+    }
+    if (tSlot.dataset.brand !== brand) {
+      tSlot.dataset.brand = brand
+      tSlot.innerHTML = logoHtml
+    }
+    const shortName = shortModelName(modelKey)
+    const labelBox = row.querySelector('.row-model')
+    const editable =
+      isOwner &&
+      serverMode &&
+      targetId === serverStatus?.id &&
+      !activeMatch?.result &&
+      !serverStatus?.running &&
+      !serverStatus?.busy
+    const chipKey = shortName + '|' + editable
+    if (labelBox.dataset.key !== chipKey) {
+      labelBox.dataset.key = chipKey
+      labelBox.replaceChildren()
+      const pill = document.createElement('span')
+      pill.className = 'model-tag' + (editable ? ' editable' : '')
+      pill.textContent = shortName
+      if (editable) {
+        pill.title = t('点击切换模型')
+        pill.onclick = (e) => {
+          e.stopPropagation()
+          const seatName = actors[rows.indexOf(row)].name
+          const assignments = actors.map((p, k) => ({
+            key: activeMatch?.config?.models?.[p.name] || '',
+            position: p.name,
+            name: '',
+            current: k === rows.indexOf(row),
+          }))
+          picker.open({
+            title: t('选择模型') + ' · ' + t(seatName),
+            models: serverStatus?.models || modelLabels,
+            profiles: serverProfiles,
+            current: modelKey,
+            localName: null,
+            assignments,
+            owner: true,
+            pick: async (key) => {
+              try {
+                await serverControl({ action: 'seat_model', seat: seatName, model: key })
+                await loadServerMatch(targetId, true)
+              } catch (err) {
+                game.notify(err.message)
+              }
+            },
+          })
+        }
+      }
+      labelBox.append(pill)
+    }
+    const thinkPill = tag.querySelector('.think-pill')
+    if (thinkPill) thinkPill.hidden = !isThinking
+  }
   function updateMatchBar() {
     const dot = $('liveDot'),
       label = $('matchLabel'),
@@ -428,7 +513,8 @@ export function spectate(world, scene, game) {
         ? world.life.exchanges.filter((e) => e.turn === (world.life.offset || 0) + turn)
         : []
     actors.forEach((p, i) => {
-      const badge = $('tags').children[i].querySelector('span')
+      const tag = $('tags').children[i]
+      const badge = tag.querySelector(':scope > span:last-child')
       const credit = receipts.filter((e) => e.to === p.name)
       const label = credit.map((e) => t(e.from) + ' → +' + e.n + ' ' + t(e.mat)).join(' · ')
       badge.hidden = !label
@@ -439,6 +525,8 @@ export function spectate(world, scene, game) {
         serverMode && targetId === serverStatus?.id && serverStatus?.busy
           ? serverStatus.streams?.[p.name]
           : null
+      const isThinking = Boolean((stream && !stream.done) || (live && !serverMode && !ready && !decisions[i]))
+      updateIdentity(row, tag, seatModelKey(i), isThinking)
       const status = stream
         ? t(stream.done ? '已决定' : '思考中')
         : ready
@@ -800,7 +888,18 @@ export function spectate(world, scene, game) {
     if (running && !ready) request(true)
     caption()
   }
-  $('problem').onclick = toggle
+  $('problem').onclick = async () => {
+    if (serverMode && isOwner) {
+      try {
+        await serverControl({ action: 'play' })
+        await loadServerMatch(targetId, true)
+      } catch (err) {
+        game.notify(err.message)
+      }
+      return
+    }
+    toggle()
+  }
   $('play').onclick = toggle
   $('speed').onclick = () => {
     speed = speed === 4 ? 1 : speed * 2
@@ -999,9 +1098,67 @@ export function spectate(world, scene, game) {
     $('requests').textContent = t('每轮 3 次模型请求，持续进行直到站长手动结束。')
     $('continue').hidden = true
   }
-  $('model').onchange = () => {
-    selectedModel = $('model').value
-    $('condition').onchange()
+  function renderSeatModels() {
+    const box = $('seatModels')
+    box.replaceChildren()
+    const labels = Object.keys(modelLabels).length ? modelLabels : serverStatus?.models || {}
+    actors.forEach((p, i) => {
+      const key = draftModels[p.name] || selectedModel
+      const brand = matchModelBrand(key)
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'seat-model-btn'
+      btn.dataset.seat = p.name
+      const face = document.createElement('span')
+      face.className = 'actor-face'
+      const img = document.createElement('img')
+      img.alt = ''
+      img.src = '/shared/actors/faces/' + brand + '.webp'
+      img.onerror = () => {
+        face.hidden = true
+      }
+      face.append(img)
+      const logo = document.createElement('span')
+      logo.className = 'model-slot'
+      logo.innerHTML = brandSvg(brand, 'model-logo')
+      const who = document.createElement('b')
+      who.textContent = t(p.name)
+      const name = document.createElement('span')
+      name.className = 'seat-model-name'
+      name.textContent = labels[key] || shortModelName(key)
+      const caret = document.createElement('em')
+      caret.textContent = '▾'
+      btn.append(face, logo, who, name, caret)
+      btn.onclick = () => {
+        if (!Object.keys(labels).length) return
+        const assignments = actors.map((q, k) => ({
+          key: draftModels[q.name] || key,
+          position: q.name,
+          name: '',
+          current: k === i,
+        }))
+        picker.open({
+          title: t('选择模型') + ' · ' + t(p.name),
+          models: labels,
+          profiles: serverProfiles,
+          current: key,
+          localName: null,
+          assignments,
+          owner: true,
+          pick: (chosen) => {
+            draftModels[p.name] = chosen
+            selectedModel = chosen
+            renderSeatModels()
+          },
+          pickAll: (chosen) => {
+            for (const q of actors) draftModels[q.name] = chosen
+            selectedModel = chosen
+            renderSeatModels()
+          },
+        })
+      }
+      box.append(btn)
+    })
   }
   $('new').onclick = async () => {
     game.open('experiment')
@@ -1012,25 +1169,20 @@ export function spectate(world, scene, game) {
     $('condition').onchange()
     $('unavailable').hidden = true
     try {
-      const { models } = await fetch('/api/hub/summary').then((r) => r.json())
-      modelLabels = models || {}
-      const entries = Object.entries(modelLabels)
-      const select = $('model')
-      select.replaceChildren(
-        ...entries.map(([key, label]) => {
-          const option = document.createElement('option')
-          option.value = key
-          option.textContent = label
-          return option
-        }),
-      )
-      if (entries.length) {
-        select.value = Object.hasOwn(modelLabels, defaultModel)
+      const data = await fetch('/api/hub/summary').then((r) => r.json())
+      modelLabels = data.models || {}
+      serverProfiles = data.profiles || {}
+      const keys = Object.keys(modelLabels)
+      if (keys.length) {
+        const fallback = Object.hasOwn(modelLabels, defaultModel)
           ? defaultModel
           : Object.hasOwn(modelLabels, free)
             ? free
-            : entries[0][0]
-        selectedModel = select.value
+            : keys[0]
+        selectedModel = Object.hasOwn(modelLabels, selectedModel) ? selectedModel : fallback
+        for (const p of actors) {
+          if (!Object.hasOwn(modelLabels, draftModels[p.name])) draftModels[p.name] = selectedModel
+        }
         $('launch').disabled = false
       } else {
         $('launch').disabled = true
@@ -1038,17 +1190,17 @@ export function spectate(world, scene, game) {
     } catch {
       $('launch').disabled = true
     }
+    renderSeatModels()
     $('unavailable').hidden = !$('launch').disabled
     $('condition').onchange()
   }
   $('continue').onclick = () => {}
   $('launch').onclick = async () => {
     const scenario = $('condition').value
-    const model = $('model').value || selectedModel
+    const models = Object.fromEntries(actors.map((p) => [p.name, draftModels[p.name] || selectedModel]))
     if (isOwner) {
       $('launch').disabled = true
       try {
-        const models = Object.fromEntries(actors.map((p) => [p.name, model]))
         await serverControl({ action: 'new', scenario, models })
         $('sheet').close()
         await loadServerMatch(null, false)
@@ -1108,6 +1260,11 @@ export function spectate(world, scene, game) {
       const offset = (same.indexOf(p) - (same.length - 1) * 0.5) * 0.76
       fig.x = mix(x, p.x + offset, k)
       fig.z = mix(z, p.z, k)
+      const stream =
+        serverMode && targetId === serverStatus?.id && serverStatus?.busy
+          ? serverStatus.streams?.[p.name]
+          : null
+      fig.thinking = Boolean((stream && !stream.done) || (live && !serverMode && !ready && !decisions[i]))
     }
     const subject = figures[focus]
     const aspect = canvas.clientWidth / canvas.clientHeight

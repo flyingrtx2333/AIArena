@@ -23,13 +23,21 @@ FILES.update(
         for name in (
             "three.module.min.js",
             "three.core.min.js",
+            "logos.js",
             "shared/locale.js",
             "shared/locale.css",
             "mark.svg",
         )
     }
 )
-MIME = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
+MIME = {
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".json": "application/json",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -47,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
         )
         self.end_headers()
         self.wfile.write(data)
@@ -89,6 +97,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in FILES:
             f = FILES[path]
             return self.send(f.read_bytes(), mime=MIME[f.suffix])
+        if path.startswith(("/shared/", "/logos/")):
+            candidate = (PUBLIC / path.lstrip("/")).resolve()
+            if (
+                (candidate.is_relative_to(PUBLIC / "shared") or candidate.is_relative_to(PUBLIC / "logos"))
+                and candidate.is_file()
+                and candidate.suffix in MIME
+            ):
+                return self.send(candidate.read_bytes(), mime=MIME[candidate.suffix])
         page = pages.page_for(path)
         if page and page[1] in ("/", "/games/wilds"):
             html = pages.render(page[0], "/games/wilds", "", lambda *a, **kw: [], spectator=False)
