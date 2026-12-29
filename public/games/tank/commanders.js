@@ -1,6 +1,6 @@
 import { voice } from '../../shared/voice.js'
 import { english, t } from '/shared/locale.js'
-import { thinkingBadge } from '/shared/thinking.js'
+import { thinkingBadge, thinkingLabel } from '/shared/thinking.js'
 import { portraitDialogue, portraitModels, roster } from '/shared/model-names.js'
 import { BRAND_COLORS, brandSvg, matchModelBrand } from '/logos.js'
 import { escHtml, shortModelName } from '/shared/providers-modal.js'
@@ -8,16 +8,52 @@ import { portraitFor } from '/shared/portraits.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { tankCue } from '/shared/seat-cues.js'
 
+export function programReceipt(row) {
+  if (!row?.response) return null
+  try {
+    const info = JSON.parse(row.response)
+    return typeof info?.program === 'boolean' ? info : null
+  } catch {
+    return null
+  }
+}
+
+export function programEffort(policy) {
+  if (!policy?.requested) return null
+  const levels = policy.supported || []
+  const label = key => t(thinkingLabel('', null, key) || key)
+  const request = `${t('请求档位')} · ${label(policy.requested)}`
+  const mismatch = levels.length && !levels.includes(policy.requested) && policy.requested !== 'on'
+  const warning = levels.length === 1 ? t('仅支持') + ' ' + label(levels[0]) : t('平台不支持此档位')
+  const support = levels.length ? `${t('平台支持')} · ${levels.map(label).join(' / ')}` : t('平台未声明档位')
+  return { request, support, warning: mismatch ? warning : '' }
+}
+
+function programBadge(seat, match, status, last, tokens) {
+  const receipt = programReceipt(last)
+  const current = status?.program_policy
+  const policy = receipt?.requested ? receipt : current?.match === match.id ? current.seats?.[seat] : null
+  const used = Number.isFinite(tokens) ? `${tokens} tok` : ''
+  const effort = programEffort(policy)
+  if (!effort) {
+    return { cls: 'off', text: used || t('档位未记录'), title: t('档位未记录') }
+  }
+  const {request, support, warning} = effort
+  const budget = policy.limit === 16384 ? '16K' : policy.limit
+  return {
+    cls: warning ? 'mismatch' : 'on',
+    text: [request, warning || used].filter(Boolean).join(' · '),
+    title: [request, support, `${t('输出上限')} · ${budget}`, used].filter(Boolean).join('\n'),
+  }
+}
+
 export function seatThinkingMeta(seat, match, status, last, stream) {
   const key = match?.config?.models?.[seat] || 'local'
   if (key === 'local') {
     return { cls: 'off', text: '本地引擎', title: '本地启发式引擎' }
   }
   const tokens = stream?.reasoning_tokens ?? last?.reasoning_tokens
-  if (match?.config?.decision_mode === 'program' && !match.result) {
-    const used = Number.isFinite(tokens) ? ` · ${tokens} tok` : ''
-    return { cls: 'on', text: '思考 · 低' + used, title: '编程赛 · 输出上限 16K · 低推理' }
-  }
+  if (match?.config?.decision_mode === 'program') return programBadge(seat, match, status, last, tokens)
   return thinkingBadge(key, status?.profiles, tokens)
 }
 
@@ -97,7 +133,7 @@ export function programOrder(state, seat) {
   return tank.plan || ''
 }
 
-const phases = { preparing: '准备中', writing: '正在编写策略', ready: '策略就绪', failed: '指令失败' }
+const phases = { preparing: '准备中', writing: '正在编写策略', repairing: '正在修复策略', ready: '策略就绪', failed: '指令失败' }
 let nextClockTick = 0
 
 export function tickProgramClocks(now) {
@@ -118,7 +154,7 @@ function showProgress(el, progress) {
     el._bodySig = ''
   }
   const clock = el.querySelector('time')
-  if (phase === 'writing') {
+  if (phase === 'writing' || phase === 'repairing') {
     // Anchor to the reported elapsed time, independent of client clock skew.
     if (!clock.textContent) clock.textContent = seconds.toFixed(1) + 's'
     clock.dataset.writingSince = Math.min(Number(clock.dataset.writingSince ?? Infinity), performance.now() - seconds * 1000)

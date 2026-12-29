@@ -3,8 +3,22 @@
 import ctypes
 import json
 import os
+import re
 import resource
 import sys
+
+
+def diagnostic(exc):
+    # Never relay JS exception text. It may be an arbitrary string from the script.
+    message = str(exc)
+    kind, _, detail = message.partition(": ")
+    if kind == "InternalError" and detail.startswith("interrupted"):
+        return b"time"
+    if kind not in ("ReferenceError", "SyntaxError", "TypeError", "RangeError"):
+        return b"script"
+    name = re.match(r"'([a-zA-Z_$][a-zA-Z0-9_$]{0,47})' is not defined", detail)
+    line = re.search(r"at (?:decide \()?<input>:(\d{1,6})", message)
+    return ":".join((kind, name[1] if name else "", line[1] if line else "")).encode()
 
 
 def main():
@@ -36,7 +50,9 @@ def main():
             os.write(1, value.encode("utf-8"))
             return
     except quickjs.JSException as exc:
-        os.write(2, b"time" if "interrupted" in str(exc) else b"script")
+        os.write(2, diagnostic(exc))
+    else:
+        os.write(2, b"invalid")
     sys.exit(2)
 
 

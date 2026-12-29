@@ -84,6 +84,9 @@ def status(request, role, game, mgr, spec):
         return request.send(data, compress=True, snapshot=True)
     raw = mgr.status_payload() if role == "owner" else request.app.public_archives[game].status(mgr)
     data = viewer_status(raw, role)
+    if game == "tank" and role == "owner":
+        from games.tank import program
+        data["program_models"] = {k: program.policy(k) for k in data["models"] if k != "local"}
     if spec.room_history:
         data["matches"] = sorted(
             data["matches"] + rooms_api.room_records(request, game, role),

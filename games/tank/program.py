@@ -11,18 +11,28 @@ from functools import lru_cache
 from pathlib import Path
 
 from aiarena.matches.arcade import TurnPaused
+from aiarena.models import efforts
 from aiarena.models.model_names import character, portrait_models, roster, route_key
 from games.tank import ai, prompts, traces
 
 HERE = Path(__file__).resolve().parent
 MAX_CODE = 32000
 PROGRAM_BUDGET = 16384
+PROGRAM_EFFORT = "low"
 
 
 class BadStrategy(Exception):
     """Only fixed, safe messages are displayed by the control API."""
 
     seat = None
+
+
+class ScriptError(BadStrategy):
+    """An executed policy failed. Only the author receives the diagnostic."""
+
+    def __init__(self, message, diagnostic=None):
+        super().__init__(message)
+        self.diagnostic = diagnostic or message
 
 
 def _incomplete(finish, usage):
@@ -64,7 +74,7 @@ def _worker():
     )
 
 
-def _evaluate(source):
+def _evaluate(source, prelude_lines=0):
     try:
         run = subprocess.run(
             _worker(),
@@ -80,12 +90,25 @@ def _evaluate(source):
         raise BadStrategy("编程沙盒未启动") from None
     if run.returncode:
         if run.stderr == b"time":
-            raise BadStrategy("策略执行超时")
+            raise ScriptError("策略执行超时", "QuickJS 执行超过 1 秒")
+        if run.stderr == b"invalid":
+            raise ScriptError("策略未返回指令")
+        if run.stderr == b"script":
+            raise ScriptError("策略执行失败", "QuickJS 运行异常")
+        match = re.fullmatch(rb"(ReferenceError|SyntaxError|TypeError|RangeError):([a-zA-Z0-9_$]{0,48}):(\d{0,6})", run.stderr)
+        if match:
+            kind, name, line = match.groups()
+            detail = kind.decode()
+            if name:
+                detail += f": {name.decode()} is not defined"
+            if line and int(line) > prelude_lines:
+                detail += f"（第 {int(line) - prelude_lines} 行）"
+            raise ScriptError(f"策略执行失败 · {kind.decode()}", detail)
         raise BadStrategy("策略执行失败")
     try:
         a = json.loads(run.stdout)
     except (ValueError, RecursionError):
-        raise BadStrategy("策略未返回指令") from None
+        raise ScriptError("策略未返回指令") from None
     if not (
         isinstance(a, dict)
         and set(a) == {"move", "aim", "fire"}
@@ -95,7 +118,7 @@ def _evaluate(source):
         and 0 <= a["aim"] <= 359
         and type(a["fire"]) is bool
     ):
-        raise BadStrategy("策略返回了无效指令")
+        raise ScriptError("策略返回了无效指令", "返回值必须仅含整数 move (-1..359)、整数 aim (0..359) 和布尔值 fire")
     return prompts.direct_action(a)
 
 
@@ -121,7 +144,7 @@ def execute(code, view):
         + code
         + "\nJSON.stringify(decide(observation));"
     )
-    return _evaluate(source)
+    return _evaluate(source, sdk.count("\n") + 3)
 
 
 def _code(text, token):
@@ -134,75 +157,113 @@ def _code(text, token):
     return text
 
 
-def _generate(manager, state, seats, model, run, save):
-    seat = seats[0]
-    route = ai._resolve_model_route(model)
+def policy(model):
+    """Display the request separately from the provider's declared capabilities."""
+    key = route_key(model)
+    platform = key.partition("|")[0]
+    return {
+        "limit": PROGRAM_BUDGET,
+        "requested": "on" if ai.connections.is_lan(platform) else PROGRAM_EFFORT,
+        "supported": efforts.supported(key),
+    }
+
+
+def _task(state):
     task = (HERE / "program_task.md").read_text()
     mode = {2: "1v1", 4: "四人混战", 8: "八人混战"}[len(state["seats"])]
     if state.get("teams"):
         mode = "4v4"
         task += "\n" + prompts.TEAM_RULES
-    task = task.replace("{players}", mode).replace("{limit}", str(state["max_turns"]))
-    with manager.lock:
-        start = time.monotonic()
-        streams = manager.status["streams"]
-        for s in seats:
-            if s in streams:
-                streams[s] = dict(streams[s], writing_since=start, thought="正在编写策略")
+    return task.replace("{players}", mode).replace("{limit}", str(state["max_turns"]))
+
+
+def _attempt(route, task, run, repair):
+    messages = [{"role": "user", "content": task}]
+    if repair:
+        source, error = repair
+        messages.extend([
+            {"role": "assistant", "content": source},
+            {"role": "user", "content": (
+                f"QuickJS 校验失败：{error.diagnostic}。仅有一次修复机会。"
+                "只修复技术错误，保留原战术。仅输出修复后的完整 function decide(g) {...}。"
+            )},
+        ])
     usage, code, actions, problem = {}, None, None, None
-    with traces.capture() as sends:
-        try:
-            text, usage = ai.connections.chat(
-                route.platform,
-                route.token,
-                route.model,
-                task,
-                PROGRAM_BUDGET,
-                preference={"budget": PROGRAM_BUDGET, "mode": "on", "effort": "low"},
-                lan_limit=PROGRAM_BUDGET,
-                publish=lambda *_: None,
-                single_attempt=True,
-            )
-            if usage.get("_finish") in ("length", "max_tokens", "content_filter"):
-                raise BadStrategy(_incomplete(usage["_finish"], usage))
-            elapsed = round(time.monotonic() - start, 2)
-            code = _code(text, route.token)
-            actions = run(code)
-        except BadStrategy as exc:
-            problem = exc
-        except ai.connections.EmptyReply as exc:
-            usage = exc.usage
-            problem = BadStrategy(_incomplete(exc.finish, usage))
-        except Exception as exc:
-            usage = usage or getattr(exc, "usage", None) or {}
-            problem = BadStrategy(_generation_error(exc))
-    row = ai._result(
-        seat,
-        model,
-        start,
-        usage=usage,
-        error=str(problem) if problem else "",
-        thought="" if problem else "策略已生成",
-        response=json.dumps({"program": not problem}),
-    )
-    if not problem:
-        row["seconds"] = elapsed
-    if sends:
-        row["trace"] = traces.encode(sends, route.token)
-    save(seat, row, code if not problem else None)
-    if problem:
-        raise problem
-    return actions, elapsed
+    start = time.monotonic()
+    elapsed = None
+    try:
+        text, usage = ai.connections.chat(
+            route.platform, route.token, route.model, task, PROGRAM_BUDGET,
+            messages=messages,
+            preference={"budget": PROGRAM_BUDGET, "mode": "on", "effort": PROGRAM_EFFORT},
+            lan_limit=PROGRAM_BUDGET,
+            publish=lambda *_: None,
+            single_attempt=True,
+        )
+        elapsed = round(time.monotonic() - start, 2)
+        if usage.get("_finish") in ("length", "max_tokens", "content_filter"):
+            raise BadStrategy(_incomplete(usage["_finish"], usage))
+        if text.strip() == usage.get("_thought"):
+            raise BadStrategy("未返回策略正文")
+        code = _code(text, route.token)
+        actions = run(code)
+    except BadStrategy as exc:
+        problem = exc
+    except ai.connections.EmptyReply as exc:
+        usage = exc.usage
+        problem = BadStrategy(_incomplete(exc.finish, usage))
+    except Exception as exc:
+        usage = usage or getattr(exc, "usage", None) or {}
+        problem = BadStrategy(_generation_error(exc))
+    return start, elapsed, usage, code, actions, problem
+
+
+def _generate(manager, state, seats, model, run, save, *, can_repair=True):
+    seat = seats[0]
+    route = ai._resolve_model_route(model)
+    task = _task(state)
+    settings = policy(model)
+    started = time.monotonic()
+    repair = None
+    while True:
+        with manager.lock:
+            streams = manager.status["streams"]
+            for s in seats:
+                if s in streams:
+                    streams[s] = dict(
+                        streams[s], writing_since=started, repairing=bool(repair),
+                        thought="正在修复策略" if repair else "正在编写策略",
+                    )
+        with traces.capture() as sends:
+            start, elapsed, usage, code, actions, problem = _attempt(route, task, run, repair)
+        # One receipt and one private trace per transport attempt, before any retry.
+        row = ai._result(
+            seat, model, start, usage=usage, error=str(problem) if problem else "",
+            thought="" if problem else "策略修复成功" if repair else "策略已生成",
+            response=json.dumps({"program": not problem, "repair": bool(repair), **settings}),
+        )
+        if elapsed is not None:
+            row["seconds"] = elapsed
+        if sends:
+            row["trace"] = traces.encode(sends, route.token)
+        save(seat, row, code if not problem else None)
+        if not problem:
+            return actions, round(time.monotonic() - started, 2)
+        if not can_repair or repair or not code or not isinstance(problem, ScriptError):
+            raise problem
+        repair = (code, problem)
 
 
 def _saved(manager, mid):
+    # Persist the single repair allowance per route across manual retries and restarts.
     with manager.lock:
         rows = manager.db.execute(
-            "SELECT seq,model,program,seconds FROM calls "
-            "WHERE match_id=? AND program IS NOT NULL ORDER BY seq",
-            (mid,),
+            "SELECT seq,model,program,seconds,CASE WHEN json_valid(response) "
+            "THEN json_extract(response,'$.repair') END FROM calls "
+            "WHERE match_id=? ORDER BY seq", (mid,),
         ).fetchall()
-    return {model: (seq, code, seconds) for seq, model, code, seconds in rows}
+    saved = {key: (seq, code, seconds) for seq, key, code, seconds, _ in rows if code}
+    return saved, {key for _, key, _, _, repaired in rows if repaired}
 
 
 def _failure(turn, seats, models, errors):
@@ -250,7 +311,7 @@ def pending_failure(manager, match):
 
 def collect(manager, mid, state, models, save):
     seats = manager.acting_seats(state)
-    saved = _saved(manager, mid)
+    saved, repaired = _saved(manager, mid)
     local = [s for s in seats if models.get(s) == "local"]
     actions, errors = {}, []
     if local:
@@ -286,12 +347,13 @@ def collect(manager, mid, state, models, save):
         for s in members:
             manager._publish(s, "策略运行中" if key in saved else "准备中")
         if key not in saved:
-            return _generate(manager, state, members, models[members[0]], run, save)
+            return _generate(manager, state, members, models[members[0]], run, save,
+                             can_repair=key not in repaired)
         seq, code, seconds = saved[key]
         try:
             return run(code), seconds
         except BadStrategy:
-            # Do not silently fall back to an older copy on a legacy match.
+            # Never rewrite an accepted policy mid-match or revive an older copy.
             with manager.lock, manager.db:
                 manager.db.execute(
                     "UPDATE calls SET program=NULL WHERE match_id=? AND model=? AND seq<=?",
