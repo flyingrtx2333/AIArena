@@ -157,6 +157,19 @@ def get(request, role, game, action, url):
         except (KeyError, ValueError, OverflowError):
             return request.send({}, 404, cache="private, no-store")
         return request.send(data, compress=True, cache="private, no-store")
+    if game == "tank" and action == "opening":
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            params = parse_qs(url.query)
+            seed, count = int(params["seed"][0]), int(params["count"][0])
+            if count not in (2, 4) or not -(2**63) <= seed < 2**63:
+                raise ValueError
+        except (KeyError, ValueError):
+            return request.send({"error": "无效的开局参数"}, 400)
+        # Same initial board as create(), without a new match or any model calls.
+        state = mgr.new_state(seed, list("ABCD"[:count]), mgr.default_turns)
+        return request.send(state, cache="private, no-store")
     if action == "counterplay" and spec.counterplay:
         try:
             params = parse_qs(url.query)

@@ -10,6 +10,7 @@ import { t } from '/shared/locale.js'
 import { cuesFor, playCue, silence } from './sound.js'
 import {
   animateCommanders,
+  tickProgramClocks,
   cleanThought,
   formatActionSummary,
   portraitInfoFor,
@@ -55,6 +56,8 @@ const ctx = canvas.getContext('2d')
 let statusData = { id: 0, matches: [], models: {}, profiles: {}, running: false, busy: false, speed: 1, streams: {} }
 let draftCount = 2
 let draftMode = 'program'
+let opening, openingTimer, launching
+let queuedTurn = null
 let motionStart = -Infinity
 let destructionTimes = new Map()
 let duration = 650
@@ -625,7 +628,7 @@ function updateFooter() {
   const finished = viewTurn === m?.latest && !Number.isFinite(motionStart) && m?.result
   const maxT = m?.config?.max_turns || 80
   const coding = m?.config?.decision_mode === 'program'
-  const writing = !m?.latest || Object.values(statusData.streams || {}).some(s => s.thought === '正在编写策略')
+  const writing = Object.values(statusData.program_progress || {}).some(s => s.phase === 'writing')
   const latest = m?.latest || 0
   const frame = activeFrame?.state
   const speed = frame?.muzzle_speed > frame?.shell_speed ? ` · 弹速 ${frame.muzzle_speed.toFixed(1)}` : ''
@@ -638,7 +641,7 @@ function updateFooter() {
       ? m.result
       : statusData.running
         ? statusData.busy
-          ? coding ? t(writing ? '正在编写策略' : '策略运行中') : 'AI 思考中…'
+          ? coding ? t(writing ? '正在编写策略' : latest ? '策略运行中' : '准备中') : 'AI 思考中…'
           : '激战中'
         : '已暂停'
   const scrub = document.getElementById('scrub')
@@ -724,7 +727,8 @@ function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
     }
     voice.setSpeed(replayTimer ? localSpeed : statusData.speed || 1)
     if (!emitFx) voice.cancel()
-    duration = (replayTimer ? 680 : 940) / localSpeed
+    const liveMillis = currentMatch()?.config?.decision_mode === 'program' ? 1000 : 940
+    duration = (replayTimer ? 680 : liveMillis) / localSpeed
     const animate = Boolean(emitFx && data.state.motion)
     animActive = animate
     animProgress = animate ? initialProgress : 1
@@ -789,7 +793,19 @@ function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
   if (replayTimer) prefetchFrames(statusData.id, turn + 1, 3)
 }
 
-async function ensureFrame(turn, emitFx = false) {
+// Fetch ahead without tying the poll or controls to requestAnimationFrame.
+// The animation clock owns the transition, even when a result arrives early.
+function playQueuedTurn() {
+  if (!queuedTurn || animActive || killCam || !followLive || replayTimer) return
+  if (voice.liveTurn(viewTurn, queuedTurn.turn) === viewTurn) return
+  const data = queuedTurn
+  queuedTurn = null
+  viewTurn = data.turn
+  applyFrame(viewTurn, data, true)
+}
+
+async function ensureFrame(turn, emitFx = false, queueLive = false) {
+  if (!queueLive) queuedTurn = null
   const mid = statusData.id
   if (!mid) return
   const request = ++frameRequest
@@ -801,7 +817,13 @@ async function ensureFrame(turn, emitFx = false) {
     if (data && statusData.id === mid) frameCache.set(key, data)
   }
   if (!data || request !== frameRequest) return
-  applyFrame(turn, data, emitFx, 0)
+  if (queueLive) {
+    if (!followLive || replayTimer || statusData.id !== mid) return
+    queuedTurn = data
+    playQueuedTurn()
+  } else {
+    applyFrame(turn, data, emitFx, 0)
+  }
   gameReady()
 }
 
@@ -817,6 +839,7 @@ const refreshLog = activityLog('tank', added => {
 })
 
 async function readMatch() {
+  if (launching) return
   try {
     const prevId = statusData.id
     const raw = await readStatus(() => apiGet('/api/games/tank/status'))
@@ -827,6 +850,7 @@ async function readMatch() {
       callRows = []
     }
     deferredLog = replayId !== null && raw.spectator
+    if (launching || statusData.id !== prevId) return
     statusData = viewing(raw)
     if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
     if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
@@ -854,8 +878,16 @@ async function readMatch() {
       const same = statusData.id === prevId && activeFrame
       const target = same ? voice.liveTurn(viewTurn, latest) : latest
       const advanced = same && target > viewTurn
-      viewTurn = target
-      await ensureFrame(viewTurn, advanced)
+      if (same && activeFrame.turn === viewTurn && currentMatch()?.config?.decision_mode === 'program' && target - viewTurn <= 3) {
+        if (advanced && !queuedTurn) await ensureFrame(viewTurn + 1, true, true)
+        else {
+          renderRail()
+          updateFooter()
+        }
+      } else {
+        viewTurn = target
+        await ensureFrame(viewTurn, advanced)
+      }
     } else if (!replayTimer) {
       renderRail()
       updateFooter()
@@ -865,6 +897,29 @@ async function readMatch() {
     gameFailed()
     console.error('tank poll error:', e)
   }
+}
+
+// Ask the engine for the exact opening while the owner chooses a lineup.
+// A missing preview never prevents creation or starts a second match.
+function prepareOpening() {
+  clearTimeout(openingTimer)
+  if (draftMode !== 'program' || !Number.isSafeInteger(Number(draftSeed))) return
+  const url = `/api/games/tank/opening?seed=${Number(draftSeed)}&count=${draftCount}`
+  if (opening?.url !== url) opening = { url, state: apiGet(url).catch(() => null) }
+  return opening.state
+}
+
+function showOpening(state, models) {
+  const config = { models, decision_mode: 'program', max_turns: 80 }
+  const match = { id: 0, latest: 0, config }
+  statusData = { ...statusData, id: 0, matches: [match], error: '', streams: {},
+    program_progress: null, running: true, busy: true }
+  callRows = []
+  killfeed = []
+  renderKillfeed()
+  followLive = true
+  viewTurn = 0
+  applyFrame(0, { turn: 0, state, events: [] })
 }
 
 function openNewModal() {
@@ -917,10 +972,12 @@ function renderNewModal() {
     option.checked = option.value === draftMode
     option.onchange = () => {
       draftMode = option.value
+      prepareOpening()
       describeMode()
     }
   }
   describeMode()
+  prepareOpening()
   const count = body.querySelector('#nm-count')
   count.value = String(draftCount)
   count.onchange = () => {
@@ -931,6 +988,8 @@ function renderNewModal() {
   validateLineup(draftSeats, statusData)
   body.querySelector('#nm-seed').oninput = (e) => {
     draftSeed = e.target.value
+    clearTimeout(openingTimer)
+    openingTimer = setTimeout(prepareOpening, 140)
     validateLineup(draftSeats, statusData)
   }
   body.querySelector('.setup-grid').onclick = (event) => {
@@ -1116,6 +1175,7 @@ function toggleRecordingMode() {
 }
 
 function stopReplay() {
+  queuedTurn = null
   voice.cancel()
   if (replayTimer) {
     clearTimeout(replayTimer)
@@ -1211,17 +1271,31 @@ document.getElementById('btn-start-match').onclick = async () => {
   error.hidden = true
   submit.disabled = true
   submit.setAttribute('aria-busy', 'true')
+  const modal = document.getElementById('new-modal')
+  const previous = { statusData, activeFrame, viewTurn, followLive, callRows, killfeed }
+  launching = previous
+  frameRequest++
+  modal.hidden = true
+  for (const el of shell.querySelectorAll('.arena-foot, .arena-rail, .bar-right')) el.inert = true
+  prepareOpening()?.then(state => {
+    if (state && launching === previous) showOpening(state, models)
+  })
   try {
     await apiPost({ action: 'new', models, decision_mode: draftMode, seed: Number(draftSeed), max_turns: 80 })
   } catch (e) {
+    ;({ statusData, viewTurn, followLive, callRows, killfeed } = previous)
+    if (previous.activeFrame) applyFrame(viewTurn, previous.activeFrame)
+    renderKillfeed()
     error.hidden = false
     error.textContent = e.message
+    modal.hidden = false
     return
   } finally {
+    launching = null
+    for (const el of shell.querySelectorAll('.arena-foot, .arena-rail, .bar-right')) el.inert = false
     submit.removeAttribute('aria-busy')
     validateLineup(draftSeats, statusData)
   }
-  document.getElementById('new-modal').hidden = true
   followLive = true
   await poll()
 }
@@ -1348,7 +1422,7 @@ document.addEventListener('click', e => {
   if (!e.target.closest('.tank-menu summary')) menu.open = false
 })
 document.addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
+  if (launching || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
   if (e.key === 'Escape') {
     menu.open = false
     closeCutIn()
@@ -1374,12 +1448,19 @@ resizeCanvas()
 
 function raf(now) {
   drawStage(now)
+  playQueuedTurn()
+  if (followLive && statusData.program_progress) tickProgramClocks(now)
   requestAnimationFrame(raf)
 }
 requestAnimationFrame(raf)
 
 const poll = matchPoll(readMatch, () => {
   if (replayId !== null && activeFrame) return 0
+  if (followLive && currentMatch()?.config?.decision_mode === 'program' && (statusData.running || queuedTurn)) {
+    if (!viewTurn) return 300
+    const remaining = queuedTurn && animActive ? (1 - animProgress) * duration : 0
+    return Math.max(100, remaining + (animActive ? 500 : 200) / localSpeed)
+  }
   if (followLive && viewTurn < currentMatch()?.latest) return 280
   if (!statusData.running && !statusData.busy && currentMatch()?.result && activeFrame) return 10000
   return statusData.busy ? 350 : 750

@@ -1,6 +1,7 @@
 """SQLite-backed supervisor and live stream manager for AI Tank Arena."""
 
 import json
+import time
 
 from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.models.catalog import MODELS
@@ -69,9 +70,36 @@ class TankManager(ArcadeManager):
         if "program" not in columns:
             self.db.execute("ALTER TABLE calls ADD COLUMN program TEXT")
 
+    def _loop(self):
+        # Warm the worker on the existing game thread, outside HTTP and DB locks.
+        from games.tank import program
+        try:
+            program.check_sandbox()
+        except (program.BadStrategy, ImportError, OSError):
+            # Real-time play stays available. New programming matches retry the check.
+            pass
+        super()._loop()
+
     def status_payload(self, include_models=True):
         data = super().status_payload(include_models)
         data["new_match_rules"] = ricochet.NEW_RULES.copy()
+        streams = data["streams"]
+        match = next((m for m in data["matches"] if m["id"] == data["id"]), None)
+        if streams and match and match["config"].get("decision_mode") == "program":
+            # Spectators may see progress, never the private streams or code.
+            now = time.monotonic()
+            progress = {}
+            for seat, row in streams.items():
+                start = row.get("writing_since")
+                if row.get("done"):
+                    phase = "failed" if row.get("failed") else "ready"
+                    progress[seat] = dict(phase=phase, seconds=row.get("seconds"))
+                elif start is not None:
+                    progress[seat] = dict(phase="writing", seconds=round(now - start, 2))
+                elif not match["latest"]:
+                    progress[seat] = dict(phase="preparing")
+            if not match["latest"] or any("writing_since" in r for r in streams.values()):
+                data["program_progress"] = progress
         return data
 
     def _resume_calls(self, mid, turn, models):

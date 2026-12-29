@@ -106,13 +106,17 @@ def _code(text, token):
     return text
 
 
-def _generate(state, seat, model, view, save):
+def _generate(manager, state, seat, model, view, save):
     route = ai._resolve_model_route(model)
     task = (HERE / "program_task.md").read_text()
     task = task.replace(
         "{players}", "1v1" if len(state["seats"]) == 2 else "四人混战"
     ).replace("{limit}", str(state["max_turns"]))
-    start = time.monotonic()
+    with manager.lock:
+        start = time.monotonic()
+        streams = manager.status["streams"]
+        if seat in streams:
+            streams[seat] = dict(streams[seat], writing_since=start, thought="正在编写策略")
     usage, code, action, problem = {}, None, None, ""
     with traces.capture() as sends:
         try:
@@ -157,17 +161,17 @@ def _generate(state, seat, model, view, save):
     save(seat, row, code if not problem else None)
     if problem:
         raise BadStrategy(problem)
-    return action
+    return action, elapsed
 
 
 def _saved(manager, mid, models):
     with manager.lock:
         rows = manager.db.execute(
-            "SELECT seq,seat,COALESCE(cast_model,model),program FROM calls "
+            "SELECT seq,seat,COALESCE(cast_model,model),program,seconds FROM calls "
             "WHERE match_id=? AND program IS NOT NULL ORDER BY seq",
             (mid,),
         ).fetchall()
-    return {s: (seq, code) for seq, s, m, code in rows if models.get(s) == m}
+    return {s: (seq, code, seconds) for seq, s, m, code, seconds in rows if models.get(s) == m}
 
 
 def collect(manager, mid, state, models, save):
@@ -181,15 +185,16 @@ def collect(manager, mid, state, models, save):
         prepared = bots.prepare_turn(state)
         for s in local:
             actions[s], _ = bots.choose_local_action(state, s, prepared.get(s))
+            manager._on_done(s, {"thought": "策略就绪"})
 
     def decide(s):
-        manager._publish(s, "策略运行中" if s in saved else "正在编写策略")
+        manager._publish(s, "策略运行中" if s in saved else "准备中")
         view = check_sandbox()(state, s)
         if s not in saved:
-            return _generate(state, s, models[s], view, save)
-        seq, code = saved[s]
+            return _generate(manager, state, s, models[s], view, save)
+        seq, code, seconds = saved[s]
         try:
-            return execute(code, view)
+            return execute(code, view), seconds
         except BadStrategy:
             # A later state exposed a broken policy. Retry only on explicit resume.
             with manager.lock, manager.db:
@@ -201,7 +206,7 @@ def collect(manager, mid, state, models, save):
         for fut in as_completed(work):
             seat = work[fut]
             try:
-                action = fut.result()
+                action, seconds = fut.result()
             except (BadStrategy, ValueError) as exc:
                 problem = (
                     str(exc) if isinstance(exc, BadStrategy) else "模型或沙盒配置无效"
@@ -210,7 +215,7 @@ def collect(manager, mid, state, models, save):
                 manager._on_done(seat, {"failed": problem})
             else:
                 actions[seat] = action
-                manager._on_done(seat, {"thought": "策略就绪"})
+                manager._on_done(seat, {"thought": "策略就绪", "seconds": seconds})
     if errors:
         raise TurnPaused(
             f"第 {state['turn'] + 1} 回合未结算 · {'、'.join(errors)} · 点播放重试失败席位"
