@@ -62,6 +62,10 @@
 !/games/mafia/*.py
 !/games/mystery/
 !/games/mystery/*.py
+!/tests/
+!/tests/__init__.py
+!/tests/tank/
+!/tests/tank/*.py
 !/checks/
 !/checks/test_*.py
 !/checks/providers.cjs
