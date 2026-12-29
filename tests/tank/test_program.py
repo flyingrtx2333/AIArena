@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,32 @@ HAS_JS = sys.platform == "darwin" and all(
 
 
 class ProgrammingContract(unittest.TestCase):
+    def test_fixed_program_budget_on_wire_does_not_change_game_settings(self):
+        manager = SimpleNamespace(lock=threading.Lock(), status={"streams": {}})
+        state = {"seats": ["A", "B"], "max_turns": 80}
+        saved = {"budget": 1024, "mode": "off", "effort": "high"}
+        reply = {"choices": [{"finish_reason": "stop", "message": {"content": CODE}}]}
+        for platform in ("openrouter", "openai", "flyingrtx", "lan-test"):
+            with (
+                self.subTest(platform=platform),
+                patch.object(ai.connections, "token_for", return_value=""),
+                patch.object(ai.connections, "game_settings", return_value=saved),
+                patch.object(ai.connections, "call", return_value=reply) as send,
+            ):
+                program._generate(manager, state, ["A"], platform + "|demo", lambda _: {}, lambda *_: None)
+                send.assert_called_once()
+                body = send.call_args.args[2]
+                self.assertEqual(body["max_completion_tokens" if platform == "openai" else "max_tokens"], 16384)
+                if platform == "openrouter":
+                    self.assertEqual(body["reasoning"], {"effort": "low"})
+                elif platform == "lan-test":
+                    self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": True})
+                    ai.connections.chat(platform, "", "demo", "", 16384, preference=saved)
+                    self.assertEqual(send.call_args.args[2]["max_tokens"], 4096)
+                else:
+                    self.assertEqual(body["reasoning_effort"], "low")
+                self.assertEqual(saved, {"budget": 1024, "mode": "off", "effort": "high"})
+
     def test_mode_is_scoped_to_new_game(self):
         m = object.__new__(TankManager)
         self.assertEqual(m.new_options({}), {"decision_mode": "program"})
@@ -171,6 +198,57 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(self.chat.call_args.args[2], "two")
         self.assertEqual(sum(bool(c["failed"]) for c in self.m.calls(self.mid)), 1)
 
+    def test_truncation_names_the_portraits_and_does_not_publish_routes(self):
+        from aiarena.application import viewer_status, public_program_calls
+
+        route = "openrouter|deepseek/private-version"
+        models = {"A": "deepseek@" + route, "B": "deepseek@" + route}
+        self.m.control(dict(action="new", models=models))
+        self.mid = self.m.active_id()
+        usage = {"completion_tokens": 16384, "completion_tokens_details": {"reasoning_tokens": 16384}}
+        self.chat.side_effect = ai.connections.EmptyReply({"finish_reason": "length"}, usage, 16384)
+        self.assertEqual(self.step(), 0)
+        self.assertEqual(self.chat.call_count, 1)
+        public = viewer_status(self.m.status_payload(), "spectator")
+        error = public["error"]
+        for label in ("蓝色大肥鱼", "蓝色小肥鱼", "推理用完全部 16384 Token"):
+            self.assertIn(label, error)
+        for private in ("点播放", "openrouter", "deepseek", "private-version"):
+            self.assertNotIn(private, error)
+        self.assertNotIn("private-version", json.dumps(public))
+        self.assertIn("点播放", self.m.status_payload()["error"])
+        self.assertEqual(self.m.match_info(self.mid)["config"]["models"], models)
+        rows = [{"model": route}, {"model": "secret|swapped"}]
+        public_program_calls(self.m.db, {self.mid: rows})
+        self.assertNotIn("private-version", json.dumps(rows))
+        self.assertNotIn("swapped", json.dumps(rows))
+        self.assertEqual(self.m.calls(self.mid)[0]["reasoning_tokens"], 16384)
+        self.chat.side_effect = None
+        self.assertEqual(self.step(), 1)
+        self.assertEqual(viewer_status(self.m.status_payload(), "spectator")["error"], "")
+
+    def test_filter_partial_code_and_private_service_errors(self):
+        from aiarena.application import viewer_status
+
+        route = "demo|secretbackend-v1"
+        self.m.control(dict(action="new", models=dict.fromkeys("AB", route)))
+        self.mid = self.m.active_id()
+        for response, reason in (
+            ((CODE, {"_finish": "max_tokens"}), "策略被截断"),
+            ((CODE, {"_finish": "content_filter"}), "策略内容被过滤"),
+            (ai.connections.PlatformError("provider", "secretbackend", status=429), "HTTP 429"),
+            (TimeoutError("secretbackend"), "策略生成超时"),
+        ):
+            self.chat.side_effect = [response]
+            self.assertEqual(self.step(), 0)
+            error = viewer_status(self.m.status_payload(), "spectator")["error"]
+            self.assertIn(reason, error)
+            self.assertIn("A 号坦克", error)
+            self.assertNotIn("secretbackend", error)
+        with patch.object(self.m, "_collect_turn", side_effect=RuntimeError("secretbackend")):
+            self.assertEqual(self.step(), 0)
+        self.assertEqual(viewer_status(self.m.status_payload(), "spectator")["error"], "对局已中断，等待站主处理")
+
     def test_later_code_failure_does_not_call_model_until_resumed(self):
         def bad(p, token, model, *args, **kwargs):
             return (
@@ -242,6 +320,8 @@ class ProgramTests(unittest.TestCase):
         )
         self.assertEqual(self.step(), 0)
         self.assertNotIn("private", self.m.status["error"])
+        self.assertIn("H 号坦克", self.m.status["error"])
+        self.assertNotIn("A 号坦克", self.m.status["error"])
         self.assertEqual(self.chat.call_count, 1)
         self.assertEqual(len(self.m.calls(self.mid)), 1)
         self.assertTrue(self.m.calls(self.mid)[0]["failed"])

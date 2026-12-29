@@ -1,5 +1,6 @@
 """Application-owned game instances and public read models shared by all listeners."""
 
+import json
 import threading
 import time
 from contextlib import ExitStack
@@ -15,6 +16,7 @@ from aiarena.matches import live as spectator_live
 from aiarena.matches.replay_cache import ReplayCache
 from aiarena.models import connections, router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
+from aiarena.models.model_names import family, program_cast, public_models
 from aiarena.models.model_value import ValueBoard
 from aiarena.models.usage import UsageStore
 from aiarena.registry import PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, schema
@@ -49,17 +51,47 @@ def usage_rows(db, params, *, orbit=False, owner=False):
 
 
 def viewer_status(data, role):
+    public_error = data.pop("public_error", "")
     data["spectator"] = role != "owner"
     data["profiles"] = {} if data["spectator"] else connections.public()
     if data["spectator"]:
+        # In-memory archives use the writer's listing. Never edit shared rows.
+        aliases = {}
+        matches = []
+        for match in data["matches"]:
+            config = match["config"]
+            if config.get("decision_mode") == "program":
+                models = public_models(config)
+                aliases.update({key: family(key) for key in models.values() if key != "local"})
+                if config["models"] != models:
+                    match = dict(match, config=dict(config, models=models))
+            matches.append(match)
+        if aliases:
+            data["matches"] = matches
         used = {k for m in data["matches"] for k in m["config"]["models"].values()}
         data["models"] = {k: label for k, label in data["models"].items() if k in used}
+        data["models"].update(aliases)
         data["streams"] = {}
         if data.get("recovery") and "ticket" in data["recovery"]:
             data["recovery"] = {k: v for k, v in data["recovery"].items() if k != "ticket"}
         if data.get("error"):
-            data["error"] = "对局已中断，等待站主处理"
+            data["error"] = public_error or "对局已中断，等待站主处理"
     return data
+
+
+def public_program_calls(db, groups):
+    """Mask identifiers after computing usage. Never include old or swapped routes."""
+    if not groups:
+        return
+    marks = ",".join("?" for _ in groups)
+    for mid, raw in db.execute(
+        f"SELECT id,config FROM matches WHERE id IN ({marks}) "
+        "AND json_extract(config, '$.decision_mode')='program'", tuple(groups)
+    ):
+        _, aliases = program_cast(json.loads(raw)["models"])
+        for row in groups[mid]:
+            if row["model"] != "local":
+                row["model"] = aliases.get(row["model"], "玩家")
 
 
 def public_calls(db, game, mid, after):
@@ -220,7 +252,10 @@ class Application:
         reader = self.public_archives[game]
         if params.get("usage") == ["1"]:
             with reader.snapshot():
-                return usage_rows(reader.db, params, orbit=orbit, owner=role == "owner")
+                result = usage_rows(reader.db, params, orbit=orbit, owner=role == "owner")
+                if game == "tank" and role != "owner":
+                    public_program_calls(reader.db, result["by_match"])
+                return result
         mid = int(params["id"][0])
         after = int(params.get("after", ["0"])[0])
         if role == "owner":
@@ -232,6 +267,8 @@ class Application:
             with reader.snapshot():
                 rows = public_calls(reader.db, game, mid, after)
                 router_pricing.attach(reader.db, rows, owner=False)
+                if game == "tank" and rows:
+                    public_program_calls(reader.db, {mid: rows})
         return viewer_calls(rows, role)
 
     def lobby_summary(self, *, overview=False, guest=False):

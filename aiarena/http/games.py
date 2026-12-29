@@ -2,7 +2,7 @@
 
 from urllib.parse import parse_qs
 
-from aiarena.application import viewer_status
+from aiarena.application import public_program_calls, viewer_status
 from aiarena.matches import live as spectator_live
 from aiarena.models import connections, usage_audit
 from aiarena.registry import PRACTICE_POST, REGISTRY
@@ -56,6 +56,8 @@ def replay_part(request, source, mid, turn, *, timeline=False, rail=False, count
                 )
                 for t, s, m, seconds, reasoning, failed in rows
             ]
+            if rail == "portraits":
+                public_program_calls(source.db, {mid: data["activity"]})
         return encode_json(data).encode()
 
     with source.lock:
@@ -109,6 +111,9 @@ def replay(request, role, game, mgr, spec, action, url):
                 return request.send({}, 404)
             return replay_part(request, mgr, mid, turn, timeline=True)
         rail = spec.rail and params.get("rail") == ["1"]
+        if rail and game == "tank" and role != "owner":
+            # The replay cache key includes rail. Never reuse owner activity.
+            rail = "portraits"
         if action == "frames":
             return replay_part(request, mgr, mid, turn, rail=rail, count=int(params["count"][0]))
         if spec.room_history and mid < 0:

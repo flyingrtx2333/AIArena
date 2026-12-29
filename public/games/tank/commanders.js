@@ -13,7 +13,12 @@ export function seatThinkingMeta(seat, match, status, last, stream) {
   if (key === 'local') {
     return { cls: 'off', text: '本地引擎', title: '本地启发式引擎' }
   }
-  return thinkingBadge(key, status?.profiles, stream?.reasoning_tokens ?? last?.reasoning_tokens)
+  const tokens = stream?.reasoning_tokens ?? last?.reasoning_tokens
+  if (match?.config?.decision_mode === 'program' && !match.result) {
+    const used = Number.isFinite(tokens) ? ` · ${tokens} tok` : ''
+    return { cls: 'on', text: '思考 · 低' + used, title: '编程赛 · 输出上限 16K · 低推理' }
+  }
+  return thinkingBadge(key, status?.profiles, tokens)
 }
 
 export function cleanThought(raw, fallbackPlan = '') {

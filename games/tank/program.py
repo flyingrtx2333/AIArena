@@ -11,15 +11,42 @@ from functools import lru_cache
 from pathlib import Path
 
 from aiarena.matches.arcade import TurnPaused
-from aiarena.models.model_names import route_key
+from aiarena.models.model_names import character, portrait_models, roster, route_key
 from games.tank import ai, prompts, traces
 
 HERE = Path(__file__).resolve().parent
 MAX_CODE = 32000
+PROGRAM_BUDGET = 16384
 
 
 class BadStrategy(Exception):
     """Only fixed, safe messages are displayed by the control API."""
+
+    seat = None
+
+
+def _incomplete(finish, usage):
+    if finish == "content_filter":
+        return "策略内容被过滤"
+    if finish in ("length", "max_tokens"):
+        _, output, reasoning, _ = ai._extract_usage_tokens(usage)
+        if output and reasoning == output:
+            return f"推理用完全部 {output} Token，未返回策略"
+        return "达到输出上限，策略被截断"
+    return "未返回策略正文"
+
+
+def _generation_error(exc):
+    # Never forward provider messages or source text to the public status.
+    status = getattr(exc, "status", None)
+    if type(status) is int:
+        return f"策略生成失败 · HTTP {status}"
+    if isinstance(exc, TimeoutError):
+        return "策略生成超时"
+    return {
+        "network": "策略生成请求连接失败",
+        "stream_incomplete": "策略传输中断",
+    }.get(getattr(exc, "category", None), "策略生成失败或响应不完整")
 
 
 @lru_cache(maxsize=1)
@@ -122,7 +149,7 @@ def _generate(manager, state, seats, model, run, save):
         for s in seats:
             if s in streams:
                 streams[s] = dict(streams[s], writing_since=start, thought="正在编写策略")
-    usage, code, actions, problem = {}, None, None, ""
+    usage, code, actions, problem = {}, None, None, None
     with traces.capture() as sends:
         try:
             text, usage = ai.connections.chat(
@@ -130,32 +157,31 @@ def _generate(manager, state, seats, model, run, save):
                 route.token,
                 route.model,
                 task,
-                route.saved["budget"],
-                preference=route.saved,
+                PROGRAM_BUDGET,
+                preference={"budget": PROGRAM_BUDGET, "mode": "on", "effort": "low"},
+                lan_limit=PROGRAM_BUDGET,
                 publish=lambda *_: None,
                 single_attempt=True,
             )
             if usage.get("_finish") in ("length", "max_tokens", "content_filter"):
-                raise BadStrategy("策略生成未完成")
+                raise BadStrategy(_incomplete(usage["_finish"], usage))
             elapsed = round(time.monotonic() - start, 2)
             code = _code(text, route.token)
             actions = run(code)
         except BadStrategy as exc:
-            problem = str(exc)
+            problem = exc
+        except ai.connections.EmptyReply as exc:
+            usage = exc.usage
+            problem = BadStrategy(_incomplete(exc.finish, usage))
         except Exception as exc:
             usage = usage or getattr(exc, "usage", None) or {}
-            status = getattr(exc, "status", None)
-            problem = (
-                f"策略生成失败 · HTTP {status}"
-                if type(status) is int
-                else "策略生成失败或响应不完整"
-            )
+            problem = BadStrategy(_generation_error(exc))
     row = ai._result(
         seat,
         model,
         start,
         usage=usage,
-        error=problem,
+        error=str(problem) if problem else "",
         thought="" if problem else "策略已生成",
         response=json.dumps({"program": not problem}),
     )
@@ -165,7 +191,7 @@ def _generate(manager, state, seats, model, run, save):
         row["trace"] = traces.encode(sends, route.token)
     save(seat, row, code if not problem else None)
     if problem:
-        raise BadStrategy(problem)
+        raise problem
     return actions, elapsed
 
 
@@ -205,7 +231,14 @@ def collect(manager, mid, state, models, save):
         def run(code):
             # Share the source, never the observation or JS globals.
             jobs = {s: workers.submit(execute, code, view.result()) for s, view in views.items()}
-            return {s: job.result() for s, job in jobs.items()}
+            orders = {}
+            for s, job in jobs.items():
+                try:
+                    orders[s] = job.result()
+                except BadStrategy as exc:
+                    exc.seat = s
+                    raise
+            return orders
 
         for s in members:
             manager._publish(s, "策略运行中" if key in saved else "准备中")
@@ -232,7 +265,8 @@ def collect(manager, mid, state, models, save):
                 orders, seconds = fut.result()
             except (BadStrategy, ValueError) as exc:
                 problem = str(exc) if isinstance(exc, BadStrategy) else "模型或沙盒配置无效"
-                errors.append(f"{'/'.join(members)} {problem}")
+                affected = [exc.seat] if isinstance(exc, BadStrategy) and exc.seat else members
+                errors.append((affected, problem))
                 for seat in members:
                     manager._on_done(seat, {"failed": problem})
             else:
@@ -240,7 +274,15 @@ def collect(manager, mid, state, models, save):
                 for seat in members:
                     manager._on_done(seat, {"thought": "策略就绪", "seconds": seconds})
     if errors:
-        raise TurnPaused(
-            f"第 {state['turn'] + 1} 回合未结算 · {'、'.join(errors)} · 点播放重试失败席位"
+        portraits = portrait_models(state["seats"], models)
+        names = roster(portraits)
+        # roster's fallback for an unknown family can contain part of a model ID.
+        labels = {s: f"{s} {names[s]}" if character(key) else f"{s} 号坦克"
+                  for s, key in portraits.items()}
+        details = "；".join(
+            f"{'、'.join(labels[s] for s in group)} · {reason}"
+            for group, reason in sorted(errors)
         )
+        message = f"第 {state['turn'] + 1} 回合未结算 · {details}"
+        raise TurnPaused(message + " · 点播放重试失败席位", public_error=message)
     return {s: actions[s] for s in seats}, {}

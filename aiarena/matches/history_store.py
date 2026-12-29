@@ -8,7 +8,7 @@ from heapq import nlargest
 from operator import itemgetter
 
 from aiarena.matches.replay_cache import PUBLIC_MATCH
-from aiarena.models.model_names import model_id
+from aiarena.models.model_names import model_id, public_models
 from aiarena.registry import PUBLIC_GAMES, schema
 
 
@@ -62,7 +62,7 @@ def public_matches(game, db, *, mid=None, limit=12):
     """Only read public match headers. Don't load gameplay, usage or model calls."""
     if game not in PUBLIC_GAMES:
         return []
-    sql = f"SELECT id, created, latest, json_extract(config, '$.models') FROM matches WHERE {PUBLIC_MATCH}"
+    sql = f"SELECT id, created, latest, json_extract(config, '$.models'), json_extract(config, '$.decision_mode') FROM matches WHERE {PUBLIC_MATCH}"
     if mid is not None:
         sql += " AND id = ?"
     sql += " ORDER BY id DESC"
@@ -73,8 +73,8 @@ def public_matches(game, db, *, mid=None, limit=12):
     # SQL already excluded unfinished matches and demos. Preserve the ID
     # limit before sorting by creation time, with decreasing IDs on ties.
     header = _header_builder()
-    rows = [header(game, mid, created, turns, json.loads(models))
-            for mid, created, turns, models in db.execute(sql, args) if models]
+    rows = [header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)))
+            for mid, created, turns, models, mode in db.execute(sql, args) if models]
     rows.sort(key=itemgetter("created"), reverse=True)
     return rows
 
@@ -90,7 +90,7 @@ def _finished(matches, limit):
 def recent_matches(archives, limit=12):
     """Keep a few finished matches per game, even when another game dominates."""
     header = _header_builder()
-    rows = [header(game, m["id"], m["created"], m["latest"], m["config"]["models"])
+    rows = [header(game, m["id"], m["created"], m["latest"], public_models(m["config"]))
             for game, matches in archives.items() for m in _finished(matches, limit)]
     rows.sort(key=itemgetter("created"), reverse=True)
     return rows
@@ -102,6 +102,7 @@ def headers(game, db):
     active_sql, stamp = spec.active, spec.stamp
     rows = db.execute(f"""
         SELECT m.id, m.created, m.latest, json_extract(m.config, '$.models'),
+               json_extract(m.config, '$.decision_mode'),
                m.id = ({active_sql}), m.result NOT IN ('', 'null'), f.ended,
                CASE WHEN f.ended IS NULL AND m.result NOT IN ('', 'null') THEN
                    (SELECT MAX(c.{stamp}) FROM calls c
@@ -113,9 +114,9 @@ def headers(game, db):
     """)
     header = _header_builder()
     matches = []
-    for mid, created, turns, models, selected, finished, ended, estimate in rows:
+    for mid, created, turns, models, mode, selected, finished, ended, estimate in rows:
         if models:
-            row = header(game, mid, created, turns, json.loads(models))
+            row = header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)))
             row.update(selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
                        estimated=estimate is not None)
             matches.append(row)
@@ -155,6 +156,8 @@ def _scorecard(row):
     match = {key: row[key] for key in fields if key in row}
     config = row["config"]
     match["config"] = {k: config[k] for k in ("models", "seats") if k in config}
+    if config.get("decision_mode") == "program":
+        match["config"]["models"] = public_models(config)
     return match
 
 

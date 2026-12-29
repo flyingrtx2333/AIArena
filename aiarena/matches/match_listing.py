@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 
 from aiarena.matches.replay_cache import revision
+from aiarena.models.model_names import public_models
 from aiarena.models.model_value import verdict_sql
 from aiarena.registry import schema
 
@@ -51,7 +52,11 @@ class MatchListing:
             frames[mid] = cached
             totals = usage.get(mid) or _totals(include_total)
             details = cached[1] if self.read_only else deepcopy(cached[1])
-            rows.append(dict(id=mid, seed=seed, config=json.loads(cfg), latest=latest,
+            config = json.loads(cfg)
+            # Keep public rows immutable and reusable across idle spectator polls.
+            if self.read_only and config.get("decision_mode") == "program":
+                config["models"] = public_models(config)
+            rows.append(dict(id=mid, seed=seed, config=config, latest=latest,
                              winner=winner, result=result, created=created, **details, usage=totals))
         # A rolled-back revision can be used again by a future commit.
         if self.read_only or not db.in_transaction:
