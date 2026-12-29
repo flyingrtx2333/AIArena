@@ -316,6 +316,57 @@ async function checkTankOrders(page) {
   }
 }
 
+async function checkCupPicker(page) {
+  const status = '**/api/games/tank/status'
+  const control = '**/api/games/tank/control*'
+  const models = {
+    'openai|gpt-6-luna':'OpenAI / gpt-6-luna',
+    'flyingrtx|workbuddy_4080:hy4.1-flash':'FlyingRTX / hy4.1-flash',
+    'openrouter|openai/gpt-6-luna':'OpenRouter / gpt-6-luna',
+    'claude@openai|gpt-6-luna':'Claude',
+    local:'本地',
+  }
+  const fixture = route => route.fulfill({json:{models, matches:[]}})
+  const intercept = route => route.fulfill({status:400, json:{error:'fixture'}})
+  await page.route(status, fixture)
+  await page.route(control, intercept)
+  try {
+    await page.goto('/games/tank?cup=new')
+    const rows = page.locator('.cup-models .mp-series:visible')
+    const search = page.locator('#cup-search')
+    await search.waitFor()
+    assert.equal(await rows.count(), 2)
+    assert.equal(await rows.first().locator('.mp-face img').getAttribute('src'), '/shared/actors/faces/openai.webp')
+    assert.equal(await rows.locator('.mp-identity strong .model-logo:visible').count(), 2)
+    assert.equal(await rows.first().locator('input').count(), 2)
+    assert.equal(await rows.first().locator('label small .model-logo:visible').count(), 2)
+    await search.fill('混元')
+    assert.equal(await rows.count(), 1)
+    assert.equal(await rows.locator('label small .model-logo:visible').count(), 2)
+    assert(await rows.locator('img[src="/logos/workbuddy.svg"]').isVisible())
+    await page.click('#cup-all')
+    await search.fill('OpenRouter')
+    assert.equal(await rows.locator('label:visible').count(), 1)
+    await rows.locator('label:visible').click()
+    await search.fill('no hits')
+    assert.equal(await rows.count(), 0)
+    assert(await page.isVisible('#cup-none'))
+    await search.fill('')
+    assert.equal(await page.innerText('#player-count'), '2 / 3')
+    assert.equal(await page.locator('.cup-models :checked').count(), 2)
+    const sent = page.waitForRequest(control)
+    await page.click('#cup-form [type=submit]')
+    const body = (await sent).postDataJSON()
+    assert.equal(body.action, 'cup_new')
+    assert.deepEqual(body.models, ['flyingrtx|workbuddy_4080:hy4.1-flash', 'openrouter|openai/gpt-6-luna'])
+    await page.click('#cup-clear')
+    assert.equal(await page.locator('.cup-models :checked').count(), 0)
+  } finally {
+    await page.unroute(status, fixture)
+    await page.unroute(control, intercept)
+  }
+}
+
 async function checkSeed(page, game) {
   const seed = page.locator('#nm-seed'), start = page.locator('#btn-start-match')
   for (const invalid of ['', '2.5']) {
@@ -579,6 +630,7 @@ async function run() {
     await checkCast(page)
     await checkStandin(page)
     await checkNonOwnerPicker(page)
+    await checkCupPicker(page)
     for (const game of ['tetris', 'tank', 'mafia', 'junqi']) {
       await page.setViewportSize({width:1440, height:900})
       await check(page, game)

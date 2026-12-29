@@ -1,6 +1,9 @@
-import { describeModel, escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
+import {
+  describeModel, escHtml as esc, modelLogoSvg, pickerIdentity, pickerSearchKey, pickerSeries, providerIconSvg, shortModelName,
+} from '/shared/providers-modal.js'
 import { english, localPath, t } from '/shared/locale.js'
-import { routeKey } from '/shared/model-names.js'
+import { modelSearchTerms, routeKey } from '/shared/model-names.js'
+import { upstreamVendors } from '/shared/model-text.js'
 import { drawArena } from './ricochet.js'
 
 const api = '/api/games/tank/cups'
@@ -94,11 +97,23 @@ function preview(canvas, state, label = seat => seat) {
   else mapResize.observe(canvas)
 }
 
+function cupModels(data) {
+  return Object.keys(data.models).filter(key => key.includes('|') && routeKey(key) === key).map((key, index) => {
+    const { provider, providerLabel, model, source } = describeModel(key, data.models, data.profiles)
+    const { brand, label, name } = pickerIdentity(key, model)
+    const vendors = [[provider, providerLabel]]
+    if (source) vendors.push(upstreamVendors.get(source) || [source, source])
+    const search = [key, label, t(label), ...vendors.flatMap(([id, text]) => [id, text, t(text)]), ...modelSearchTerms(key)]
+      .map(pickerSearchKey).join('\n')
+    return { key, index, brand, label, name, provider, vendors, search }
+  })
+}
+
 async function setup() {
   header('新建锦标赛')
   const data = await request('/api/games/tank/status')
   if (data.spectator) throw Error('请以站长身份登录后创建锦标赛')
-  const models = Object.keys(data.models).filter(k => k.includes('|') && routeKey(k) === k)
+  const models = cupModels(data)
   const selected = new Set(), maps = new Map()
   const history = data.matches.filter(m => m.config.seats?.length <= 4 && Number.isSafeInteger(m.seed))
   const current = history.find(m => m.id === data.id)
@@ -108,17 +123,17 @@ async function setup() {
         <div class="cup-row">
           <h2>参赛模型 <small id="player-count"></small></h2>
           <label class="cup-search">${searchIcon}
-            <input type="search" id="cup-search" placeholder="搜索模型或平台" aria-label="搜索模型或平台">
+            <input type="search" id="cup-search" placeholder="搜索形象或模型" aria-label="搜索形象或模型">
           </label>
           <button type="button" id="cup-all">全选</button>
           <button type="button" id="cup-clear">清空</button>
         </div>
-        <div class="cup-models">${models.map((key, i) => {
-          const m = describeModel(key, data.models, data.profiles)
-          const caption = [m.providerLabel, m.source].filter(Boolean).join(' · ')
-          return `<label title="${esc(key)}"><input type="checkbox" value="${i}">${m.icon}
-            <span><strong>${esc(shortModelName(m.model))}</strong><small>${esc(caption)}</small></span></label>`
-        }).join('')}</div>
+        <div class="cup-models">${pickerSeries(models, m => `
+          <label title="${esc(m.key)}"><input type="checkbox" value="${m.index}">
+            <span><strong>${esc(m.name)}</strong>
+              <small>${m.vendors.map(([id, text]) => `<span>${providerIconSvg(id)}${esc(t(text))}</span>`).join('')}</small>
+            </span>
+          </label>`)}</div>
         <p class="cup-empty" role="status" id="cup-none" hidden>没有匹配的模型</p>
         ${models.length ? '' : '<p class="cup-empty">暂无可用模型，请先在模型中心启用。</p>'}
       </section>
@@ -147,7 +162,8 @@ async function setup() {
       </section>
     </form>`
   const form = find('#cup-form'), submit = find('[type=submit]'), seed = find('#cup-seed')
-  const boxes = [...find('.cup-models').querySelectorAll('input')]
+  const roster = find('.cup-models')
+  const boxes = [...roster.querySelectorAll('input')]
   let saving = false
   function update() {
     const n = selected.size, m = maps.size
@@ -213,9 +229,10 @@ async function setup() {
     target.focus({preventScroll:true})
   }
   find('#cup-search').oninput = e => {
-    const q = e.target.value.trim().toLowerCase()
-    boxes.forEach(box => { box.parentElement.hidden = !box.parentElement.textContent.toLowerCase().includes(q) })
-    find('.cup-models').scrollTop = 0
+    const q = pickerSearchKey(e.target.value)
+    boxes.forEach(box => { box.parentElement.hidden = !models[box.value].search.includes(q) })
+    for (const row of roster.children) row.hidden = !row.querySelector('label:not([hidden])')
+    roster.scrollTop = 0
     find('#cup-none').hidden = !boxes.length || boxes.some(box => !box.parentElement.hidden)
   }
   find('#cup-all').onclick = () => {
@@ -223,7 +240,7 @@ async function setup() {
     update()
   }
   find('#cup-clear').onclick = () => { selected.clear(); update() }
-  find('.cup-models').onchange = e => {
+  roster.onchange = e => {
     const box = e.target
     if (box.checked) selected.add(box.value)
     else selected.delete(box.value)
@@ -239,7 +256,7 @@ async function setup() {
     update()
     try {
       const created = await post({action:'cup_new', name:find('#cup-name').value.trim(),
-        seeds:[...maps.keys()], models:[...selected].map(i => models[i])})
+        seeds:[...maps.keys()], models:[...selected].map(i => models[i].key)})
       location.replace('?cup=' + created.cup)
     } catch (ex) { saving = false; update(); error(ex.message) }
   }

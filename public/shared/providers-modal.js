@@ -882,6 +882,39 @@ export function providerIconSvg(id) {
 // arbitrary organization names are part of the model's identity.
 const namespaces = /^(?:models|openai|anthropic|deepseek|google|xiaomi|tencent|qwen|nvidia|z-ai|moonshotai|minimax|bytedance-seed)\/(?=[^/]+$)/
 const searchKey = value => value.toLowerCase().replace(/[\s._:/-]/g, '')
+export { searchKey as pickerSearchKey }
+
+export function pickerIdentity(key, model, localName) {
+  const local = key === 'local'
+  const name = local ? localName : model.replace(namespaces, '')
+  const actor = standIn(key)
+  const brand = local ? '' : actor || matchModelBrand(name)
+  const label = local ? '本地' : brand === 'mimo' ? '小米 MiMo' : characters[brand]?.publicName || BRAND_META[brand]?.label || '其他'
+  return { name, brand, label, actor }
+}
+
+// Both pickers share the portrait rows. The caller decides which routes are
+// distinct choices and whether a version is a button or a checkbox.
+export function pickerSeries(items, option) {
+  const groups = new Map()
+  for (const item of items) {
+    const group = item.brand || item.label
+    if (!groups.has(group)) groups.set(group, [])
+    if (standIn(item.key)) groups.get(group).unshift(item)
+    else groups.get(group).push(item)
+  }
+  return [...groups.values()].map(group => {
+    const {brand, label, provider} = group[0]
+    const icon = brand ? brandSvg(brand, 'model-logo') : providerIconSvg(provider)
+    return `<section class="mp-series" aria-label="${escHtml(label)}">
+      <div class="mp-identity">
+        <span class="mp-face">${brand ? `<img alt="" src="/shared/actors/faces/${brand}.webp">` : icon}</span>
+        <strong>${brand ? icon : ''}${escHtml(label)}</strong>
+      </div>
+      <div class="mp-versions">${group.map(option).join('')}</div>
+    </section>`
+  }).join('')
+}
 
 function pickerChoices(models, profiles, current, localName, assignments, owner = false, offers, pro) {
   const choices = new Map()
@@ -905,10 +938,7 @@ function pickerChoices(models, profiles, current, localName, assignments, owner 
     }
     const { provider, providerLabel, source, model } = describeModel(key, models, profiles)
     const route = { key, provider, providerLabel, source, model }
-    const name = local ? localName : model.replace(namespaces, '')
-    const actor = standIn(key)
-    const brand = local ? '' : actor || matchModelBrand(name)
-    const label = local ? '本地' : brand === 'mimo' ? '小米 MiMo' : characters[brand]?.publicName || BRAND_META[brand]?.label || '其他'
+    const { name, brand, label, actor } = pickerIdentity(key, model, localName)
     const id = local || actor ? key : 'model:' + name
     if (!choices.has(id)) {
       const caption = local ? t(name) : name.split('/').pop() || name
@@ -985,36 +1015,17 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     </button>`
   }
 
-  function series(group) {
-    const {brand, label, provider} = group[0]
-    const icon = brand ? brandSvg(brand, 'model-logo') : providerIconSvg(isOwner ? provider : provider === 'local' ? 'local' : 'other')
-    return `<section class="mp-series" aria-label="${escHtml(label)}">
-      <div class="mp-identity">
-        <span class="mp-face">${brand ? `<img alt="" src="/shared/actors/faces/${brand}.webp">` : icon}</span>
-        <strong>${brand ? icon : ''}${escHtml(label)}</strong>
-      </div>
-      <div class="mp-versions">${group.map(option).join('')}</div>
-    </section>`
-  }
-
   function renderList(query = '') {
     const box = root.querySelector('.mp-list')
     const q = searchKey(query)
     const visible = /^\d+号$/.test(q)
       ? items.filter(item => assignments.some(s => item.keys.includes(s.key) && searchKey(String(s.position)) === q))
       : items.filter(item => !q || item.search.includes(q))
-    const groups = new Map()
-    if (isOwner) for (const item of visible) {
-      const group = item.brand || item.label
-      if (!groups.has(group)) groups.set(group, [])
-      if (standIn(item.key)) groups.get(group).unshift(item)
-      else groups.get(group).push(item)
-    }
     root.querySelector('.mp-count').textContent = q ? visible.length + ' / ' + items.length : items.length
     const empty = !isOwner && !items.length ? (english ? 'No AI characters available' : '暂无开放的 AI 形象') : '无匹配模型'
     box.classList.toggle('mp-actors', !isOwner)
     box.innerHTML = !visible.length ? `<div class="mp-empty">${empty}</div>`
-      : isOwner ? [...groups.values()].map(series).join('') : visible.map(option).join('')
+      : isOwner ? pickerSeries(visible, option) : visible.map(option).join('')
     const applyAll = root.querySelector('[data-mp=applyAll]')
     if (applyAll) {
       // Never apply an invisible seat's old choice after a search.
