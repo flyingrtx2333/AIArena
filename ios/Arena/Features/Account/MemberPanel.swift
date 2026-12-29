@@ -10,6 +10,17 @@ struct PlayerFace: View {
     else { return nil }
     return Hub.origin.appendingPathComponent("api/avatars/" + avatar + ".png")
   }
+  var initials = ""
+
+  @ViewBuilder private var placeholder: some View {
+    if let letter = initials.trimmingCharacters(in: .whitespacesAndNewlines).first {
+      Text(String(letter)).font(.system(size: size * 0.46, weight: .semibold))
+        .foregroundStyle(Color.ice)
+    } else {
+      Image(systemName: "person.fill").font(.system(size: size * 0.48)).foregroundStyle(Color.dim)
+    }
+  }
+
   var body: some View {
     Group {
       if let url = Self.photoURL(avatar) {
@@ -17,19 +28,21 @@ struct PlayerFace: View {
           if let image = phase.image {
             image.resizable().scaledToFill()
           } else {
-            Image(systemName: "person.fill").foregroundStyle(Color.dim)
+            placeholder
           }
-        }.frame(width: size, height: size).clipped().offset(y: -size * 0.32)
-      } else if avatar == "unassigned" || Cast.publicNames[avatar] != nil {
-        Portrait(model: avatar).frame(width: size, height: size).offset(y: -size * 0.32)
+        }.id(url)
       } else if avatar == "yi" {
-        Artwork(name: "mark-yi", ext: "png").padding(12).offset(y: -size * 0.32)
+        Artwork(name: "mark-yi", ext: "png").padding(size * 0.2)
+      } else if avatar == "unassigned" || Cast.publicNames[avatar] != nil {
+        Portrait(model: avatar)
+      } else if !avatar.hasPrefix("custom-"), let image = Cast.portrait(avatar, 0) {
+        // Only full-height character art needs the bust crop.
+        Image(uiImage: image).resizable().scaledToFit()
+          .frame(width: size * 1.1, height: size * 1.65).offset(y: size * 0.32)
       } else {
-        Portrait(model: avatar, pose: 0)
+        placeholder
       }
     }
-    .frame(width: size * 1.1, height: size * 1.65)
-    .offset(y: size * 0.32)
     .frame(width: size, height: size)
     .background(Color.ice.opacity(0.15))
     .clipShape(Circle()).overlay(Circle().stroke(Color.ice.opacity(0.45)))

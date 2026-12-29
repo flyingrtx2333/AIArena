@@ -172,6 +172,7 @@ struct Hub: Decodable {
   struct Entry: Decodable { let id, status: String }
   let catalog: [Entry]?
   let recent: [Replay]
+  var cups: [TankCup]? = nil
   let live: [String: Live]?
   let leaderboard: [Standing]?
   let films: [Highlight]

@@ -90,6 +90,12 @@ struct HistoryDialog: View {
   }
 
   private func load() async {
+    async let games: Void = loadMatches()
+    if game == .tank { await library.refreshCups() }
+    await games
+  }
+
+  private func loadMatches() async {
     failed = false
     loading = true
     defer { loading = false }
@@ -111,8 +117,11 @@ struct HistoryDialog: View {
     }
   }
 
+  private var cups: [TankCup] { game == .tank ? library.tankCups : [] }
+
   private var tabs: some View {
-    let done = rows.filter(\.finished).count
+    let total = rows.count + cups.count
+    let done = rows.filter(\.finished).count + cups.filter { $0.state == "finished" }.count
     return HStack(spacing: 2) {
       ForEach(Tab.allCases, id: \.self) { item in
         let active = tab == item
@@ -130,7 +139,7 @@ struct HistoryDialog: View {
             if item == .ranks { Image(systemName: "trophy").font(.caption2) }
             Text(item.title)
             if item != .ranks {
-              let count = item == .all ? rows.count : item == .done ? done : rows.count - done
+              let count = item == .all ? total : item == .done ? done : total - done
               Text("\(count)").monospacedDigit().opacity(0.8)
             }
           }
@@ -202,24 +211,39 @@ struct HistoryDialog: View {
     let visible = HistoryEntry.visible(
       rows, current: current?.key, finished: tab == .all ? nil : tab == .done,
       term: term, model: selectedModel)
-    if visible.isEmpty { empty(tr("暂无对局", "No games yet")) }
-    ForEach(visible) { row in
-      HistoryRow(
-        row: row, wide: wide,
-        match: row.replay.kind == .tank && row.players.count == 8
-          ? library.matches.first { $0.key == row.id } : nil,
-        active: row.id == current?.key,
-        continuing: current == nil && library.resume(row.replay) > 0, expanded: row.id == expanded,
-        concealed: !showsResult(row)
-      ) {
-        searching = false
-        expanded = expanded == row.id ? nil : row.id
-      } play: {
-        searching = false
-        choose(row)
-      }.id(row.id)
-        .task(id: row.replay.timelineKey) { await library.resolveEnd(row.replay) }
+    let events = cups.filter { cup in
+      selectedModel == nil && (tab == .all || (tab == .done) == (cup.state == "finished"))
+        && cup.matches(term)
     }
+    let feed = MatchFeed.combine(visible, cups: events, pinned: current?.key) { $0.replay }
+    if feed.isEmpty { empty(tr("暂无对局", "No games yet")) }
+    ForEach(feed) { item in
+      switch item {
+      case .cup(let cup):
+        TankCupRow(cup: cup).padding(.horizontal, 15)
+          .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
+      case .game(let row, _):
+        historyRow(row, wide: wide)
+      }
+    }
+  }
+
+  private func historyRow(_ row: HistoryEntry, wide: Bool) -> some View {
+    HistoryRow(
+      row: row, wide: wide,
+      match: row.replay.kind == .tank && row.players.count == 8
+        ? library.matches.first { $0.key == row.id } : nil,
+      active: row.id == current?.key,
+      continuing: current == nil && library.resume(row.replay) > 0, expanded: row.id == expanded,
+      concealed: !showsResult(row)
+    ) {
+      searching = false
+      expanded = expanded == row.id ? nil : row.id
+    } play: {
+      searching = false
+      choose(row)
+    }.id(row.id)
+      .task(id: row.replay.timelineKey) { await library.resolveEnd(row.replay) }
   }
 
   @ViewBuilder private var standings: some View {

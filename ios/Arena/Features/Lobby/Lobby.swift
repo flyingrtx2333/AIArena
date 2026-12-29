@@ -529,7 +529,7 @@ private struct ReplayHeading: View {
 
 struct ReplayList: View {
   let library: Library
-  let rows: [Replay]
+  let rows: [MatchFeed<Replay>]
   var showHistoryDetails = false
   @AppStorage("historyResults") private var mode = ResultMode.automatic
 
@@ -561,8 +561,10 @@ struct ReplayList: View {
 
   private var entries: some View {
     Group {
-      ForEach(rows, id: \.key) { row in
-        if let game = row.kind {
+      ForEach(rows) { entry in
+        if case .cup(let cup) = entry {
+          TankCupRow(cup: cup)
+        } else if case .game(let row, _) = entry, let game = row.kind {
           let marked = library.bookmarks.contains(row.key)
           let state = library.historyState(row)
           let live = state == "live" || (game == .tank && library.liveID == row.id)
@@ -595,8 +597,8 @@ struct ReplayList: View {
                   .contentShape(Rectangle())
               }.accessibilityLabel(marked ? tr("取消收藏", "Unsave") : tr("收藏", "Bookmark"))
             }.buttonStyle(.plain).padding(.bottom, 13)
-          if row.key != rows.last?.key { Divider() }
         }
+        if entry.id != rows.last?.id { Divider() }
       }
     }
   }
@@ -740,20 +742,32 @@ struct Lobby: View {
         }
         Divider().padding(.top, 4)
       }
-      Button {
-        filter = nil
-        options = ReplayOptions()
-        query = ""
-        showingHighlights = false
-        library.screen = 1
-      } label: {
-        HStack {
-          Text(tr("最近对局", "Recent matches")).font(.system(size: 19, weight: .semibold))
-          Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Color.dim)
+      HStack {
+        Button { openRecent(query: "") } label: {
+          HStack {
+            Text(tr("最近对局", "Recent matches")).font(.system(size: 19, weight: .semibold))
+            Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Color.dim)
+          }.frame(minHeight: 44)
+        }
+        Spacer()
+        if !library.tankCups.isEmpty {
+          Button { openRecent(query: tr("锦标赛", "Tank Cup")) } label: {
+            Label(tr("锦标赛", "Tank Cup"), systemImage: "trophy.fill")
+              .font(.subheadline.bold()).foregroundStyle(Color.sand).frame(minHeight: 44)
+          }.accessibilityIdentifier("recent-cups")
         }
       }.buttonStyle(.plain)
-      ReplayList(library: library, rows: Array(library.allReplays.prefix(8))).padding(.top, -12)
+      let recent = MatchFeed.combine(Array(library.allReplays.prefix(8)), cups: library.tankCups) { $0 }
+      ReplayList(library: library, rows: Array(recent.prefix(8))).padding(.top, -12)
     }
+  }
+
+  private func openRecent(query: String) {
+    filter = nil
+    options = ReplayOptions()
+    self.query = query
+    showingHighlights = false
+    library.screen = 1
   }
 
   private var replays: some View {
@@ -871,7 +885,9 @@ struct Lobby: View {
       .task(id: "\(filter?.id ?? "*")/\(historyActive)/\(retryIndex)/\(library.availableGames.map(\.id))") {
         guard historyActive else { return }
         while !Task.isCancelled {
+          async let cups: Void = refreshCupArchive()
           await library.loadHistory(filter)
+          await cups
           do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
       }
@@ -916,6 +932,10 @@ struct Lobby: View {
     } else {
       ReplayList(library: library, rows: rows, showHistoryDetails: true)
     }
+  }
+
+  private func refreshCupArchive() async {
+    if filter == nil || filter == .tank { await library.refreshCups() }
   }
 
   private var hasFilters: Bool { filter != nil || !options.labels.isEmpty }
@@ -1177,18 +1197,26 @@ private struct ReplayOptions {
     return values
   }
 
-  @MainActor func results(_ library: Library, game: Game?, query: String) -> [Replay] {
+  @MainActor func results(_ library: Library, game: Game?, query: String) -> [MatchFeed<Replay>] {
     let calendar = Calendar.current
     let lower = period == -1 ? calendar.startOfDay(for: start) : Date().addingTimeInterval(-Double(period) * 86400)
     let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? .distantFuture
-    return library.replayIndex.filter { row in
-      let created = Date(timeIntervalSince1970: TimeInterval(row.created))
-      return (game == nil || row.kind == game) && row.contains(query)
-        && (status.isEmpty || library.historyState(row) == status)
-        && (model.isEmpty || row.players.contains(model))
-        && (genre?.contains(row.kind) ?? true)
+    func includes(_ kind: Game?, _ timestamp: Int) -> Bool {
+      let created = Date(timeIntervalSince1970: TimeInterval(timestamp))
+      return (game == nil || kind == game) && (genre?.contains(kind) ?? true)
         && (period == 0 || (created >= lower && (period != -1 || created < upper)))
     }
+    let games = library.replayIndex.filter { row in
+      includes(row.kind, row.created) && row.contains(query)
+        && (status.isEmpty || library.historyState(row) == status)
+        && (model.isEmpty || row.players.contains(model))
+    }
+    let cups = library.tankCups.filter { cup in
+      includes(.tank, cup.created) && cup.matches(query)
+        && (status.isEmpty || cup.state == status)
+        && (model.isEmpty || cup.players?.contains(model) == true)
+    }
+    return MatchFeed.combine(games, cups: cups) { $0 }
   }
 }
 

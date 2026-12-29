@@ -287,6 +287,8 @@ import XCTest
     capture("CouncilSpeaking")
     // Let the automatic shot finish before opening the same seat manually.
     XCTAssertTrue(app.buttons["seat-H"].waitForExistence(timeout: 15))
+    XCTAssertEqual(app.staticTexts["council-name-A"].label, "测试玩家")
+    XCTAssertEqual(app.staticTexts["council-name-H"].label, "Gemini")
     capture("CouncilReturn")
     app.buttons["seat-H"].tap()
     XCTAssertTrue(close.waitForExistence(timeout: 4))
@@ -348,6 +350,10 @@ import XCTest
     XCTAssertEqual(speech.value as? String, "hello")
     XCTAssertFalse(insert.exists)
     XCTAssertTrue(seats.waitForExistence(timeout: 4))
+    XCTAssertEqual(app.staticTexts["compact-name-A"].label, "测试玩家")
+    let last = app.staticTexts["compact-name-H"]
+    XCTAssertEqual(last.label, "Gemini")
+    XCTAssertLessThanOrEqual(last.frame.maxX, app.frame.maxX)
     capture("CouncilSpeech")
   }
 }

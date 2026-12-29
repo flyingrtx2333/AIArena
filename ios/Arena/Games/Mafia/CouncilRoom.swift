@@ -234,15 +234,21 @@ struct CouncilRoom: View {
   }
 
   private func seatStrip(_ scene: CouncilScene, width: CGFloat) -> some View {
-    let diameter = max(12, min(42, (width - 20) / CGFloat(max(1, scene.people.count)) - 5))
-    return HStack(spacing: 5) {
-      ForEach(scene.people) { person in
-        person.face(size: diameter)
-          .overlay(Circle().stroke(person.id == me ? Color.sand : Color.clear, lineWidth: 2))
-          .opacity(person.alive ? 1 : 0.38)
-          .accessibilityLabel(person.name)
-      }
-    }
+    let slot = max(44, min(72, floor((width - 12) / CGFloat(max(1, scene.people.count)))))
+    return ScrollView(.horizontal) {
+      HStack(spacing: 0) {
+        ForEach(scene.people) { person in
+          VStack(spacing: 3) {
+            person.face(size: 30)
+              .overlay(Circle().stroke(person.id == me ? Color.sand : Color.clear, lineWidth: 2))
+            Text(person.name).font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.72)
+              .padding(.horizontal, 2)
+              .foregroundStyle(person.id == me ? Color.sand : .white)
+              .accessibilityIdentifier("compact-name-" + person.id)
+          }.frame(width: slot).opacity(person.alive ? 1 : 0.5)
+        }
+      }.padding(.horizontal, 6).frame(minWidth: width)
+    }.scrollIndicators(.hidden)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("council-compact-seats")
   }
@@ -566,7 +572,7 @@ struct CouncilRoom: View {
           scene: scene,
           director: director,
           // CouncilFocus owns the room cutaway, including the spoken text.
-          auto: false, reduce: reduceMotion, playing: animate, thinkingSince: thinkingStartedAt
+          auto: false, reduce: reduceMotion, playing: animate, thinkingSince: thinkingStartedAt, roomSeat: me
         ) { seat in
           let p = seats[seat]
           let isAI = !p["human"].flag && !p["reserved"].flag

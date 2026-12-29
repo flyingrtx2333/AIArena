@@ -112,6 +112,7 @@ struct CouncilStage: View {
   let playing: Bool
   var speed = 1.0
   var thinkingSince: Date?
+  var roomSeat: String?
   let inspect: (String) -> Void
   var body: some View {
     let hall = Image(uiImage: UIImage(named: "hall.webp") ?? UIImage())
@@ -161,12 +162,36 @@ struct CouncilStage: View {
         Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { ctx, size in
           ctx.translateBy(x: (size.width - d) / 2, y: (size.height - d) / 2)
           ctx.scaleBy(x: d / 1000, y: d / 1000)
-          shot.foreground(&ctx)
+          shot.foreground(&ctx, drawNames: roomSeat == nil)
         }
         .allowsHitTesting(false)
         ForEach(scene.people) { member in
           if let point = shot.positions[member.id] {
             let pos = shot.screen(point)
+            if let roomSeat {
+              let seat = shot.appearance(member)
+              let at = shot.screen(point.moved(0, seat.lift + shot.size * 0.51))
+              let own = member.id == roomSeat
+              let color = own ? Color.sand : scene.thinkingSeat == member.id ? .ice : seat.active ? shot.tint : .white
+              let limit = d * (scene.people.count > 8 ? 0.154 : 0.207)
+              HStack(spacing: 2) {
+                if member.sheriff { Image(systemName: "crown.fill") }
+                Text(member.name).lineLimit(1).minimumScaleFactor(0.76)
+                  .accessibilityIdentifier("council-name-" + member.id)
+                if own {
+                  Text(tr("我", "Me")).font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.black).padding(.horizontal, 2)
+                    .background(Color.sand, in: RoundedRectangle(cornerRadius: 3))
+                }
+              }
+              .font(.system(size: min(14, max(10, d * (scene.people.count > 8 ? 0.03 : 0.037))), weight: .bold))
+              .foregroundStyle(color).padding(.horizontal, 4).padding(.vertical, 1)
+              .background(.black.opacity(0.87), in: RoundedRectangle(cornerRadius: 5))
+              .overlay(RoundedRectangle(cornerRadius: 5).stroke(color.opacity(0.55), lineWidth: 0.7))
+              .frame(width: limit).opacity(member.alive ? 1 : 0.74)
+              .position(x: w / 2 + (at.x - 500) * d / 1000, y: h / 2 + (at.y - 500) * d / 1000)
+              .allowsHitTesting(false)
+            }
             if shot.focus < 0.3 || member.id == shot.beat.source {
               Button {
                 inspect(member.id)
@@ -318,14 +343,14 @@ extension CouncilShot {
     if let m = scene.person(beat.source) { seat(&world, m) }
   }
 
-  func foreground(_ context: inout GraphicsContext) {
+  func foreground(_ context: inout GraphicsContext, drawNames: Bool = true) {
     var wide = context
     wide.translateBy(x: offset.x, y: offset.y)
     wide.scaleBy(x: scale, y: scale)
     wide.opacity = 1 - Self.smooth(0, 0.65, focus)
     if focus < 0.6 && scene.thinkingSeat == nil { ritual(&wide) }
     if focus < 0.34 {
-      for m in scene.people { seatLabel(&wide, m) }
+      for m in scene.people { seatLabel(&wide, m, drawName: drawNames) }
     }
     if focus > 0.46 {
       var close = context
@@ -445,7 +470,7 @@ extension CouncilShot {
   private var speakerLift: Double {
     (6 + (reduced ? 0 : 3 * sin(p * Double.pi * 5))) * (1 - focus)
   }
-  private func seatLabel(_ ctx: inout GraphicsContext, _ m: CouncilScene.Member) {
+  private func seatLabel(_ ctx: inout GraphicsContext, _ m: CouncilScene.Member, drawName: Bool) {
     guard let at = positions[m.id] else { return }
     let seat = appearance(m)
     let speaker = !scene.resting && m.id == beat.source
@@ -461,7 +486,9 @@ extension CouncilShot {
     if !m.alive && !speaker {
       pill(&c, m.cause, pos.moved(size * 0.43, 0), fs * 0.82, Color(rgb: 0xff928c))
     }
-    nameplate(&c, name, point, fs, scene.thinkingSeat == m.id ? .ice : active ? tint : .white, pill: true)
+    if drawName {
+      nameplate(&c, name, point, fs, scene.thinkingSeat == m.id ? .ice : active ? tint : .white, pill: true)
+    }
     if !caption.isEmpty {
       nameplate(&c, caption, point.moved(0, fs + 10), fs * 0.81, m.color, pill: false)
     }

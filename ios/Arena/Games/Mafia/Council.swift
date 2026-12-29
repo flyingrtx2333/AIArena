@@ -21,7 +21,7 @@ struct CouncilScene {
         Image(systemName: "person.badge.plus").foregroundStyle(Color.dim)
           .frame(width: size, height: size).background(Color.ice.opacity(0.15), in: Circle())
       } else {
-        PlayerFace(avatar: actor, size: size)
+        PlayerFace(avatar: actor, size: size, initials: name)
       }
     }
   }
@@ -117,6 +117,36 @@ struct CouncilScene {
     return key
   }
 
+  // Only the authenticated player's own seat may borrow profile data.
+  // Preserve room aliases and never assign the viewer's photo to the host.
+  static func roomIdentities(_ room: Field, profile: Field) -> Field {
+    let seats = room["seats"]
+    let me = room["me"].text
+    var updates = [String: Field]()
+    for id in seats.keys {
+      let info = seats[id]
+      guard !info["reserved"].flag else { continue }
+      let human = info["human"].flag
+      let own = human && !me.isEmpty && me == id
+      var fields = [String: Field]()
+      if own {
+        let avatar = profile["avatar"].text
+        if !avatar.isEmpty && (info["avatar"].text.isEmpty || avatar.hasPrefix("custom-")) {
+          fields["avatar"] = Field(avatar)
+        }
+      }
+      if info["name"].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let candidates = [room["names"][id].text, room["state"]["names"][id].text,
+          own ? profile["name"].text : "", human ? "" : Hub.label(info["model"].text),
+          human ? "" : Hub.label(info["avatar"].text), info["position"].text]
+        let name = candidates.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        fields["name"] = Field(name ?? id)
+      }
+      if !fields.isEmpty { updates[id] = info.adding(fields) }
+    }
+    return updates.isEmpty ? room : room.adding(["seats": seats.adding(updates)])
+  }
+
   @MainActor init(room: Field, director: CouncilDirector, faces: RoomFaces) {
     let state = room["state"]
     let seats = room["seats"]
@@ -149,7 +179,7 @@ struct CouncilScene {
       let roleName = waiting ? "" : p["role_name"].text
       let alive = waiting || !p.exists || p["alive"].flag
       let displayName = info["reserved"].flag ? tr("空位", "Open") : info["name"].text
-      let portrait = faces.portraits[key] ?? (info["avatar"].text.isEmpty ? "deepseek" : info["avatar"].text)
+      let portrait = info["human"].flag ? info["avatar"].text : faces.portraits[key] ?? "deepseek"
       let cause = alive ? "" : (p["cause"].text.isEmpty ? p["death_cause"].text : p["cause"].text)
       return Member(
         id: key,
@@ -439,7 +469,7 @@ struct CouncilView: View {
             } label: {
               HStack {
                 Circle().fill(p.dot).frame(width: 6, height: 6)
-                DuelLogo(model: p.actor).frame(width: 17, height: 17)
+                p.face(size: 24)
                 Text(p.name).bold().lineLimit(1).minimumScaleFactor(0.72)
                 if !p.alive { Text(p.cause).foregroundStyle(Color.dim) }
                 Spacer()

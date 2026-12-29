@@ -107,6 +107,26 @@ import XCTest
     XCTAssertFalse(commits(5, 105, 110))
   }
 
+  func testRoomIdentityUsesOnlyOwnProfileAndPreservesAlias() throws {
+    let photo = "custom-" + String(repeating: "b", count: 32)
+    let profile = Field(["avatar": photo, "name": "登录玩家"])
+    let seats: [String: Any] = [
+      "A": ["human": true, "name": "房间昵称", "avatar": "qwen"],
+      "B": ["human": true, "name": "来宾"], "C": ["avatar": "gemini"],
+    ]
+    let source = Field(["seats": seats, "me": "A"] as [String: Any])
+    let room = CouncilScene.roomIdentities(source, profile: profile)
+    let scene = CouncilScene(room: room, director: CouncilDirector(), faces: RoomFaces(room["seats"]))
+    XCTAssertEqual(scene.person("A")?.actor, photo)
+    XCTAssertEqual(scene.person("A")?.name, "房间昵称")
+    XCTAssertEqual(scene.person("B")?.actor, "")
+    XCTAssertEqual(scene.person("C")?.name, "Gemini")
+    let watcher = CouncilScene.roomIdentities(source.adding(["me": Field("")]), profile: profile)
+    XCTAssertEqual(watcher["seats"]["A"]["avatar"].text, "qwen")
+    let own = CouncilScene.roomIdentities(source.adding(["me": Field("B")]), profile: profile)
+    XCTAssertEqual(own["seats"]["B"]["avatar"].text, photo)
+  }
+
   func testRoomKeepsPersonalPhotosSeparateFromModelActors() throws {
     let avatar = "custom-" + String(repeating: "a", count: 32)
     let seats: [String: Any] = [

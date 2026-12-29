@@ -168,7 +168,7 @@ struct CouncilFocus: View {
         } else {
           actor(member, item, main: true, paired: false)
             .frame(width: w * (member.human ? 0.39 : 0.51), height: h * 0.73)
-            .position(x: x, y: h * 0.505)
+            .position(x: x, y: member.human ? y : h * 0.505)
           identity(tint).frame(width: w * 0.39, height: h * 0.93, alignment: .bottomLeading)
             .padding(.leading, w * 0.036)
           copy(item, tint, compact: h < 345, pair: false, limit: max(85, h - (manual ? 118 : 80)))

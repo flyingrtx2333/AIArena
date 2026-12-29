@@ -148,6 +148,7 @@ import SwiftUI
     syncedEnds = [:]
     if localPrefix == "owner." || ref == "owner" {
       hub = .initial
+      archivedCups = []
       matches = ArenaAPI.samples
       liveID = nil
       offline = false
@@ -288,6 +289,9 @@ import SwiftUI
     do {
       let fresh = try await ArenaAPI.shared.hub()
       guard !Task.isCancelled, owner == account.isOwner else { return }
+      if let recent = fresh.cups {
+        archivedCups = TankCup.merge(archivedCups, with: recent)
+      }
       hub = fresh
       hubOffline = false
       if !availableGames.contains(selection), let first = availableGames.first { select(first) }
@@ -307,6 +311,18 @@ import SwiftUI
       }
     }
   }
+  private var archivedCups: [TankCup] = []
+  var tankCups: [TankCup] {
+    guard availableGames.contains(.tank) else { return [] }
+    return archivedCups
+  }
+
+  func refreshCups() async {
+    guard availableGames.contains(.tank), let cups = try? await ArenaAPI.shared.cups(),
+      !Task.isCancelled else { return }
+    archivedCups = TankCup.merge(archivedCups, with: cups)
+  }
+
   private var archives: [Game: [Replay]] = [:]
   var historyEntries: [String: HistoryEntry] = [:]
   var historyMetadata: [String: HistoryMetadata] = [:]

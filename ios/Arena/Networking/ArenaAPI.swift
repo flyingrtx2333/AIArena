@@ -42,6 +42,11 @@ actor ArenaAPI {
 
   func status() async throws -> Snapshot { try await get("status", as: Snapshot.self) }
 
+  func cups() async throws -> [TankCup] {
+    struct Archive: Decodable { let cups: [TankCup] }
+    return try await get("cups", as: Archive.self).cups
+  }
+
   func hub() async throws -> Hub {
     let url = Hub.origin.appendingPathComponent("api/hub/summary")
     let (data, response) = try await PlayerAccount.gameData(for: URLRequest(url: url), using: session)

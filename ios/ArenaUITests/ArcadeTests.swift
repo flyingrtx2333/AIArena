@@ -843,6 +843,33 @@ final class ArcadeTests: XCTestCase {
     XCTAssertEqual(app.buttons["stage-play"].label, "播放")
   }
 
+  @MainActor func testTankCupLists() {
+    let app = openApp("tank")
+    let cups = app.buttons["recent-cups"]
+    XCTAssertTrue(cups.waitForExistence(timeout: 20))
+    app.buttons["game-history"].tap()
+    let field = app.textFields["history-query"]
+    XCTAssertTrue(field.waitForExistence(timeout: 6))
+    field.tap()
+    field.typeText("#2\n")
+    let cup = app.buttons["tank-cup-2"]
+    XCTAssertTrue(cup.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["history-details-2"].waitForExistence(timeout: 15))
+    capture("CupAndReplay")
+    app.buttons["dialog-close"].tap()
+    app.swipeUp()
+    capture("RecentCups")
+    cups.tap()
+    XCTAssertTrue(cup.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["replay-tank-2"].exists)
+    capture("CupArchive")
+    cup.tap()
+    XCTAssertTrue(app.otherElements["cup-browser"].waitForExistence(timeout: 8))
+    let title = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS '锦标赛'"))
+    _ = title.firstMatch.waitForExistence(timeout: 12)
+    capture("CupPage")
+  }
+
   @MainActor func testLobbyHistory() {
     let app = openApp("tetris", results: "hidden")
     app.buttons["game-history"].tap()

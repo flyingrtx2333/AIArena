@@ -41,7 +41,10 @@ struct RoomFaces {
 
   @ViewBuilder func face(_ key: String, size: CGFloat = 28) -> some View {
     let player = seats[key]
-    if !player["human"].flag, Cast.brand(player["model"].text) != nil {
+    if player["human"].flag && !player["reserved"].flag {
+      PlayerFace(avatar: player["avatar"].text, size: size, initials: player["name"].text)
+        .accessibilityHidden(true)
+    } else if !player["human"].flag, Cast.brand(player["model"].text) != nil {
       ParticipantFace(model: portraits[key] ?? player["model"].text, size: size)
     } else if let art = portraits[key] {
       PlayerFace(avatar: art, size: size).accessibilityHidden(true)

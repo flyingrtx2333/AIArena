@@ -3,6 +3,31 @@ import XCTest
 @testable import AIArena
 
 final class HistoryTests: XCTestCase {
+  func testTankCupArchiveAndReplayWithSameNumber() throws {
+    let hub = try JSONDecoder().decode(Hub.self, from: Data("""
+      {"recent":[],"films":[],"cups":[{"id":3,"created":50,"name":"春季赛","status":"live",
+      "total":2,"done":0,"maps":1,"players":["openai","kimi"]}]}
+      """.utf8))
+    let archive = try JSONDecoder().decode([TankCup].self, from: Data("""
+      [{"id":3,"created":50,"name":"春季赛","status":"finished","total":2,"done":2,"size":2,"seeds":[13]},
+       {"id":1,"created":10,"name":"","status":"running","total":2,"done":0,"size":2,"seeds":[14]}]
+      """.utf8))
+    let cups = TankCup.merge(hub.cups ?? [], with: archive)
+    XCTAssertEqual(cups.map(\.state), ["finished", "live"])
+    let delayed = TankCup.merge(cups, with: hub.cups ?? [])
+    XCTAssertEqual(delayed[0].done, 2)
+    XCTAssertEqual(delayed[0].state, "finished")
+    XCTAssertTrue(cups[0].matches("锦标赛 Kimi #3"))
+    XCTAssertFalse(cups[0].matches("#30"))
+    XCTAssertFalse(cups[0].matches("mafia"))
+    XCTAssertTrue(cups[0].url.absoluteString.hasSuffix("/games/tank?cup=3"))
+    let game = Replay(game: "tank", id: 3, created: 50, turns: 1, players: [])
+    let feed = MatchFeed.combine([game], cups: cups) { $0 }
+    XCTAssertEqual(feed.map(\.id), ["cup-3", game.key, "cup-1"])
+    let pinned = MatchFeed.combine([game], cups: cups, pinned: game.key) { $0 }
+    XCTAssertEqual(pinned.first?.id, game.key)
+  }
+
   func testStandingsSelectionUsesModelIdentityUntilEditingSearch() {
     func entry(_ id: Int, _ model: String) -> HistoryEntry {
       let replay = Replay(game: "tank", id: id, created: id, turns: 12, players: ["openai"])

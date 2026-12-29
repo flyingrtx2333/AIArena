@@ -669,7 +669,7 @@ struct RoomPanel: View {
       .id(id + seat + room["match"].text)
     } else if room["game"].text == "mafia" {
       CouncilRoom(
-        room: room,
+        room: CouncilScene.roomIdentities(room, profile: account.signedIn ? account.profile : Field()),
         busy: busy,
         error: error,
         disconnected: disconnected,
