@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>AI游戏厅 · App Store 海报</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f2f5fc;--soft:#a4adbf;--ink:#0a0d13;--line:#ffffff1f;--accent:#8be9ff}
+body{margin:0;color:var(--paper);background:var(--ink);font:15px/1.45 "Avenir Next","PingFang SC",sans-serif}
+main{max-width:2000px;margin:0 auto;padding:0 clamp(18px,3vw,60px) 44px}
+header,nav,.label,.action,.bar,footer,.meta{display:flex;align-items:center}
+header{justify-content:space-between;gap:18px;padding:26px 0;border-bottom:1px solid var(--line)}
+.label{gap:14px}
+.logo{width:48px;height:48px;border-radius:12px;box-shadow:0 0 0 1px var(--line)}
+h1,h2,p{margin:0}
+h1{font-size:24px;letter-spacing:-.035em;font-weight:700}
+.label p{color:var(--soft);font-size:13px}
+nav{gap:10px}
+button,select,a{font:inherit;color:inherit;cursor:pointer;text-decoration:none}
+button,select,.action{border:1px solid var(--line);border-radius:12px;background:#171c26;font-size:14px;min-height:44px;padding:0 15px;transition:background .2s ease}
+select{padding-right:30px;max-width:min(250px,46vw);text-overflow:ellipsis}
+button:hover,select:hover{background:#222b39}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+.action{gap:8px;border:0;background:#e4f8ff;color:#0a1520;font-weight:600;justify-content:center}
+.action:hover{background:#a4ecff}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.bar{justify-content:space-between;gap:12px;margin:32px 0 17px}
+.bar h2{font-size:19px;line-height:1.45;letter-spacing:-.02em;max-width:60%;overflow-wrap:anywhere}
+.meta,footer{color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums;gap:9px}
+.meta b{font-weight:400;color:#58667b}
+.rail{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(9px,1vw,23px)}
+.tile{background:none;display:block;border:0;padding:0;text-align:left;min-width:0;touch-action:manipulation}
+.tile:hover{background:none}
+.tile img{display:block;width:100%;aspect-ratio:1320 / 2868;background:#121925;border-radius:clamp(13px,1.3vw,24px);outline:1px solid #ffffff17;outline-offset:-1px;transition:transform .26s}
+.tile span{display:flex;align-items:baseline;gap:9px;padding:13px 1px 0;font-weight:500;font-size:15px}
+.tile small{font:12px/1.4 "SF Mono",monospace;letter-spacing:.04em;color:var(--soft)}
+.tile b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile svg{flex:none;margin-left:auto;align-self:center;width:16px;height:16px;color:var(--soft)}
+@media(hover:hover){.tile:hover img{transform:translateY(-5px)}.tile:hover svg{color:var(--accent)}}
+footer{margin-top:32px;padding-top:18px;border-top:1px solid var(--line);justify-content:space-between}
+footer a{color:var(--accent)}
+dialog{padding:0;border:0;max-width:none;max-height:none;width:100%;height:100dvh;color:var(--paper);background:#080b11f5}
+dialog::backdrop{background:#05070a}
+body:has(dialog[open]){overflow:hidden}
+.dialog-body{display:grid;grid-template-rows:62px minmax(0,1fr) 64px;align-items:center;height:100%;gap:10px;padding:env(safe-area-inset-top) 18px env(safe-area-inset-bottom)}
+.dialog-body>div{display:flex;align-items:center;justify-content:center;gap:20px}
+.dialog-body .top{justify-content:space-between}
+#detail{display:block;object-fit:contain;width:100%;height:100%}
+.round{display:grid;place-items:center;border-radius:50%;width:44px;padding:0}
+#counter{font-variant-numeric:tabular-nums;min-width:62px;text-align:center}
+#download{color:var(--accent);padding:10px 0}
+#caption{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:1080px){
+ .rail{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 14px}
+ header{flex-wrap:wrap}
+}
+@media(max-width:650px){
+ header{padding:21px 0;gap:15px}
+ nav{width:100%;gap:8px}
+ nav>*{padding:0 11px;font-size:13px}
+ nav select{flex:1;min-width:0;max-width:100%;padding-right:18px}
+ .bar{margin:22px 0 13px}
+ .bar h2{font-size:16px;max-width:54%}
+ .meta,footer{font-size:12px;gap:4px}
+ .meta span:first-child,.meta b{display:none}
+ .rail{grid-template-columns:repeat(2,minmax(0,1fr));gap:17px 11px}
+ h1{font-size:21px}
+ .tile span{gap:6px;font-size:14px;padding-top:9px}
+ .tile small{font-size:11px}
+ footer{margin-top:21px;flex-wrap:wrap}
+ #caption{max-width:70vw}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+<header>
+  <div class="label"><img class="logo" src="icon.png" alt=""><div><h1>AI游戏厅</h1><p>App Store 海报</p></div></div>
+  <nav aria-label="海报操作">
+    <select id="region" aria-label="语言和地区"></select>
+    <button id="compare" aria-pressed="false">对照</button>
+    <a id="pack" class="action" download><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>下载本组</a>
+  </nav>
+</header>
+<div id="boards" aria-live="polite"></div>
+<footer><span>iPhone 6.9″　·　1320 × 2868　·　JPEG</span><a id="all" href="AI-Game-Night-Posters.zip" download>下载全部海报</a></footer>
+</main>
+<dialog aria-labelledby="caption">
+  <div class="dialog-body">
+    <div class="top"><strong id="caption"></strong><button class="round" id="close" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <img id="detail" alt="">
+    <div><button class="round" id="prev" aria-label="上一张">←</button><span id="counter"></span><button class="round" id="next" aria-label="下一张">→</button><a id="download" download>下载原图</a></div>
+  </div>
+</dialog>
+<script>
+const {labels,regions,editions}=GALLERY_CONTENT
+const $=q=>document.querySelector(q)
+const selector=$('#region'),viewer=$('dialog'),compare=$('#compare')
+const src=(region,i)=>'posters/'+regions[region]+'/'+editions[regions[region]][i].file
+for(const code of Object.keys(labels))selector.add(new Option(labels[code],code))
+let focused,position
+function openShot(code,i){
+  focused=code
+  const set=editions[regions[code]]
+  position=(i+set.length)%set.length
+  const photo=set[position],uri=src(code,position)
+  $('#caption').textContent=photo.title
+  $('#caption').dir='auto'
+  $('#detail').src=uri
+  $('#detail').alt=photo.title
+  $('#download').href=uri
+  $('#download').download=code+'-'+photo.file
+  $('#counter').textContent=(position+1)+' / '+set.length
+  if(!viewer.open)viewer.showModal()
+}
+function board(code,secondary=false){
+  const section=document.createElement('section')
+  section.innerHTML='<div class="bar"><h2></h2><div class="meta"><span></span><b>·</b><span></span></div></div><div class="rail"></div>'
+  const set=editions[regions[code]]
+  section.querySelector('h2').textContent=labels[code]
+  section.querySelector('.meta span').textContent=code
+  section.querySelector('.meta span:last-child').textContent=(secondary?'原文对照 · ':'')+set.length+' 张'
+  set.forEach((shot,i)=>{
+    const el=document.createElement('button')
+    el.className='tile'
+    el.innerHTML='<img alt=""><span><small>0'+(i+1)+'</small><b dir="auto"></b><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7"/></svg></span>'
+    el.querySelector('img').src=src(code,i)
+    el.querySelector('b').textContent=shot.label
+    el.setAttribute('aria-label',shot.title)
+    el.onclick=()=>openShot(code,i)
+    section.querySelector('.rail').append(el)
+  })
+  $('#boards').append(section)
+}
+function render(){
+  const code=selector.value
+  $('#boards').replaceChildren()
+  board(code)
+  $('#pack').href='packs/AI-Game-Night-'+regions[code]+'.zip'
+  if(compare.getAttribute('aria-pressed')==='true')board(code.startsWith('zh')?'en-US':'zh-Hans',true)
+  location.hash=code
+}
+selector.onchange=render
+compare.onclick=()=>{compare.setAttribute('aria-pressed',compare.getAttribute('aria-pressed')!=='true');render()}
+$('#prev').onclick=()=>openShot(focused,position-1)
+$('#next').onclick=()=>openShot(focused,position+1)
+$('#close').onclick=()=>viewer.close()
+viewer.onkeydown=e=>{if(e.key==='ArrowLeft')$('#prev').click();if(e.key==='ArrowRight')$('#next').click()}
+let touch=0
+$('#detail').ontouchstart=e=>{touch=e.touches[0].clientX}
+$('#detail').ontouchend=e=>{const dx=e.changedTouches[0].clientX-touch;if(Math.abs(dx)>50)openShot(focused,position+(dx>0?-1:1))}
+function route(){const code=location.hash.slice(1);selector.value=Object.hasOwn(labels,code)?code:'zh-Hans';render()}
+window.onhashchange=()=>{if(location.hash.slice(1)!==selector.value)route()}
+route()
+</script>
+</html>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="UTF-8">
+<title>AI Game Night</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{width:1320px;height:2868px;overflow:hidden}
+body{background:#070d1d;color:#fff;font-family:"Avenir Next","PingFang SC",sans-serif}
+main{position:relative;width:100%;height:100%;isolation:isolate;overflow:hidden;--night:#061831;--sky:#1876ce;--light:#75eeff;--spark:#feffff;
+background:radial-gradient(ellipse 85% 37% at 46% 27%,var(--sky),transparent 92%),var(--night)}
+[data-scene=wolf]{--night:#140f27;--sky:#823a5d;--light:#ffcb8a;--spark:#ffd598}
+[data-scene=flags]{--night:#0b2136;--sky:#156c8b;--light:#76ffe4;--spark:#8dfaf3}
+[data-scene=pop]{--night:#162254;--sky:#3453bc;--light:#ffdf77;--spark:#ddfdff}
+[data-scene=stars]{--night:#0d0f25;--sky:#423064;--light:#b9beff;--spark:#fdf3ce}
+[data-scene=ranks]{--night:#241404;--sky:#ab5924;--light:#ffdc76;--spark:#ffd87c}
+.sky,.stars,.scene,.assembly,.fog{position:absolute;inset:0;pointer-events:none}
+.sky{background-position:center top;background-repeat:no-repeat;background-size:100% auto;mask-image:linear-gradient(#000 26%,transparent 64%);opacity:.74}
+.stars{overflow:hidden;height:100%}
+.stars i{display:block;position:absolute;width:var(--w);height:var(--w);border-radius:50%;background:var(--spark);box-shadow:0 0 14px 3px var(--spark);opacity:var(--a)}
+.stars i.cross{border-radius:0;clip-path:polygon(50% 0,59% 40%,92% 50%,59% 60%,50% 100%,41% 60%,8% 50%,41% 40%);transform:scale(3,4)}
+.scene{background-repeat:no-repeat;background-size:contain;background-position:50% 0}
+.fog{background:linear-gradient(#0004,transparent 27%,transparent 75%,#0004)}
+[data-scene=wolf] .sky{background-size:154% auto;opacity:.9}
+[data-scene=stars] .scene{background-size:158% auto;top:-485px;mix-blend-mode:screen;transform:rotate(-8deg)}
+[data-scene=flags] .scene{background-size:100% auto;top:322px;mix-blend-mode:screen}
+[data-scene=pop] .sky{background-size:163% auto;opacity:.38;mix-blend-mode:luminosity}
+[data-scene=pop] .scene{background-size:100% auto;top:288px;mask-image:linear-gradient(transparent,#000 116px,#000 523px,transparent 682px)}
+[data-scene=flags] .sky{background-size:cover;opacity:.15;mix-blend-mode:luminosity}
+[data-scene=hero] .sky{background-size:135% auto;opacity:.47;mix-blend-mode:luminosity}
+[data-scene=ranks] .sky{background-size:140% auto;opacity:.87}
+.portrait{position:absolute;background-repeat:no-repeat;background-size:300% 200%;filter:drop-shadow(0 16px 18px #0005)}
+.frame{position:absolute;background:linear-gradient(118deg,#e3ebf6 0,#818697 8%,#e8eefb 15%,#48495c 28%,#090b12 50%,#b4bdcc 74%,#686c78 90%,#eeecfc);padding:7px;border-radius:165px;left:50%;transform:translateX(-50%);width:978px;top:731px;box-shadow:0 45px 120px 14px #000c,0 0 0 3px #000a,inset 0 0 0 2px #ffffff7a}
+.bezel{padding:21px;border-radius:158px;background:black;box-shadow:0 0 0 2px #111722,inset 0 0 0 3px #333640}
+#screen{display:block;width:100%;height:auto;border-radius:137px}
+[data-scene=hero] .frame{width:978px;top:738px}
+[data-scene=flags] .frame,[data-scene=stars] .frame{top:715px}
+[data-scene=wolf] .scene{background-size:302px auto;top:350px;filter:drop-shadow(0 8px 32px #ffc96a4a)}
+.head{position:absolute;left:0;top:0;width:100%;text-align:center;padding:83px 68px 0}
+.brand{display:flex;align-items:center;justify-content:center;gap:19px;height:68px;color:var(--light);font-weight:700;font-size:54px;letter-spacing:.015em}
+.brand:before,.brand:after{content:"";display:block;flex:0 0 100px;height:3px;background:linear-gradient(90deg, transparent, currentColor)}
+.brand:after{transform:scaleX(-1)}
+.brand img{height:56px;width:56px}
+h1{display:inline-block;white-space:nowrap;letter-spacing:-.032em;line-height:1.2;font-size:147px;font-weight:700;margin-top:25px;text-shadow:0 9px 28px #0006}
+:lang(zh) h1,:lang(ja) h1,:lang(ko) h1{-webkit-text-stroke:3px;letter-spacing:-.04em}
+:lang(zh) h1{font-family:"PingFang SC","Hiragino Sans GB",sans-serif}
+h1:lang(ar),h1:lang(ur),h1:lang(hi){letter-spacing:normal}
+</style>
+<main>
+<div class="sky"></div><div class="stars"></div><div class="scene"></div>
+<div class="fog"></div><div class="assembly"></div>
+<div class="head"><div class="brand"><img id="symbol" alt=""><span></span></div><h1 dir="auto"></h1></div>
+<div class="frame"><div class="bezel"><img id="screen" alt=""></div></div>
+</main>
+<script>
+const $=s=>document.querySelector(s)
+window.draw=async function({locale,title,name,scene,screen,base,actors,backdrop,keyArt}){
+  const src=k=>base+k+'.webp'
+  document.documentElement.lang=locale
+  $('main').dataset.scene=scene
+  $('.brand span').textContent=name
+  $('#symbol').src=base+'../Assets.xcassets/Mark.imageset/Mark.png'
+  $('#symbol').style.display=scene==='hero'?'block':'none'
+  $('#symbol').style.borderRadius='12px'
+  $('.brand span').style.whiteSpace='nowrap'
+  $('.brand span').style.fontSize=''
+  const titleNode=$('h1')
+  titleNode.innerText=title
+  titleNode.style.fontSize=''
+  $('.assembly').replaceChildren()
+  const decorations=[]
+  function layer(el,source){
+    if(!source){el.style.backgroundImage='none';return}
+    const im=new Image()
+    im.src=src(source)
+    decorations.push(im.decode())
+    el.style.backgroundImage='url("'+im.src+'")'
+  }
+  layer($('.sky'),backdrop)
+  layer($('.scene'),keyArt)
+  for(const [key,i,x,y,w,angle=0] of actors||[]){
+    const div=document.createElement('div')
+    div.className='portrait'
+    div.style.cssText='left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+w*1.5+'px;background-position:'+(i%3)*50+'% '+Math.floor(i/3)*100+'%;transform:rotate('+angle+'deg)'
+    layer(div,key)
+    $('.assembly').append(div)
+  }
+  let seed=43+scene.charCodeAt(0)
+  const rand=()=>{seed=seed*16807%2147483647;return seed/2147483647}
+  $('.stars').innerHTML=Array.from({length:260},()=>'<i class="'+(rand()>.91?'cross':'')+'" style="left:'+rand()*100+'%;top:'+rand()*100+'%;--w:'+(2+rand()*6)+'px;--a:'+(rand()*.7+.11)+'"></i>').join('')
+  $('#screen').src=screen
+  await Promise.all([...decorations,...[...document.images].map(im=>im.decode()), document.fonts.ready])
+  for(let size=54;$('.brand span').offsetWidth>810 && size>34;size-=2)$('.brand span').style.fontSize=(size-2)+'px'
+  for(let size=147;titleNode.offsetWidth>1160&&size>55;size-=2)titleNode.style.fontSize=(size-2)+'px'
+  if(titleNode.offsetWidth>1170||$('#screen').naturalWidth!==1320||$('#screen').naturalHeight!==2868)throw new Error('Unexpected dimensions '+locale+' '+scene)
+  return [parseFloat(getComputedStyle(titleNode).fontSize),titleNode.offsetWidth,Math.ceil($('.frame').getBoundingClientRect().bottom)]
+}
+</script>
+</html>
