@@ -197,11 +197,14 @@ struct GameStage: View {
         .padding(.top, 6).padding(.bottom, 10)
       HStack(spacing: 12) {
         if !historyOnly {
-          StageButton("clock.arrow.circlepath", tr("历史对局", "Match history"), showHistory)
-            .accessibilityIdentifier("game-history")
+          Button(action: showHistory) {
+            Image(systemName: "clock.arrow.circlepath")
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }.padding(.leading, -5)
+            .accessibilityLabel(tr("历史对局", "Match history")).accessibilityIdentifier("game-history")
         }
         Button(action: showRanks) {
-          Text(tr("查看战绩", "Stats")).frame(minHeight: 44)
+          Text(tr("查看战绩", "Stats")).frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("game-ranks")
         if game == .sanguo && row == nil && !live {
           Button(tr("观看演示", "Demo")) { library.launch(.sanguo) }.accessibilityIdentifier(
@@ -544,7 +547,17 @@ struct ReplayList: View {
     return entry
   }
   var body: some View {
-    LazyVStack(spacing: 0) {
+    if showHistoryDetails {
+      LazyVStack(spacing: 0) { entries }
+    } else {
+      // The home page has at most eight rows. Measure their actual heights so
+      // lazy estimates changing after a refresh cannot move the game controls.
+      VStack(spacing: 0) { entries }
+    }
+  }
+
+  private var entries: some View {
+    Group {
       ForEach(rows, id: \.key) { row in
         if let game = row.kind {
           let marked = library.bookmarks.contains(row.key)
@@ -612,6 +625,12 @@ struct Lobby: View {
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
     }.scrollDismissesKeyboard(.interactively)
+      .defaultScrollAnchor(.top)
+      .overlay(alignment: .top) {
+        // Tab pages without a navigation bar can scroll underneath the status icons.
+        Color.clear.frame(height: 1).background(Color.ink, ignoresSafeAreaEdges: .top)
+          .allowsHitTesting(false)
+      }
       .refreshable {
         await library.refresh()
         if library.screen == 1 && !showingHighlights { retryIndex += 1 }
@@ -656,8 +675,7 @@ struct Lobby: View {
       } label: {
         Image(systemName: "square.grid.2x2").frame(width: 44, height: 44).contentShape(Rectangle())
       }.accessibilityLabel(tr("全部游戏", "All games")).accessibilityIdentifier("all-games")
-    }.font(.system(size: 18, weight: .medium)).buttonStyle(.plain).padding(.trailing, -9).padding(
-      .bottom, -10)
+    }.font(.system(size: 18, weight: .medium)).buttonStyle(.plain).padding(.trailing, -9)
   }
 
   private var dialogOpen: Bool {
@@ -669,9 +687,17 @@ struct Lobby: View {
       && library.route == nil && library.stage == nil
   }
 
+  // Refreshing the recent rows can shift the scroll offset. Navigation
+  // stays in the safe area and remains reachable at any scroll position.
   private var home: some View {
+    VStack(spacing: 0) {
+      header.padding(.horizontal, 20).padding(.top, 6).frame(maxWidth: 640)
+      homeContent
+    }.background(Color.ink.ignoresSafeArea())
+  }
+
+  private var homeContent: some View {
     page {
-      header
       GameStage(library: library, previewEnabled: previewEnabled) {
         let game = library.selection
         if game.isPlayerGame {
@@ -899,37 +925,24 @@ struct Lobby: View {
             systemImage: "trophy")
         }
       } else {
-        HStack {
-          Text(ranking?.title ?? tr("总榜", "Overall"))
-          Spacer()
-          Text(tr("胜场 / 参赛", "Won / Played"))
-          Text(tr("胜率", "Win %")).frame(width: 58, alignment: .trailing)
-        }.font(.caption.bold()).foregroundStyle(Color.dim)
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          let record = row.record(ranking)
-          Button {
-            query = Hub.shortName(row.id)
-            filter = ranking
-            options = ReplayOptions()
-            showingHighlights = false
-            library.screen = 1
-          } label: {
-            HStack(spacing: 9) {
-              Text(String(format: "%02d", index + 1)).mono(14).foregroundStyle(
-                index < 3 ? Color.ice : Color.dim)
-              ModelMark(model: row.id)
-              Text(Hub.label(row.id)).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(
-                0.65)
-              Spacer(minLength: 0)
-              Text("\(record.wins) / \(record.played)").mono(13).foregroundStyle(Color.dim)
-              Text(
-                Double(record.wins) / Double(record.played),
-                format: .percent.precision(.fractionLength(0))
-              )
-              .mono(14).frame(width: 58, alignment: .trailing)
-            }.frame(minHeight: 43).contentShape(Rectangle())
-          }.buttonStyle(.plain).accessibilityIdentifier("standing-\(index + 1)")
-          Divider().padding(.vertical, -7)
+        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+          Section {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              let record = row.record(ranking)
+              Button {
+                query = Hub.shortName(row.id)
+                filter = ranking
+                options = ReplayOptions()
+                showingHighlights = false
+                library.screen = 1
+              } label: {
+                StandingRow(rank: index + 1, model: row.id, wins: record.wins, played: record.played)
+              }.buttonStyle(.plain).accessibilityIdentifier("standing-\(index + 1)")
+              Divider()
+            }
+          } header: {
+            StandingHeader(title: ranking?.title ?? tr("总榜", "Overall")).background(Color.ink)
+          }
         }
       }
     }

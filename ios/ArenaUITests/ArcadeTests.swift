@@ -60,6 +60,7 @@ final class ArcadeTests: XCTestCase {
       }
     }
     try pair("Mafia")
+    XCTAssertGreaterThanOrEqual(app.buttons["game-mafia"].frame.minY, app.buttons["搜索"].frame.maxY)
     let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.73, dy: 0.32))
     start.press(forDuration: 0.05, thenDragTo:
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.32)))
@@ -284,6 +285,9 @@ final class ArcadeTests: XCTestCase {
 
   @MainActor func testStandingsOpensReplayAtTop() {
     let app = openApp("mafia")
+    app.swipeUp()
+    XCTAssertTrue(app.buttons["搜索"].isHittable)
+    capture("LobbyScrolled")
     app.tabBars.buttons["回放"].tap()
     let field = app.textFields["search"]
     XCTAssertTrue(field.waitForExistence(timeout: 8))
@@ -292,6 +296,7 @@ final class ArcadeTests: XCTestCase {
     capture("Lineups")
     app.swipeUp()
     XCTAssertFalse(field.isHittable)
+    capture("ReplaysScrolled")
 
     app.tabBars.buttons["排行"].tap()
     let first = app.buttons["standing-1"]
@@ -729,6 +734,14 @@ final class ArcadeTests: XCTestCase {
     app.buttons["history-ranks"].tap()
     XCTAssertTrue(app.staticTexts["胜率"].waitForExistence(timeout: 6))
     capture("CouncilRanks")
+    let leader = app.buttons["history-standing-1"]
+    XCTAssertTrue(leader.isHittable)
+    leader.tap()
+    XCTAssertTrue(app.buttons["history-done"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    let clear = app.buttons["清空搜索"]
+    XCTAssertTrue(clear.isHittable)
+    capture("CouncilModel")
+    clear.tap()
     app.buttons["history-unfinished"].tap()
     XCTAssertFalse(current.exists)
     app.buttons["history-all"].tap()

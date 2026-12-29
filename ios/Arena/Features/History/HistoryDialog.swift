@@ -23,6 +23,7 @@ struct HistoryDialog: View {
   }
 
   @State private var query = ""
+  @State private var selectedModel: String?
   @State private var rows = [HistoryEntry]()
   @State private var expanded: String?
   @State private var loading = true
@@ -47,7 +48,10 @@ struct HistoryDialog: View {
             wide ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 4))
           layout {
             tabs
-            search.frame(maxWidth: wide ? 260 : .infinity)
+            HStack(spacing: 8) {
+              search
+              resultsMenu
+            }.frame(maxWidth: wide ? 294 : .infinity)
           }.padding(.horizontal, 12).padding(.bottom, 10)
           Color.rule.frame(height: 1)
           if failed {
@@ -111,7 +115,10 @@ struct HistoryDialog: View {
         let active = tab == item
         if item == .ranks { Color.rule.frame(width: 1, height: 16).padding(.horizontal, 3) }
         Button {
-          if (tab == .ranks) != (item == .ranks) { query = "" }
+          if (tab == .ranks) != (item == .ranks) {
+            query = ""
+            selectedModel = nil
+          }
           tab = item
           expanded = nil
           searching = false
@@ -129,7 +136,7 @@ struct HistoryDialog: View {
           .foregroundStyle(active ? Color.white : .slate)
           .frame(maxWidth: .infinity, minHeight: 32)
           .background(.white.opacity(active ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 7))
-          .frame(minHeight: 40).contentShape(Rectangle())
+          .frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("history-" + item.rawValue)
           .accessibilityAddTraits(active ? .isSelected : [])
       }
@@ -142,21 +149,44 @@ struct HistoryDialog: View {
       let hint =
         tab == .ranks
         ? tr("搜索模型", "Search models") : tr("搜索模型、局号或种子", "Search model, match or seed")
-      TextField(hint, text: $query).focused($searching).submitLabel(.search)
+      TextField(hint, text: Binding(get: { query }, set: { value in
+        query = value
+        selectedModel = nil
+        expanded = nil
+      }), prompt: Text(hint).foregroundStyle(Color.slate))
+        .focused($searching).submitLabel(.search)
         .autocorrectionDisabled().textInputAutocapitalization(.never)
         .accessibilityIdentifier("history-query")
       if !query.isEmpty {
         Button {
           query = ""
+          selectedModel = nil
+          expanded = nil
         } label: {
           Image(systemName: "xmark.circle.fill").foregroundStyle(Color.slate).frame(
-            width: 30, height: 36)
+            width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel(tr("清空搜索", "Clear search"))
       }
     }
-    .font(.subheadline).padding(.leading, 11).padding(.trailing, 5).frame(height: 38)
-    .background(.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 9))
-    .overlay(RoundedRectangle(cornerRadius: 9).stroke(searching ? Color.ice : .rule))
+    .font(.subheadline).padding(.leading, 11).padding(.trailing, 4).frame(height: 44)
+    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+    .overlay(RoundedRectangle(cornerRadius: 12).stroke(searching ? Color.ice : .rule)
+      .allowsHitTesting(false))
+  }
+
+  private var resultsMenu: some View {
+    Menu {
+      Picker(tr("显示赛果", "Results"), selection: $resultMode) {
+        ForEach(ResultMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
+      }
+    } label: {
+      Image(systemName: resultMode == .hidden ? "eye.slash" : resultMode == .all ? "trophy.fill" : "eye")
+        .font(.body.weight(.medium)).foregroundStyle(resultMode == .all ? Color.sand : .ice)
+        .frame(width: 44, height: 44)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+    }
+    .accessibilityLabel(tr("显示赛果", "Results")).accessibilityValue(resultMode.title)
+    .accessibilityIdentifier("history-rank-results")
   }
 
   private func empty(_ message: String) -> some View {
@@ -167,12 +197,15 @@ struct HistoryDialog: View {
 
   @ViewBuilder private func matches(wide: Bool) -> some View {
     let visible = HistoryEntry.visible(
-      rows, current: current?.key,
-      finished: tab == .all ? nil : tab == .done, term: term)
+      rows, current: current?.key, finished: tab == .all ? nil : tab == .done,
+      term: term, model: selectedModel)
     if visible.isEmpty { empty(tr("暂无对局", "No games yet")) }
     ForEach(visible) { row in
       HistoryRow(
-        row: row, wide: wide, active: row.id == current?.key,
+        row: row, wide: wide,
+        match: row.replay.kind == .tank && row.players.count == 8
+          ? library.matches.first { $0.key == row.id } : nil,
+        active: row.id == current?.key,
         continuing: current == nil && library.resume(row.replay) > 0, expanded: row.id == expanded,
         concealed: !showsResult(row)
       ) {
@@ -186,12 +219,10 @@ struct HistoryDialog: View {
   }
 
   @ViewBuilder private var standings: some View {
-    Picker(tr("显示赛果", "Results"), selection: $resultMode) {
-      ForEach(ResultMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
-    }.pickerStyle(.menu).accessibilityIdentifier("history-rank-results")
-      .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 8)
     if resultMode == .hidden {
-      empty(tr("战绩已隐藏", "Results hidden"))
+      Text(tr("战绩已隐藏", "Results hidden"))
+        .font(.subheadline).foregroundStyle(Color.slate)
+        .frame(maxWidth: .infinity, minHeight: 90).accessibilityIdentifier("history-empty")
     } else if failed && rows.allSatisfy({ $0.seed.isEmpty }) {
       empty(tr("联网后可查看战绩", "Connect to view standings"))
     } else {
@@ -206,30 +237,22 @@ struct HistoryDialog: View {
       } else {
         Section {
           ForEach(records, id: \.element.id) { index, record in
-            HStack(spacing: 8) {
-              Text("\(index + 1)").mono(12).foregroundStyle(index < 3 ? Color.sand : .slate)
-                .frame(width: 17)
-              ModelMark(model: record.id)
-              Text(Hub.label(record.id)).font(.system(size: 13, weight: .medium))
-                .fixedSize(horizontal: false, vertical: true)
-              Spacer(minLength: 0)
-              Text("\(record.wins)").bold().frame(width: 34)
-              Text("\(record.played)").foregroundStyle(Color.slate).frame(width: 34)
-              Text("\(record.percentage)%").foregroundStyle(Color.ice).frame(
-                width: 48, alignment: .trailing)
-            }.font(.caption.monospacedDigit()).padding(.horizontal, 14).padding(.vertical, 8)
-              .frame(minHeight: 46)
-              .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
+            Button {
+              searching = false
+              expanded = nil
+              selectedModel = record.id
+              query = Hub.label(record.id)
+              tab = .done
+            } label: {
+              StandingRow(rank: index + 1, model: record.id, wins: record.wins, played: record.played)
+                .padding(.horizontal, 14)
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("history-standing-\(index + 1)")
+            .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
           }
         } header: {
-          HStack(spacing: 8) {
-            Text(tr("模型", "Model"))
-            Spacer()
-            Text(tr("胜场", "Wins")).frame(width: 34)
-            Text(tr("参赛", "Plays")).frame(width: 34)
-            Text(tr("胜率", "Rate")).frame(width: 48, alignment: .trailing)
-          }.font(.caption.bold()).foregroundStyle(Color.slate).padding(.horizontal, 14)
-            .frame(height: 34).background(Color(rgb: 0x151c2a))
+          StandingHeader(title: tr("模型", "Model")).padding(.horizontal, 14)
+            .background(Color(rgb: 0x151c2a))
         }
       }
     }
@@ -239,6 +262,8 @@ struct HistoryDialog: View {
 private struct HistoryRow: View {
   let row: HistoryEntry
   let wide: Bool
+  let match: Match?
+  @Environment(\.dynamicTypeSize) private var typeSize
   let active, continuing, expanded, concealed: Bool
   let expand: () -> Void
   let play: () -> Void
@@ -277,13 +302,21 @@ private struct HistoryRow: View {
         Button(action: expand) {
           Image(systemName: expanded ? "chevron.up" : "chevron.down")
             .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.slate)
-            .frame(width: 36, height: 44).contentShape(Rectangle())
+            .frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel(tr("对局 #\(row.replay.id) 详情", "Match #\(row.replay.id) details"))
           .accessibilityIdentifier("history-details-\(row.replay.id)")
       }.padding(.trailing, -6)
-      ForEach(row.players) { player in
-        playerLine(player)
+      if expanded && (!concealed || !row.seed.isEmpty) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          if !concealed {
+            Text(row.outcome).fontWeight(.semibold).foregroundStyle(Color.sand)
+              .accessibilityIdentifier("history-result-\(row.replay.id)")
+          }
+          Spacer(minLength: 0)
+          if !row.seed.isEmpty { Text(tr("种子 ", "Seed ") + row.seed).monospacedDigit() }
+        }.font(.caption).foregroundStyle(Color.slate).padding(.bottom, 8)
       }
+      lineup
       HStack(spacing: 8) {
         Text(row.progress).monospacedDigit()
         if !row.finished {
@@ -302,21 +335,36 @@ private struct HistoryRow: View {
         }
         if let tokens = row.tokens { TokenCountText(count: TokenCount(tokens)) }
       }.font(.caption).foregroundStyle(Color.slate).padding(.top, 9)
-      if expanded {
-        HStack {
-          if !concealed {
-            Text(row.result).foregroundStyle(Color.sand)
-              .accessibilityIdentifier("history-result-\(row.replay.id)")
-          }
-          Spacer()
-          if !row.seed.isEmpty { Text(tr("种子 ", "Seed ") + row.seed).monospacedDigit() }
-        }.font(.caption).padding(.top, 9).foregroundStyle(Color.slate)
-      }
     }
     .padding(.horizontal, 15).padding(.top, 3).padding(.bottom, 13)
     .background(active ? Color.ice.opacity(0.055) : expanded ? .white.opacity(0.03) : .clear)
     .overlay(alignment: .leading) { if active { Color.ice.frame(width: 2) } }
     .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
+  }
+
+  private var lineup: some View {
+    let paired = !expanded && !typeSize.isAccessibilitySize && row.players.count >= 4
+    let columns = paired ? 2 : 1
+    let roster = teamRoster
+    let order = roster?.order(singleColumn: !paired) ?? Array(row.players.indices)
+    return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: paired ? 7 : 3) {
+      ForEach(Array(stride(from: 0, to: order.count, by: columns)), id: \.self) { start in
+        GridRow {
+          ForEach(start..<min(start + columns, order.count), id: \.self) { slot in
+            let player = row.players[order[slot]]
+            let team = roster?.layout?.teams[player.id]
+            playerLine(player, paired: paired, team: team)
+          }
+        }
+      }
+    }
+  }
+
+  private var teamRoster: ReplayRoster? {
+    guard row.replay.kind == .tank, row.players.count == 8,
+      Set(row.players.map(\.id)).count == 8 else { return nil }
+    let roster = ReplayRoster(replay: row.replay, match: match, history: row)
+    return roster.layout == nil ? nil : roster
   }
 
   @ViewBuilder private func playerMetrics(_ p: HistoryEntry.Player) -> some View {
@@ -327,15 +375,18 @@ private struct HistoryRow: View {
     }
   }
 
-  private func playerLine(_ p: HistoryEntry.Player) -> some View {
+  private func playerLine(_ p: HistoryEntry.Player, paired: Bool, team: TankSide?) -> some View {
     let won = !concealed && p.won
-    return HStack(spacing: 8) {
-      Text(p.id).mono(11).foregroundStyle(Color.seat(p.id)).frame(width: 18, height: 18)
-        .background(Color.seat(p.id).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+    let color = Color.seat(team?.paintKey ?? p.id)
+    return HStack(spacing: paired ? 5 : 8) {
+      Text(p.id).mono(11).foregroundStyle(color).frame(width: 18, height: 18)
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        .accessibilityLabel([team?.title, p.id].compactMap { $0 }.joined(separator: " "))
       ParticipantFace(model: p.model, size: expanded ? 30 : 24)
       VStack(alignment: .leading, spacing: 3) {
         Text(expanded ? Hub.label(p.model) : p.label)
-          .font(.system(size: 13, weight: .medium))
+          .font(.footnote.weight(.medium))
+          .lineLimit(paired ? 2 : nil).minimumScaleFactor(paired ? 0.86 : 1)
           .fixedSize(horizontal: false, vertical: true)
         if expanded && !wide && !concealed && !p.metrics.isEmpty {
           playerMetrics(p).font(.caption).foregroundStyle(Color.slate)
@@ -346,11 +397,11 @@ private struct HistoryRow: View {
           .accessibilityLabel(tr("胜出", "Winner"))
       }
       Spacer(minLength: 2)
-      if !concealed, let score = p.score {
+      if !paired && !concealed, let score = p.score {
         Text(String(score)).mono(12).foregroundStyle(won ? Color.sand : .slate)
           .accessibilityLabel(tr("得分 \(score)", "Score \(score)"))
       }
-      if wide && !concealed && !p.metrics.isEmpty {
+      if !paired && wide && !concealed && !p.metrics.isEmpty {
         playerMetrics(p).font(.caption).foregroundStyle(Color.slate)
           .frame(width: 156, alignment: .trailing)
       }

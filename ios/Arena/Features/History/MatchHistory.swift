@@ -146,8 +146,15 @@ struct HistoryEntry: Identifiable {
       || players.contains { $0.matches(query) }
   }
 
-  static func visible(_ rows: [Self], current: String?, finished: Bool?, term: String) -> [Self] {
-    var filtered = rows.filter { (finished == nil || $0.finished == finished) && $0.matches(term) }
+  static func visible(
+    _ rows: [Self], current: String?, finished: Bool?, term: String, model: String? = nil
+  ) -> [Self] {
+    var filtered = rows.filter { row in
+      guard finished == nil || row.finished == finished else { return false }
+      // A standings row identifies one exact model, even if two providers share a display name.
+      if let model { return row.players.contains { $0.model == model } }
+      return row.matches(term)
+    }
     if let current, let index = filtered.firstIndex(where: { $0.id == current }), index > 0 {
       let active = filtered.remove(at: index)
       filtered.insert(active, at: 0)

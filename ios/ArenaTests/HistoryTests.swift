@@ -3,6 +3,24 @@ import XCTest
 @testable import AIArena
 
 final class HistoryTests: XCTestCase {
+  func testStandingsSelectionUsesModelIdentityUntilEditingSearch() {
+    func entry(_ id: Int, _ model: String) -> HistoryEntry {
+      let replay = Replay(game: "tank", id: id, created: id, turns: 12, players: ["openai"])
+      return HistoryEntry(replay, row: Field([
+        "config": ["seats": ["A"], "models": ["A": model]], "result": "平局",
+      ] as [String: Any]))
+    }
+    let a = entry(1, "cast-A|openai")
+    let b = entry(2, "cast-B|openai")
+    let rows = [a, b]
+    XCTAssertEqual(Hub.label(a.players[0].model), Hub.label(b.players[0].model))
+    let selected = HistoryEntry.visible(
+      rows, current: b.id, finished: true, term: "OpenAI", model: "cast-A|openai")
+    XCTAssertEqual(selected.map(\.id), [a.id])
+    let searched = HistoryEntry.visible(rows, current: b.id, finished: true, term: "OpenAI")
+    XCTAssertEqual(searched.map(\.id), [b.id, a.id])
+  }
+
   func testReplayRosterKeepsSeatIndicesWhenSeparatingTeams() {
     let seats = ["C", "A", "H", "F", "E", "B", "G", "D"]
     let match = Match(id: 78, latest: 80, created: 1, config: .init(
