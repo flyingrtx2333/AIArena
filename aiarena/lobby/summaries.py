@@ -11,6 +11,7 @@ from pathlib import Path
 from aiarena.lobby import pages
 from aiarena.matches import history, history_store
 from aiarena.matches.match_listing import MatchListing
+from aiarena.matches.replay_cache import revision
 from aiarena.media import gallery
 from aiarena.registry import schema
 
@@ -67,28 +68,32 @@ class PublicArchive:
             view.status = manager.status.copy()
             return view.status_payload()
 
-    def _read(self, key, load):
+    def history_revision(self):
+        with self.lock:
+            return None if self.db.in_transaction else revision(self.db)
+
+    def _read(self, key, load, *, fresh=False):
         now = time.monotonic()
         last = self.entries.get(key)
-        if last and now - last[0] < self.CHECK_INTERVAL:
+        if not fresh and last and now - last[0] < self.CHECK_INTERVAL:
             return last[2], 0.0
-        if not self.lock.acquire(blocking=False):
+        if not self.lock.acquire(blocking=fresh):
             if last and now - last[0] < self.MAX_BUSY_AGE:
                 return last[2], 0.0
             self.lock.acquire()
         try:
             wait = time.monotonic() - now
             last = self.entries.get(key)
-            if last and time.monotonic() - last[0] < self.CHECK_INTERVAL:
+            if not fresh and last and time.monotonic() - last[0] < self.CHECK_INTERVAL:
                 return last[2], wait
             if self.db.in_transaction:
                 return load(), wait
-            version = self.db.total_changes, self.db.execute("PRAGMA data_version").fetchone()[0]
+            version = revision(self.db)
             value = last[2] if last and last[1] == version else load()
             self.entries[key] = time.monotonic(), version, value
             return value, wait
         except sqlite3.OperationalError as exc:
-            if (exc.sqlite_errorcode in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+            if (not fresh and exc.sqlite_errorcode in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
                     and last and time.monotonic() - last[0] < self.MAX_BUSY_AGE):
                 return last[2], wait
             raise
@@ -106,11 +111,12 @@ class PublicArchive:
     def summary(self):
         return self._read("summary", self._summary)
 
-    def _headers(self):
-        return self._read("history", lambda: history_store.headers(self.game, self.db))[0]
+    def _headers(self, *, fresh=False):
+        return self._read("history", lambda: history_store.headers(self.game, self.db), fresh=fresh)[0]
 
     def history(self, flags):
-        return history_store.current(self._headers(), flags)
+        # A new native response must not pair old headers with a newer DB revision.
+        return history_store.current(self._headers(fresh=True), flags)
 
     def history_index(self, flags):
         headers = self._headers()

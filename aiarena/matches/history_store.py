@@ -1,6 +1,8 @@
 """Match times, history headers and the public match index for web and iOS."""
 
 import json
+import threading
+from collections import OrderedDict
 
 from aiarena.media import gallery
 from aiarena.models.model_names import model_id
@@ -123,7 +125,53 @@ def public_results(app, selected):
     return {"games": games}
 
 
-def public_index(app, games, *, details=False):
+class PublicIndex:
+    """Bounded compressed indexes across all listeners. Never retain rows or private views."""
+
+    MAX_BYTES = 2 * 1024 * 1024
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.entries = OrderedDict()
+        self.size = 0
+
+    @staticmethod
+    def _state(app, games):
+        versions, flags = [], {}
+        for game in games:
+            version = app.public_archives[game].history_revision()
+            if version is None:
+                return None
+            versions.append(version)
+            current = app.sources[game].status
+            flags[game] = dict(running=current["running"], busy=current["busy"])
+        return versions, flags
+
+    def compressed(self, app, games, details, encode):
+        # Serialize concurrent misses once, without keeping a DB lock while compressing.
+        games = tuple(games)
+        key = games, details
+        with self.lock:
+            state = self._state(app, games)
+            entry = self.entries.get(key)
+            if entry and state == entry[0]:
+                self.entries.move_to_end(key)
+                return entry[1]
+            if entry:
+                self.size -= len(self.entries.pop(key)[1])
+            # Use the same live flags for both projections, even if play toggles
+            # twice during a long read. Discard the cache fill on any revision change.
+            flags = state[1] if state else None
+            body = encode(public_index(app, games, details=details, flags=flags))
+            if state is not None and len(body) <= self.MAX_BYTES and self._state(app, games) == state:
+                self.entries[key] = state, body
+                self.size += len(body)
+                while self.size > self.MAX_BYTES:
+                    self.size -= len(self.entries.popitem(last=False)[1][1])
+            return body
+
+
+def public_index(app, games, *, details=False, flags=None):
     """Batch the same public rows as the per-game spectator endpoints.
 
     Never use the signed-in status endpoint here. It can include private room
@@ -135,15 +183,16 @@ def public_index(app, games, *, details=False):
     for game in games:
         archive = app.public_archives[game]
         source = app.sources[game]
+        live = source.status.copy() if flags is None else flags[game]
         result["matches"].extend(
-            dict(row, finished=bool(row.get("finished"))) for row in archive.history(source.status)
+            dict(row, finished=bool(row.get("finished"))) for row in archive.history(live)
         )
         if details:
             status = archive.status(source)
             result["games"][game] = {
                 "id": status.get("id"),
-                "running": status["running"],
-                "busy": status["busy"],
+                "running": live["running"],
+                "busy": live["busy"],
                 "matches": [_match_details(m) for m in status["matches"]
                             if m["id"] > 0 and "roomSeats" not in m],
             }

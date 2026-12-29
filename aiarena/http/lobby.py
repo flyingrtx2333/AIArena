@@ -1,5 +1,6 @@
 """Shared lobby snapshots, navigation and player-specific summaries."""
 
+import gzip
 import re
 import time
 from functools import cached_property
@@ -83,6 +84,10 @@ def guest_navigation(request, role, route):
     return guest
 
 
+def _gzip_json(data):
+    return gzip.compress(encode_json(data).encode(), compresslevel=3, mtime=0)
+
+
 def get(request, role, name, url):
     if name == "api/hub/history":
         params = parse_qs(url.query, keep_blank_values=True)
@@ -100,8 +105,12 @@ def get(request, role, name, url):
                     return request.send({}, 400)
                 selected.setdefault(match[1], set()).add(int(match[2]))
             return request.send(history_store.public_results(request.app, selected), compress=True)
-        data = history_store.public_index(request.app, games, details=params.get("details") == ["1"])
-        return request.send(data, compress=True, cache="no-store")
+        details = params.get("details") == ["1"]
+        if request.accepts_gzip():
+            body = request.app.history_responses.compressed(request.app, games, details, _gzip_json)
+            return request.send(body, gzipped=True, cache="no-store")
+        return request.send(history_store.public_index(request.app, games, details=details),
+                            compress=True, cache="no-store")
     if name == "api/hub/model-value":
         return request.send(request.app.value_board.read(), compress=True, edge_ttl=30)
     if name == "api/hub/leaderboard":

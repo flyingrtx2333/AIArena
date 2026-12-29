@@ -88,6 +88,7 @@ def history(request, role, page, url):
         mime="text/html; charset=utf-8",
         cache="private, no-store",
         compress=True,
+        snapshot=anonymous and not url.query,
         edge_ttl=5 if anonymous else 0,
     )
 
@@ -107,6 +108,7 @@ def render(request, role, page, url):
             mime="text/html; charset=utf-8",
             cache="private, no-store",
             compress=True,
+            snapshot=anonymous and not url.query,
             edge_ttl=20 if anonymous else 0,
         )
     # An external link can omit a Strict session cookie that the subsequent

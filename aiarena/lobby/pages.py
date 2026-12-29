@@ -5,6 +5,7 @@ import json
 import re
 from html import escape, unescape
 from urllib.parse import parse_qs
+from weakref import ref
 
 from aiarena.lobby import assets
 from aiarena.matches import history
@@ -555,6 +556,28 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     else:
         template = shell(shell_route)
         hints = assets.preload_modules(template)
+    # Only the two plain, anonymous listings are shareable. Each variant
+    # keeps one body and weak references, never an old archive or an account.
+    slot = None
+    if packed and guest and spectator and not query and (
+        (route == "/rooms" and "games" in guest) or (route == "/history" and public_history)
+    ):
+        indexes = {game: fetch(game, limit=None) for game in PUBLIC_GAMES} if route == "/history" else {}
+        if all(isinstance(index, history.Index) for index in indexes.values()):
+            slot = lang, route, save_data
+            revision = packed, _json(guest), tuple(ref(index) for index in indexes.values())
+            cached = delivery.guest_pages.get(slot)
+            if cached and cached[0] == revision:
+                return cached[1]
+        if indexes:
+            fetch = lambda game, **kw: indexes[game]
+
+    def finish(markup):
+        body = markup.encode("utf-8")
+        if slot and len(body) <= 128 * 1024:
+            delivery.guest_pages[slot] = revision, body
+        return body
+
     params = parse_qs(query, keep_blank_values=True)
     match = None
     if route.startswith("/games/") and "replay" in params and route != "/games/strike":
@@ -660,7 +683,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         term = escape(params.get("q", [""])[0][:120].strip())
         template = template.replace('value=""', f'value="{term}"', 1)
         template = template.replace('class="hub-search"', 'class="hub-search" id="history-query"', 1)
-        return template.replace("<!--history-->", content).encode("utf-8")
+        return finish(template.replace("<!--history-->", content))
     if route == "/":
         template = _lobby_games(template, lang)
         if home is not None:
@@ -717,4 +740,4 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         template = re.sub(
             r"<body[^>]*>", lambda m: m.group() + fallback, template, count=1
         )
-    return template.encode("utf-8")
+    return finish(template)

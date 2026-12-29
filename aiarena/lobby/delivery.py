@@ -189,6 +189,7 @@ class Bundles:
     def __init__(self, *, background=False):
         self.current = None
         self.previous = {}
+        self.guest_pages = {}
         self.check_after = 0
         self.lock = threading.Lock()
         if background:

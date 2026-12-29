@@ -11,6 +11,7 @@ from aiarena.lobby.leaderboard import leaderboard
 from aiarena.lobby.summaries import GuestSummaries, PublicArchive
 from aiarena.matches import history_store
 from aiarena.matches import live as spectator_live
+from aiarena.matches.replay_cache import ReplayCache
 from aiarena.models import connections, router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_value import ValueBoard
@@ -144,6 +145,9 @@ class Application:
             self.public_archives[game] = reader
         self.private_rooms = rooms.Rooms(rooms.path(), self.meter_room)
         resources.callback(self.private_rooms.close)
+        # Both the edge and all local addresses read the same public archives.
+        self.replays = ReplayCache()
+        self.history_responses = history_store.PublicIndex()
         self.guest_summaries = GuestSummaries(self.public_archives)
         resources.callback(self.guest_summaries.worker.shutdown)
         self.value_board = ValueBoard(self.public_archives, self.private_rooms)

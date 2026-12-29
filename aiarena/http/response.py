@@ -50,6 +50,10 @@ class ResponseHandler(BaseHTTPRequestHandler):
             )
         )
 
+    def accepts_gzip(self):
+        encodings = self.headers.get("Accept-Encoding", "").lower().split(",")
+        return any(enc.strip() == "gzip" for enc in encodings)
+
     def send(
         self,
         item,
@@ -60,6 +64,7 @@ class ResponseHandler(BaseHTTPRequestHandler):
         cache=None,
         etag=None,
         compress=False,
+        gzipped=False,
         timing=None,
         snapshot=False,
         edge_ttl=0,
@@ -73,10 +78,9 @@ class ResponseHandler(BaseHTTPRequestHandler):
             )
         if mime.startswith("application/json"):
             self.send_header("X-Robots-Tag", "noindex")
-        if compress:
+        if compress or gzipped:
             self.send_header("Vary", "Accept-Encoding")
-            encodings = self.headers.get("Accept-Encoding", "").lower().split(",")
-            if len(data) >= 1024 and any(enc.strip() == "gzip" for enc in encodings):
+            if not gzipped and len(data) >= 1024 and self.accepts_gzip():
                 # Compress before the uplink to the public reverse proxy.
                 if snapshot and len(data) <= 512 * 1024:
                     data = _gzip_snapshot(data)
@@ -86,6 +90,8 @@ class ResponseHandler(BaseHTTPRequestHandler):
                         etag = "W/" + etag
                 else:
                     data = gzip.compress(data, compresslevel=3, mtime=0)
+                gzipped = True
+            if gzipped:
                 self.send_header("Content-Encoding", "gzip")
         if code != 304:
             self.send_header("Content-Length", str(len(data)))

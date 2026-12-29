@@ -10,7 +10,6 @@ from aiarena.application import Application
 from aiarena.http import HTTP
 from aiarena.identity import members, owner
 from aiarena.lobby import delivery
-from aiarena.matches.replay_cache import ReplayCache
 
 
 class ArenaServer(ThreadingHTTPServer):
@@ -20,7 +19,7 @@ class ArenaServer(ThreadingHTTPServer):
         self.app = app
         self.bundles = bundles
         self.guest_summary = None
-        self.replays = ReplayCache()
+        self.replays = app.replays
         self.access = access
         if not hasattr(access.account, "players"):
             access.account.players = members.Members(access.account.path.with_suffix(""))
