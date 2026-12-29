@@ -218,22 +218,15 @@ def _attempt(route, task, run, repair):
     return start, elapsed, usage, code, actions, problem
 
 
-def _generate(manager, state, seats, model, run, save, *, can_repair=True):
-    seat = seats[0]
+def generate(state, seat, model, run, save, progress, *, can_repair=True):
+    """Generate one frozen policy, sharing validation, metering and the repair budget."""
     route = ai._resolve_model_route(model)
     task = _task(state)
     settings = policy(model)
     started = time.monotonic()
     repair = None
     while True:
-        with manager.lock:
-            streams = manager.status["streams"]
-            for s in seats:
-                if s in streams:
-                    streams[s] = dict(
-                        streams[s], writing_since=started, repairing=bool(repair),
-                        thought="正在修复策略" if repair else "正在编写策略",
-                    )
+        progress(started, bool(repair))
         with traces.capture() as sends:
             start, elapsed, usage, code, actions, problem = _attempt(route, task, run, repair)
         # One receipt and one private trace per transport attempt, before any retry.
@@ -252,6 +245,20 @@ def _generate(manager, state, seats, model, run, save, *, can_repair=True):
         if not can_repair or repair or not code or not isinstance(problem, ScriptError):
             raise problem
         repair = (code, problem)
+
+
+def _generate(manager, state, seats, model, run, save, *, can_repair=True):
+    def progress(started, repairing):
+        with manager.lock:
+            streams = manager.status["streams"]
+            for s in seats:
+                if s in streams:
+                    streams[s] = dict(
+                        streams[s], writing_since=started, repairing=repairing,
+                        thought="正在修复策略" if repairing else "正在编写策略",
+                    )
+
+    return generate(state, seats[0], model, run, save, progress, can_repair=can_repair)
 
 
 def _saved(manager, mid):

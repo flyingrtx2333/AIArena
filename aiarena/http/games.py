@@ -85,7 +85,7 @@ def status(request, role, game, mgr, spec):
     raw = mgr.status_payload() if role == "owner" else request.app.public_archives[game].status(mgr)
     data = viewer_status(raw, role)
     if game == "tank" and role == "owner":
-        from games.tank import program
+        program = spec.module("program")
         data["program_models"] = {k: program.policy(k) for k in data["models"] if k != "local"}
     if spec.room_history:
         data["matches"] = sorted(
@@ -134,6 +134,24 @@ def replay(request, role, game, mgr, spec, action, url):
 def get(request, role, game, action, url):
     spec = REGISTRY[game]
     mgr = request.app.sources[game]
+    if game == "tank" and action == "cups":
+        params = parse_qs(url.query, keep_blank_values=True)
+        owner = role == "owner"
+        try:
+            if "id" not in params:
+                data = mgr.cups.listing(owner)
+            else:
+                cid = int(params["id"][0])
+                if "duel" not in params:
+                    after = int(params["after"][0]) if "after" in params else None
+                    data = mgr.cups.detail(cid, owner, after)
+                elif "turn" in params:
+                    data = mgr.cups.frame(cid, int(params["duel"][0]), int(params["turn"][0]))
+                else:
+                    data = mgr.cups.duel(cid, int(params["duel"][0]), owner)
+        except (ValueError, OverflowError):
+            return request.send({}, 404)
+        return request.send(data, compress=True, cache="private, no-store")
     if game == "tank" and action == "traces":
         if role != "owner":
             return request.send({}, 403, cache="private, no-store")
@@ -242,7 +260,12 @@ def post(request, control, body):
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")
         return request.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))
     if control in request.app.controls:
+        result = {"ok": True}
         with request.app.model_lock:
-            request.app.controls[control].control(body)
-        return request.send({"ok": True})
+            manager = request.app.controls[control]
+            if control == "/api/games/tank/control" and body.get("action") in ("cup_new", "cup_pause", "cup_resume"):
+                result["cup"] = manager.cups.control(body)
+            else:
+                manager.control(body)
+        return request.send(result)
     return request.send({}, 404)

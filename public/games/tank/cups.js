@@ -1,0 +1,471 @@
+import { describeModel, escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
+import { english, t } from '/shared/locale.js'
+import { routeKey } from '/shared/model-names.js'
+import { drawArena } from './ricochet.js'
+
+const api = '/api/games/tank/cups'
+const trophy = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2v2a5 5 0 0 0 5 5m11-7h4v2a5 5 0 0 1-5 5M12 15v5m-5 1h10"/></svg>'
+const states = {running:'进行中', paused:'已暂停', failed:'待处理', finished:'已结束'}
+const phases = {pending:'等待编程', writing:'编写中', repairing:'自修中', ready:'就绪', failed:'失败'}
+const date = time => new Date(time * 1000).toLocaleString(english ? 'en-GB' : 'zh-CN', {hour12:false, dateStyle:'short', timeStyle:'short'})
+const defaultTitle = id => t('坦克锦标赛') + ' #' + id
+const title = cup => esc(cup.name || defaultTitle(cup.id))
+const duelNo = n => english ? 'Game ' + n : `第 ${n} 局`
+const qty = (n, label) => n + ' ' + label + (n === 1 ? '' : 's')
+const sizeText = (n, m) => english ? qty(n,'model') + ' · ' + qty(m,'map') : `${n} 个模型 · ${m} 张地图`
+const gameCount = n => english ? qty(n,'game') : `共 ${n} 局`
+const status = (value, text = states[value]) => `<span class="cup-status ${value}">${text}</span>`
+const pct = (n, d) => d ? (100 * n / d).toFixed(1).replace(/\.0$/, '') + '%' : '—'
+const avg = (n, d) => d ? (n / d).toFixed(1) : '—'
+const randomSeed = () => Math.floor(Math.random() * 1000000)
+const root = document.createElement('main')
+const find = selector => root.querySelector(selector)
+
+async function request(url, body) {
+  const response = await fetch(url, body ? {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
+  } : {cache:'no-store', signal: AbortSignal.timeout(15000)})
+  const data = await response.json()
+  if (!response.ok) throw Error(data.error || (response.status === 404 ? '找不到赛事' : '读取赛事失败'))
+  return data
+}
+const post = body => request('/api/games/tank/control', body)
+
+function error(message) {
+  const el = find('#cup-error')
+  el.hidden = !message
+  el.textContent = message || ''
+}
+
+function header(label, action = '') {
+  document.title = t(label) + ' · ' + t('坦克大战')
+  root.innerHTML = `<header class="cup-top"><div>
+    <a href="?" class="cup-brand"><img src="/mark.svg" alt="" width="27" height="27">坦克大战</a>
+    <span>/</span><a href="?cup">锦标赛</a>
+    <div class="cup-actions">${action}</div>
+    </div></header>
+    <div id="cup-error" role="alert" hidden></div><div id="cup-content"></div>`
+}
+
+function listing(data) {
+  header('锦标赛', data.owner ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' : '')
+  find('#cup-content').innerHTML = `<div class="cup-heading"><h1>赛事大厅</h1><span>${english ? qty(data.cups.length,'tournament') : data.cups.length+' 届赛事'}</span></div>
+    <section class="cup-panel cup-archive">
+      ${data.cups.map(c => `<a href="?cup=${c.id}">
+        <i>${trophy}</i><div class="cup-grow"><strong>${title(c)}</strong>
+        <small>${date(c.created)} · ${sizeText(c.size,c.seeds.length)}</small></div>
+        <div class="cup-track"><progress value="${c.done}" max="${c.total}"></progress><small>${c.done} / ${c.total} ${english ? 'games' : '局'}</small></div>
+        ${status(c.status)}<b>›</b></a>`).join('') || '<p class="cup-empty">暂无锦标赛</p>'}
+    </section>`
+}
+
+function renderArena(canvas, state, label) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const w = canvas.clientWidth, h = canvas.clientHeight
+  if (!w || !h) return
+  canvas.width = Math.round(w*dpr)
+  canvas.height = Math.round(h*dpr)
+  const ctx = canvas.getContext('2d')
+  ctx.scale(dpr, dpr)
+  drawArena(ctx, state, w, h, 1, label, [], performance.now())
+}
+
+async function setup() {
+  header('新建锦标赛')
+  const data = await request('/api/games/tank/status')
+  if (data.spectator) throw Error('请以站长身份登录后创建锦标赛')
+  const models = Object.keys(data.models).filter(k => k.includes('|') && routeKey(k) === k)
+  const selected = new Set(), maps = new Map()
+  const history = data.matches.filter(m => m.config.seats?.length <= 4 && Number.isSafeInteger(m.seed))
+  const current = history.find(m => m.id === data.id)
+  find('#cup-content').innerHTML = `<div class="cup-heading"><h1>新建锦标赛</h1><span>编程赛 · 1v1 双循环</span></div>
+    <form id="cup-form">
+      <section class="cup-panel cup-settings">
+        <label for="cup-name">赛事名称</label>
+        <input id="cup-name" placeholder="坦克锦标赛" autocomplete="off" maxlength="60">
+        <div class="cup-row"><h2>比赛地图 <small id="map-count"></small></h2>
+          <button type="button" id="cup-random">＋ 随机地图</button></div>
+        <div class="cup-map-picker">
+          <input type="number" step="1" id="cup-seed" aria-label="地图种子" placeholder="输入种子">
+          <button type="button" id="cup-add">添加</button>
+          <select id="cup-history" aria-label="从历史对局添加地图">
+            <option value="">历史地图</option>${history.map(m => `<option value="${m.seed}">${duelNo(m.id)} · ${m.seed}</option>`).join('')}
+          </select>
+        </div><div id="cup-maps"></div>
+        <details class="cup-rules"><summary>比赛规则</summary>
+          <p>每个模型编写一份策略，每次上限 16K，技术错误可自修一次。通过校验后全程冻结。</p>
+          <p>每对选手在每张图交换出生位置打两局。每局最多 80 回合，一击淘汰。胜 3 分，平 1 分，负 0 分。</p>
+          <p>同分依次比较相互交手积分、胜场、主动击杀和更少的自伤。仍相同则并列。比赛中脚本出错判技术负，双方出错均不得分。</p>
+        </details>
+      </section>
+      <section class="cup-panel cup-roster"><div class="cup-row">
+        <h2>参赛模型 <small id="player-count"></small></h2>
+        <button type="button" id="cup-all">全选</button>
+        <button type="button" id="cup-clear">清空</button>
+      </div>
+      <input type="search" id="cup-search" placeholder="搜索模型或平台" aria-label="搜索模型或平台">
+      <div class="cup-models">${models.map((key, i) => {
+        const m = describeModel(key, data.models, data.profiles)
+        const caption = [m.providerLabel, m.source].filter(Boolean).join(' · ')
+        return `<label title="${esc(key)}"><input type="checkbox" value="${i}">${m.icon}
+          <span><strong>${esc(shortModelName(m.model))}</strong><small>${esc(caption)}</small></span></label>`
+      }).join('') || '<p>暂无可用模型，请先在模型中心启用。</p>'}</div></section>
+      <footer><div class="cup-grow"><strong id="cup-total"></strong><small id="cup-cost"></small></div>
+        <button type="submit" class="cup-primary" disabled>开始锦标赛</button></footer>
+    </form>`
+  const form = find('#cup-form'), submit = find('[type=submit]'), seed = find('#cup-seed')
+  const boxes = [...find('.cup-models').querySelectorAll('input')]
+  let saving = false
+  function update() {
+    const n = selected.size, m = maps.size
+    find('#map-count').textContent = m + ' / 10'
+    find('#player-count').textContent = n + ' / ' + models.length
+    find('#cup-total').textContent = sizeText(n,m) + ' · ' + gameCount(n * (n-1) * m)
+    find('#cup-cost').textContent = english ? `${n} initial calls · Repairs extra` : `初始请求 ${n} 次 · 自修另计`
+    submit.disabled = saving || n < 2 || n > 32 || !m || [...maps.values()].includes(null)
+    for (const box of boxes) {
+      box.checked = selected.has(box.value)
+      box.disabled = !box.checked && n >= 32
+    }
+  }
+  function paint() {
+    const list = find('#cup-maps')
+    list.innerHTML = [...maps.keys()].map(s => `<figure>
+      <canvas aria-label="${t('地图')} ${s}" ></canvas><figcaption>#${s}</figcaption>
+      <button type="button" data-remove="${s}" aria-label="${english ? 'Remove map' : '移除地图'} ${s}" >×</button></figure>`).join('')
+    list.querySelectorAll('canvas').forEach((el, i) => {
+      const state = [...maps.values()][i]
+      if (state) renderArena(el, state, s => s)
+    })
+    update()
+  }
+  async function add(value) {
+    error('')
+    if (!Number.isSafeInteger(value)) return error('请输入整数种子')
+    if (maps.has(value) || maps.has(-value)) return error('这张地图已经添加')
+    if (maps.size >= 10) return error('每届最多 10 张地图')
+    maps.set(value, null)
+    paint()
+    try {
+      const state = await request('/api/games/tank/opening?count=2&seed=' + value)
+      if (maps.has(value)) maps.set(value, state)
+      seed.value = ''
+    } catch (e) {
+      maps.delete(value)
+      error(e.message)
+    }
+    paint()
+  }
+  find('#cup-add').onclick = () => add(seed.valueAsNumber)
+  find('#cup-random').onclick = () => add(randomSeed())
+  find('#cup-history').onchange = e => {
+    if (e.target.value) add(Number(e.target.value))
+    e.target.value = ''
+  }
+  seed.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); add(seed.valueAsNumber) }
+  }
+  find('#cup-maps').onclick = e => {
+    const button = e.target.closest('[data-remove]')
+    if (button) { maps.delete(Number(button.dataset.remove)); paint(); error('') }
+  }
+  find('#cup-search').oninput = e => {
+    const q = e.target.value.trim().toLowerCase()
+    boxes.forEach(box => { box.parentElement.hidden = !box.parentElement.textContent.toLowerCase().includes(q) })
+  }
+  find('#cup-all').onclick = () => {
+    boxes.forEach(b => { if (!b.parentElement.hidden && selected.size < 32) selected.add(b.value) })
+    update()
+  }
+  find('#cup-clear').onclick = () => { selected.clear(); update() }
+  find('.cup-models').onchange = e => {
+    const box = e.target
+    if (box.checked) selected.add(box.value)
+    else selected.delete(box.value)
+    update()
+  }
+  form.onsubmit = async e => {
+    e.preventDefault()
+    if (submit.disabled) return
+    saving = true
+    update()
+    try {
+      const created = await post({action:'cup_new', name:find('#cup-name').value.trim(),
+        seeds:[...maps.keys()], models:[...selected].map(i => models[i])})
+      location.replace('?cup=' + created.cup)
+    } catch (ex) { saving = false; update(); error(ex.message) }
+  }
+  await add(current?.seed ?? randomSeed())
+}
+
+
+function name(p) {
+  return shortModelName(p.label)
+}
+
+function player(p, compact = false) {
+  return `<span class="cup-player" title="${esc(p.label)}">${modelLogoSvg(p.model)}
+    <span>${compact ? '' : esc(name(p))} <em>#${p.id + 1}</em></span></span>`
+}
+
+function table(headers, rows, cls = '') {
+  return `<div class="cup-scroll"><table class="${cls}"><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div>`
+}
+
+function rankings(c) {
+  return table(['排名','参赛模型','场次','胜','平','负','胜率','击杀','自伤','积分'],
+    c.standings.map(r => `<tr>
+      <td><b class="rank r${r.played ? r.rank : 0}">${r.played ? r.rank : '–'}</b></td>
+      <td>${player(c.players[r.id])}<small class="cup-record">${r.wins} ${t('胜')} · ${r.draws} ${t('平')} · ${r.losses} ${t('负')}</small></td><td>${r.played}</td>
+      <td>${r.wins}</td><td>${r.draws}</td><td>${r.losses}</td>
+      <td>${pct(r.wins,r.played)}</td><td>${r.kills}</td><td>${r.self}</td>
+      <td class="cup-points">${r.points}</td></tr>`), 'cup-ranks') +
+    '<p class="cup-note">胜 3 分 · 平 1 分 · 负 0 分。同分依次比较相互交手积分、胜场、主动击杀和更少的自伤。</p>'
+}
+
+function matrix(c) {
+  const cells = c.players.map(() => c.players.map(() => [0,0,0]))
+  for (const g of c.games) {
+    if (!g.result) continue
+    for (const s of ['A','B']) {
+      const opp = s === 'A' ? 'B' : 'A'
+      cells[g[s]][g[opp]][s === g.winner ? 0 : g.winner || g.fault ? 2 : 1]++
+    }
+  }
+  return table(['胜 / 平 / 负', ...c.players.map(p => player(p,true))], c.players.map(p =>
+    `<tr><td>${player(p)}</td>${cells[p.id].map(([w,d,l], i) => {
+      if (p.id === i) return '<td>—</td>'
+      const cls = w > l ? 'better' : w < l ? 'worse' : ''
+      return `<td><button class="${cls}" data-pair="${p.id},${i}" title="${esc(name(p))} vs ${esc(name(c.players[i]))}">${w+d+l ? [w,d,l].join(' / ') : '待赛'}</button></td>`
+    }).join('')}</tr>`), 'cup-matrix')
+}
+
+function programming(c) {
+  return table(['参赛模型','策略状态','请求次数','首次通过','技术自修','生成耗时','Token'],
+    c.players.map(p => `<tr><td>${player(p)}</td><td>${status(p.phase, phases[p.phase])}
+      ${p.error ? `<small>${esc(p.error)}</small>` : ''}</td><td>${p.attempts}</td>
+      <td>${p.attempts ? p.attempts === 1 && p.phase === 'ready' ? '是' : '否' : '—'}</td>
+      <td>${p.repaired ? '是' : '—'}</td><td>${p.elapsed != null ? p.elapsed+'s' : p.attempts ? p.seconds+'s' : '—'}</td>
+      <td>${p.tokens?.toLocaleString() ?? '—'}</td></tr>`), 'cup-detail')
+}
+
+function statistics(c) {
+  return table(['参赛模型','场均击杀','场均存活','获胜回合均值','开火率','自伤率','擦弹回合','技术负','沙盒均耗时'],
+    c.standings.map(r => `<tr><td>${player(c.players[r.id])}</td>
+      <td>${r.played ? (r.kills/r.played).toFixed(2) : '—'}</td><td>${avg(r.turns,r.played)}</td>
+      <td>${avg(r.winTurns,r.combatWins)}</td><td>${pct(r.shots,r.turns)}</td>
+      <td>${pct(r.self,r.played)}</td><td>${r.grazes}</td><td>${r.faults}</td>
+      <td>${r.turns ? avg(r.ms,r.turns)+' ms' : '—'}</td></tr>`), 'cup-detail') +
+    '<p class="cup-note">仅统计已结束的比赛。沙盒耗时包含独立进程启动。</p>'
+}
+
+const link = (c,g) => `?cup=${c.id}&duel=${g.number}`
+const clash = (c,g) => `${player(c.players[g.A])}<i>VS</i>${player(c.players[g.B])}`
+const grazes = g => (g.stats.A?.grazes || 0) + (g.stats.B?.grazes || 0)
+function highlights(c) {
+  const played = c.games.filter(g => g.result && !g.fault)
+  if (!played.length) return '<p class="cup-empty">完赛后将自动选出精彩对局</p>'
+  const won = played.filter(g => g.winner)
+  const kills = won.filter(g => g.stats[g.winner]?.kill)
+  const ranks = new Map(c.standings.map(r => [r.id, r.rank]))
+  const upset = g => ranks.get(g[g.winner]) - ranks.get(g[g.winner === 'A' ? 'B' : 'A'])
+  const best = (games, score) => games.reduce((a, b) => !a || score(b) > score(a) ? b : a, null)
+  const leaders = c.standings.slice(0,2).map(r => r.id)
+  const picks = [
+    ['最长对决',best(played, g => g.turn),g => english ? qty(g.turn,'turn') : g.turn+' 回合'],
+    ['最快击杀',best(kills, g => -g.turn),g => english ? 'Turn '+g.turn : '第 '+g.turn+' 回合'],
+    ['反弹绝杀',best(kills.filter(g => g.stats.bounces),g => g.stats.bounces),g => english ? qty(g.stats.bounces,'bounce') : g.stats.bounces+' 次反弹'],
+    ['极限擦弹',best(played.filter(grazes),grazes),g => english ? String(grazes(g)) : grazes(g)+' 车次'],
+    ['爆冷获胜',best(won.filter(g => upset(g)>0),upset),g => english ? qty(upset(g),'place') : '相差 '+upset(g)+' 名'],
+    ['榜首对决',best(played.filter(g => leaders.includes(g.A) && leaders.includes(g.B)),g => g.turn),g => english ? qty(g.turn,'turn') : g.turn+' 回合'],
+  ]
+  return `<div class="cup-highlights">${picks.filter(([,g]) => g).map(([label,g,info]) =>
+    `<a href="${link(c,g)}"><small>${t(label)} · ${duelNo(g.number)}</small><strong>${info(g)} <b>↗</b></strong>
+    <div>${clash(c,g)}</div></a>`).join('')}</div>`
+}
+
+function schedule(c, filter) {
+  const games = c.games.filter(g => (!filter.pair || filter.pair.every(id => g.A === id || g.B === id)) &&
+    (filter.seed === '' || g.seed === Number(filter.seed)))
+  const start = filter.page * 40
+  return `<div class="cup-filters">
+    ${filter.pair ? `<button data-clear>#${filter.pair[0]+1} vs #${filter.pair[1]+1}　×</button>` : ''}
+    <select aria-label="按地图筛选" id="cup-filter"><option value="">全部地图</option>
+      ${c.seeds.map(s => `<option ${String(s) === filter.seed ? 'selected' : ''} value="${s}">${t('地图')} #${s}</option>`).join('')}</select>
+    <span>${gameCount(games.length)}</span>
+    ${games.length>40 ? `<button data-page="-1" ${start ? '' : 'disabled'}>上一页</button>
+      ${filter.page+1} / ${Math.ceil(games.length/40)}
+      <button data-page="1" ${start+40>=games.length ? 'disabled' : ''}>下一页</button>` : ''}
+    </div>` +
+    table(['场次','地图','蓝方','红方','回合','结果',''], games.slice(start,start+40).map(g => {
+      const active = g.turn && !g.result
+      const winner = g.winner === 'A' ? '蓝胜' : '红胜'
+      const result = g.fault ? (g.winner ? (g.fault === 'A' ? '蓝方技术负' : '红方技术负') : '双方技术负') :
+        g.result ? (g.winner ? winner : '平局') : active ? states[c.status] : '待赛'
+      return `<tr><td>${duelNo(g.number)}<small>${english ? 'Round '+g.round : '第 '+g.round+' 轮'}</small></td>
+        <td>#${g.seed}</td><td>${player(c.players[g.A])}</td><td>${player(c.players[g.B])}</td>
+        <td>${g.turn || '—'}</td><td class="side-${g.winner}">${result}</td>
+        <td>${g.turn || g.result ? `<a class="cup-link" href="${link(c,g)}">${active ? '观战' : '回放'} ↗</a>` : '—'}</td></tr>`
+    }), 'cup-schedule')
+}
+
+const tabs = {rank:'积分榜',matrix:'对战矩阵',games:'全部赛程',stats:'数据统计',code:'编程记录',best:'精彩对局'}
+const views = {rank:rankings, matrix, games:schedule, stats:statistics, code:programming, best:highlights}
+
+async function showUsage(c, modal) {
+  const {rows} = await request('/api/games/tank/calls?id=-' + c.id)
+  const models = Object.fromEntries(c.players.map(p => [p.model,p.label]))
+  const seats = Object.fromEntries(c.players.map(p => [String(p.id+1),p.model]))
+  modal.open({
+    match:{id:-c.id, config:{models:seats}}, models, calls:rows, matches:[], currentOnly:true,
+    loadDetail:async (seq,signal) => {
+      const res = await fetch(`/api/games/tank/traces?id=-${c.id}&seq=${seq}`, {cache:'no-store',signal})
+      if (!res.ok) throw Error('读取调用详情失败')
+      return res.json()
+    },
+  })
+}
+
+
+async function showCup(id, modal) {
+  const filter = {pair:null, page:0, seed:''}
+  let c, tab, timer, busy = false, pending = false, userTab = false, lastView = ''
+  header('赛事详情')
+  const content = find('#cup-content')
+  content.innerHTML = `<section id="cup-hero"></section><section class="cup-panel">
+    <nav class="cup-tabs">${Object.entries(tabs).map(([key,label]) =>
+      `<button data-tab="${key}">${label}</button>`).join('')}</nav>
+    <div id="cup-report"></div></section>`
+  function displayReport() {
+    for (const button of root.querySelectorAll('[data-tab]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.tab === tab))
+    }
+    const panel = find('#cup-report')
+    const html = views[tab](c,filter)
+    if (html === lastView) return
+    const prev = find('.cup-scroll')?.scrollLeft || 0
+    panel.innerHTML = lastView = html
+    if (find('.cup-scroll')) find('.cup-scroll').scrollLeft = prev
+  }
+
+  async function render() {
+    const done = c.done
+    const current = c.games[done]
+    const ready = c.players.filter(p => p.phase === 'ready').length
+    const prepared = ready === c.players.length
+    const finished = c.status === 'finished'
+    const progress = status(c.status, c.status !== 'running' ? states[c.status] :
+      !c.active ? '排队中' : prepared ? '进行中' : '编写策略')
+    const caption = finished ? (c.standings[1].rank === 1 ? '并列冠军' : '冠军') : '暂列第一'
+    const leader = c.standings.filter(r => r.rank === 1 && r.played).map(r => name(c.players[r.id])).join('、')
+    const control = c.status === 'running' ? '暂停' : c.status === 'failed' ? '重试并继续' : '继续'
+    const actions = (c.owner ? `<button id="cup-usage">AI 用量</button>
+      ${!finished ? `<button class="cup-primary" id="cup-control">${control}</button>` :
+        '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>'}` : '')
+    if (find('.cup-actions').innerHTML !== actions && !busy) find('.cup-actions').innerHTML = actions
+    document.title = (c.name || defaultTitle(c.id)) + ' · ' + t('坦克大战')
+    const live = prepared && current?.turn > 0
+    const hero = find('#cup-hero')
+    hero.innerHTML = `<div class="cup-summary">
+      <div class="cup-row">${progress}<span>${english ? 'Tournament #'+c.id : '第 '+c.id+' 届'}　·　${date(c.created)}</span></div>
+      <h1>${title(c)}</h1>
+      <div class="cup-info">${sizeText(c.players.length,c.seeds.length)} · ${english ? '1v1 double round robin' : '1v1 双循环'}</div>
+      <div class="cup-progress">
+        <strong>${prepared ? `${done} / ${c.games.length} ${english ? 'games played' : '局已完成'}` : `${english ? 'Ready' : '策略就绪'} ${ready} / ${c.players.length}`}</strong>
+        <span>${prepared ? pct(done,c.games.length) : gameCount(c.games.length)}</span>
+      </div>
+      <progress max="${prepared ? c.games.length : c.players.length}" value="${prepared ? done : ready}"></progress>
+      ${c.error ? `<p>${esc(c.error)}</p>` : ''}
+      </div>
+      ${live ? `<a class="cup-live" href="${link(c,current)}">
+        <canvas aria-label="当前战场"></canvas><div><small>${duelNo(current.number)} · ${english ? 'Turn ' + current.turn : '第 ' + current.turn + ' 回合'}</small>
+        ${clash(c,current)}<strong>进入观战 ↗</strong></div></a>` :
+        `<div class="cup-winner">${trophy}<div><small>${leader ? caption : '编程赛'}</small>
+        <strong>${leader ? esc(leader) : '固定策略 · 双人对决'}</strong></div></div>`}`
+    if (!userTab) tab = prepared ? 'rank' : 'code'
+    displayReport()
+    if (live) {
+      const canvas = find('.cup-live canvas')
+      const {state} = await request(`${api}?id=${id}&duel=${current.number}&turn=${current.turn}`)
+      if (canvas.isConnected) renderArena(canvas, state, s => name(c.players[current[s]]))
+    }
+  }
+  async function refresh() {
+    if (pending) return
+    clearTimeout(timer)
+    pending = true
+    try {
+      const data = await request(api + '?id=' + id + (c ? '&after=' + c.done : ''))
+      if (c) {
+        for (const game of data.games) c.games[game.number - 1] = game
+        data.games = c.games
+        data.standings ??= c.standings
+      }
+      c = data
+      await render()
+      error('')
+    } catch (e) { error(e.message) }
+    finally {
+      pending = false
+      if (c && c.status !== 'finished' && !document.hidden) timer = setTimeout(refresh, c.status === 'running' ? 1500 : 5000)
+    }
+  }
+  root.onclick = async event => {
+    const b = event.target.closest('button')
+    if (!b || busy || !c) return
+    if (b.id === 'cup-control' || b.id === 'cup-usage') {
+      busy = b.disabled = true
+      try {
+        if (b.id === 'cup-usage') await showUsage(c,modal)
+        else {
+          await post({action:c.status === 'running' ? 'cup_pause' : 'cup_resume', cup:c.id})
+          clearTimeout(timer)
+          timer = setTimeout(refresh, 100)
+        }
+      } catch (e) { error(e.message) }
+      finally { busy = b.disabled = false }
+      return
+    }
+    userTab = true
+    if (b.dataset.tab) {
+      tab = b.dataset.tab
+      filter.pair = null
+      filter.page = 0
+    } else if (b.dataset.pair) {
+      tab = 'games'
+      filter.pair = b.dataset.pair.split(',').map(Number)
+      filter.seed = ''
+      filter.page = 0
+    } else if (b.dataset.page) filter.page += Number(b.dataset.page)
+    else if (b.hasAttribute('data-clear')) { filter.pair = null; filter.page = 0 }
+    displayReport()
+  }
+  root.onchange = e => {
+    if (e.target.id !== 'cup-filter') return
+    filter.seed = e.target.value
+    filter.page = 0
+    displayReport()
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearTimeout(timer)
+    else refresh()
+  })
+  await refresh()
+}
+
+export async function openCups(modal) {
+  const id = new URLSearchParams(location.search).get('cup')
+  root.id = 'cup-hall'
+  document.body.appendChild(root)
+  header('锦标赛')
+  try {
+    if (id === 'new') await setup()
+    else if (id) await showCup(Number(id), modal)
+    else {
+      const data = await request(api)
+      if (!data.cups.length && data.owner) await setup()
+      else listing(data)
+    }
+  } catch (e) { error(e.message) }
+}

@@ -8,6 +8,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from games.tank import prompts, ricochet
 from games.tank.ai import decide_turn
+from games.tank.cups import Cups
 
 REPORT_TURNS = 4
 
@@ -79,6 +80,16 @@ class TankManager(ArcadeManager):
             self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
         if "program" not in columns:
             self.db.execute("ALTER TABLE calls ADD COLUMN program TEXT")
+
+        self.cups = Cups(self)
+
+    def start(self):
+        super().start()
+        self.cups.start()
+
+    def close(self):
+        self.cups.close()
+        super().close()
 
     def _loop(self):
         # Warm the worker on the existing game thread, outside HTTP and DB locks.

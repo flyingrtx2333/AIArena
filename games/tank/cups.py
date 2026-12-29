@@ -1,0 +1,375 @@
+"""Durable 1v1 programming tournaments, independent of the free-play supervisor."""
+
+import json
+import logging
+import threading
+import time
+import zlib
+from concurrent.futures import ThreadPoolExecutor, wait
+
+from aiarena.models.catalog import MODELS
+from aiarena.models.model_names import family, program_cast, route_key
+from games.tank import cup_rules, program, ricochet
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tank_cups (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL,
+    seeds TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS cup_players (
+    cup INTEGER NOT NULL, player INTEGER NOT NULL, model TEXT NOT NULL, label TEXT NOT NULL,
+    phase TEXT NOT NULL DEFAULT 'pending', error TEXT NOT NULL DEFAULT '',
+    started INTEGER, repaired INTEGER NOT NULL DEFAULT 0, receipt INTEGER,
+    PRIMARY KEY (cup, player)
+);
+CREATE TABLE IF NOT EXISTS cup_games (
+    cup INTEGER NOT NULL, number INTEGER NOT NULL, round INTEGER NOT NULL,
+    seed INTEGER NOT NULL, a INTEGER NOT NULL, b INTEGER NOT NULL,
+    turn INTEGER NOT NULL DEFAULT 0, winner TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL DEFAULT '', fault TEXT NOT NULL DEFAULT '', stats TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (cup, number)
+);
+CREATE INDEX IF NOT EXISTS pending_cup ON cup_games(cup,number) WHERE result='';
+CREATE TABLE IF NOT EXISTS cup_maps (
+    cup INTEGER NOT NULL, seed INTEGER NOT NULL, opening BLOB NOT NULL,
+    PRIMARY KEY (cup, seed)
+);
+CREATE TABLE IF NOT EXISTS cup_frames (
+    cup INTEGER NOT NULL, number INTEGER NOT NULL, turn INTEGER NOT NULL, state BLOB NOT NULL,
+    PRIMARY KEY (cup, number, turn)
+);
+"""
+
+
+def _pack(state):
+    return zlib.compress(json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode(), 2)
+
+
+def _entry(key):
+    return isinstance(key, str) and "|" in key and key == route_key(key) and key in MODELS
+
+
+class Cups:
+    def __init__(self, manager):
+        self.manager = manager
+        self.db, self.lock = manager.db, manager.lock
+        self.db.executescript(_SCHEMA)
+        self.wake = threading.Event()
+        self.stop = threading.Event()
+        self.worker = None
+        self.active = None
+
+    def start(self):
+        with self.lock, self.db:
+            if self.worker:
+                return
+            # A paid request with no durable receipt must never be silently sent twice.
+            self.db.execute("""UPDATE cup_players SET phase='failed',error='服务重启时请求中断'
+                WHERE phase IN ('writing','repairing')""")
+            self.db.execute("""UPDATE tank_cups SET status='failed',error='部分策略未就绪'
+                WHERE status='running' AND id IN (SELECT cup FROM cup_players WHERE phase='failed')""")
+            self.worker = threading.Thread(target=self._loop, name="TankCups", daemon=True)
+            self.worker.start()
+
+    def close(self):
+        self.stop.set()
+        self.wake.set()
+        if self.worker:
+            self.worker.join()
+
+    def create(self, body):
+        models, seeds, name = body.get("models"), body.get("seeds"), body.get("name", "")
+        if not isinstance(name, str) or len(name.strip()) > 60:
+            raise ValueError("赛事名称最多 60 个字")
+        if not isinstance(models, list) or not 2 <= len(models) <= 32 or not all(map(_entry, models)):
+            raise ValueError("请选择 2 至 32 个已启用的模型")
+        if len(set(models)) != len(models):
+            raise ValueError("请勿重复选择同一模型")
+        if (not isinstance(seeds, list) or not 1 <= len(seeds) <= 10
+                or any(type(s) is not int or abs(s) >= 2**53 for s in seeds)
+                or len(set(map(abs, seeds))) != len(seeds)):
+            raise ValueError("请选择 1 至 10 张不同的地图，种子须为安全整数")
+        try:
+            program.check_sandbox()
+        except (program.BadStrategy, ImportError, OSError):
+            raise ValueError("编程沙盒不可用") from None
+        openings = [(seed, _pack(ricochet.create(seed, "AB", 80))) for seed in seeds]
+        with self.lock, self.db:
+            cid = self.db.execute(
+                "INSERT INTO tank_cups(name,created,seeds,status) VALUES(?,?,?,'running')",
+                (name.strip(), int(time.time()), json.dumps(seeds)),
+            ).lastrowid
+            self.db.executemany("INSERT INTO cup_maps VALUES(?,?,?)",
+                                [(cid, seed, frame) for seed, frame in openings])
+            self.db.executemany("INSERT INTO cup_players(cup,player,model,label) VALUES(?,?,?,?)",
+                                [(cid, i, key, MODELS[key]) for i, key in enumerate(models)])
+            self.db.executemany(
+                "INSERT INTO cup_games(cup,number,round,seed,a,b) VALUES(?,?,?,?,?,?)",
+                ((cid, n, *game) for n, game in enumerate(cup_rules.schedule(len(models), seeds), 1)),
+            )
+        self.wake.set()
+        return cid
+
+    def control(self, body):
+        action = body["action"]
+        if action == "cup_new":
+            return self.create(body)
+        cid = body.get("cup")
+        if type(cid) is not int or not 0 < cid < 2**63:
+            raise ValueError("无效赛事")
+        with self.lock, self.db:
+            if action == "cup_pause":
+                changed = self.db.execute("UPDATE tank_cups SET status='paused' WHERE id=? AND status='running'", (cid,))
+            elif action == "cup_resume":
+                changed = self.db.execute("""UPDATE tank_cups SET status='running',error=''
+                    WHERE id=? AND status IN ('paused','failed')""", (cid,))
+                if changed.rowcount:
+                    self.db.execute("""UPDATE cup_players SET phase='pending',error='',started=NULL
+                        WHERE cup=? AND phase='failed' AND receipt IS NULL""", (cid,))
+            else:
+                raise ValueError("无效赛事操作")
+            if not changed.rowcount:
+                raise ValueError("赛事状态已变更，请刷新")
+        self.wake.set()
+        return cid
+
+    def _running(self, cid):
+        return not self.stop.is_set() and self.db.execute(
+            "SELECT 1 FROM tank_cups WHERE id=? AND status='running'", (cid,)
+        ).fetchone()
+
+    def _loop(self):
+        # One tournament game at a time, two isolated sandbox seats. Never run
+        # physics, network requests or sandbox workers under the free-play lock.
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="Cup") as pool:
+            while not self.stop.is_set():
+                self.wake.clear()
+                if self.stop.is_set():
+                    return
+                with self.lock:
+                    row = self.db.execute("SELECT id FROM tank_cups WHERE status='running' ORDER BY id LIMIT 1").fetchone()
+                    self.active = row[0] if row else None
+                if not row:
+                    self.wake.wait()
+                    continue
+                cid = row[0]
+                try:
+                    self._run(cid, pool)
+                except Exception as exc:
+                    logging.getLogger(__name__).error("Tank cup %s interrupted (%s)", cid, type(exc).__name__)
+                    with self.lock, self.db:
+                        self.db.execute("""UPDATE tank_cups SET status='failed',error='赛事中断，请检查沙盒或存储后继续'
+                            WHERE id=? AND status='running'""", (cid,))
+
+    def _prepare(self, cid, state, player):
+        index, model, repaired = player
+
+        def progress(started, repairing):
+            with self.lock, self.db:
+                if not self._running(cid):
+                    raise program.BadStrategy("已暂停，等待继续")
+                self.db.execute("""UPDATE cup_players SET phase=?, started=coalesce(started,?),
+                    repaired=max(repaired,?) WHERE cup=? AND player=?""",
+                    ("repairing" if repairing else "writing", int(time.time()), repairing, cid, index))
+
+        def save(seat, row, code):
+            # Negative ledger IDs are reserved for tournaments. One receipt per
+            # transport attempt, including invalid code, never copied to a duel.
+            with self.lock, self.db:
+                seq = self.manager._record_call(-cid, 0, seat, row)
+                self.db.execute("UPDATE calls SET trace=?,program=? WHERE seq=?", (row.get("trace"), code, seq))
+                if code:
+                    self.db.execute("""UPDATE cup_players SET receipt=?,phase='ready',error=''
+                        WHERE cup=? AND player=?""", (seq, cid, index))
+
+        def validate(code):
+            for seat in "AB":
+                program.execute(code, views[seat])
+
+        with self.lock:
+            if not self._running(cid):
+                return
+        try:
+            if not _entry(model):
+                raise ValueError
+            features = program.check_sandbox()
+            views = {s: features(state, s) for s in "AB"}
+            program.generate(state, str(index + 1), model, validate, save, progress, can_repair=not repaired)
+            return
+        except program.BadStrategy as exc:
+            error = str(exc)
+        except ValueError:
+            error = "模型或沙盒配置无效"
+        with self.lock, self.db:
+            self.db.execute("UPDATE cup_players SET phase='failed',error=? WHERE cup=? AND player=?",
+                            (error, cid, index))
+
+    def _run(self, cid, pool):
+        with self.lock:
+            pending = self.db.execute(
+                "SELECT player,model,repaired FROM cup_players WHERE cup=? AND phase='pending' ORDER BY player", (cid,)
+            ).fetchall()
+        if pending:
+            opening = self.frame(cid, 1, 0)["state"]
+            jobs = [pool.submit(self._prepare, cid, opening, p) for p in pending]
+            wait(jobs)
+            for job in jobs:
+                job.result()
+        with self.lock, self.db:
+            if not self._running(cid):
+                return
+            scripts = dict(self.db.execute("""SELECT player,program FROM cup_players LEFT JOIN calls ON seq=receipt
+                WHERE cup=?""", (cid,)))
+            if not all(scripts.values()):
+                self.db.execute("UPDATE tank_cups SET status='failed',error='部分策略未就绪' WHERE id=?", (cid,))
+                return
+        while True:
+            with self.lock, self.db:
+                if not self._running(cid):
+                    return
+                game = self.db.execute("""SELECT number,a,b,turn,stats FROM cup_games
+                    WHERE cup=? AND result='' ORDER BY number LIMIT 1""", (cid,)).fetchone()
+                if not game:
+                    self.db.execute("UPDATE tank_cups SET status='finished' WHERE id=?", (cid,))
+                    return
+            self._play(cid, game, scripts, pool)
+
+    def _play(self, cid, game, scripts, pool):
+        number, a, b, turn, raw = game
+        stats = json.loads(raw)
+        state = self.frame(cid, number, turn)["state"]
+        features = program.check_sandbox()
+
+        def decide(seat, player):
+            view = features(state, seat)
+            start = time.perf_counter()
+            action = program.execute(scripts[player], view)
+            return action, round((time.perf_counter() - start) * 1000, 2)
+
+        while True:
+            with self.lock:
+                if not self._running(cid):
+                    return
+            jobs = {s: pool.submit(decide, s, p) for s, p in zip("AB", (a, b))}
+            actions, elapsed, fault = {}, {}, ""
+            for s, job in jobs.items():
+                try:
+                    actions[s], elapsed[s] = job.result()
+                except program.ScriptError:
+                    fault += s
+            if fault:
+                # No synthetic action, kill or mutation of an accepted script.
+                winner = {"A": "B", "B": "A", "AB": ""}[fault]
+                result = f"{fault} 策略执行失败"
+            else:
+                state, _ = ricochet.step(state, actions)
+                cup_rules.accumulate(stats, state, elapsed)
+                winner, result = state["winner"] or "", state["result"] or ""
+                frame = _pack(state)
+            with self.lock, self.db:
+                if not fault:
+                    self.db.execute("INSERT INTO cup_frames VALUES(?,?,?,?)", (cid, number, state["turn"], frame))
+                self.db.execute("""UPDATE cup_games SET turn=?,winner=?,result=?,fault=?,stats=?
+                    WHERE cup=? AND number=?""", (state["turn"], winner, result, fault, json.dumps(stats), cid, number))
+            if result:
+                return
+
+    def frame(self, cid, number, turn):
+        with self.lock:
+            if turn == 0:
+                row = self.db.execute("""SELECT opening FROM cup_games JOIN cup_maps USING(cup,seed)
+                    WHERE cup=? AND number=?""", (cid, number)).fetchone()
+            else:
+                row = self.db.execute("SELECT state FROM cup_frames WHERE cup=? AND number=? AND turn=?",
+                                      (cid, number, turn)).fetchone()
+        if not row:
+            raise ValueError("找不到帧")
+        state = json.loads(zlib.decompress(row[0]))
+        return dict(turn=turn, state=state, events=state.get("events", []))
+
+    def _players(self, cid, owner):
+        players = []
+        rows = self.db.execute("""SELECT p.player,p.model,p.label,p.phase,p.error,p.started,p.repaired,
+            count(c.seq),sum(c.seconds),sum(c.input_tokens + c.output_tokens)
+            FROM cup_players p LEFT JOIN calls c ON c.match_id=? AND c.seat=cast(p.player+1 AS TEXT)
+            WHERE p.cup=? GROUP BY p.player ORDER BY p.player""", (-cid, cid))
+        for i, model, label, phase, error, started, repaired, count, seconds, tokens in rows:
+            if not owner:
+                # The stable entry number disambiguates multiple versions of one family.
+                model = program_cast({str(i+1): model})[0][str(i+1)]
+                label = family(model)
+            player = dict(id=i, model=model, label=label, phase=phase, repaired=bool(repaired),
+                          attempts=count, seconds=round(seconds or 0, 2), tokens=tokens)
+            if phase in ("writing", "repairing"):
+                player["elapsed"] = max(0, int(time.time()) - started)
+            if owner:
+                player["error"] = error
+            players.append(player)
+        return players
+
+    def listing(self, owner):
+        with self.lock:
+            items = []
+            for cid, name, created, seeds, status, count, done, size in self.db.execute("""
+                SELECT id,name,created,seeds,status,count(*),sum(g.result!=''),
+                    (SELECT count(*) FROM cup_players WHERE cup=id)
+                FROM tank_cups JOIN cup_games g ON g.cup=id GROUP BY id ORDER BY id DESC"""):
+                items.append(dict(id=cid, name=name, created=created, seeds=json.loads(seeds),
+                                  status=status, total=count, done=done, size=size))
+        return dict(owner=owner, cups=items)
+
+    def detail(self, cid, owner, after=None):
+        with self.lock:
+            row = self.db.execute("SELECT name,created,seeds,status,error FROM tank_cups WHERE id=?", (cid,)).fetchone()
+            if not row:
+                raise ValueError("找不到赛事")
+            name, created, seeds, status, error = row
+            players = self._players(cid, owner)
+            # Only the first unfinished duel can change. During a long game
+            # a spectator needs neither thousands of fixtures nor a new ranking.
+            current = self.db.execute("""SELECT min(number) FROM cup_games
+                WHERE cup=? AND result=''""", (cid,)).fetchone()[0]
+            total = len(players) * (len(players) - 1) * len(json.loads(seeds))
+            done = current - 1 if current else total
+            if after is not None and not 0 <= after <= done:
+                raise ValueError("无效赛程进度")
+            unchanged = after == done
+            first = done + 1 if unchanged else 1
+            last = total if after is None else done + 1
+            rows = self.db.execute("""SELECT number,round,seed,a,b,turn,winner,result,fault,stats
+                FROM cup_games WHERE cup=? AND number BETWEEN ? AND ? ORDER BY number""",
+                (cid, first, last)).fetchall()
+            active = self.active == cid
+        games = [dict(number=n, round=r, seed=seed, A=a, B=b, turn=t, winner=w, result=res, fault=f,
+                      stats=json.loads(stats)) for n, r, seed, a, b, t, w, res, f, stats in rows]
+        data = dict(id=cid, name=name, created=created, seeds=json.loads(seeds), status=status, active=active,
+                    error=error if owner else "", owner=owner, players=players, done=done)
+        if not unchanged:
+            data["standings"] = cup_rules.standings(len(players), games)
+        data["games"] = games if unchanged else games[after or 0:]
+        return data
+
+    def duel(self, cid, number, owner):
+        with self.lock:
+            row = self.db.execute("""SELECT seed,a,b,turn,winner,result FROM cup_games
+                WHERE cup=? AND number=?""", (cid, number)).fetchone()
+            if not row:
+                raise ValueError("找不到比赛")
+            seed, a, b, turn, winner, result = row
+            players = self._players(cid, owner)
+            status, created = self.db.execute("SELECT status,created FROM tank_cups WHERE id=?", (cid,)).fetchone()
+            running = self.active == cid and status == "running" and not result
+            # Display the frozen request policy even if the model settings later change.
+            policies = {}
+            for player, response in self.db.execute("""SELECT player,response FROM cup_players
+                    JOIN calls ON receipt=seq WHERE cup=? AND player IN (?,?)""", (cid, a, b)):
+                data = json.loads(response)
+                policies["A" if player == a else "B"] = {k: data[k] for k in ("requested", "limit", "supported")}
+        models = {s: players[i]["model"] for s, i in zip("AB", (a, b))}
+        config = dict(seats=list("AB"), models=models, max_turns=80, decision_mode="program")
+        match = dict(id=number, seed=seed, created=created, config=config, latest=turn,
+                     winner=winner, result=result, usage=dict(count=0))
+        return dict(id=number, spectator=True, matches=[match], speed=1, profiles={}, streams={}, busy=False,
+                    running=running, error="", cloudReplay=False, program_policy=dict(match=number, seats=policies),
+                    models={players[i]["model"]: players[i]["label"] for i in (a, b)})
