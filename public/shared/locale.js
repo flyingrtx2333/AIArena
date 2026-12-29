@@ -2,6 +2,11 @@
 // remembers a preference, so shared links stay reproducible.
 export const english = document.documentElement.lang === 'en'
 
+// Packed pages inline their first-screen styles. Enable the rest in the
+// same cascade position when the first shared module runs.
+const dialogs = document.getElementById('arena-dialogs')
+if (dialogs) dialogs.media = 'all'
+
 // This module runs on every page. Show a delayed, non-blocking signal while
 // waiting for the next document, including script-driven room and replay links.
 let routeTimer

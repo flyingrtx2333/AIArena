@@ -75,6 +75,7 @@
 !/checks/hub.cjs
 !/checks/usage-modal.cjs
 !/checks/loading.cjs
+!/checks/load-times.cjs
 !/checks/owner.cjs
 !/checks/members.cjs
 !/checks/bubble.cjs
@@ -105,9 +106,8 @@
 !/docs/
 !/docs/game-video-workflow.md
 !/docs/replays.md
-!/docs/mafia-dialogue-plan.md
+!/docs/mafia-dialogue-study.md
 !/docs/mystery-dialogue.md
-!/docs/ios-plan.md
 !/ios/
 !/ios/**/
 !/ios/**/*.swift

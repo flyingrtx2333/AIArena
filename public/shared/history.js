@@ -2,8 +2,6 @@ import { setupResults } from "./history-results.js"
 import { games } from './game-icons.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
 
-const dialogs = document.getElementById('history-dialogs')
-if (dialogs) dialogs.media = 'all'
 // The search form, timestamps and model logos do not depend on the account.
 import('./navigation.js').then(({ startNavigation }) => startNavigation()).catch(() => {
   const account = document.getElementById('account')

@@ -18,6 +18,27 @@ final class HistoryTests: XCTestCase {
     ]
   }
 
+  func testBatchIndexAndLegacyResponse() throws {
+    let metadata: [[String: Any]] = [["game": "mafia", "id": 3, "created": 103, "finished": false]]
+    let games: [String: Any] = [
+      "mafia": ["matches": [row(3, done: false)], "running": true, "id": 3] as [String: Any],
+      "tank": ["matches": []],
+      "junqi": ["matches": "unavailable"],
+    ]
+    let payload: [String: Any] = ["matches": metadata, "games": games]
+    let index = try HistoryIndex(data: JSONSerialization.data(withJSONObject: payload))
+    let entries = try XCTUnwrap(index.games[.mafia])
+    let entry = try XCTUnwrap(entries.first)
+    XCTAssertTrue(entry.live)
+    XCTAssertEqual(entry.tokens, 19557)
+    XCTAssertNotNil(index.metadata[entry.id])
+    XCTAssertTrue(try XCTUnwrap(index.games[.tank]).isEmpty)
+    XCTAssertNil(index.games[.junqi])
+    let legacy = try HistoryIndex(data: JSONSerialization.data(withJSONObject: ["matches": metadata]))
+    XCTAssertNotNil(legacy.metadata[entry.id])
+    XCTAssertTrue(legacy.games.isEmpty)
+  }
+
   func testCompleteHistoryAndExactSearch() throws {
     var rows = (1...26).map { row($0) }
     rows.append(row(1))

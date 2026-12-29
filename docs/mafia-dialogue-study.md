@@ -1,6 +1,6 @@
-# 狼人杀 AI 玩家与对话自然度实施计划
+# 狼人杀 AI 玩家与对话自然度研究记录
 
-**实施与复核 · 2026-12-27**　适用真人房、纯 AI 局、直播与回放。前十节保留设计和验收目标，[第 11 节](#results) 记录实际版本、测量口径与未完成的验证。
+**2026-12-27**　[实施结果与实测记录](#results)列出了实测版本、测量口径与未完成的验证。前十节保留当时的设计和验收目标。
 
 ## 01　每句都听，按序开麦
 
@@ -249,7 +249,7 @@
 - [第 29 局第 13 步](https://arena.flyingrtx.com/games/mafia?match=29&replay&turn=13&paused=1) 有人说反票型，还想追问已出局的人。v5 在旧笔记和可见原话之后给出当前桌面，用昵称列出已公布投向、已出局者、闭麦者和后续麦序。口头谎报或记错仍可能发生，系统不改写台词。
 - [第 30 局第 5 步](https://arena.flyingrtx.com/games/mafia?match=30&replay&turn=5&paused=1) 有对具体刀口来源的追问，后面也连续出现观望式收尾。固定首夜验人做三种开场复测，曾出现八人局谈警徽。补充无警长板规和查验对象昵称后三次均报出同一查杀，仍有过度解释。这是定点回归，不能证明所有场景都更自然。
 - 另跑一局隔离真人房，由脚本操作一席，另七席使用真实模型。保留真人点名原文，昵称正确指向 Gemini，21 步结算。全部 22 帧按参与者权限核对，赛后追问的首日投向与票据一致。没有邀请真人评测。
-- 独立发布目录通过 206 项 Python 测试、42 项前端测试，以及 Chrome 狼人杀与多人房间检查。新版请求构造见 [dialogue.py](../games/mafia/dialogue.py)，故障和规则回归见 [test_mafia_dark.py](../checks/test_mafia_dark.py)。可用存档字段 `dialogue_off` 分别停用 `brief`、`light`、`parallel`、`focus` 做隔离验证，线上旧局不切换协议。
+- 独立发布目录通过 206 项 Python 测试、42 项前端测试，以及 Chrome 狼人杀与多人房间检查。现行请求构造见 [player.py](../games/mafia/player.py)，故障和规则回归见 [test_mafia_dark.py](../checks/test_mafia_dark.py)。可用存档字段 `dialogue_off` 分别停用 `brief`、`light`、`parallel`、`focus` 做隔离验证，线上旧局不切换协议。
 
 ### 评估边界
 

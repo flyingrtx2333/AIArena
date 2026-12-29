@@ -158,7 +158,8 @@ class Social(unittest.TestCase):
             self.send(self.host, "raise", match=view["match"], floor="stale")
         self.assertEqual(self.api._load(self.id)["ticket"], d["ticket"])
 
-    def test_debrief_real_transport_uses_configured_budget(self):
+    @patch.object(ai.connections, "game_options", return_value={})
+    def test_debrief_real_transport_uses_configured_budget(self, overrides):
         state = engine.standard(4)
         state.update(result="平局", win_reason="测试")
         answer = {"choices": [{"message": {"content": '{"speech":"晚上好。"}'}, "finish_reason": "stop"}]}

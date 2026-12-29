@@ -1,6 +1,6 @@
 import Foundation
 
-struct HistoryMetadata: Decodable {
+struct HistoryMetadata {
   let game: String
   let id, created: Int
   let status: String?
@@ -9,15 +9,46 @@ struct HistoryMetadata: Decodable {
   let estimated: Bool?
   var key: String { (game == "tank" ? "" : game + "-") + "\(id)-\(created)" }
   var state: String { status ?? (finished == true ? "finished" : "paused") }
+}
 
-  static func load() async throws -> [String: Self] {
-    struct Response: Decodable { let matches: [HistoryMetadata] }
-    let url = Hub.origin.appending(path: "/api/hub/history")
-    let (data, response) = try await URLSession.shared.data(from: url)
+struct HistoryIndex {
+  let metadata: [String: HistoryMetadata]
+  let games: [Game: [HistoryEntry]]
+
+  init(data: Data) throws {
+    // Decode once off the main actor. Only parsed entries reach the UI.
+    guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let matches = root["matches"] as? [[String: Any]]
+    else { throw ArenaError.invalid }
+    var times = [String: HistoryMetadata]()
+    for row in matches {
+      guard let game = row["game"] as? String, let id = row["id"] as? Int,
+        let created = row["created"] as? Int else { continue }
+      let item = HistoryMetadata(
+        game: game, id: id, created: created, status: row["status"] as? String,
+        finished: row["finished"] as? Bool, ended: row["ended"] as? Int, estimated: row["estimated"] as? Bool)
+      times[item.key] = item
+    }
+    metadata = times
+    var parsed = [Game: [HistoryEntry]]()
+    for (key, value) in root["games"] as? [String: Any] ?? [:] {
+      guard let game = Game(rawValue: key), let status = value as? [String: Any],
+        status["matches"] is [Any] else { continue }
+      parsed[game] = try HistoryEntry.entries(game, status: Field(status))
+    }
+    games = parsed
+  }
+
+  static func load(_ filter: Game?) async throws -> Self {
+    var query = [URLQueryItem(name: "details", value: "1")]
+    if let filter { query.append(URLQueryItem(name: "game", value: filter.id)) }
+    let url = Hub.origin.appending(path: "/api/hub/history").appending(queryItems: query)
+    var request = URLRequest(url: url, timeoutInterval: 12)
+    request.httpShouldHandleCookies = false
+    let (data, response) = try await URLSession.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200,
       response.url?.host == Hub.origin.host, data.count < 16_000_000 else { throw ArenaError.invalid }
-    let rows = try JSONDecoder().decode(Response.self, from: data).matches
-    return Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
+    return try Self(data: data)
   }
 }
 

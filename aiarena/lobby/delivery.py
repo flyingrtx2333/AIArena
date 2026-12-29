@@ -18,7 +18,7 @@ ROOT = assets.ROOT
 PACK = ROOT.parent / "tools/web/pack.cjs"
 SCRIPT = re.compile(r'<script type="module" src="(/[\w./-]+\.js)"')
 STYLE = re.compile(r'<link rel="stylesheet" href="(/[\w./-]+\.css)"\s*/?>')
-HISTORY_DIALOGS = ("/shared/arena.css", "/shared/account.css")
+NAV_DIALOGS = ("/shared/arena.css", "/shared/account.css")
 
 
 @dataclass(frozen=True)
@@ -42,8 +42,6 @@ def prepare_page(template, data, sheets):
     # It need not delay the history module's execution.
     if "/shared/history.js" in scripts and "/shared/navigation.js" in entries:
         pending.insert(0, entries["/shared/navigation.js"])
-        # Discover the locale entry before the lower-priority navigation graph.
-        template = template.replace("<!--hints-->", "").replace("</head>", "<!--hints--></head>")
     links = []
     seen = set()
     # Only follow static imports. Keep account dialogs and 3D previews lazy.
@@ -61,10 +59,10 @@ def prepare_page(template, data, sheets):
     groups = style_groups(template)
     css = sheets[groups[0]]
     if len(groups) == 2:
-        # The history table is server-rendered. Paint it with the document,
-        # without blocking on the shared modal and model editor styles.
+        # Paint the navigation and first screen without waiting for the
+        # shared game shell, account dialogs and model editor.
         critical = data["files"][sheets[groups[1]]]
-        style = (f'<link rel="stylesheet" href="{css}" media="print" id="history-dialogs">'
+        style = (f'<link rel="stylesheet" href="{css}" media="print" id="arena-dialogs">'
                  f'<style>{critical}</style>')
     else:
         style = f'<link rel="stylesheet" href="{css}">'
@@ -75,13 +73,13 @@ def prepare_page(template, data, sheets):
 
 def style_groups(template):
     styles = tuple(STYLE.findall(template))
-    if "/shared/history.css" in styles:
-        return (HISTORY_DIALOGS, tuple(path for path in styles if path not in HISTORY_DIALOGS))
+    if "/shared/navigation.css" in styles:
+        critical = tuple(path for path in styles if path not in NAV_DIALOGS)
+        return NAV_DIALOGS, ("/shared/base.css", *critical)
     return (styles,)
 
 
-def build():
-    templates = {route: pages.shell(route) for route in pages.PAGES if route != "/games/strike"}
+def _pack(templates, icon):
     scripts = sorted({src for html in templates.values() for src in SCRIPT.findall(html)})
     styles = sorted({group for html in templates.values() for group in style_groups(html)})
     node = shutil.which("node") or "/opt/homebrew/bin/node"
@@ -96,14 +94,30 @@ def build():
     sheets = {group: entries[f"style:{i}"] for i, group in enumerate(styles)}
     if not all(entries[src] in files for src in scripts) or not all(p in files for p in sheets.values()):
         raise ValueError("incomplete assets")
-    inputs = [PACK, ROOT / "shared/navigation.html", ROOT / "mark.svg"]
-    inputs.extend(ROOT / name for name in data["inputs"] + list(pages.PAGES.values()))
-    # The browser otherwise discovers this 300-byte icon after the load event.
-    icon = "data:image/svg+xml;base64," + base64.b64encode((ROOT / "mark.svg").read_bytes()).decode()
     prepared = {}
     for route, html in templates.items():
         page, links = prepare_page(html, data, sheets)
         prepared[route] = (page.replace('"/mark.svg"', f'"{icon}"'), links)
+    return files, prepared, data["inputs"]
+
+
+def build():
+    # A single graph fragments every game into tiny chunks shared with the
+    # lobby. Share code within each group and publish the two builds atomically.
+    lobby, games = {}, {}
+    for route in pages.PAGES:
+        if route != "/games/strike":
+            group = games if route.startswith("/games/") else lobby
+            group[route] = pages.shell(route)
+    icon = "data:image/svg+xml;base64," + base64.b64encode((ROOT / "mark.svg").read_bytes()).decode()
+    files, prepared = {}, {}
+    inputs = {PACK, ROOT / "shared/navigation.html", ROOT / "mark.svg"}
+    inputs.update(ROOT / name for name in pages.PAGES.values())
+    for templates in (lobby, games):
+        chunks, pages_ready, sources = _pack(templates, icon)
+        files.update(chunks)
+        prepared.update(pages_ready)
+        inputs.update(ROOT / name for name in sources)
     return Build(files, prepared, {p: p.stat().st_mtime_ns for p in inputs})
 
 

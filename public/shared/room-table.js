@@ -1,8 +1,9 @@
+import { roomRequest as request } from './room-api.js'
 import { confirmAction, confirmReset } from './dialog.js'
 import { roomSocial } from './room-social.js'
 import { gameReady } from './game-loading.js'
 import { english, localPath, t } from '/shared/locale.js'
-import { escHtml as esc } from '/shared/providers-modal.js'
+import { escHtml as esc } from '/shared/model-text.js'
 import { avatarStyle } from '/shared/avatars.js'
 import { roomPlayers, logo } from '/shared/room-players.js'
 import { newRoom, roomCode } from './room-links.js'
@@ -23,19 +24,6 @@ async function withButton(button, task) {
     button.removeAttribute('aria-busy')
     button.disabled = false
   }
-}
-
-async function request(action, body = {}, signal) {
-  const res = await fetch('/api/rooms', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, ...body }),
-    signal: signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
-  })
-  const result = await res.json()
-  if (res.status === 403) throw Object.assign(Error('邀请已失效或你已离开房间'), { expired: true })
-  if (!res.ok) throw Error(result.error || '房间操作失败')
-  return result
 }
 
 export function createRoomTable({
@@ -134,7 +122,7 @@ export function createRoomTable({
     // still send the original placeholder. Never substitute a login identifier.
     const host = next.seats?.[next.me]
     if (next.owner && host?.host && host.avatar && host.name === '房主' && !host.alias) {
-      hostNickname ??= fetch('/api/hub/summary', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
+      hostNickname ??= fetch('/api/hub/navigation', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
         .then(res => res.json()).then(({ account }) => account?.name).catch(() => '')
       const nick = await hostNickname
       if (nick && !Object.values(next.seats).some(p => p.name.toLowerCase() === nick.toLowerCase())) host.name = nick

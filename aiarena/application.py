@@ -290,5 +290,9 @@ class Application:
             for game in arena_pages.PUBLIC_GAMES:
                 self.page_matches(game, limit=5)
                 self.public_archives[game].history(self.sources[game].status)
+            # Populate the shared public match listings after the lightweight
+            # lobby. First visits to a game and the native history reuse them.
+            for game, archive in self.public_archives.items():
+                archive.status(self.sources[game])
         except Exception as exc:
             print(f"Lobby warmup skipped ({type(exc).__name__})", flush=True)

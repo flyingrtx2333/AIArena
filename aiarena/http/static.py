@@ -93,6 +93,7 @@ def render(request, role, page, url):
                 request.app.page_matches,
                 delivery=request.server.bundles,
                 guest=lobby.guest_navigation(request, role, page[1]),
+                save_data=request.headers.get("Save-Data") == "on",
             ),
             mime="text/html; charset=utf-8",
             cache="private, no-store",

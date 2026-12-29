@@ -5,8 +5,16 @@ import zlib
 from copy import deepcopy
 
 from aiarena.cast import expressions
-from games.junqi import marks, table
+from games.junqi import marks, room_usage, table
 from games.junqi.engine import public_state, replay_hq
+
+
+REPLAY_TABLE = "junqi_replays"
+USAGE_ACTION = "junqi_usage"
+
+
+def read_usage(db, audience, seq, owner, *, replay):
+    return room_usage.read(db, audience.get("matchTag"), seq, owner, replay=replay)
 
 
 def initialize(db):

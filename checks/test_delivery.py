@@ -172,12 +172,25 @@ class Packed(unittest.TestCase):
         for route in ("/", "/history", "/rooms", "/watch"):
             with self.subTest(route=route):
                 markup = "".join(self.bundle.prepare(route))
+                self.assertIn('media="print" id="arena-dialogs"', markup)
+                self.assertIn(".ar-skeleton", markup)
+                self.assertIn("@keyframes ar-spin", markup)
                 urls = re.findall(r'(/_assets/[^"]+\.js)"', markup)
                 scripts = [self.bundle.lookup(url) for url in urls]
                 self.assertFalse(any(b"providers-modal" in body for body in scripts))
                 self.assertNotIn("/shared/providers-modal.js", assets.preload_modules(pages.shell(route)))
                 # The locale module is already shared by the page entry.
                 self.assertEqual(len(urls), len(set(urls)) + 1)  # page script and its preload
+
+    def test_room_covers_only_for_hall(self):
+        def render(query="", **options):
+            return pages.render("zh-CN", "/rooms", query, lambda *args: [],
+                                delivery=self.bundle, **options).decode()
+
+        covers = re.findall(r'as="image" href="/shared/room-(\w+).webp"', render())
+        self.assertCountEqual(covers, pages.ROOM_GAMES)
+        for markup in (render("game=mafia"), render("id=abc"), render(save_data=True)):
+            self.assertNotIn('as="image" href="/shared/room-', markup)
 
     def test_media_and_lazy_imports(self):
         html, hints = self.bundle.prepare("/games/mafia")

@@ -2,6 +2,7 @@
 
 import json
 import random
+import sqlite3
 import string
 import tempfile
 import threading
@@ -197,6 +198,57 @@ class Table(unittest.TestCase):
 
     def start(self):
         return self.send(self.host, "start", ticket=self.send(self.host)["ticket"])
+
+    def test_index_follows_host_and_preserves_room_times(self):
+        now = int(time.time())
+        with patch.object(rooms.time, "time", return_value=now):
+            self.create()
+        self.join()
+        index, _ = self.api.request(self.guest, "spectator", {"action": "index"},
+                                    avatars_for=lambda accounts: {"owner": "qwen"})
+        row, = index["rooms"]
+        self.assertEqual(row["createdAt"], now)
+        self.assertIsNone(row["lastEndedAt"])
+        self.assertEqual(row["hostAvatar"], "qwen")
+        self.assertFalse(row["host"])
+        self.send(self.host, "transfer", seat="B", ticket=self.send(self.host)["ticket"])
+        row, = self.send(self.host, "index")["rooms"]
+        self.assertEqual(row["hostName"], "七七")
+        self.assertIsNone(row["hostAvatar"])
+        self.assertFalse(row["host"])
+
+        room = self.api._load(self.rid)
+        for offset in (10, 30):
+            room["phase"] = "finished"
+            with patch.object(rooms.time, "time", return_value=now + offset):
+                self.api._save(room)
+            with patch.object(rooms.time, "time", return_value=now + offset + 5):
+                self.api._save(room)
+            self.assertEqual(self.send(self.host, "index")["rooms"][0]["lastEndedAt"], now + offset)
+            rooms._lobby(room)
+            self.api._save(room)
+            row, = self.send(self.guest, "index")["rooms"]
+            self.assertEqual((row["createdAt"], row["lastEndedAt"]), (now, now + offset))
+
+    def test_directory_invalidates_on_external_write_rollback_and_expiry(self):
+        self.create()
+        db = self.api.db
+
+        def rooms_for_host():
+            return self.send(self.host, "index")["rooms"]
+
+        self.assertTrue(rooms_for_host())
+        with patch.object(rooms, "TTL", -60):
+            self.assertEqual(rooms_for_host(), [])
+        db.execute("DELETE FROM rooms")
+        self.assertEqual(rooms_for_host(), [])
+        db.rollback()
+        self.assertTrue(rooms_for_host())
+        writer = sqlite3.connect(self.path)
+        self.addCleanup(writer.close)
+        with writer:
+            writer.execute("DELETE FROM rooms")
+        self.assertEqual(rooms_for_host(), [])
 
     def test_multi_room_cap_and_independent_invitations(self):
         invitations = {}
@@ -1260,7 +1312,9 @@ class Table(unittest.TestCase):
                 self.assertEqual(move.get("speech"), speech)
                 self.assertNotIn("PRIVATE", str(row))
 
-    def test_mafia_exhausted_seer_never_peeks_or_repeats_a_sealed_choice(self):
+    @patch("aiarena.models.connections.game_options", return_value={})
+    @patch("aiarena.models.connections.settings", return_value={"mode": "auto", "effort": "low", "budget": 4096})
+    def test_mafia_exhausted_seer_never_peeks_or_repeats_a_sealed_choice(self, settings, overrides):
         key = "openrouter|z-ai/glm-5.3-flash"
         metered = []
         self.api.meter = lambda game, model, record: metered.append(record["usage"]["output"])

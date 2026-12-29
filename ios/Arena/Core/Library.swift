@@ -265,12 +265,26 @@ import SwiftUI
     loadingHistory = true
     incompleteHistory = false
     let games = hub.games.filter { filter == nil || filter == $0 }
-    if let metadata = try? await HistoryMetadata.load(), token == indexTask { historyMetadata = metadata }
     defer { if indexTask == token { loadingHistory = false } }
-    for start in stride(from: 0, to: games.count, by: 3) {
+    let index = try? await HistoryIndex.load(filter)
+    guard !Task.isCancelled, token == indexTask else { return }
+    if let index {
+      if let filter {
+        historyMetadata = historyMetadata.filter { $0.value.game != filter.id }
+        historyMetadata.merge(index.metadata) { _, new in new }
+      } else {
+        historyMetadata = index.metadata
+      }
+    }
+    // Older deployments return timestamps only. Retry only missing games,
+    // keeping the bounded parallelism of the individual status requests.
+    let loaded = index?.games.filter { games.contains($0.key) } ?? [:]
+    applyHistory(loaded)
+    let missing = games.filter { loaded[$0] == nil }
+    for start in stride(from: 0, to: missing.count, by: 3) {
       guard !Task.isCancelled, token == indexTask else { return }
       await withTaskGroup(of: (Game, [HistoryEntry]?).self) { group in
-        for game in games.dropFirst(start).prefix(3) {
+        for game in missing.dropFirst(start).prefix(3) {
           group.addTask {
             let result = try? await HistoryEntry.entries(game, status: MatchService.shared.read(game, "status"))
             return (game, result)
@@ -279,13 +293,23 @@ import SwiftUI
         for await (game, rows) in group {
           guard !Task.isCancelled, token == indexTask else { return }
           if let rows {
-            historyEntries = historyEntries.filter { $0.value.replay.kind != game }
-            for row in rows { historyEntries[row.id] = row }
-            archives[game] = rows.filter { $0.replay.turns > 0 || $0.live }.map(\.replay)
+            applyHistory([game: rows])
           } else { incompleteHistory = true }
         }
       }
     }
+  }
+  private func applyHistory(_ loaded: [Game: [HistoryEntry]]) {
+    guard !loaded.isEmpty else { return }
+    var entries = historyEntries.filter { _, row in
+      guard let game = row.replay.kind else { return true }
+      return loaded[game] == nil
+    }
+    for (game, rows) in loaded {
+      for row in rows { entries[row.id] = row }
+      archives[game] = rows.filter { $0.replay.turns > 0 || $0.live }.map(\.replay)
+    }
+    historyEntries = entries
   }
   var allReplays: [Replay] {
     let available = Set(hub.games)

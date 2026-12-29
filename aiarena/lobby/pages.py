@@ -11,7 +11,7 @@ from aiarena.matches import history
 from aiarena.matches.replay_cache import PUBLIC_MATCH
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC as ROOT
-from aiarena.registry import CATALOG, PUBLIC_GAMES, REGISTRY
+from aiarena.registry import CATALOG, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
 
 ORIGIN = "https://arena.flyingrtx.com"
 EN_BYTES = (ROOT / "shared/en.json").read_bytes()
@@ -400,8 +400,8 @@ def shell(route):
         )
     return template.replace(
         "</head>",
-        '<link rel="stylesheet" href="/shared/locale.css">\n<!--hints-->'
-        '<script type="module" src="/shared/locale.js"></script>\n</head>',
+        '<link rel="stylesheet" href="/shared/locale.css">\n'
+        '<script type="module" src="/shared/locale.js"></script>\n<!--hints--></head>',
     )
 
 
@@ -576,9 +576,14 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         endpoints = ["status"]
         if REGISTRY[game].info in ("rules", "map"):
             endpoints.append(REGISTRY[game].info)
+        # Reserve the first connections for small boot requests. Large script
+        # chunks and optional replay frames can otherwise queue the status.
+        def preload(paths):
+            return "".join(f'<link rel="preload" as="fetch" crossorigin href="{api}/{path}">' for path in paths)
+
+        hints = preload(endpoints) + hints
         if match and not save_data:
-            endpoints.extend(_replay_reads(game, match, params, spectator))
-        hints += "".join(f'<link rel="preload" as="fetch" crossorigin href="{api}/{path}">' for path in endpoints)
+            hints += preload(_replay_reads(game, match, params, spectator))
         if game in ("tetris", "tank", "mafia") and not save_data and not {"room", "play"}.intersection(params):
             players = ()
             if match:
@@ -589,6 +594,13 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             # Larger casts start via warmPortraits as soon as the status arrives.
             if len(players) <= 2 and params.get("portraits", [""])[0] != "3d":
                 hints += assets.portrait_hints(players)
+    if route == "/rooms" and not save_data and not {"id", "game"}.intersection(params):
+        # Start covers in parallel with JS and the private index. An invitation
+        # or a direct create normally redirects without showing these cards.
+        hints += "".join(
+            f'<link rel="preload" as="image" href="/shared/room-{game}.webp" fetchpriority="low">'
+            for game in ROOM_GAMES
+        )
     template = template.replace("<!--hints-->", hints)
     template = template.replace(
         "<!--locale-->", _switch(lang, _page_path(route, match, page))

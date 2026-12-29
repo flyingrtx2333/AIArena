@@ -1,3 +1,5 @@
+import { roomRequest as rooms } from './room-api.js'
+import { avatarStyle } from './avatars.js'
 import { guestNavigation, revealCovers, startNavigation } from './navigation.js'
 import { english, localPath, t } from './locale.js'
 import { games as icons } from './game-icons.js'
@@ -17,19 +19,6 @@ const submit = form.querySelector('button')
 const arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
 const params = new URLSearchParams(location.search)
 const hash = new URLSearchParams(location.hash.slice(1))
-
-async function rooms(action, extra = {}) {
-  const response = await fetch('/api/rooms', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, ...extra }),
-    signal: AbortSignal.timeout(12000),
-  })
-  if (response.status === 403) throw Error('邀请已失效或你已离开房间')
-  const data = await response.json()
-  if (!response.ok) throw Error(data.error || '无法读取房间')
-  return data
-}
 
 // Resolve legacy invitations and pasted links locally. Never navigate to an
 // arbitrary pasted URL or send a seat token in a query string.
@@ -188,6 +177,16 @@ async function follow(pass) {
   watchTimer = setTimeout(() => follow(pass), 2000)
 }
 
+function roomTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '—'
+  const date = new Date(seconds * 1000)
+  const pad = n => String(n).padStart(2, '0')
+  const year = date.getFullYear() === new Date().getFullYear() ? '' : date.getFullYear() + '/'
+  const stamp = year + pad(date.getMonth() + 1) + '/' + pad(date.getDate()) + ' ' +
+    pad(date.getHours()) + ':' + pad(date.getMinutes())
+  return `<time datetime="${date.toISOString()}" title="${esc(date.toLocaleString())}">${stamp}</time>`
+}
+
 function renderRooms(list) {
   const choose = params.get('choose')
   if (choose && list.some(r => r.game === choose)) {
@@ -200,16 +199,23 @@ function renderRooms(list) {
   $('room-list').innerHTML = list.map(room => {
     const label = room.paused ? '暂停中' : { lobby: '选人中', playing: '进行中', finished: '已结束' }[room.phase]
     const action = room.phase === 'playing' ? '返回对局' : '返回房间'
-    const host = room.hostName && room.hostName !== '房主' ? ' · ' + esc(room.hostName) : ''
-    const role = room.host ? t('房主') : t('已加入') + host
+    const name = room.hostName && room.hostName !== '房主' ? room.hostName : ''
+    const face = room.hostAvatar || !name ? avatarStyle(room.hostAvatar) : ''
     const count = english ? room.count + (room.count === 1 ? ' human' : ' humans') + ' · ' + room.size + ' seats'
       : room.count + ' 位真人 · ' + room.size + ' 席'
     return `<div class="hall-row"><a href="${roomPath(room)}" class="hall-room" data-phase="${room.phase}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${icons[room.game] || ''}</svg>
       <strong>${esc(t(room.title))} <code translate="no">${esc(roomCode(room))}</code></strong>
-      <span class="room-meta"><small translate="no">${role}</small>
-        <span class="room-count">${count}</span>
-        <span class="room-phase">${t(label)}</span></span>
+      <span class="room-host">
+        <i aria-hidden="true" ${room.host && !room.hostAvatar ? 'data-own-avatar' : ''} style="${face}">${face ? '' : esc(Array.from(name)[0])}</i>
+        <small>${t('房主')}${name ? ' · ' : ''}<span translate="no">${esc(name)}</span></small>
+      </span>
+      <small class="room-dates">
+        <span>${english ? 'Created' : '创建'} ${roomTime(room.createdAt)}</span>
+        <span>${english ? 'Last ended' : '上局结束'} ${roomTime(room.lastEndedAt)}</span>
+      </small>
+      <span class="room-meta"><span class="room-phase">${t(label)}</span>
+        <span class="room-count">${count}</span></span>
       <span class="room-action">${t(action)} ${arrow}</span></a>
       ${room.host ? `<button type="button" class="hall-close" aria-haspopup="dialog"
         aria-label="${t('解散房间')} ${esc(t(room.title))} ${esc(roomCode(room))}">${t('解散房间')}</button>` : ''}
@@ -340,6 +346,13 @@ async function openHall() {
   status.textContent = message
   status.hidden = !message
   const summary = await navigation
+  // Older servers omit the host avatar. Never block the room list on account data.
+  if (summary?.account?.avatar) {
+    for (const face of $('room-list').querySelectorAll('[data-own-avatar]')) {
+      face.style.cssText = avatarStyle(summary.account.avatar)
+      face.textContent = ''
+    }
+  }
   if (!index.owner && summary?.can_login) {
     for (const button of $('room-games').querySelectorAll('button')) button.disabled = false
   }

@@ -1,4 +1,4 @@
-"""Match times and small, public headers for the history page only."""
+"""Match times, history headers and the public match index for web and iOS."""
 
 import json
 
@@ -81,3 +81,41 @@ def private_matches(game, records):
         row["started"] = starts[row["id"]]
         row["created"] = row["started"] or row["ended"]
     return rows
+
+
+def _match_details(row):
+    # Only fields used by the native history list and its expanded scorecard.
+    fields = ("id", "created", "latest", "seed", "day", "winner", "result", "summary", "names", "seats")
+    match = {key: row[key] for key in fields if key in row}
+    config = row["config"]
+    match["config"] = {k: config[k] for k in ("models", "seats", "limit", "max_turns", "max_days") if k in config}
+    usage = row.get("usage") or {}
+    match["usage"] = {k: usage[k] for k in ("tokens", "failed", "missing") if k in usage}
+    return match
+
+
+def public_index(app, games, *, details=False):
+    """Batch the same public rows as the per-game spectator endpoints.
+
+    Never use the signed-in status endpoint here. It can include private room
+    replays, account configuration and pending actions.
+    """
+    result = {"matches": []}
+    if details:
+        result["games"] = {}
+    for game in games:
+        archive = app.public_archives[game]
+        source = app.sources[game]
+        result["matches"].extend(
+            dict(row, finished=bool(row.get("finished"))) for row in archive.history(source.status)
+        )
+        if details:
+            status = archive.status(source)
+            result["games"][game] = {
+                "id": status.get("id"),
+                "running": status["running"],
+                "busy": status["busy"],
+                "matches": [_match_details(m) for m in status["matches"]
+                            if m["id"] > 0 and "roomSeats" not in m],
+            }
+    return result

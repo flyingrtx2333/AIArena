@@ -8,6 +8,9 @@ from games.mafia import debrief, engine, forum, identity, traces
 from games.mafia import room as council
 
 
+REPLAY_TABLE = "mafia_replays"
+
+
 def initialize(db):
     debrief.initialize(db)
     traces.initialize(db)
@@ -123,7 +126,7 @@ def _legacy(log, turn):
     return dict(phase=phase, day=day, sheriff=sheriff, witch_potions=potions)
 
 
-def frame(db, participant, mid, turn, *, review=False):
+def frame(db, participant, mid, turn, *, review=False, owner=False):
     row = db.execute(
         "SELECT audience,header,journal FROM mafia_replays WHERE id=?", (-mid,)
     ).fetchone()

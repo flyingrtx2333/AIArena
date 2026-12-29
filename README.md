@@ -63,7 +63,7 @@
 
 ## 真人 VS AI
 
-首页、历史对局和[房间大厅](https://arena.flyingrtx.com/rooms#lobby)共用顶部导航。点击「真人 VS AI」时，若只有一局正在进行，直接返回你的席位。若有多局，从「我的房间」选择要继续的对局。游戏内的大厅按钮可随时返回房间列表。
+首页、历史对局和[房间大厅](https://arena.flyingrtx.com/rooms#lobby)共用顶部导航。点击「真人 VS AI」时，若只有一局正在进行，直接返回你的席位。若有多局，从「我的房间」选择要继续的对局。列表显示房主头像与昵称、建房时间和最近一局的结束时间。游戏内的大厅按钮可随时返回房间列表。
 
 登录后在房间大厅选游戏开房，或使用游戏内的「真人 VS AI」。选人、邀请和对局都在原游戏页完成。游客可以直接打开好友的邀请链接，也可以在大厅点「加入房间」，输入六位房间号或粘贴邀请链接。
 
@@ -74,19 +74,8 @@
 - [三国烽火](https://arena.flyingrtx.com/games/sanguo)固定 5 人，最多邀请 4 位好友，空位由 AI 补齐。开局随机分配武将和身份。
 - 房主自动入座。点其他座位的头像或模型名，可选择模型、换到该座位或邀请真人。点「邀请真人」再「复制链接」，私发给对应好友。每条新链接只对应一个座位，用过一次或换回 AI 后失效。
 - 好友用浏览器打开链接、填昵称并准备，无需注册。所有真人到齐并准备后由房主开局。开局后停止加入。离线时游戏等待真人，房主可中止本局，返回选人后移出离线玩家。服务器重启后，进行中的狼人杀房间在已入座玩家返回时继续，其他游戏由房主恢复。
-- 普通玩家的狼人杀房间需要真人坐满，其他游戏可使用本地策略。站主创建的房间可通过统一选模弹窗为 AI 指定云模型，也支持批量更换全部 AI，换模后好友需重新准备。云端模型会收到游戏所需的信息，包括相关发言，并产生 API 用量。各游戏按自身规则处理模型故障。
-- 房间保存在主存档同目录的 `rooms.sqlite3`。狼人杀和四国军棋完赛后，参与者可以从历史对局查看自己的真人局回放，其他访客看不到。重新开局会重置房间内的对局，已存档的回放会保留。普通玩家每个游戏可保留一个自建房间，全站已有 32 间房时暂停普通玩家建房。站主最多同时保留 8 间。24 小时无操作后房间失效。配置了 `ORBIT_PUBLIC_HOST` 时，本机复制的邀请也会使用公开 HTTPS 地址。
-
-### 接入其他游戏
-
-[房间服务](aiarena/rooms/service.py)统一处理邀请、身份、准备、AI 席位、存档和行动校验。新游戏在 [注册表](aiarena/registry.py) 启用 `rooms` 并实现游戏目录下的 `room.py`，声明标题、人数和需控制展示节奏的行动类型。参考[狼人杀](games/mafia/room.py)的同时决策或[大富翁](games/tycoon/room.py)的顺序决策。[四国军棋](games/junqi/room.py)用 `positions` 声明固定方位，房间服务按席位生成和核销邀请。
-
-1. `begin` 创建服务端状态。`pending` 从状态和已收到的决定中返回仍需行动的席位与任务，允许一次等待多人。每个任务在同一阶段内使用唯一键。
-2. `prompt` 只提供该席位可用的选项和文本限制。`human` 将已验证的选择转为游戏指令，`bot` 使用同一规则下的 AI 决策。服务端按会话识别席位，每个行动凭据仅可提交一次。
-3. 当没有待办任务时，`resolve` 调用规则引擎结算。`view` 只返回对应席位有权看到的字段，绝不能直接返回全量存档。
-4. 直接在游戏原页面挂载[共用选人区](public/shared/room-table.js)，使用现有的选模弹窗和[玩家组件](public/shared/room-players.js)。游戏负责把各席位可见的状态交给原有渲染器，把操作交给房间服务。参考[狼人杀](public/games/mafia/room.js)、[大富翁](public/games/tycoon/room.js)和[军棋](public/games/junqi/room.js)。引擎代号只用于内部索引和提交行动。
-
-运行 `python3 -m unittest checks.test_members checks.test_rooms`、`node checks/members.cjs` 和 `node checks/rooms.cjs` 验证。浏览器测试使用独立账号、临时数据库和模拟收件箱，需本机 Chrome 和 Playwright。
+- 可用的 AI 席位和模型取决于游戏及房主权限。站主创建的房间可通过统一选模弹窗为 AI 指定云模型，也支持批量更换全部 AI，换模后好友需重新准备。云端模型会收到游戏所需的信息，包括相关发言，并产生 API 用量。各游戏按自身规则处理模型故障。
+- 房间保存在主存档同目录的 `rooms.sqlite3`。狼人杀和四国军棋完赛后，参与者可以从历史对局查看自己的真人局回放，其他访客看不到。重新开局会重置房间内的对局，已存档的回放会保留。每个账号最多保留 8 间自建房。全站已有 32 间房时暂停普通玩家建房。24 小时无操作后房间失效。配置了 `ORBIT_PUBLIC_HOST` 时，本机复制的邀请也会使用公开 HTTPS 地址。
 
 ## 游戏画面
 
@@ -276,7 +265,7 @@ python3 server.py
 
 此后使用账号名和密码登录。在个人中心的「站长账号设置」中，可单独保存游戏昵称和头像。修改登录账号名或密码时需验证当前密码，并使其他会话失效。只改账号名时将新密码留空。正式登录最长有效 365 天，服务重启后仍可继续使用有效会话。站主账号只能在本机重置，玩家注册和找回密码不会改变站主权限。
 
-玩家和站主均可选择 18 款预设头像。站主还可选择不超过 8 MB 的 JPG、PNG 或 WebP 图片，拖动或用方向键调整位置，缩放后点击「保存资料」。浏览器只提交裁剪后的 160 × 160 像素，服务端只保留当前一张头像。换图后旧地址失效。
+玩家和站主均可选择[预设头像](public/shared/avatars.js)。站主还可选择不超过 8 MB 的 JPG、PNG 或 WebP 图片，拖动或用方向键调整位置，缩放后点击「保存资料」。浏览器只提交裁剪后的 160 × 160 像素，服务端只保留当前一张头像。换图后旧地址失效。
 
 头像会同步到导航栏和已加入房间的座位。房间保留入座时或在房内修改过的昵称。自定义照片用于头像，动态角色和历史回放使用角色立绘。
 
@@ -354,6 +343,8 @@ curl -fsS --compressed -o /dev/null -w 'TTFB %{time_starttransfer}\n' http://127
 
 用浏览器网络面板核对实际体验。首次访问和再次打开分开测，保留正常缓存策略。检查公开回放时，以指定回合出现为准，确认同一帧只请求一次。
 
+本地服务启动并预热后，可运行 `ORBIT_PORT=8770 node checks/load-times.cjs`。脚本用 Chrome 的全新访客上下文，模拟 150 毫秒延迟和每秒 1.5 MB 下载，取五轮中位数。时间单位为毫秒，`ttfb` 为首字节，`fcp` 为首次内容绘制，`load` 为页面加载事件，`ready` 为游戏加载指示消失，`js` 为脚本请求数。比较时固定数据和打包模式。
+
 ## 星海博弈 · 本地推理与进阶说明
 
 ### Apple Silicon MLX 本地推理（可选）
@@ -423,66 +414,36 @@ python -m games.starorbit.tools.arena --models local 'lan|qwen9b-r036' --seeds 7
 - 公开对局调用仍保存在各游戏库。房间、格斗和模型测试的额外用量写入 `runs/usage.sqlite3`，可用 `ORBIT_USAGE_DB` 覆盖。首次启动从 `ORBIT_DB` 指定的旧星海库只读导入，也可用 `ORBIT_LEGACY_USAGE_DB` 单独指定旧库。每次启动补齐旧记录，按原序号和价格凭据校验，内容冲突时取消迁移。内存模式不迁移磁盘数据。
 - 回退到仍写入旧库的版本前，先停服并备份两个数据库，再用相同的环境变量执行 `python -m aiarena.models.usage --restore-legacy`。仅在命令成功后启动旧版。禁止同时运行新旧写入进程。
 
-## 目录结构
+## 开发入口
 
-```text
-AIArena/
-├── server.py                  # 兼容启动入口
-├── aiarena/
-│   ├── main.py                # 进程启动与 HTTP 监听器
-│   ├── registry.py            # 游戏清单、启用范围、存档结构与能力
-│   ├── rooms/                 # 房间身份、席位、权限、存取和调度
-│   ├── application.py         # 游戏实例、观战快照与大厅聚合
-│   ├── contracts.py           # 公开对局、回放与房间接口
-│   ├── http/                  # 路由分发、请求权限、响应与各业务接口
-│   ├── identity/              # 站主、成员、第三方登录与邮件
-│   ├── matches/               # 调度、历史、回放缓存和观战推送
-│   ├── lobby/                 # 大厅、排行榜、页面与静态资源打包
-│   ├── cast/                  # 表情协议与配音
-│   ├── media/                 # 集锦目录、播放、管理与互动
-│   ├── models/                # 模型目录、提供商连接、计价与用量
-│   ├── paths.py               # 资源、权重和各游戏数据库路径
-│   └── supervisor.py          # 对局线程的启动和关闭
-├── games/
-│   ├── __init__.py            # 跨游戏榜单与目录兼容导出
-│   ├── starorbit/             # 星海博弈，对局调度、存档和离线工具
-│   │   ├── simulation/        # 星系、经济、外交、指令与战斗
-│   │   ├── ai/                # 帝国决策、模型协议和本地推理
-│   │   └── tools/             # 离线试跑、系列赛和推演
-│   ├── tetris/                # 俄罗斯方块（engine.py / ai.py / runner.py）
-│   ├── mafia/                 # 狼人杀的密封决策、发言、房间与回放
-│   ├── mystery/               # 剧本杀的剧本、回合与房间
-│   ├── strike/                # 本地格斗教练
-│   ├── town/                  # 独立小镇实验
-│   ├── junqi/                 # 四国军棋规则、暗棋决策与私人试玩
-│   ├── tiandao/               # 天道争锋规则、四席决策与演示
-│   ├── sanguo/                # 三国烽火规则、私密视角、决策与房间适配
-│   ├── tycoon/                # 海湾大富翁地产结算、AI 选路与试玩
-│   ├── bubble/                # 泡岛突围规则与 AI 决策
-│   └── tank/                  # 坦克大战（engine.py / ai.py / runner.py）
-├── public/
-│   ├── hub.html / hub.css / hub.js   # 育碧风全屏游戏大厅与动态背景
-│   ├── shared/                       # 全平台共享样式、模型中心与选择器弹窗
-│   ├── shared/actors/                # 公共立绘、头像、动作、表情及口型
-│   ├── games/starorbit/              # 星海博弈 3D 前端与星球纹理
-│   ├── games/tetris/                 # 俄罗斯方块前端 Canvas 舞台
-│   ├── games/bubble/                 # 泡岛突围画面、单机试玩与赛事回放
-│   ├── games/junqi/                  # 军棋棋盘、布阵和视角回放
-│   ├── games/tiandao/                # 三维仙域、古风角色、斗法演出与山河纪事
-│   ├── games/sanguo/                 # 三国烽火选将、牌桌与回放
-│   ├── games/tycoon/                 # 海湾棋盘、Q 版棋子与赛事回放
-│   ├── games/tank/                   # 坦克大战前端 Canvas 舞台
-│   └── logos/ / logos.js             # 官方模型品牌 SVG 徽章库
-├── ios/Arena/                 # 原生客户端，按功能、共享组件与游戏分组
-└── checks/                    # 单元测试与 Playwright E2E 测试
-```
+| 要改的功能 | 从哪里看 | 职责 |
+| --- | --- | --- |
+| 服务启动与路由 | [main](aiarena/main.py) · [application](aiarena/application.py) · [handler](aiarena/http/handler.py) | 装配游戏和存档，分发请求，校验会话 |
+| 网页首屏 | [页面](aiarena/lobby/pages.py) · [资源打包](aiarena/lobby/delivery.py) · [导航](public/shared/navigation.js) | 在打包模式下内联首屏样式，异步加载弹窗样式 |
+| 历史与回放 | [历史索引](aiarena/matches/history_store.py) · [存档缓存](aiarena/matches/replay_cache.py) · [回放说明](docs/replays.md) | 公开列表只读摘要。真人局回放另行校验参与者 |
+| 真人房间 | [房间目录](aiarena/rooms/directory.py) · [房间服务](aiarena/rooms/service.py) · [网页请求](public/shared/room-api.js) | 目录按数据库版本复用摘要。每次请求重新判断成员身份、头像和权限 |
+| 模型及费用 | [模型目录](aiarena/models/catalog.py) · [用量](aiarena/models/usage.py) | 提供商路由、价格和用量记录 |
+| iPhone | [工程说明](ios/README.md) · [资料库](ios/Arena/Core/Library.swift) | 原生视图、请求和本地观看进度 |
+
+游戏规则和私密视角放在各自的 `games/<id>/` 目录。设计与实测记录见[狼人杀对话研究](docs/mafia-dialogue-study.md)、[剧本杀对话](docs/mystery-dialogue.md)和[小镇实验](docs/town.md)。
 
 ## 新增游戏
 
 1. 在 [注册表](aiarena/registry.py) 中声明游戏和能力，公开游戏在 `games/<id>/runner.py` 实现 `create_manager()`。通用的同步回合制可复用 [ArcadeManager](aiarena/matches/arcade.py)。
 2. 对照 [接口协议](aiarena/contracts.py) 实现对局控制、状态投影、回放和调用记录。游戏状态由本游戏解释。可选的时间线和推演只在对应能力启用时提供。
-3. 真人房间在 `room.py` 实现席位与决策接口。特殊行动、重试、后台任务和观战脱敏放在本游戏的 `multiplayer.py`，通过 `room_hooks` 启用。通用服务负责权限、并发与存档。
+3. 需要[真人房间](#接入真人房间)时，通过 `room_hooks` 注册本游戏的 `multiplayer.py` 扩展。特殊行动、重试和观战脱敏由游戏实现，专属回放和旧版用量记录由该游戏的 `replays.py` 读取。
 4. 网页入口为 `public/games/<id>/index.html`，接口统一使用 `/api/games/<id>/`。角色素材从 `public/shared/actors/` 读取。iOS 仅展示已实现原生视图的游戏。
+
+### 接入真人房间
+
+[房间服务](aiarena/rooms/service.py)统一处理邀请、身份、准备、AI 席位、存档和行动校验。新游戏在 [注册表](aiarena/registry.py) 启用 `rooms` 并实现游戏目录下的 `room.py`，声明标题、人数和需控制展示节奏的行动类型。参考[狼人杀](games/mafia/room.py)的同时决策或[大富翁](games/tycoon/room.py)的顺序决策。[四国军棋](games/junqi/room.py)用 `positions` 声明固定方位，房间服务按席位生成和核销邀请。
+
+1. `begin` 创建服务端状态。`pending` 从状态和已收到的决定中返回仍需行动的席位与任务，允许一次等待多人。每个任务在同一阶段内使用唯一键。
+2. `prompt` 只提供该席位可用的选项和文本限制。`human` 将已验证的选择转为游戏指令，`bot` 使用同一规则下的 AI 决策。服务端按会话识别席位，每个行动凭据仅可提交一次。
+3. 当没有待办任务时，`resolve` 调用规则引擎结算。`view` 只返回对应席位有权看到的字段，绝不能直接返回全量存档。
+4. 直接在游戏原页面挂载[共用选人区](public/shared/room-table.js)，使用现有的选模弹窗和[玩家组件](public/shared/room-players.js)。游戏负责把各席位可见的状态交给原有渲染器，把操作交给房间服务。参考[狼人杀](public/games/mafia/room.js)、[大富翁](public/games/tycoon/room.js)和[军棋](public/games/junqi/room.js)。引擎代号只用于内部索引和提交行动。
+
+运行 `python3 -m unittest checks.test_members checks.test_rooms`、`node checks/members.cjs` 和 `node checks/rooms.cjs` 验证。浏览器测试使用独立账号、临时数据库和模拟收件箱，需本机 Chrome 和 Playwright。
 
 ## 开发与测试
 

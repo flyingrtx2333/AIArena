@@ -545,7 +545,12 @@ async function checkParallelRooms(host) {
   await host.waitForSelector('.hall-row:nth-child(2)')
   assert.equal(await host.locator('.hall-row').count(), 2)
   const row = id => host.locator('.hall-row').filter({has:host.locator('a[href$="' + id + '"]')})
-  for (const id of [first, second]) assert.equal(await row(id).locator('code').innerText(), codes.get(id))
+  for (const id of [first, second]) {
+    assert.equal(await row(id).locator('code').innerText(), codes.get(id))
+    assert.match(await row(id).locator('.room-host').innerText(), /房主/)
+    assert.equal(await row(id).locator('.room-dates time').count(), 1)
+    assert.match(await row(id).locator('.room-dates').innerText(), /上局结束 —/)
+  }
   for (const width of [1440, 320, 390]) {
     await host.setViewportSize({width,height:width === 320 ? 568 : 844})
     await host.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))

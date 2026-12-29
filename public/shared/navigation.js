@@ -64,6 +64,7 @@ const lbBody = byId('lb-body')
 leaderboard.querySelector('h3').prepend(byId('btn-leaderboard').querySelector('svg').cloneNode(true))
 let leaderboardLoad
 let opening = 0
+const leaderboardModule = () => import('./leaderboard.js')
 
 export async function openLeaderboard(tab = 'all') {
   const request = ++opening
@@ -78,7 +79,7 @@ export async function openLeaderboard(tab = 'all') {
       leaderboardLoad ??= loadSummary('leaderboard')
     }
     const [{ mountLeaderboard }, data] = await Promise.all([
-      import('./leaderboard.js'), leaderboardLoad || summary,
+      leaderboardModule(), leaderboardLoad || summary,
     ])
     if (opening !== request) return
     const { leaderboard: rows, ranked } = data
@@ -121,6 +122,12 @@ export function mountNavigation(data, updateMotion = () => {}) {
   const ranking = byId('btn-leaderboard')
   ranking.disabled = false
   ranking.onclick = () => openLeaderboard()
+  // Warm code and brand icons on intent. Fetch the standings only on click.
+  if (!navigator.connection?.saveData) {
+    const warm = () => leaderboardModule().catch(() => {})
+    ranking.addEventListener('pointerenter', warm, { once: true })
+    ranking.addEventListener('focus', warm, { once: true })
+  }
 
   for (const dialog of document.querySelectorAll('dialog')) {
     new MutationObserver(updateMotion).observe(dialog, { attributeFilter: ['open'] })

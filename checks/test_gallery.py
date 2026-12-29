@@ -475,10 +475,10 @@ class ViewerHTTP(unittest.TestCase):
         self.start()
         path = "/api/providers"
         read = {"action": "characters"}
-        preset = json.loads(Path("public/shared/model-names.json").read_text())["characters"]["openai"]["personality"]
+        preset = json.loads(Path("public/shared/model-names.json").read_text())["characters"]["openai"]
         write = {"action": "set-character", "actor": "openai",
                  "profile": {"personality": "慢热，惜字", "setting": "开旧书店"},
-                 "before": {"personality": preset, "setting": ""}}
+                 "before": {"personality": preset["personality"], "setting": preset.get("setting", "")}}
         for body in (read, write):
             self.assertEqual(self.request(path, body)[0], 403)
         cookie = self.provision()
@@ -497,6 +497,28 @@ class ViewerHTTP(unittest.TestCase):
             self.assertIsInstance(row["finished"], bool)
             self.assertNotIn("config", row)
             self.assertNotIn("private|", json.dumps(row))
+
+    def test_history_batch_is_public_and_filterable(self):
+        self.start("arena.example")
+        path = "/api/hub/history?details=1"
+        code, headers, body = self.request(path)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        games = json.loads(body)["games"]
+        self.assertIn("tank", games)
+        for game, status in games.items():
+            self.assertEqual(set(status), {"id", "running", "busy", "matches"})
+            expected = json.loads(self.request("/api/games/" + game + "/status")[2])
+            self.assertEqual([r["id"] for r in status["matches"]], [r["id"] for r in expected["matches"]])
+            for row in status["matches"]:
+                self.assertGreater(row["id"], 0)
+                self.assertNotIn("roomSeats", row)
+                self.assertNotIn("state", row)
+                self.assertNotIn("ticket", row)
+        one = json.loads(self.request(path + "&game=tank")[2])
+        self.assertEqual(one["games"], {"tank": games["tank"]})
+        self.assertTrue(all(r["game"] == "tank" for r in one["matches"]))
+        self.assertEqual(self.request(path + "&game=unknown")[0], 404)
 
     def test_code_compression_and_summary_timing(self):
         self.start("arena.example")

@@ -2,8 +2,10 @@
 
 import time
 from functools import cached_property
+from urllib.parse import parse_qs
 
 from aiarena.lobby import pages as arena_pages
+from aiarena.matches import history_store
 from aiarena.media import gallery
 from aiarena.models import connections, model_names
 from aiarena.models.catalog import MODELS
@@ -80,17 +82,15 @@ def guest_navigation(request, role, route):
     return guest
 
 
-def get(request, role, name):
+def get(request, role, name, url):
     if name == "api/hub/history":
-        # The same public match headers and finish timestamps as the website.
-        rows = []
-        for game in arena_pages.PUBLIC_GAMES:
-            flags = request.app.sources[game].status
-            rows.extend(
-                dict(row, finished=bool(row.get("finished")))
-                for row in request.app.public_archives[game].history(flags)
-            )
-        return request.send({"matches": rows}, compress=True, cache="no-store")
+        params = parse_qs(url.query)
+        game = params.get("game", [None])[0]
+        if game and game not in arena_pages.PUBLIC_GAMES:
+            return request.send({}, 404)
+        games = [game] if game else arena_pages.PUBLIC_GAMES
+        data = history_store.public_index(request.app, games, details=params.get("details") == ["1"])
+        return request.send(data, compress=True, cache="no-store")
     if name == "api/hub/model-value":
         return request.send(request.app.value_board.read(), compress=True, edge_ttl=30)
     if name == "api/hub/leaderboard":

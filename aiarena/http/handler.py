@@ -68,7 +68,7 @@ class HTTP(ResponseHandler):
         if name == "api/hub/usage":
             return models.usage(self, role, url)
         if name.startswith("api/hub/"):
-            return lobby.get(self, role, name)
+            return lobby.get(self, role, name, url)
         parts = games.LEGACY.get(name, name).split("/")
         if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in self.app.sources:
             return games.get(self, role, parts[2], parts[3], url)

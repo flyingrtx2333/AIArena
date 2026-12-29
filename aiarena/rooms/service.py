@@ -17,6 +17,7 @@ from aiarena.models.catalog import MODELS as MODELS
 from aiarena.paths import database_path
 from aiarena.registry import REGISTRY
 from aiarena.rooms import social as room_social
+from aiarena.rooms.directory import RoomDirectory, accounts as _accounts, close_version as _close_version
 from aiarena.rooms.state import (
     GAMES,
     _default_model,
@@ -36,6 +37,8 @@ from aiarena.rooms.state import (
 )
 
 ARCHIVES = {key: REGISTRY[key].module("replays") for key in GAMES if REGISTRY[key].room_history}
+
+USAGE_ACTIONS = {archive.USAGE_ACTION: key for key, archive in ARCHIVES.items() if hasattr(archive, "USAGE_ACTION")}
 
 
 def prune(db):
@@ -90,13 +93,6 @@ def _legacy_code(rid):
     return f"{number:06d}"
 
 
-def _close_version(room):
-    # Closing from a stale lobby must not end a different match. Ordinary
-    # turns within a live match should not invalidate the host's confirmation.
-    tag = room.get("matchTag", room["id"]) if room["phase"] == "playing" else room["ticket"]
-    return _hash(room["phase"] + ":" + tag)
-
-
 def _unready(room):
     for member in room["members"].values():
         member["ready"] = member["id"] == _host(room)
@@ -108,6 +104,8 @@ def _pending_work(room):
 
 
 def _lobby(room):
+    if "finished_at" in room:
+        room["last_ended_at"] = room.pop("finished_at")
     for key in ("matchTag", "model_changes", "again", "pause_reason", "capture", "replay_id",
                 *getattr(hooks(room), "match_fields", ())):
         room.pop(key, None)
@@ -121,14 +119,6 @@ def _lobby(room):
         paused=False,
     )
     _unready(room)
-
-
-def _accounts(room):
-    return {
-        s: room.get("creator", "owner") if m["id"] == "owner" else m["id"].removeprefix("player:")
-        for s, m in room["members"].items()
-        if m["id"] == "owner" or m["id"].startswith("player:")
-    }
 
 
 def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=None):
@@ -288,6 +278,7 @@ class Rooms:
         self.workers = set()
         self._threads = set()
         self._closing = False
+        self.directory = RoomDirectory()
         self._polls = {}
         self._poll_revision = None
         self.discussing = {}
@@ -306,9 +297,26 @@ class Rooms:
             self.db.execute("DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,))
             prune(self.db)
             existing = self._all()
+            # Legacy rooms did not record creation or completion. Only archived
+            # results have a reliable end time; updated also changes on votes.
+            for game, archive in ARCHIVES.items():
+                legacy = {r["id"]: r for r in existing if r["game"] == game and "created_at" not in r}
+                if not legacy:
+                    continue
+                for rid, ended in self.db.execute(
+                    f"""SELECT json_extract(audience,'$.id'), max(json_extract(header,'$.created'))
+                        FROM {archive.REPLAY_TABLE} GROUP BY json_extract(audience,'$.id')"""
+                ):
+                    if rid in legacy:
+                        r = legacy[rid]
+                        r.setdefault("finished_at" if r["phase"] == "finished" else "last_ended_at", ended)
             taken = {r["code"] for r in existing if r.get("code")}
             for room in existing:
-                changed = False
+                changed = "created_at" not in room
+                if changed:
+                    room["created_at"] = None
+                    if room["phase"] == "finished":
+                        room.setdefault("finished_at", None)
                 if not room.get("code"):
                     code = _legacy_code(room["id"])
                     room["code"] = code if code not in taken else _new_code(taken)
@@ -336,6 +344,9 @@ class Rooms:
             )
             if (room := json.loads(row[0]))["game"] in GAMES
         ]
+
+    def _headers(self):
+        return self.directory.read(self.db, time.time() - TTL)
 
     def _poll_key(self, room, seat, member, avatars):
         # These inputs can change without a room database write.
@@ -389,7 +400,10 @@ class Rooms:
         # SQLite. Start only after a successful commit, on a managed thread.
         effect = room.pop("_after_commit", None)
         with self.db:
-            _record(self.db, room, time.time())
+            now = time.time()
+            if room["phase"] == "finished":
+                room.setdefault("finished_at", int(now))
+            _record(self.db, room, now)
             expired = self.db.execute(
                 "DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,)
             ).rowcount
@@ -526,7 +540,7 @@ class Rooms:
         ):
             raise ValueError("请选择有效的游戏和人数")
         if existing is None:
-            existing = self._all()
+            existing = self._headers()
         mine = [r for r in existing if r.get("creator", "owner") == actor]
         if len(mine) >= MAX_ROOMS or (actor != "owner" and len(existing) >= MAX_ROOMS * 4):
             raise ValueError("房间数量已达上限，请稍后重试或解散闲置房间")
@@ -536,6 +550,7 @@ class Rooms:
             host["avatar"] = member["avatar"]
         room = {
             "id": secrets.token_urlsafe(12),
+            "created_at": int(time.time()),
             "code": _new_code({r["code"] for r in existing if r.get("code")}),
             "game": key,
             "ticket": _new_ticket(),
@@ -566,51 +581,60 @@ class Rooms:
         with self.lock:
             if mid is None:
                 return archive.listing(self.db, participant)
-            if game == "junqi":
-                return archive.frame(self.db, participant, mid, turn, review=review, owner=actor == "owner")
-            return archive.frame(self.db, participant, mid, turn, review=review)
+            return archive.frame(self.db, participant, mid, turn, review=review, owner=actor == "owner")
+
+    def _usage(self, game, request, actor, body):
+        # Live and archived receipts require the same participant check.
+        # Only the game adapter knows the receipt format.
+        archive = ARCHIVES[game]
+        mid = body.get("replay")
+        replay = type(mid) is int and -(2**63) < mid < 0
+        if replay:
+            row = self.db.execute(f"SELECT audience FROM {archive.REPLAY_TABLE} WHERE id=?", (-mid,)).fetchone()
+            audience = json.loads(row[0]) if row else None
+        else:
+            rid = body.get("id")
+            audience = self._load(rid) if isinstance(rid, str) else None
+            if (not audience or audience["game"] != game or not audience.get("matchTag")
+                    or body.get("match") != _hash(audience["matchTag"])):
+                raise PermissionError
+        if not audience or not _seat(audience, self._identity(request, audience, actor)):
+            raise PermissionError
+        return archive.read_usage(self.db, audience, body.get("seq"), actor == "owner", replay=replay)
 
     def joined(self, request, game=None, actor=None):
         return next(iter(self.joined_rooms(request, game, actor).values()), None)
 
+    def _memberships(self, request, actor, game=None):
+        if not actor and request.server.access.cookie + "_room_" not in request.headers.get("Cookie", ""):
+            return
+        for room in self._headers():
+            if game and room["game"] != game:
+                continue
+            identity = self._identity(request, room, actor)
+            if _seat(room, identity):
+                yield room, identity
+
     def joined_rooms(self, request, game=None, actor=None):
-        if (
-            not actor
-            and request.server.access.cookie + "_room_"
-            not in request.headers.get("Cookie", "")
-        ):
-            return {}
         result = {}
         with self.lock:
-            for r in self._all():
-                if game and r["game"] != game:
-                    continue
-                if _seat(r, self._identity(request, r, actor)):
-                    result.setdefault(r["game"], r["id"])
+            for room, _ in self._memberships(request, actor, game):
+                result.setdefault(room["game"], room["id"])
         return result
 
-    def _index(self, request, actor):
+    def _index(self, request, actor, avatars_for=None):
+        hosts = []
         records = []
-        has_cookie = request.server.access.cookie + "_room_" in request.headers.get("Cookie", "")
-        for r in self._all() if actor or has_cookie else ():
-            identity = self._identity(request, r, actor)
-            if not _seat(r, identity):
-                continue
-            records.append(
-                {
-                    "id": r["id"],
-                    "code": r["code"],
-                    "game": r["game"],
-                    "title": GAMES[r["game"]].title,
-                    "phase": r["phase"],
-                    "paused": r["paused"],
-                    "host": identity == _host(r),
-                    **({"closeVersion": _close_version(r)} if identity == _host(r) else {}),
-                    "hostName": r["members"][_seat(r, _host(r))]["name"],
-                    "count": len(r["members"]),
-                    "size": len(r["models"]),
-                }
-            )
+        for r, identity in self._memberships(request, actor):
+            hosts.append(r["account"])
+            record = dict(r["row"], host=identity == _host(r))
+            if record["host"]:
+                record["closeVersion"] = r["version"]
+            records.append(record)
+        if avatars_for and hosts:
+            avatars = avatars_for({account for account in hosts if account})
+            for record, account in zip(records, hosts):
+                record["hostAvatar"] = avatars.get(account, record["hostAvatar"])
         return {
             "owner": bool(actor),
             "games": game_options(),
@@ -660,25 +684,10 @@ class Rooms:
         if action == "index" and not actor and body.get("game"):
             return {"owner": False, "joined": self.joined(request, body["game"])}, None
         with self.lock:
-            if action == "junqi_usage":
-                from games.junqi import room_usage
-                mid = body.get("replay")
-                replay = type(mid) is int and -(2**63) < mid < 0
-                if replay:
-                    row = self.db.execute("SELECT audience FROM junqi_replays WHERE id=?", (-mid,)).fetchone()
-                    audience = json.loads(row[0]) if row else None
-                else:
-                    rid = body.get("id")
-                    audience = self._load(rid) if isinstance(rid, str) else None
-                    if (not audience or audience["game"] != "junqi" or not audience.get("matchTag")
-                            or body.get("match") != _hash(audience["matchTag"])):
-                        raise PermissionError
-                if not audience or not _seat(audience, self._identity(request, audience, actor)):
-                    raise PermissionError
-                return room_usage.read(self.db, audience.get("matchTag"), body.get("seq"),
-                                       role == "owner", replay=replay), None
+            if isinstance(action, str) and action in USAGE_ACTIONS:
+                return self._usage(USAGE_ACTIONS[action], request, actor, body), None
             if action == "index":
-                return self._index(request, actor), None
+                return self._index(request, actor, avatars_for), None
             if action == "watch_apply":
                 room, offers = self._lookup_code(request, actor, body.get("code"), watch=True)
                 if offers is None:
@@ -725,7 +734,7 @@ class Rooms:
                     raise ValueError("请选择有效的游戏")
                 if not actor and request.server.access.cookie + "_room_" not in request.headers.get("Cookie", ""):
                     return {"joined": None}, None
-                existing = self._all()
+                existing = self._headers()
                 matches = [r["id"] for r in existing if r["game"] == game
                            and _seat(r, self._identity(request, r, actor))]
                 if len(matches) > 1:
@@ -781,8 +790,7 @@ class Rooms:
                 "leave",
                 "act",
                 "mark",
-                "junqi_chat",
-                "junqi_surrender",
+                *getattr(hooks(room), "seat_actions", ()),
             ):
                 raise PermissionError
             seat = _seat(room, identity)
@@ -795,7 +803,9 @@ class Rooms:
                 return status, None
             if not seat and action not in ("read", "join"):
                 raise PermissionError
-            if action in ("again", "raise", "explode", "withdraw", "discuss", "discussion", "junqi_surrender") and (
+            match_actions = ("again", "raise", "explode", "withdraw", "discuss", "discussion",
+                             *getattr(hooks(room), "match_actions", ()))
+            if action in match_actions and (
                     room["phase"] == "lobby"
                     or body.get("match") != _hash(room.get("matchTag", rid))):
                 raise ValueError("对局已变化，请刷新")

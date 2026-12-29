@@ -131,6 +131,8 @@ def surrender(room, seat, body):
         room.pop("pause_reason", None)
 
 
+seat_actions = ("junqi_chat", "junqi_surrender")
+match_actions = ("junqi_surrender",)
 play_actions = {"mark": mark, "junqi_chat": chat.send, "junqi_surrender": surrender}
 
 

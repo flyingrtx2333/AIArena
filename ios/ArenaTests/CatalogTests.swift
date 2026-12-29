@@ -59,8 +59,8 @@ final class CatalogTests: XCTestCase {
     }
   }
   func testHistoryMetadataAndGenres() throws {
-    let data = Data(#"{"game":"mafia","id":6,"created":1700000000,"finished":true,"ended":1700000300,"estimated":true}"#.utf8)
-    let row = try JSONDecoder().decode(HistoryMetadata.self, from: data)
+    let data = Data(#"{"matches":[{"game":"mafia","id":6,"created":1700000000,"finished":true,"ended":1700000300,"estimated":true}]}"#.utf8)
+    let row = try XCTUnwrap(HistoryIndex(data: data).metadata.values.first)
     XCTAssertEqual(row.key, "mafia-6-1700000000")
     XCTAssertEqual(row.state, "finished")
     XCTAssertEqual(row.ended, 1700000300)
