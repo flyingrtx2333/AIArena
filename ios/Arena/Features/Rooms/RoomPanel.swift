@@ -29,9 +29,7 @@ struct RoomPanel: View {
   private var account: PlayerAccount { library.account }
 
   @State private var index = Field()
-  @State private var offers = Field()
   @State private var room = Field()
-  @State private var code = ""
   @State private var speech = ""
   @State private var busy = false
   @State private var revision = 0
@@ -111,14 +109,10 @@ struct RoomPanel: View {
         body["seen"] = room["stamp"].text
       }
       body.merge(payload) { _, new in new }
-      if account.isOwner && (action == "create" || action == "join" || action == "quick") {
+      if account.isOwner && (action == "create" || action == "quick") {
         body["name"] = account.profile["name"].text
       }
-      var result = try await account.post("rooms", body)
-      if (action == "lookup" || action == "join") && result["id"].exists && !result["seats"].exists
-      {
-        result = try await account.post("rooms", ["action": "read", "id": result["id"].text])
-      }
+      let result = try await account.post("rooms", body)
       guard token == revision, !Task.isCancelled else { return }
       if disconnected {
         error = ""
@@ -128,11 +122,8 @@ struct RoomPanel: View {
         index = result
       } else if result["left"].flag {
         room = Field()
-        offers = Field()
         index = Field()
         showJoin = false
-      } else if result["choices"].exists {
-        offers = result
       } else if result["seats"].exists {
         if room["prompt"]["ticket"].text != result["prompt"]["ticket"].text
           || result["id"].text != id
@@ -140,8 +131,6 @@ struct RoomPanel: View {
           speech = ""
         }
         room = result
-        offers = Field()
-        code = ""
         showJoin = false
       }
     } catch {
@@ -150,6 +139,21 @@ struct RoomPanel: View {
         self.error = error.localizedDescription
       }
     }
+  }
+
+  private func findRoom(_ request: RoomCodeRequest) async throws -> Field {
+    let owner = account.ref
+    guard !owner.isEmpty, showJoin else { throw CancellationError() }
+    var body = request.payload
+    if account.isOwner && request.joining { body["name"] = account.profile["name"].text }
+    var result = try await account.post("rooms", body)
+    try Task.checkCancellation()
+    guard owner == account.ref, showJoin else { throw CancellationError() }
+    if result["id"].exists && !result["seats"].exists {
+      result = try await account.post("rooms", ["action": "read", "id": result["id"].text])
+    }
+    guard owner == account.ref, showJoin else { throw CancellationError() }
+    return result
   }
 
   private func send(_ action: String, _ args: [String: Any] = [:]) {
@@ -167,7 +171,6 @@ struct RoomPanel: View {
     speech = ""
     disconnected = false
     room = Field()
-    offers = Field()
     error = ""
     if account.signedIn { send("index") }
   }
@@ -182,7 +185,6 @@ struct RoomPanel: View {
         ToolbarItem(placement: .cancellationAction) {
           Button {
             if account.signedIn {
-              offers = Field()
               showJoin = true
             } else {
               login = true
@@ -225,17 +227,14 @@ struct RoomPanel: View {
           }
       }
       .sheet(isPresented: $showJoin) {
-        JoinRoomSheet(
-          code: $code,
-          offers: offers,
-          busy: busy,
-          error: error,
-          onLookup: { send("lookup", ["code": code]) },
-          onJoin: { offer in
-            send("join", ["code": code, "seat": offer["seat"].text, "offer": offer["offer"].text])
-          },
-          onClearOffers: { offers = Field() }
-        )
+        JoinRoomSheet(find: findRoom) { result in
+          revision += 1
+          error = ""
+          disconnected = false
+          speech = ""
+          room = result
+          showJoin = false
+        }
       }
       .confirmationDialog(
         ArenaCredits.ending(closingRoom, fallback: closePrompt),
@@ -1059,88 +1058,151 @@ private struct GenericSeatPick: Identifiable {
   let id: String
 }
 
-private struct JoinRoomSheet: View {
-  @Binding var code: String
-  let offers: Field
-  let busy: Bool
-  let error: String
-  let onLookup: () -> Void
-  let onJoin: (Field) -> Void
-  let onClearOffers: () -> Void
+struct RoomCodeRequest: Identifiable {
+  let id = UUID()
+  let code: String
+  var offer: Field?
+  var joining: Bool { offer != nil }
+  var payload: [String: String] {
+    var body = ["action": joining ? "join" : "lookup", "code": code]
+    if let offer {
+      body["seat"] = offer["seat"].text
+      body["offer"] = offer["offer"].text
+    }
+    return body
+  }
+}
+
+struct JoinRoomSheet: View {
+  let find: (RoomCodeRequest) async throws -> Field
+  let enter: (Field) -> Void
+  @State private var code = ""
+  @State private var offers = Field()
+  @State private var pending: RoomCodeRequest?
+  @State private var failure = ""
+  @State private var detent: PresentationDetent = .medium
+  @FocusState private var editing: Bool
   @Environment(\.dismiss) private var dismiss
+  private var joining: Bool { pending?.joining == true }
+
+  private var input: Binding<String> {
+    Binding(get: { code }, set: { value in
+      let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
+      guard !joining, digits != code else { return }
+      code = digits
+      pending = nil
+      offers = Field()
+      failure = ""
+    })
+  }
+
+  private func perform(_ request: RoomCodeRequest) async {
+    defer { if pending?.id == request.id { pending = nil } }
+    do {
+      let result = try await find(request)
+      guard !Task.isCancelled, pending?.id == request.id else { return }
+      if result["seats"].exists {
+        enter(result)
+      } else if !result["choices"].rows.isEmpty {
+        offers = result
+        if result["choices"].rows.count > 2 { detent = .large }
+      } else {
+        failure = tr("暂无开放座位", "No open seats")
+      }
+    } catch {
+      guard !Task.isCancelled, pending?.id == request.id else { return }
+      failure = error.localizedDescription
+      offers = Field()
+    }
+  }
 
   var body: some View {
     NavigationStack {
-      VStack(alignment: .leading, spacing: 16) {
-        TextField(tr("输入六位房间号", "Enter 6-digit room code"), text: $code)
-          .textContentType(.oneTimeCode)
-          .keyboardType(.numberPad)
-          .font(.system(size: 18, weight: .semibold, design: .monospaced))
-          .padding(12)
-          .background(Color(rgb: 0x1c1d23), in: RoundedRectangle(cornerRadius: 8))
-          .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.16)))
-          .onChange(of: code) { _, new in
-            code = String(new.filter { $0.isASCII && $0.isNumber }.prefix(6))
-            onClearOffers()
-          }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          TextField(tr("输入六位房间号", "Enter 6-digit room code"), text: input)
+            .textContentType(.oneTimeCode).keyboardType(.numberPad)
+            .focused($editing).disabled(joining)
+            .font(.system(size: 18, weight: .semibold, design: .monospaced))
+            .padding(12)
+            .background(Color(rgb: 0x1c1d23), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.16)))
+            .accessibilityIdentifier("join-code")
 
-        if offers["choices"].exists {
-          VStack(alignment: .leading, spacing: 10) {
-            Text(gameText(offers["title"].text) + " · " + offers["host"].text)
-              .font(.headline)
-            ForEach(offers["choices"].rows.indices, id: \.self) { i in
-              let offer = offers["choices"][i]
-              Button {
-                onJoin(offer)
-              } label: {
-                HStack {
-                  Text(gameText(offer["position"].text))
-                    .font(.subheadline.bold())
-                  Spacer()
-                  Text(tr("入座", "Take seat"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color(rgb: 0x80ddff))
-                }
-                .padding(12)
-                .background(Color(rgb: 0x1c1d23), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.14)))
-              }
-              .buttonStyle(.plain)
-            }
+          if !failure.isEmpty {
+            Text(failure).font(.footnote).foregroundStyle(Color(rgb: 0xffa0a3))
           }
-        } else {
-          Button(action: onLookup) {
-            Text(tr("查询房间", "Find room"))
+          if offers["choices"].exists {
+            seats
+          } else {
+            Button {
+              editing = false
+              failure = ""
+              pending = RoomCodeRequest(code: code)
+            } label: {
+              Group {
+                if pending != nil { ProgressView().tint(.black) }
+                else { Text(tr("查询房间", "Find room")) }
+              }
               .font(.system(size: 15, weight: .semibold))
               .foregroundStyle(Color(rgb: 0x121216))
-              .frame(maxWidth: .infinity, minHeight: 42)
+              .frame(maxWidth: .infinity, minHeight: 44)
               .background(Color(rgb: 0xf5f5f7), in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain).disabled(code.count != 6 || pending != nil)
+            .opacity(code.count != 6 ? 0.5 : 1)
+            .accessibilityIdentifier("join-lookup")
           }
-          .buttonStyle(.plain)
-          .disabled(code.count != 6 || busy)
-          .opacity(code.count != 6 || busy ? 0.5 : 1)
-        }
-
-        if !error.isEmpty {
-          Text(error)
-            .font(.footnote)
-            .foregroundStyle(Color(rgb: 0xffa0a3))
-        }
-
-        Spacer()
+        }.padding(20)
       }
-      .padding(20)
+      .scrollDismissesKeyboard(.interactively)
       .background(Color(rgb: 0x101116).ignoresSafeArea())
-      .arenaSwipeBack { dismiss() }
+      .arenaSwipeBack(enabled: !joining) { dismiss() }
       .navigationTitle(tr("加入房间", "Join room"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(tr("关闭", "Close")) { dismiss() }
+          Button(tr("关闭", "Close")) { dismiss() }.disabled(joining)
+        }
+        ToolbarItem(placement: .keyboard) {
+          Button(tr("完成", "Done")) { editing = false }
         }
       }
     }
-    .presentationDetents([.medium])
+    .interactiveDismissDisabled(joining)
+    .presentationDetents([.medium, .large], selection: $detent)
     .preferredColorScheme(.dark)
+    .task(id: pending?.id) { [request = pending] in
+      if let request { await perform(request) }
+    }
+  }
+
+  private var seats: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(gameText(offers["title"].text) + " · " + offers["host"].text).font(.headline)
+      ForEach(offers["choices"].rows.indices, id: \.self) { i in
+        let offer = offers["choices"][i]
+        Button {
+          editing = false
+          pending = RoomCodeRequest(code: code, offer: offer)
+        } label: {
+          HStack {
+            Text(gameText(offer["position"].text)).font(.subheadline.bold())
+            Spacer()
+            if pending?.offer?["seat"].text == offer["seat"].text {
+              ProgressView()
+            } else {
+              Text(tr("入座", "Take seat")).font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(rgb: 0x80ddff))
+            }
+          }
+          .padding(12).frame(minHeight: 44)
+          .background(Color(rgb: 0x1c1d23), in: RoundedRectangle(cornerRadius: 8))
+          .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.14)))
+        }
+        .buttonStyle(.plain).disabled(joining)
+        .accessibilityIdentifier("join-seat-" + offer["seat"].text)
+      }
+    }
   }
 }

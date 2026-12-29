@@ -4,6 +4,14 @@ import XCTest
 @testable import AIArena
 
 final class PageInteractionTests: XCTestCase {
+  func testSeatUsesItsOwnRoomAndOffer() {
+    let lookup = RoomCodeRequest(code: "123456")
+    let request = RoomCodeRequest(code: "123456", offer: Field(["seat": "H", "offer": "first"]))
+    XCTAssertEqual(lookup.payload, ["action": "lookup", "code": "123456"])
+    XCTAssertNotEqual(lookup.id, RoomCodeRequest(code: lookup.code).id)
+    XCTAssertEqual(request.payload, ["action": "join", "code": "123456", "seat": "H", "offer": "first"])
+  }
+
   func testNoReplayActionsOnlyOfferSupportedModes() {
     XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .practice }, [.junqi, .bubble, .tycoon, .sanguo])
     XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .demo }, [.tiandao, .mystery])

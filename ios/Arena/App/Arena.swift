@@ -8,6 +8,8 @@ import SwiftUI
       #if DEBUG && targetEnvironment(simulator)
         if CommandLine.arguments.contains("-offlineOwnerMatch") {
           OwnerMatchPreview()
+        } else if CommandLine.arguments.contains("-offlineJoinRoom") {
+          JoinRoomPreview()
         } else if CommandLine.arguments.contains("-offlineArmyRoom") {
           RoomPreview()
         } else if CommandLine.arguments.contains("-offlineCouncilRoom") {

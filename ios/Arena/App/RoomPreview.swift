@@ -2,6 +2,35 @@
   import SwiftUI
 
   // Offline UI tests. No player session, network writes or AI calls.
+  struct JoinRoomPreview: View {
+    @State private var open = true
+    @State private var selected = ""
+
+    var body: some View {
+      Text(selected)
+        .sheet(isPresented: $open) {
+          JoinRoomSheet { request in
+            if request.code == "111111" {
+              // Simulate a late response even if the transport ignores cancellation.
+              try? await Task.sleep(for: .seconds(8))
+            }
+            if request.joining {
+              let seat = request.payload["seat"] ?? ""
+              guard request.payload["offer"] == request.code + seat else { throw ArenaError.invalid }
+              return Field(["seats": [seat], "selected": request.code + "-" + seat] as [String: Any])
+            }
+            let choices = (2...12).map { number in
+              ["seat": String(number), "position": "\(number) 号", "offer": request.code + String(number)]
+            }
+            return Field(["title": "狼人杀", "host": request.code, "choices": choices] as [String: Any])
+          } enter: { room in
+            selected = room["selected"].text
+            open = false
+          }
+        }
+    }
+  }
+
   struct RoomPreview: View {
     @State private var inRoom = true
     @State private var turn = 2
