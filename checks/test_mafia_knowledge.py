@@ -300,6 +300,24 @@ class TableContext(unittest.TestCase):
         self.assertNotIn("开局共", request(st, me, "day_speech"))
         self.assertNotIn("开局共", request(table(8), "A"))
 
+    def test_first_simultaneous_whispers_start_at_each_wolf_on_the_same_circle(self):
+        for size in (6, 8, 12):
+            st = table(size)
+            names = st["_cast"]["names"]
+            order = st["seats"]
+            before = deepcopy(st)
+            for wolf in seats(st, "wolf"):
+                start = order.index(wolf) if size == 6 else 0
+                rotated = order[start:] + order[:start]
+                label = "存活（顺时针）："
+                public = label + "、".join(names[s] for s in order)
+                personal = label + "、".join(names[s] for s in rotated)
+                self.assertIn(personal, request(st, wolf, "whisper", round=1))
+                self.assertIn(public, request(st, wolf, "whisper", round=2))
+                self.assertIn(public, request(dict(st, day=2), wolf, "whisper", round=1))
+                self.assertIn(public, request(st, wolf, "night"))
+            self.assertEqual(st, before)
+
     def test_handoff_follows_the_last_public_speech_not_a_pass_secret_or_defense(self):
         st = table(6)
         st.update(phase="day_speech", remaining_speakers=["F"])

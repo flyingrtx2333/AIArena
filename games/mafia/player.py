@@ -362,7 +362,14 @@ def build_messages(view, seat, phase, extra, *, spec=None):
     me = view["players"][seat]
     alive = e.alive_seats(view)
     lines = [f"你是{names[seat]}（{me['role_name']}）"]
-    board = [f"第{view['day']}天 · {_stage(view, phase)}", "存活（顺时针）：" + "、".join(names[s] for s in alive)]
+    clockwise = alive
+    # Give each wolf their own starting point on the same circle before
+    # simultaneous proposals. Never reorder the legal targets or referee.
+    if (phase == "whisper" and view["day"] == 1 and extra.get("round", 1) == 1
+            and len(view["seats"]) == len(alive) == 6):
+        start = alive.index(seat)
+        clockwise = alive[start:] + alive[:start]
+    board = [f"第{view['day']}天 · {_stage(view, phase)}", "存活（顺时针）：" + "、".join(names[s] for s in clockwise)]
     speeches = _speeches(view) if phase == "day_speech" else []
     mic, repeated = _conversation(view, seat, speeches) if speeches else ("", False)
     previous = speeches[-1]["seat"] if speeches and len(view["seats"]) == 6 else None
