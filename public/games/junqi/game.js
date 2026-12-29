@@ -158,18 +158,15 @@ $('room-moves').onclick = () => {
 }
 function chatNames() {
   const people = table.data ? table.people : replayPlayers
-  if (human && !people)
+  // Multiple characters can share a model. Keep the room's names in replays too.
+  if (people) return Object.fromEntries(seats.map(s => [s, people[s].name]))
+  if (human)
     return Object.fromEntries(seats.map(s => [s, s === 'A' ? (english ? 'You' : '你') : player(s).label]))
   const models = Object.fromEntries(seats.map(s => {
-    const p = people?.[s]
-    const key = p ? p.model : st.players[s].report?.model || current.config.models[s]
-    return [s, p?.human ? '玩家' : key && key !== 'local' ? key : identity(s, 'local')]
+    const key = st.players[s].report?.model || current.config.models[s]
+    return [s, key && key !== 'local' ? key : identity(s, 'local')]
   }))
-  const nick = roster(models)
-  if (people) for (const s of seats) {
-    if (people[s].human || people[s].model === 'local') nick[s] = people[s].name
-  }
-  return nick
+  return roster(models)
 }
 function roomConversation(lines) {
   if (!lines.length) return '<p class="chat-empty">还没人开口</p>'
