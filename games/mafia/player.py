@@ -166,6 +166,9 @@ def _records(view, names, seat):
                     label += "自述"
                 if row["seat"] == seat:
                     label = "你的" + (label or "发言")
+                elif (not label and view["phase"] == "day_speech" and day == view["day"]
+                      and row["seat"] not in view.get("order", [])):
+                    label = "已过麦"
                 line = (f"[{label}] " if label else "") + f"{author}：{text}"
             elif kind == "pass":
                 if day != view["day"]:
@@ -203,7 +206,7 @@ def _speech_sources(view, seat, names):
                 or row.get("seat") not in names):
             continue
         text = prompt_guard.clean_text(row["text"])
-        for phrase in re.split(r"[。！？；，、：\n]", text):
+        for phrase in re.findall(r"[^。！？?；，、：\n]+[？?]?", text):
             if len(phrase) > 32:
                 continue
             topics = {"药还在" if t.startswith("药") else t for t in _TOPIC.findall(phrase)}
@@ -212,20 +215,31 @@ def _speech_sources(view, seat, names):
                 quotes.append(f"{names[row['seat']]}「{phrase}」")
     if not quotes:
         return ""
-    index = "桌上最早提及的相关短句（含假设或转述，真假未知）：" + "、".join(quotes[:6]) + "。"
-    if view["players"][seat]["role"] == "witch":
-        return index + "自己对照昨晚的事，猜中不代表知情。想不想亮身份由你。"
-    return index + "想想谁当时能知道这事。转述不算新证据。"
+    return "桌上最早提及的相关短句（含假设或转述，真假未知）：" + "、".join(quotes[:6]) + "。"
+
+
+def _previous_votes(view, seat, names):
+    """The speaker's own exile votes, in order, including any runoff."""
+    votes = []
+    for row in view["log"]:
+        if (row["type"] != "vote" or row["day"] != view["day"] - 1
+                or row.get("seat") != seat or row.get("secret")):
+            continue
+        if target := row.get("target"):
+            votes.append("投了" + names[target])
+        else:
+            votes.append("未交票" if row.get("missed") else "弃票")
+    return votes
 
 
 # Vary delivery independently of hidden roles, including on all-one-model tables.
 _VOICES = (
-    "话少，直说，能半句说完就半句。",
-    "有点较真，听不懂就直说。",
-    "说话松弛，偶尔会拿熟人打趣。",
-    "脾气直，有哪儿听不下去就说哪儿。",
-    "慢热，不爱长篇解释，常常就插半句。",
-    "嘴快，想到哪儿说到哪儿。",
+    "能省就省，话到嘴边经常只剩半句。",
+    "有点较真，别人说岔了你的话你可不认。",
+    "脾气好，跟人熟了就忍不住逗两句。",
+    "说话冲，谁让你不爽就当面顶回去。",
+    "慢热，没把握就懒得说，俩字都够。",
+    "嘴比脑子快，话说一半自己都能改口。",
 )
 
 
@@ -233,23 +247,24 @@ def _task(view, seat, phase, extra, spec, names):
     if phase == "day_speech":
         label = _stage(view, phase)
         after = view.get("order", [])[1:]
-        timing = "你说完就投票，没人能再答话。"
+        timing = "你是这轮最后一个，别人都讲完了。你说完就投票，没有后置位。"
         if after:
-            timing = "投票前还能发言的只有：" + "、".join(names[s] for s in after) + "。其他人都答不了你。"
+            timing = "投票前还能发言的只有：" + "、".join(names[s] for s in after) + "。"
+            timing += "其他人不能回答。" if view.get("election") or view.get("pk") else "其他人已过麦，不能再回答。"
         if view.get("pk"):
             voters = "、".join(names[s] for s in e.voters(view))
             cue = f"你没有复投权。能复投的是{voters}。挑一个质疑当面回。"
+        elif not any(r["type"] in ("speech", "pass") and r["day"] == view["day"] for r in view["log"]):
+            cue = "你先开麦。没事可以直接过，过就行，不必另找理由。"
         else:
-            cue = _speech_sources(view, seat, names)
-            if not any(r["type"] in ("speech", "pass") and r["day"] == view["day"] for r in view["log"]):
-                cue += "你先开麦。有事就说，没事可以直接过，别替后面的人布置任务。"
+            cue = ""
         voice = _VOICES[view["seats"].index(seat) % len(_VOICES)]
         return (
             f"{label}。{timing}{cue}\n"
-            f"现在开麦。{voice}像发一条几秒钟的语音，挑一件事讲。"
-            "不用喊名字开头，也不用表态收尾。别给没麦的人派问题，别当主持人。"
-            "上家说过的就省了，没话直接过。"
-            "十来个字也行，报验、报药和辩护要讲清。"
+            f"现在开麦。{voice}按住说话，像朋友间随口接茬，十来个字也行。"
+            "只讲你在意的那一件事。大家都听了上家，别照着他再说一遍。"
+            "接话可以只接半句，说完就停。别在末尾安排别人发言或预告还要听谁。没话就过。"
+            "报验、报药、被冤了想解释可以多讲。"
         )
     if phase == "whisper":
         turn = extra.get("round", 1)
@@ -285,8 +300,15 @@ def build_messages(view, seat, phase, extra, *, spec=None):
     alive = e.alive_seats(view)
     lines = [f"你是{names[seat]}（{me['role_name']}）"]
     board = [f"第{view['day']}天 · {_stage(view, phase)}", "存活（顺时针）：" + "、".join(names[s] for s in alive)]
+    if phase == "day_speech" and (sources := _speech_sources(view, seat, names)):
+        board.append(sources)
     if phase == "day_speech" and "seer" in view["lineup"]["specials"]:
         board.append("查验结果只有预言家知道，被验的人并不知情。")
+    if phase == "day_speech" and view["day"] == 1 and view["double_save"] and not view.get("pending_dawn"):
+        board.append("首夜自救要花掉解药和毒药，救别人只花解药。平安夜不能确定毒还在。")
+    if phase == "day_speech" and view["day"] > 1 and len(view["seats"]) == 6:
+        if votes := _previous_votes(view, seat, names):
+            board.append("你昨天的放逐票：" + "，复投时".join(votes) + "。")
     if out := [names[s] for s in view["seats"] if s not in alive]:
         board.append("已出局：" + "、".join(out))
     if (
@@ -296,6 +318,8 @@ def build_messages(view, seat, phase, extra, *, spec=None):
         and e.win_rule(view) == "edge"
     ):
         board.append("场上只剩三人。只要放逐成功，结算后就分胜负，谁都不能靠投人再留一晚。")
+    if phase == "day_speech" and len(alive) == 4 and not view.get("election") and e.win_rule(view) == "edge":
+        board.append("四人还在，投错可能当场结束。")
     if exposed := [f"{names[s]}是{p['role_name']}" for s, p in view["players"].items() if p["revealed"]]:
         board.append("已亮牌：" + "、".join(exposed))
     if view.get("pending_dawn"):
@@ -318,6 +342,11 @@ def build_messages(view, seat, phase, extra, *, spec=None):
                 label + ("可用" if pot[k] else "已用") for k, label in (("heal", "解药"), ("poison", "毒药"))
             ),
         )
+        if phase == "day_speech" and (saved := view.get("witch_saved")) and saved != seat:
+            silver = f"你用解药救过{names[saved]}，这是银水。"
+            if "seer" in view["lineup"]["specials"]:
+                silver += "金水是预言家验出的好人。"
+            private.append(silver)
         if phase == "night" and (sight := e.witch_sight(view, seat, extra.get("wolf_target"))):
             private.append(model_names.seat_text(names)(sight["text"]))
     if private:

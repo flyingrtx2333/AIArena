@@ -264,7 +264,7 @@ class RecoveryTest(unittest.TestCase):
                 called.append(name)
                 if name == st["_cast"]["names"]["A"]:
                     return "bad", {}
-                return '{"target":"A","memo":"SEALED"}', {}
+                return '{"target":"A","thought":"他改了票","memo":"SEALED"}', {}
 
             with patch.object(connections, "chat", side_effect=ask):
                 self.assertIsNone(m._advance(mid, st, models, lambda *a: None))
@@ -273,7 +273,7 @@ class RecoveryTest(unittest.TestCase):
             work = json.loads(m.db.execute("SELECT value FROM meta WHERE key=?", (f"work:{mid}",)).fetchone()[0])
             self.assertEqual(set(work["answers"]), set("BCDEF"))
             m.status.update(running=True)
-            with patch.object(connections, "chat", return_value=('{"target":"B"}', {})) as send:
+            with patch.object(connections, "chat", return_value=('{"target":"B","thought":"他先提的"}', {})) as send:
                 result, _ = m._advance(mid, st, models, lambda *a: None)
             send.assert_called_once()
             self.assertNotIn("SEALED", str(send.call_args))

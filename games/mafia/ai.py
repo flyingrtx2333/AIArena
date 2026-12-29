@@ -161,7 +161,7 @@ def invoke_with_retry(view, seat, model_key, phase, extra, spec, messages, can_r
         if kind in ("invalid", "limit", "empty", "rule_echo"):
             messages = [*messages, {"role": "user", "content": spec.correction(issue)}]
         if kind == "limit":
-            spec = protocol.bind(view, seat, phase, extra, minimal=True)
+            spec = protocol.bind(view, seat, phase, extra, minimal=True, for_model=True)
     if attempts:
         row["attempts"] = attempts
     return move or {}, row
@@ -173,7 +173,7 @@ def _call_model(state, seat, model_key, phase, models, *, extra=None, can_retry=
     if not provider or not model:
         raise ValueError(f"{seat} 席未配置可用大模型")
     view, visible = _context(state, seat, phase, {seat: model_key, **models}, extra or {})
-    spec = protocol.bind(view, seat, phase, visible)
+    spec = protocol.bind(view, seat, phase, visible, for_model=True)
     if not spec.allowed:
         raise ValueError("当前玩家无法执行此行动")
     messages = build_messages(view, seat, phase, visible, spec=spec)

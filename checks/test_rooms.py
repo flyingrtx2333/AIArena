@@ -1286,7 +1286,7 @@ class Table(unittest.TestCase):
         self.api._save(room)
         self.api.workers.discard(self.rid)
         with patch.dict(rooms.MODELS,{key:"test"}), patch("aiarena.models.connections.token_for",return_value=""), \
-                patch("aiarena.models.connections.chat",return_value=('{"target":"B"}',{})) as send:
+                patch("aiarena.models.connections.chat",return_value=('{"target":"B","thought":"他刚改口"}',{})) as send:
             self.api = rooms.Rooms(self.path,pace=0)
             self.addCleanup(self.close_rooms,self.api)
             self.assertFalse(self.api.workers)
@@ -1340,7 +1340,7 @@ class Table(unittest.TestCase):
         self.api.meter = lambda game, model, record: metered.append(record["usage"]["output"])
         def truncated(platform, token, body):
             if len(metered) >= 2:
-                return {"choices":[{"finish_reason":"stop","message":{"content":'{"target":"E"}'}}],
+                return {"choices":[{"finish_reason":"stop","message":{"content":'{"target":"E","thought":"他刚改口"}'}}],
                         "usage":{"completion_tokens":11}}
             limit = body["max_tokens"]
             return {"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"PRIVATE"}}],

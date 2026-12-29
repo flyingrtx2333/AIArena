@@ -110,7 +110,7 @@ class NightInformation(unittest.TestCase):
                 self.assertIn(st["_cast"]["names"][dead], human["prompt"]["hint"])
                 self.assertNotIn(dead, human["prompt"]["choices"])
             with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
-                chat.return_value = ('{"target":"pass"}', {})
+                chat.return_value = ('{"target":"pass","thought":"不想误伤"}', {})
                 move, rec = room.bot(st, task, {hunter: "openai|test"})
                 self.assertFalse(rec["failed"])
                 self.assertEqual(move["target"], "")

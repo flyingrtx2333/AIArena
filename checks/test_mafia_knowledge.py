@@ -102,6 +102,64 @@ class TableContext(unittest.TestCase):
         st.update(election=["C", "D"])
         self.assertNotIn("放逐后不会翻牌", request(st, "B"))
 
+    def test_last_speaker_cannot_wait_for_a_reply(self):
+        st = table(6)
+        st.update(phase="day_speech", remaining_speakers=["B", "C"])
+        self.assertNotIn("你是这轮最后一个", request(st, "B", "day_speech"))
+        room.resolve(st, {"B": {"speech": "你怎么知道的？"}})
+        prompt = request(st, "C", "day_speech")
+        self.assertIn("你是这轮最后一个", prompt)
+        self.assertNotIn("投票前还能发言", prompt)
+
+    def test_potion_cost_is_public_and_limited_to_first_day_speech(self):
+        for size in (6, 8, 12):
+            st = table(size)
+            st.update(phase="day_speech", remaining_speakers=["A", "B"])
+            rule = "首夜自救要花掉解药和毒药，救别人只花解药"
+            self.assertEqual(rule in request(st, "A", "day_speech"), size == 6)
+            self.assertNotIn(rule, request(st, "A", "day_vote"))
+            for change in (dict(day=2), dict(pending_dawn=True), dict(double_save=False)):
+                self.assertNotIn(rule, request(dict(st, **change), "A", "day_speech"))
+
+    def test_own_vote_reminder_keeps_runoff_and_distinguishes_missed_ballots(self):
+        st = table(6)
+        names = st["_cast"]["names"]
+        st.update(phase="day_vote")
+        st, _ = e.step_day_vote(st, {"C": {"target": "A"}, "D": {"target": "B"}})
+        st.update(phase="day_vote")
+        st, _ = e.step_day_vote(st, {"C": {"target": "B"}, "D": {"target": "A"}, "F": {"_missed": True}})
+        st.update(phase="day_speech", remaining_speakers=list("CDEFAB"))
+        label = "你昨天的放逐票："
+        self.assertIn(label + f"投了{names['A']}，复投时投了{names['B']}。", request(st, "C", "day_speech"))
+        self.assertIn(label + "弃票，复投时未交票。", request(st, "F", "day_speech"))
+        self.assertNotIn(label, request(st, "C", "day_vote"))
+        self.assertNotIn(label, request(dict(st, day=3), "C", "day_speech"))
+
+    def test_only_witch_has_own_save_details_and_self_save_is_not_silver(self):
+        st = table(6)
+        witch = seats(st, "witch")[0]
+        other = seats(st, "villager")[0]
+        st.update(phase="day_speech", witch_saved=other, remaining_speakers=[witch, other])
+        text = request(st, witch, "day_speech")
+        reminder = "你用解药救过" + st["_cast"]["names"][other]
+        self.assertIn(reminder + "，这是银水", text.split("【当前局势】")[0])
+        self.assertNotIn(reminder, text.split("【当前局势】")[-1])
+        self.assertNotIn(reminder, request(st, other, "day_speech"))
+        self.assertNotIn(reminder, request(st, witch, "day_vote"))
+        self.assertNotIn("这是银水", request(dict(st, witch_saved=witch), witch, "day_speech"))
+
+    def test_four_alive_is_a_possibility_not_a_role_count(self):
+        st = table(6)
+        st.update(phase="day_speech", remaining_speakers=["C", "D"])
+        for seat in "AB":
+            e._kill_player(st, seat, "狼刀")
+        cue = "投错可能当场结束"
+        self.assertIn(cue, request(st, "C", "day_speech"))
+        self.assertNotIn(cue, request(st, "C", "day_vote"))
+        self.assertNotIn(cue, request(dict(st, election=["C", "D"]), "C", "day_speech"))
+        e._kill_player(st, "D", "狼刀")
+        self.assertNotIn(cue, request(st, "C", "day_speech"))
+
     def test_voice_follows_seat_across_role_shuffles_and_only_on_the_mic(self):
         seen = {}
         roles = set()
@@ -121,6 +179,24 @@ class TableContext(unittest.TestCase):
         e._append_log(st, "speech", "我没什么好讲的。", seat="A")
         self.assertNotIn("你先开麦", request(st, seat, "day_speech"))
 
+    def test_only_previous_speakers_are_marked_and_quoted_questions_stay_questions(self):
+        st = table(6)
+        me = seats(st, "villager")[0]
+        past, coming = seats(st, "wolf")
+        names = st["_cast"]["names"]
+        st.update(phase="day_speech", remaining_speakers=[me, coming])
+        e._append_log(st, "speech", "昨晚验了谁？你有刀口吗?", seat=past)
+        e._append_log(st, "speech", "我也有话说。", seat=coming)
+        text = request(st, me, "day_speech")
+        self.assertIn("[已过麦] " + names[past] + "：昨晚验了谁？", text)
+        self.assertNotIn("[已过麦] " + names[coming], text)
+        self.assertIn(names[past] + "「昨晚验了谁？」", text)
+        self.assertIn(names[past] + "「你有刀口吗?」", text)
+        st.update(phase="day_vote")
+        self.assertNotIn("[已过麦]", request(st, me))
+        st.update(phase="day_speech", day=2)
+        self.assertNotIn("[已过麦]", request(st, me, "day_speech"))
+
     def test_speech_sources_preserve_attribution_negation_and_visibility(self):
         st = table(6)
         me = seats(st, "villager")[0]
@@ -134,11 +210,14 @@ class TableContext(unittest.TestCase):
         e._append_log(st, "speech", "谁说我被救？", seat="A")
         before = deepcopy(st)
         text = request(st, me, "day_speech")
-        task = text.split("【轮到你行动】")[-1]
-        self.assertIn(names[seer] + "「首夜验了小舟」", task)
-        self.assertIn(names[wolf] + "「不一定救了小舟」", task)
+        context, task = text.split("【轮到你行动】")
+        board = context.split("【当前局势】")[-1]
+        self.assertIn(names[seer] + "「首夜验了小舟」", board)
+        self.assertIn(names[wolf] + "「不一定救了小舟」", board)
+        self.assertNotIn("私下刀口", board)
+        self.assertNotIn("谁说我被救", board)
+        self.assertNotIn("相关短句", task)
         self.assertNotIn("私下刀口", task)
-        self.assertNotIn("谁说我被救", task)
         self.assertIn("谁说我被救", text)
         self.assertEqual(before, st)
         self.assertNotIn("相关短句", request(st, me, "day_vote"))

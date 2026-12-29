@@ -165,7 +165,7 @@ class IdentityTest(unittest.TestCase):
         st = engine.standard(4041)
         st["phase"] = "day_vote"
         with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
-            chat.return_value = ('{"target":"F"}', {})
+            chat.return_value = ('{"target":"F","thought":"他改了口"}', {})
             move, _ = ai._call_model(copy.deepcopy(st), "E", GPT, "day_vote", MODELS)
             user = chat.call_args.kwargs["messages"][1]["content"]
         self.assertIn("F(Gemini)", user)
