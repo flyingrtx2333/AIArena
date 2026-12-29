@@ -12,6 +12,7 @@ struct CouncilRoom: View {
   let onCloseRoom: () -> Void
   let onRefresh: () -> Void
 
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.verticalSizeClass) private var vertical
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("council.automaticCamera") private var automaticCamera = true
@@ -208,8 +209,12 @@ struct CouncilRoom: View {
 
   private func focusedMember(_ scene: CouncilScene) -> CouncilScene.Member? {
     if let pinnedSeat { return scene.person(pinnedSeat) }
-    // Never interrupt the human player with an automatic cutaway during their prompt!
-    guard !waiting, !prompt.exists, automaticCamera, !reduceMotion, director.landed,
+    // The preceding public statement can share the screen with our composer.
+    // Other prompts keep the table available for selecting a seat.
+    let speech = scene.hasPublicSpeech
+    guard !waiting, !editing, automaticCamera, !reduceMotion, director.landed,
+      director.beat.kind != .speech || speech,
+      !prompt.exists || (speech && state["phase"].text == "day_speech"),
       !director.stillFrame, !director.complete, dismissedShot != director.shotID,
       director.reactionReady,
       ![.phase, .dawn, .dusk, .finish, .opening].contains(director.beat.kind)
@@ -243,14 +248,19 @@ struct CouncilRoom: View {
           : AnyLayout(VStackLayout(spacing: 0))
 
         layout {
-          if !editing {
-            stageView(scene: scene, actor: actor, width: stageWidth, height: stageHeight)
+          // Keep the inspector in the same layout slot while acquiring keyboard focus.
+          ZStack {
+            if !editing {
+              stageView(scene: scene, actor: actor, width: stageWidth, height: stageHeight)
+            }
           }
+          .frame(width: editing ? 0 : stageWidth, height: editing ? 0 : stageHeight)
+          .contentShape(Rectangle())
           ScrollViewReader { proxy in
             ScrollView {
               inspector(scene: scene, faces: faces)
                 .padding(.horizontal, 12)
-                .padding(.top, 8)
+                .padding(.top, waiting ? 8 : 0)
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -264,14 +274,6 @@ struct CouncilRoom: View {
       }
     }
     .background(Color(rgb: 0x080a14).ignoresSafeArea())
-    .overlay {
-      if busy {
-        ProgressView()
-          .tint(.white)
-          .padding(14)
-          .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
-      }
-    }
     .safeAreaInset(edge: .bottom) {
       if !error.isEmpty {
         Button(action: onRefresh) {
@@ -404,9 +406,12 @@ struct CouncilRoom: View {
       .buttonStyle(.plain)
       .accessibilityLabel(tr("房间大厅", "Rooms hall"))
 
-      Image(systemName: "moon.stars.fill")
-        .font(.system(size: 15))
-        .foregroundStyle(Color.sand)
+      if busy {
+        ProgressView().controlSize(.small).tint(Color.sand)
+          .accessibilityLabel(tr("同步中", "Syncing"))
+      } else {
+        Image(systemName: "moon.stars.fill").font(.system(size: 15)).foregroundStyle(Color.sand)
+      }
 
       Text(tr("狼人杀", "Werewolf"))
         .font(.system(size: 17, weight: .heavy))
@@ -492,13 +497,16 @@ struct CouncilRoom: View {
   }
 
   private func stageView(scene: CouncilScene, actor: CouncilScene.Member?, width: CGFloat, height: CGFloat) -> some View {
-    ZStack {
+    // The director can finish while the player reads, drafts or inspects a seat.
+    // Only suspend the rig with the room. StagePortrait handles Reduce Motion and backgrounding.
+    let animate = !waiting && !room["paused"].flag
+    return ZStack {
       if actor == nil {
         CouncilStage(
           scene: scene,
           director: director,
-          auto: !waiting && automaticCamera && !reduceMotion && dismissedShot != director.shotID,
-          reduce: reduceMotion, playing: !waiting && !room["paused"].flag && !director.complete
+          // CouncilFocus owns the room cutaway, including the spoken text.
+          auto: false, reduce: reduceMotion, playing: animate
         ) { seat in
           let p = seats[seat]
           let isAI = !p["human"].flag && !p["reserved"].flag
@@ -519,7 +527,7 @@ struct CouncilRoom: View {
           scene: scene,
           member: actor,
           manual: pinnedSeat != nil,
-          playing: !room["paused"].flag && !director.complete,
+          playing: animate,
           close: {
             dismissedShot = director.shotID
             pinnedSeat = nil
@@ -532,7 +540,7 @@ struct CouncilRoom: View {
           details: { inspectingSeat = actor.id }
         )
         .id(actor.id)
-        .transition(.opacity)
+        .transition(.opacity.combined(with: .scale(scale: 0.96)))
       }
 
       // Live thinking / night-stage overlay pill at the bottom of the stage
@@ -873,6 +881,7 @@ struct CouncilRoom: View {
         .padding(10)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.ice.opacity(0.3)))
+        .contentShape(Rectangle()).onTapGesture { editing = true }
         .accessibilityIdentifier("night-draft")
         .onChange(of: nightDraft) { _, text in
           if text.unicodeScalars.count > limit {
@@ -882,13 +891,13 @@ struct CouncilRoom: View {
     }
   }
 
-  private func playPanel(scene: CouncilScene, faces: RoomFaces) -> some View {
-    let selfCard = state["players"][me]
-    let roleKey = selfCard["role"].text
-    let alive = selfCard["alive"].flag
-    let roleNote: String = {
-      if !alive {
-        let cause = selfCard["cause"].text
+  private func playerPanel(faces: RoomFaces) -> some View {
+    let card = state["players"][me]
+    let active = prompt.exists && !room["paused"].flag
+    let tint = card["team"].text == "wolf" ? Color(rgb: 0xff988a) : Color.sand
+    let note: String = {
+      if !card["alive"].flag {
+        let cause = card["cause"].text
         return tr("已出局", "Out") + (cause.isEmpty ? "" : " · " + gameText(cause))
       }
       if state["potions"].exists {
@@ -896,36 +905,143 @@ struct CouncilRoom: View {
         let poison = state["potions"]["poison"].flag ? tr("毒药可用", "Poison ready") : tr("毒药已用", "Poison used")
         return heal + " · " + poison
       }
-      return gameText(Self.roleHints[roleKey] ?? "")
+      return active ? "" : gameText(Self.roleHints[card["role"].text] ?? "")
     }()
 
-    return VStack(alignment: .leading, spacing: 10) {
-      // My role card
-      HStack(spacing: 10) {
-        faces.face(me, size: 42)
+    return VStack(alignment: .leading, spacing: 9) {
+      HStack(spacing: 9) {
+        faces.face(me, size: 34)
         VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
+          HStack(spacing: 7) {
             Text(seats[me]["name"].text)
-              .font(.system(size: 14, weight: .bold))
-              .foregroundStyle(.white)
-            Text("·").foregroundStyle(Color.dim)
-            Text(gameText(selfCard["role_name"].text))
-              .font(.system(size: 15, weight: .heavy))
-              .foregroundStyle(selfCard["team"].text == "wolf" ? Color(rgb: 0xff988a) : Color.sand)
-              .accessibilityIdentifier("room-role")
+              .font(.subheadline.bold()).foregroundStyle(.white)
+              .lineLimit(1).minimumScaleFactor(0.8)
+            if !card["role_name"].text.isEmpty {
+              Text(gameText(card["role_name"].text))
+                .font(.caption.bold()).foregroundStyle(tint).lineLimit(1)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(tint.opacity(0.13), in: Capsule())
+                .layoutPriority(1).accessibilityIdentifier("room-role")
+            }
           }
-          if !roleNote.isEmpty {
-            Text(roleNote)
-              .font(.caption)
-              .foregroundStyle(Color(rgb: 0xc4d5f2))
-              .lineLimit(2)
+          if !note.isEmpty {
+            Text(note).font(.caption).foregroundStyle(Color(rgb: 0xc4d5f2))
           }
         }
         Spacer(minLength: 0)
+        if !room["explodeTicket"].text.isEmpty && !room["paused"].flag {
+          Button {
+            confirmingExplode = true
+          } label: {
+            Label(tr("自爆", "Self-destruct"), systemImage: "flame.fill")
+              .font(.caption.bold()).foregroundStyle(Color(rgb: 0xffa0a3))
+              .padding(.horizontal, 10).frame(minHeight: 30)
+              .background(Color.red.opacity(0.09), in: Capsule())
+              .overlay(Capsule().stroke(Color.red.opacity(0.34)))
+              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).layoutPriority(1)
+        }
       }
-      .padding(11)
-      .background(Color(rgb: 0x13182a).opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
-      .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.sand.opacity(0.3)))
+      if active {
+        Divider().overlay(Color.white.opacity(0.09))
+        actionPrompt
+      }
+    }
+    .padding(.horizontal, 12).padding(.vertical, 10)
+    .background(Color(rgb: 0x13182a), in: RoundedRectangle(cornerRadius: 14))
+    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.sand.opacity(active ? 0.38 : 0.16)))
+    .padding(.top, 8)
+    .id("council-prompt")
+  }
+
+  @ViewBuilder private var actionPrompt: some View {
+    let limit = prompt["limit"].int
+    let options = prompt["choices"].keys
+    HStack(spacing: 8) {
+      if limit > 0 {
+        Image(systemName: "mic.fill").foregroundStyle(Color.sand).accessibilityHidden(true)
+      }
+      Text(gameText(prompt["title"].text)).font(.subheadline.bold()).foregroundStyle(.white)
+      Spacer(minLength: 0)
+      if prompt["listenMs"].exists {
+        let seconds = (prompt["listenMs"].int + 999) / 1000
+        Text(tr("剩余 \(seconds) 秒", "\(seconds)s left"))
+          .font(.caption.monospacedDigit().bold()).foregroundStyle(Color.sand)
+      }
+      if limit > 0 {
+        Text("\(speech.unicodeScalars.count) / \(limit)")
+          .font(.caption.monospacedDigit())
+          .foregroundStyle(speech.unicodeScalars.count >= limit ? Color.sand : Color.dim)
+      }
+    }
+    if !prompt["hint"].text.isEmpty {
+      Text(gameText(prompt["hint"].text)).font(.caption).foregroundStyle(Color(rgb: 0xc4d5f2))
+    }
+    if limit > 0 && state["phase"].text == "day_speech" && !prompt["text"].text.isEmpty
+      && speech.isEmpty && !nightDraft.isEmpty {
+      Button(tr("插入草稿", "Insert draft")) {
+        speech = nightDraft
+        nightDraft = ""
+        editing = true
+      }
+      .font(.subheadline.bold()).foregroundStyle(Color.ice)
+      .accessibilityIdentifier("insert-night-draft")
+    }
+    if options.count <= 1 {
+      let inline = limit > 0 && !typeSize.isAccessibilitySize
+      let layout = inline ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 9))
+        : AnyLayout(VStackLayout(spacing: 9))
+      layout {
+        if limit > 0 { speechField(limit) }
+        actionButton(options.first ?? "", inline: inline)
+      }
+    } else {
+      if limit > 0 { speechField(limit) }
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
+        ForEach(options, id: \.self) { option in actionButton(option) }
+      }
+    }
+  }
+
+  private func speechField(_ limit: Int) -> some View {
+    let placeholder = prompt["text"].text.isEmpty ? tr("输入发言", "Message") : gameText(prompt["text"].text)
+    return TextField(placeholder, text: $speech, prompt: Text(placeholder).foregroundColor(.dim), axis: .vertical)
+      .focused($editing).font(.body).lineLimit(1...5)
+      .accessibilityIdentifier("room-speech")
+      .padding(.horizontal, 12).padding(.vertical, 9)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .background(Color(rgb: 0x090d19), in: RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).stroke(editing ? Color.sand.opacity(0.72) : .white.opacity(0.2)))
+      .contentShape(Rectangle()).onTapGesture { editing = true }
+      .onChange(of: speech) { _, value in
+        let line = value.replacingOccurrences(of: "\n", with: " ")
+        speech = String(line.unicodeScalars.prefix(limit))
+      }
+  }
+
+  private func actionButton(_ option: String, inline: Bool = false) -> some View {
+    let choice = prompt["choices"][option].text
+    let disabled = busy || (prompt["required"].flag
+      && speech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    return Button {
+      onAct(option, speech)
+    } label: {
+      Text(choice.isEmpty ? tr("确认", "Confirm") : gameText(choice))
+        .font(.subheadline.bold()).foregroundStyle(Color(rgb: 0x2c2010))
+        .padding(.horizontal, 12)
+        .frame(minWidth: 80, maxWidth: inline ? 116 : .infinity, minHeight: 44)
+        .background(
+          LinearGradient(colors: [Color(rgb: 0xffe399), Color(rgb: 0xffcf6a)],
+            startPoint: .topLeading, endPoint: .bottomTrailing),
+          in: RoundedRectangle(cornerRadius: 10))
+    }
+    .buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.45 : 1)
+  }
+
+  private func playPanel(scene: CouncilScene, faces: RoomFaces) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      playerPanel(faces: faces)
 
       if !state["result"].text.isEmpty {
         Text(gameText(state["result"].text))
@@ -965,99 +1081,10 @@ struct CouncilRoom: View {
 
       if canDraft { draftEditor }
 
-      // Live action prompt
-      if prompt.exists && !room["paused"].flag {
-        VStack(alignment: .leading, spacing: 9) {
-          HStack {
-            Text(gameText(prompt["title"].text))
-              .font(.system(size: 15, weight: .bold))
-              .foregroundStyle(.white)
-            Spacer()
-            if prompt["listenMs"].exists {
-              let seconds = (prompt["listenMs"].int + 999) / 1000
-              Text(tr("剩余 \(seconds) 秒", "\(seconds)s left"))
-                .font(.caption.monospacedDigit().bold())
-                .foregroundStyle(Color.sand)
-            }
-          }
-          if !prompt["hint"].text.isEmpty {
-            Text(gameText(prompt["hint"].text))
-              .font(.caption)
-              .foregroundStyle(Color(rgb: 0xc4d5f2))
-          }
-          let limit = prompt["limit"].int
-          if limit > 0 {
-            if state["phase"].text == "day_speech" && !prompt["text"].text.isEmpty
-              && speech.isEmpty && !nightDraft.isEmpty {
-              Button(tr("插入草稿", "Insert draft")) {
-                speech = nightDraft
-                nightDraft = ""
-                editing = true
-              }
-              .font(.subheadline.bold()).foregroundStyle(Color.ice)
-              .accessibilityIdentifier("insert-night-draft")
-            }
-            TextField(
-              prompt["text"].text.isEmpty ? tr("输入发言", "Message") : gameText(prompt["text"].text),
-              text: $speech,
-              axis: .vertical
-            )
-            .focused($editing)
-            .accessibilityIdentifier("room-speech")
-            .lineLimit(1...5)
-            .padding(11)
-            .background(Color(rgb: 0x0b0f1b), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.18)))
-            .onChange(of: speech) { _, value in
-              speech = String(
-                value.replacingOccurrences(of: "\n", with: " ").unicodeScalars.prefix(limit).map(
-                  String.init
-                ).joined()
-              )
-            }
-            Text("\(speech.unicodeScalars.count) / \(limit)")
-              .font(.caption2)
-              .foregroundStyle(Color.dim)
-          }
-          let choices = prompt["choices"]
-          let options = choices.keys.isEmpty ? [""] : choices.keys
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
-            ForEach(options, id: \.self) { option in
-              let label = choices[option].text.isEmpty ? tr("确认", "Confirm") : gameText(choices[option].text)
-              let disabled = prompt["required"].flag
-                && speech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              Button {
-                onAct(option, speech)
-              } label: {
-                Text(label)
-                  .font(.system(size: 13, weight: .bold))
-                  .foregroundStyle(Color(rgb: 0x2c2010))
-                  .frame(maxWidth: .infinity, minHeight: 38)
-                  .background(
-                    LinearGradient(
-                      colors: [Color(rgb: 0xffe399), Color(rgb: 0xffcf6a)],
-                      startPoint: .topLeading, endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 9)
-                  )
-              }
-              .buttonStyle(.plain)
-              .disabled(disabled)
-              .opacity(disabled ? 0.45 : 1)
-            }
-          }
-        }
-        .padding(12)
-        .background(Color(rgb: 0x151b2e).opacity(0.94), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.ice.opacity(0.35)))
-        .id("council-prompt")
-      }
-
       // Quick live actions
       let hasRaise = room["floor"].exists || room["requested"].flag
       let hasWithdraw = !room["withdrawTicket"].text.isEmpty
-      let hasExplode = !room["explodeTicket"].text.isEmpty
-      if hasRaise || hasWithdraw || hasExplode {
+      if hasRaise || hasWithdraw {
         HStack(spacing: 8) {
           if room["floor"].exists {
             Button {
@@ -1091,20 +1118,6 @@ struct CouncilRoom: View {
                 .frame(minHeight: 34)
                 .background(Color.sand.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.sand.opacity(0.3)))
-            }
-            .buttonStyle(.plain)
-          }
-          if hasExplode {
-            Button {
-              confirmingExplode = true
-            } label: {
-              Text(tr("自爆", "Self-destruct"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(rgb: 0xffa0a3))
-                .padding(.horizontal, 11)
-                .frame(minHeight: 34)
-                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.35)))
             }
             .buttonStyle(.plain)
           }

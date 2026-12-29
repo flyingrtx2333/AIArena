@@ -13,6 +13,17 @@ struct CouncilScene {
     let sheriff: Bool
     let cause: String
     let deathDay: Int
+    var human = false
+    var reserved = false
+
+    @MainActor @ViewBuilder func face(size: CGFloat) -> some View {
+      if reserved {
+        Image(systemName: "person.badge.plus").foregroundStyle(Color.dim)
+          .frame(width: size, height: size).background(Color.ice.opacity(0.15), in: Circle())
+      } else {
+        PlayerFace(avatar: actor, size: size)
+      }
+    }
   }
   struct Ballot {
     let from: String
@@ -21,6 +32,8 @@ struct CouncilScene {
   }
   let beat: CouncilBeat
   let landed: Bool
+  let resting: Bool
+  let hasPublicSpeech: Bool
   let people: [Member]
   let positions: [String: CGPoint]
 
@@ -40,6 +53,8 @@ struct CouncilScene {
     landed = s.director.landed
     let records = s.lines
     lines = records
+    resting = false
+    hasPublicSpeech = landed && Self.matchesSpeech(beat, records.last)
     let seats = s.seats
     let names = seats.map(s.name)
     let atEnd = cue.kind == .finish && s.director.landed
@@ -94,7 +109,12 @@ struct CouncilScene {
     let logRows = state["log"].rows
     beat = director.beat
     landed = director.landed
-    lines = logRows
+    resting = director.stillFrame || director.complete
+    // The journal can already contain the next few turns in a single room update.
+    // A cutaway only knows the rows reached by its own shot.
+    let reached = landed ? director.cutoff : max(0, beat.cutoff - 1)
+    lines = resting ? logRows : Array(logRows.prefix(reached))
+    hasPublicSpeech = landed && !resting && Self.matchesSpeech(beat, lines.last)
     let sheriff = waiting ? "" : state["sheriff"].text
     let rolePalette: [String: Int] = [
       "wolf": 0xff938c, "villager": 0x89e5c6, "witch": 0xd4b4fa, "seer": 0x9adaff,
@@ -124,7 +144,8 @@ struct CouncilScene {
         dot: Color(rgb: dotPalette[i % dotPalette.count]),
         sheriff: key == sheriff && alive,
         cause: !alive && cause.isEmpty ? "出局" : cause,
-        deathDay: alive ? 0 : p["death_day"].int
+        deathDay: alive ? 0 : p["death_day"].int,
+        human: info["human"].flag, reserved: info["reserved"].flag
       )
     }
     let currentDay = max(1, state["day"].int)
@@ -148,6 +169,30 @@ struct CouncilScene {
     return "\(wolves) 狼 · \(alive.count-wolves-villagers) 神 · \(villagers) 民"
   }
   func person(_ id: String) -> Member? { people.first { $0.id == id } }
+
+  private static func matchesSpeech(_ beat: CouncilBeat, _ row: Field?) -> Bool {
+    guard beat.kind == .speech, let row, row["type"].text == "speech", !row["secret"].flag,
+      !beat.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return false }
+    return row["seat"].text == beat.source && row["text"].text == beat.text
+  }
+
+  // A manual history card, a private whisper and a future journal row have no audience.
+  func exchange(for member: Member, closeUp: Bool) -> StageCue.Exchange? {
+    guard member.alive, hasPublicSpeech else { return nil }
+    let speaker = member.id == beat.source
+    let toward = speaker ? beat.target : beat.source
+    guard toward != member.id, let from = positions[member.id], let to = positions[toward]
+    else { return nil }
+    let dx = (to.x - from.x) * (from.x > 500 ? -1 : 1)
+    let dy = to.y - from.y
+    let distance = max(1, hypot(dx, dy))
+    let sight = closeUp ? CGPoint(x: 0.84, y: speaker ? 0.05 : -0.05)
+      : CGPoint(x: 0.17 + 0.72 * dx / distance, y: 0.62 * dy / distance)
+    return StageCue.Exchange(sight: sight, heard: speaker ? "" : beat.text,
+      addressed: !speaker && beat.target == member.id)
+  }
+
   func name(_ id: String) -> String { person(id)?.name ?? id }
   func total(_ id: String) -> Double { votes.filter { $0.to == id }.reduce(0) { $0 + $1.weight } }
   func tally(_ id: String) -> String { String(format: "%g 票", total(id)) }
@@ -405,7 +450,11 @@ struct CouncilView: View {
       VStack(alignment: .leading, spacing: 7) {
         HStack(spacing: 6) {
           Circle().fill(p.dot).frame(width: 6, height: 6)
-          DuelLogo(model: p.actor).frame(width: 16, height: 16)
+          if p.human {
+            p.face(size: 18)
+          } else {
+            DuelLogo(model: p.actor).frame(width: 16, height: 16)
+          }
           Text(p.name).font(.subheadline.bold())
           Spacer()
           if line["secret"].flag {
@@ -445,12 +494,18 @@ struct CouncilDetail: View {
         if let member = scene.person(seat) {
           VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-              Portrait(model: member.actor).frame(width: 82, height: 102)
+              if member.human || member.reserved {
+                member.face(size: 76)
+              } else {
+                Portrait(model: member.actor).frame(width: 82, height: 102)
+              }
               VStack(alignment: .leading, spacing: 7) {
                 Text(member.name).font(.title3.bold())
-                HStack(spacing: 5) {
-                  ModelMark(model: member.model)
-                  Text(Hub.label(member.model)).font(.subheadline).foregroundStyle(Color.slate)
+                if !member.human && !member.reserved {
+                  HStack(spacing: 5) {
+                    ModelMark(model: member.model)
+                    Text(Hub.label(member.model)).font(.subheadline).foregroundStyle(Color.slate)
+                  }
                 }
                 HStack {
                   Text(member.role.isEmpty ? gameText("身份未知") : gameText(member.role))

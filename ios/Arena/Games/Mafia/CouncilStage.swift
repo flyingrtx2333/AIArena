@@ -88,6 +88,22 @@ struct CouncilShot {
   func screen(_ point: CGPoint) -> CGPoint { offset.moved(point.x * scale, point.y * scale) }
 }
 
+// A room avatar can be a player's uploaded photo. Only model seats own a rig.
+extension CouncilScene.Member {
+  @MainActor @ViewBuilder func portrait(
+    index: Int, cue: StageCue, playing: Bool, speed: Double
+  ) -> some View {
+    if human || reserved {
+      GeometryReader { geo in
+        face(size: min(geo.size.width, geo.size.height) * 0.94)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    } else {
+      StagePortrait(model: actor, index: index, cue: cue, playing: playing, speed: speed)
+    }
+  }
+}
+
 struct CouncilStage: View {
   let scene: CouncilScene
   let director: CouncilDirector
@@ -131,7 +147,7 @@ struct CouncilStage: View {
             let pos = shot.screen(point.moved(0, seat.lift))
             let height = 1.12 * shot.size * (1 + 0.09 * shot.focus) * shot.scale * d / 1000
             if seat.opacity > 0 {
-              StagePortrait(model: member.actor,
+              member.portrait(
                 index: scene.people.firstIndex { $0.id == member.id } ?? 0, cue: seat.cue,
                 playing: playing && seat.alive, speed: speed)
                 .frame(width: height * 540 / 732, height: height)
@@ -323,15 +339,15 @@ extension CouncilShot {
   }
 
   func appearance(_ m: CouncilScene.Member) -> Appearance {
-    let speaker = m.id == beat.source
+    let speaker = !scene.resting && m.id == beat.source
     let recipient =
-      beat.targets.contains(m.id) && (scene.landed || beat.kind != .dawn && beat.kind != .tally)
+      !scene.resting && beat.targets.contains(m.id) && (scene.landed || beat.kind != .dawn && beat.kind != .tally)
     let active = speaker || recipient
     let alive =
       m.alive || (recipient && hitTime < 0.24)
       || (speaker && [.hunter, .farewell, .badge].contains(beat.kind))
     let reaction = recipient && scene.landed && [.wolf, .poison, .hunter, .tally, .dawn].contains(beat.kind)
-    let speaking = speaker && scene.landed && [.speech, .farewell].contains(beat.kind)
+    let speaking = speaker && (scene.hasPublicSpeech || (scene.landed && beat.kind == .farewell))
     let mood: DuelPortrait.Mood
     if !alive || (speaker && beat.kind == .farewell) {
       mood = .loss
@@ -345,9 +361,10 @@ extension CouncilShot {
       mood = .idle
     }
     let fade = speaker ? 1 : 1 - Self.smooth(0, 0.65, focus)
-    let opacity = alive ? (active || beat.source.isEmpty ? 1.0 : 0.72) : 0.35
+    let opacity = alive ? (active || scene.resting || beat.source.isEmpty ? 1.0 : 0.72) : 0.35
     let cue = StageCue(mood: mood, line: speaking ? beat.text : "", turn: beat.cutoff,
-      budget: beat.duration - beat.cueTime)
+      budget: beat.duration - beat.cueTime, flipped: (positions[m.id]?.x ?? 500) > 500,
+      exchange: scene.exchange(for: m, closeUp: false))
     return Appearance(cue: cue, lift: speaker ? -speakerLift : 0, opacity: fade * opacity,
       alive: alive, active: active)
   }
@@ -368,12 +385,10 @@ extension CouncilShot {
   }
   private func seatLabel(_ ctx: inout GraphicsContext, _ m: CouncilScene.Member) {
     guard let at = positions[m.id] else { return }
-    let speaker = m.id == beat.source
-    let active =
-      speaker
-      || (beat.targets.contains(m.id)
-        && (scene.landed || beat.kind != .dawn && beat.kind != .tally))
-    let pos = at.moved(0, speaker ? -speakerLift : 0)
+    let seat = appearance(m)
+    let speaker = !scene.resting && m.id == beat.source
+    let active = seat.active
+    let pos = at.moved(0, seat.lift)
     var c = ctx
     c.opacity *= m.alive || active ? 1 : 0.68
     c.opacity *= (1 - Self.smooth(0.0, 0.34, focus))

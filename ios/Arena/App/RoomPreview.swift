@@ -73,14 +73,23 @@
 
   // Simulate public stage changes without ever creating a private role for another seat.
   struct CouncilPreview: View {
-    @State private var step = 0
+    private static let cutaway = CommandLine.arguments.contains("-speechCutaway")
+    @State private var step = Self.cutaway ? 1 : 0
     var body: some View {
-      let keys = ["A", "B", "C", "D", "E", "F"]
+      let keys = ["A", "B", "C", "D", "E", "F", "G", "H"]
       var players: [String: Any] = Dictionary(
         uniqueKeysWithValues: keys.map { ($0, ["alive": true]) })
       players["A"] = ["alive": true, "role": "villager", "role_name": "村民"]
-      let seats = Dictionary(uniqueKeysWithValues: keys.map { ($0, ["name": $0]) })
-      let state: [String: Any] = [
+      let models = ["qwen", "nvidia", "deepseek", "zhipu", "mistral", "openai", "hunyuan", "gemini"]
+      let names = ["测试玩家", "Nemotron", "蓝色大肥鱼", "智谱", "Mistral", "GPT", "混元四", "Gemini"]
+      var seats = [String: Any]()
+      for (i, key) in keys.enumerated() {
+        seats[key] = ["name": names[i], "human": key == "A", "avatar": models[i]]
+      }
+      if Self.cutaway {
+        players["A"] = ["alive": true, "role": "wolf", "role_name": "狼人", "team": "wolf"]
+      }
+      var state: [String: Any] = [
         "phase": step == 0 ? "night" : step == 1 ? "signup" : "day_speech",
         "day": 1, "players": players, "speech_limit": 300,
       ]
@@ -88,10 +97,18 @@
         "phase": "playing", "seats": seats, "me": "A", "state": state,
         "nightStage": step == 0 ? "wolf" : "",
       ]
-      if step > 0 {
+      if Self.cutaway && step >= 2 {
+        state["log"] = [
+          ["type": "speech", "seat": "H", "day": 1, "turn": 1,
+           "text": "昨晚是个平安夜，挺好。不过头一天大家都没啥信息，全凭感觉聊。我先听听后面几位怎么说，尤其想知道大家对警长竞选的看法。先说到这里，过。"]
+        ]
+        sample["state"] = state
+        sample["explodeTicket"] = "fixture-only"
+      }
+      if step > 0 && step <= 2 {
         sample["prompt"] = [
           "ticket": String(step), "title": step == 1 ? "竞选警长" : "轮到你发言",
-          "limit": step == 1 ? 0 : 300, "text": step == 1 ? "" : "公开发言",
+          "limit": step == 1 ? 0 : 300, "text": step == 1 ? "" : "公开发言，留空放弃",
           "choices": ["done": step == 1 ? "不上警" : "说完了"],
         ]
       }

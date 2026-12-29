@@ -1,11 +1,11 @@
 import XCTest
 
 @MainActor final class RoomTests: XCTestCase {
-  private func openRoom(_ mode: String = "-offlineArmyRoom") -> XCUIApplication {
+  private func openRoom(_ mode: String = "-offlineArmyRoom", extra: [String] = []) -> XCUIApplication {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = [mode, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launchArguments = [mode, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
     app.launch()
     return app
   }
@@ -100,6 +100,43 @@ import XCTest
     XCTAssertTrue(app.textFields["room-input"].isHittable)
     XCTAssertFalse(source.exists)
     capture("ArmyLanded")
+  }
+
+  func testLiveCouncilSpeechCutaway() {
+    let app = openRoom("-offlineCouncilRoom", extra: ["-speechCutaway", "-council.automaticCamera", "YES"])
+    XCTAssertTrue(app.buttons["不上警"].waitForExistence(timeout: 12))
+    app.buttons["不上警"].tap()
+    let close = app.buttons["council-focus-close"]
+    let quote = app.staticTexts["council-narration"]
+    let field = app.descendants(matching: .any)["room-speech"]
+    let send = app.buttons["说完了"]
+    XCTAssertTrue(close.waitForExistence(timeout: 8))
+    XCTAssertTrue(quote.label.contains("平安夜"))
+    XCTAssertTrue(field.isHittable && send.isHittable)
+    XCTAssertTrue(app.buttons["自爆"].isHittable)
+    XCTAssertLessThanOrEqual(field.frame.maxX, send.frame.minX)
+    capture("CouncilSpeaking")
+    // Let the automatic shot finish before opening the same seat manually.
+    XCTAssertTrue(app.buttons["seat-H"].waitForExistence(timeout: 15))
+    capture("CouncilReturn")
+    app.buttons["seat-H"].tap()
+    XCTAssertTrue(close.waitForExistence(timeout: 4))
+    XCTAssertTrue(quote.label.contains("平安夜"))
+    capture("CouncilPinnedA", delay: 0.8)
+    capture("CouncilPinnedB", delay: 0.55)
+    app.buttons["council-next-seat"].tap()
+    XCTAssertTrue(app.staticTexts["council-action"].wait(for: \.label, toEqual: "测试玩家", timeout: 5))
+    capture("CouncilPlayer")
+    close.tap()
+    field.tap()
+    field.typeText("hello")
+    XCTAssertTrue(app.staticTexts["5 / 300"].exists)
+    XCTAssertTrue(send.isHittable)
+    capture("CouncilKeyboard")
+    send.tap()
+    XCTAssertFalse(field.exists)
+    app.buttons["自爆"].tap()
+    XCTAssertTrue(app.buttons["确认自爆"].waitForExistence(timeout: 4))
   }
 
   func testNightSpeechIsPrivateUntilInserted() {

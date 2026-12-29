@@ -35,6 +35,77 @@ import XCTest
     return s
   }
 
+  func testRoomKeepsPersonalPhotosSeparateFromModelActors() throws {
+    let avatar = "custom-" + String(repeating: "a", count: 32)
+    let seats: [String: Any] = [
+      "A": ["human": true, "avatar": avatar, "name": "玩家"],
+      "B": ["avatar": "gemini"], "C": ["reserved": true],
+    ]
+    let room = Field(["phase": "playing", "seats": seats])
+    let scene = CouncilScene(room: room, director: CouncilDirector(), faces: RoomFaces(room["seats"]))
+    let player = try XCTUnwrap(scene.person("A"))
+    XCTAssertTrue(player.human)
+    XCTAssertEqual(player.actor, avatar)
+    XCTAssertNotNil(PlayerFace.photoURL(player.actor))
+    XCTAssertEqual(scene.person("B")?.human, false)
+    XCTAssertEqual(scene.person("B")?.actor, "gemini")
+    XCTAssertEqual(scene.person("C")?.reserved, true)
+  }
+
+  func testRoomOnlyOpensPublicNonemptySpeech() throws {
+    for (text, secret) in [("   ", false), ("仅本人可见", true)] {
+      let row: [String: Any] = ["type": "speech", "seat": "B", "text": text, "secret": secret]
+      let room = Field([
+        "phase": "playing", "seats": ["A": ["human": true], "B": ["avatar": "gemini"]],
+        "state": ["log": [row]],
+      ])
+      let director = CouncilDirector()
+      let beat = try XCTUnwrap(CouncilBeat.live(from: Field(row), day: 1, seats: ["A", "B"], cutoff: 1))
+      director.playLive([beat])
+      _ = director.advance(seconds: beat.cueTime + 0.3)
+      let scene = CouncilScene(room: room, director: director, faces: RoomFaces(room["seats"]))
+      XCTAssertFalse(scene.hasPublicSpeech)
+      let table = CouncilShot(scene: scene, progress: director.progress, auto: false, reduce: false)
+      XCTAssertTrue(scene.people.allSatisfy { table.appearance($0).cue.line.isEmpty })
+    }
+  }
+
+  func testRoomSpeechUsesItsOwnVisibleRowAndSettlesAfterTheShot() throws {
+    let seats = ["A": ["avatar": "gemini"], "B": ["avatar": "qwen"]]
+    let log: [[String: Any]] = [
+      ["type": "speech", "seat": "A", "text": "我先发言。"],
+      ["type": "speech", "seat": "A", "text": "下一条。"],
+    ]
+    let room = Field(["phase": "playing", "seats": seats, "state": ["log": log]])
+    let director = CouncilDirector()
+    func scene() -> CouncilScene {
+      CouncilScene(room: room, director: director, faces: RoomFaces(room["seats"]))
+    }
+    let beats = try room["state"]["log"].rows.enumerated().map { i, row in
+      try XCTUnwrap(CouncilBeat.live(from: row, day: 1, seats: ["A", "B"], cutoff: i + 1))
+    }
+    director.playLive(beats)
+    for beat in beats {
+      XCTAssertFalse(scene().hasPublicSpeech)
+      _ = director.advance(seconds: beat.cueTime + 0.26)
+      let live = scene()
+      XCTAssertTrue(live.hasPublicSpeech)
+      let speaker = try XCTUnwrap(live.person("A"))
+      let card = CouncilDecision(live, speaker, index: live.lines.indices.last, automatic: true)
+      XCTAssertEqual(card.reason, beat.text)
+      _ = director.advance(seconds: beat.duration)
+    }
+    XCTAssertTrue(director.complete)
+    let settled = scene()
+    let speaker = try XCTUnwrap(settled.person("A"))
+    let table = CouncilShot(scene: settled, progress: director.progress, auto: false, reduce: false)
+    XCTAssertEqual(table.appearance(speaker).cue.name, "idle")
+    XCTAssertTrue(table.appearance(speaker).cue.line.isEmpty)
+    XCTAssertTrue(CouncilDecision(settled, speaker, index: settled.lines.indices.last).speaking)
+    director.playLive(beats, still: true)
+    XCTAssertFalse(scene().hasPublicSpeech)
+  }
+
   func testOnlyTheVisibleSpeakerGetsTheLandedLine() throws {
     let message = "我先说说昨天的投票。"
     let s = stage([["type": "speech", "seat": "D", "text": message]], phase: "day_speech")
@@ -53,6 +124,33 @@ import XCTest
       ["type": "whisper", "seat": "A", "secret": true, "text": message]
     ], playing: false, reveal: false)
     XCTAssertTrue(lines(hidden).isEmpty)
+  }
+
+  func testPublicReplyDrivesOnlyTheCurrentExchange() throws {
+    let line = "你怎么解释上一轮的票？"
+    let s = stage([
+      ["type": "speech", "seat": "D", "target": "F", "reply_to": "B", "text": line],
+      ["type": "speech", "seat": "C", "target": "A", "text": "后面的发言"]
+    ], phase: "day_speech", reveal: false)
+    let before = CouncilScene(s)
+    XCTAssertTrue(before.people.allSatisfy { before.exchange(for: $0, closeUp: false) == nil })
+    _ = s.director.advance(seconds: s.director.beat.cueTime + 0.01)
+    let scene = CouncilScene(s)
+    let shot = CouncilShot(scene: scene, progress: s.director.progress, auto: false, reduce: false)
+    for member in scene.people {
+      let cue = shot.appearance(member).cue
+      let exchange = try XCTUnwrap(cue.exchange)
+      XCTAssertEqual(cue.line, member.id == "D" ? line : "")
+      XCTAssertEqual(exchange.heard, member.id == "D" ? "" : line)
+      XCTAssertEqual(exchange.addressed, member.id == "B")
+      XCTAssertEqual(cue.flipped, try XCTUnwrap(scene.positions[member.id]).x > 500)
+    }
+    let listener = try XCTUnwrap(scene.person("B"))
+    XCTAssertEqual(scene.exchange(for: listener, closeUp: true)?.heard, line)
+    let whisper = stage([["type": "whisper", "secret": true, "seat": "A", "text": line]],
+      playing: false, reveal: true)
+    let night = CouncilScene(whisper)
+    XCTAssertTrue(night.people.allSatisfy { night.exchange(for: $0, closeUp: false) == nil })
   }
 
   func testReactionTimingAcrossShotsAndReplay() {

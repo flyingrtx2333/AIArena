@@ -122,7 +122,7 @@ struct CouncilFocus: View {
       let w = g.size.width
       let pair = !manual && item.opponent != nil && h >= w * 0.78
       let radius = min(w, h) * (pair ? 0.18 : 0.26)
-      let x = w * (pair ? 0.23 : 0.205)
+      let x = w * (pair ? 0.23 : member.human ? 0.22 : 0.205)
       let y = h * (pair ? 0.24 : 0.42)
       ZStack(alignment: .topLeading) {
         Color(rgb: 0x080b17)
@@ -138,9 +138,9 @@ struct CouncilFocus: View {
         }
         dial(tint).frame(width: radius * 2, height: radius * 2).position(x: x, y: y)
         if pair, let other = item.opponent {
-          actor(member, item, main: true, playing: playing).frame(width: w * 0.39, height: h * 0.42)
+          actor(member, item, main: true, paired: true).frame(width: w * 0.39, height: h * 0.42)
             .position(x: x, y: h * 0.26)
-          actor(other, item, main: false, playing: playing).frame(width: w * 0.42, height: h * 0.48)
+          actor(other, item, main: false, paired: true).frame(width: w * 0.42, height: h * 0.48)
             .position(x: w * 0.79, y: h * 0.295)
           identity(tint).frame(width: w * 0.54, height: h * 0.46, alignment: .bottomLeading)
             .padding(.leading, w * 0.052)
@@ -152,7 +152,8 @@ struct CouncilFocus: View {
           copy(item, tint, compact: h < 345, pair: true, limit: h * 0.46)
             .frame(width: w * 0.88, alignment: .leading).offset(x: w * 0.06, y: h * 0.49)
         } else {
-          actor(member, item, main: true, playing: playing).frame(width: w * 0.51, height: h * 0.73)
+          actor(member, item, main: true, paired: false)
+            .frame(width: w * (member.human ? 0.39 : 0.51), height: h * 0.73)
             .position(x: x, y: h * 0.505)
           identity(tint).frame(width: w * 0.39, height: h * 0.93, alignment: .bottomLeading)
             .padding(.leading, w * 0.036)
@@ -194,19 +195,21 @@ struct CouncilFocus: View {
       .padding(3)
     }.accessibilityLabel(gameText(label)).accessibilityIdentifier(id)
   }
-  private func actor(_ p: CouncilScene.Member, _ item: CouncilDecision, main: Bool, playing: Bool)
+  private func actor(_ p: CouncilScene.Member, _ item: CouncilDecision, main: Bool, paired: Bool)
     -> some View
   {
     let cue = StageCue(mood: main ? item.mood : .idle,
       line: main && item.speaking ? item.reason : "", turn: scene.beat.cutoff,
-      budget: max(0.5, scene.beat.duration - scene.beat.cueTime - 0.25), flipped: !main)
-    return StagePortrait(model: p.actor, index: scene.people.firstIndex { $0.id == p.id } ?? 0,
+      budget: max(0.5, scene.beat.duration - scene.beat.cueTime - 0.25), flipped: !main,
+      exchange: paired ? scene.exchange(for: p, closeUp: true) : nil)
+    return p.portrait(index: scene.people.firstIndex { $0.id == p.id } ?? 0,
       cue: cue, playing: playing, speed: speed)
-    .mask(
-      LinearGradient(
-        colors: [.white, .white, .white, .white, .clear], startPoint: .top, endPoint: .bottom)
-    )
-    .shadow(color: .black.opacity(0.6), radius: 9, y: 5)
+      .mask(
+        LinearGradient(
+          colors: [.white, .white, .white, .white, p.human ? .white : .clear],
+          startPoint: .top, endPoint: .bottom)
+      )
+      .shadow(color: .black.opacity(0.6), radius: 9, y: 5)
   }
   private func identity(_ tint: Color) -> some View {
     VStack(alignment: .leading, spacing: 3) {
@@ -218,8 +221,11 @@ struct CouncilFocus: View {
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(tint.opacity(0.45)))
         }
       }.lineLimit(1).minimumScaleFactor(0.63)
-      Text(Hub.shortName(member.model)).font(.system(size: 9, design: .monospaced))
-        .lineLimit(2).minimumScaleFactor(0.78).foregroundStyle(.white.opacity(0.8))
+      if !member.human && !member.reserved,
+        Hub.shortName(member.model).caseInsensitiveCompare(member.name) != .orderedSame {
+        Text(Hub.shortName(member.model)).font(.system(size: 9, design: .monospaced))
+          .lineLimit(2).minimumScaleFactor(0.78).foregroundStyle(.white.opacity(0.8))
+      }
     }.shadow(color: .black, radius: 2).padding(.leading, 8)
       .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: 3) }
   }
@@ -235,22 +241,24 @@ struct CouncilFocus: View {
               "council-phase")
         }.font(.system(size: 12, weight: .semibold)).foregroundStyle(tint).lineLimit(1)
           .minimumScaleFactor(0.74)
-        HStack(spacing: 6) {
-          Text(item.headline).font(
-            .system(size: compact ? 18 : 21, weight: .semibold, design: .serif)
-          )
-          .accessibilityLabel(manual ? item.headline : scene.path).accessibilityIdentifier(
-            "council-action")
-          if !item.result.isEmpty {
-            let color = item.result == "好人" ? Color.mint : Color(rgb: 0xff9187)
-            Text(item.result).font(.caption.bold()).foregroundStyle(color).padding(3)
-              .overlay(RoundedRectangle(cornerRadius: 4).stroke(color))
-          }
-        }.lineLimit(1).minimumScaleFactor(0.61)
+        if item.headline != "发言" {
+          HStack(spacing: 6) {
+            Text(item.headline).font(
+              .system(size: compact ? 18 : 21, weight: .semibold, design: .serif)
+            )
+            .accessibilityLabel(manual ? item.headline : scene.path).accessibilityIdentifier(
+              "council-action")
+            if !item.result.isEmpty {
+              let color = item.result == "好人" ? Color.mint : Color(rgb: 0xff9187)
+              Text(item.result).font(.caption.bold()).foregroundStyle(color).padding(3)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(color))
+            }
+          }.lineLimit(1).minimumScaleFactor(0.61)
+        }
         Divider().overlay(.white.opacity(0.13))
         if !item.reason.isEmpty {
-          if !pair {
-            Text(!manual && scene.beat.kind == .tally ? "本轮发言" : item.speaking ? "发言原话" : "决策理由")
+          if !pair && !item.speaking && item.phase != "席位" {
+            Text(!manual && scene.beat.kind == .tally ? "本轮发言" : "决策理由")
               .foregroundStyle(tint).font(.caption.bold())
           }
           Text(item.reason).font(.system(size: compact ? 13 : 15, design: .serif)).lineSpacing(4)
@@ -268,6 +276,7 @@ struct CouncilFocus: View {
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: limit).fixedSize(
       horizontal: false, vertical: true)
+      .id(offset)
   }
   private func dial(_ tint: Color) -> some View {
     Canvas { ctx, size in
