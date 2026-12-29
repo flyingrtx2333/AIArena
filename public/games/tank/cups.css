@@ -72,7 +72,7 @@
 .cup-top a[aria-current] { height:100%; box-shadow:inset 0 -2px var(--cyan) }
 .cup-history-link { margin-left:auto }
 #cup-hall :is(.cup-history-link,.cup-search) svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
-#cup-content { padding-top:20px }
+#cup-content { padding:20px 0 28px }
 #cup-error { position:sticky; top:4px; z-index:3; margin-top:10px; padding:9px 12px; background:#280e13; border-left:2px solid #ff8087; color:#ffacb0; overflow-wrap:anywhere }
 .cup-heading { margin-bottom:18px }
 .cup-heading span,.cup-filters,.cup-info { color:var(--soft); font-size:.8125rem }
@@ -223,7 +223,7 @@
 .cup-status.failed,.cup-code td small { color:#ff9191 }
 .cup-status.paused { color:#f0bf70 }
 .cup-layout { grid-template-columns:minmax(0,1fr) 28% }
-.cup-aside h2 { display:flex; align-items:center; min-height:43px; border-bottom:1px solid var(--line) }
+.cup-aside h2 { display:flex; align-items:center; min-height:42px; border-bottom:1px solid var(--line) }
 #cup-hall #cup-index button {
   display:grid;
   grid-template-columns:clamp(86px,8vw,128px) minmax(0,1fr) auto 10px;
@@ -244,9 +244,10 @@
 .cup-winner { padding:10px 0 20px; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
 #cup-hall .cup-winner svg { width:26px; height:26px }
 #cup-feature:has(.cup-live) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr)); column-gap:var(--space) }
-.cup-live { display:grid; grid-template-columns:35% minmax(0,1fr); gap:5px 12px; padding:10px 0; border-bottom:1px solid var(--line) }
+.cup-live { display:grid; grid-template-columns:32% minmax(0,1fr); gap:4px 10px; padding:10px 6px; margin-inline:-6px; border-radius:6px; border-bottom:1px solid var(--line) }
+.cup-live:hover { background:#ffffff08 }
 .cup-live canvas { grid-row:span 2; align-self:center; background:#edf1ff }
-.cup-live>span { display:grid; align-content:center; gap:5px; min-width:0 }
+.cup-live>span { display:grid; align-content:center; gap:4px; min-width:0 }
 .cup-live .cup-player { white-space:normal }
 .cup-live strong { font-size:.8125rem; color:var(--cyan); font-weight:550 }
 .cup-live i { display:none }
@@ -417,25 +418,51 @@
 
 .cup-status.waiting { color:#f0bf70 }
 .cup-trials>div {
-  display:grid; align-items:center; gap:9px 16px; padding:14px 6px;
-  grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(72px,.42fr);
+  display:grid; align-items:center; gap:9px 16px; padding:12px 8px;
+  grid-template-columns:minmax(0,1.05fr) minmax(0,1.35fr) minmax(76px,96px);
   border-bottom:1px solid var(--line); font-size:.875rem;
+  transition:background-color .16s;
 }
-.cup-trials small { display:block; color:var(--soft); margin-top:5px; overflow-wrap:anywhere }
-.cup-trials summary { display:flex; align-items:center; gap:6px; list-style:none }
+.cup-trials>div:hover { background:#ffffff08 }
+.cup-trials>div.is-skipped { opacity:.68 }
+.cup-trials small { display:block; color:var(--soft); margin-top:4px; overflow-wrap:anywhere }
+.cup-trials summary {
+  display:flex; align-items:center; gap:10px; list-style:none;
+  padding:4px 6px; margin:-4px -6px; border-radius:6px;
+  transition:background-color .16s;
+}
+.cup-trials summary:hover { background:#ffffff0d }
 .cup-trials summary::-webkit-details-marker { display:none }
-.cup-trials summary::after { content:'⌄'; color:var(--cyan) }
-.cup-trials details[open] summary::after { transform:rotate(180deg) }
-.cup-trials details p { color:var(--soft); font-size:.8125rem; line-height:1.65; margin:10px 0 0; overflow-wrap:anywhere }
-.cup-trial-games { flex:1; display:grid; grid-template-columns:1fr 1fr; gap:8px }
-.cup-trial-choice { text-align:right; color:var(--cyan) }
-.cup-trial-choice small { color:#ff9191 }
+.cup-trials summary::after {
+  content:''; flex:none; width:7px; height:7px; margin:0 4px 2px 0;
+  border:solid var(--cyan); border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg); transition:transform .18s ease-out;
+}
+.cup-trials details[open] summary::after { transform:translateY(2px) rotate(225deg) }
+.cup-trials details p {
+  color:#c4c4cf; font-size:.8125rem; line-height:1.65;
+  margin:10px 0 0; padding:8px 12px;
+  border-left:2px solid #66e1ff55; background:#ffffff05; border-radius:0 6px 6px 0;
+  overflow-wrap:anywhere;
+}
+.cup-trial-games { flex:1; display:grid; grid-template-columns:1fr 1fr; gap:12px }
+.cup-trial-games .is-win { color:#66e4b8 }
+.cup-trial-games .is-bad { color:#ff9191 }
+.cup-trial-games small { margin-top:3px }
+.cup-trial-choice { text-align:right; font-size:.8125rem; font-weight:500; color:var(--cyan) }
+.cup-trial-choice:is(.is-draft,.is-kept,.is-pending) { color:var(--soft) }
+.cup-trial-choice.is-skipped { color:#7f7f8c }
+.cup-trial-choice:is(.is-failed,.is-fallback) { color:#ff9191 }
+.cup-trial-choice.is-ready { color:#66e4b8 }
+.cup-trial-choice:is(.is-queued,.is-sending) { color:#f0bf70 }
+.cup-trial-choice small { color:#ff9191; font-weight:400 }
 .cup-trial-choice label { display:inline-flex; align-items:center; min-height:44px; gap:7px; cursor:pointer }
 #cup-hall .cup-trial-choice input { accent-color:var(--cyan); width:17px; height:17px }
 @media(max-width:760px) {
   .cup-actions:has(#cup-start) { flex-basis:100% }
   .cup-trials>div { grid-template-columns:minmax(0,1fr) minmax(82px,32%); padding-inline:2px }
   .cup-trials>div>:nth-child(2) { grid-column:1/-1; grid-row:2 }
+  .cup-trials>div>.cup-trial-empty { display:none }
   .cup-trial-choice { grid-area:1/2 }
 }
 

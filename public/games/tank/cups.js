@@ -13,6 +13,7 @@ const states = {waiting:english ? 'Awaiting owner' : '待确认', running:'进�
 const phases = {pending:'等待编程', writing:'编写中', repairing:'自修中', ready:'就绪', failed:'失败', skipped:'已跳过'}
 const entrants = c => c.players.filter(p => p.phase !== 'skipped')
 const failures = c => c.players.filter(p => p.phase === 'failed')
+const canRevise = p => p.phase === 'ready' && p.trial?.reports.length === 2 && !p.trial.revision
 const date = time => new Date(time * 1000).toLocaleString(english ? 'en-GB' : 'zh-CN', {hour12:false, dateStyle:'short', timeStyle:'short'})
 const defaultTitle = id => t('坦克锦标赛') + ' #' + id
 const title = cup => esc(cup.name || defaultTitle(cup.id))
@@ -346,32 +347,35 @@ function skipButton(c, p) {
   return `<button class="cup-row-skip" data-skip-player="${p.id}" aria-label="${label} ${esc(name(p))} #${p.id+1}">${label}</button>`
 }
 
-function trials(c, picks) {
+function trials(c) {
   const select = c.owner && c.status === 'waiting' && c.preparation.stage === 'review'
   const labels = english
     ? {queued:'Queued',sending:'Revising',changed:'Revised',kept:'Unchanged',fallback:'Draft kept'}
     : {queued:'等待修改',sending:'修改中',changed:'已修改',kept:'沿用初稿',fallback:'修改失败 · 保留初稿'}
   const outcomes = {'新弹自伤':'Own new shot','旧弹自伤':'Own old shot','执行失败':'Script error','被对手击毁':'Killed','胜':'Win','负':'Loss','平':'Draw','平局':'Draw'}
+  const outcomeTone = outcome => outcome === '胜' ? 'is-win' : ['新弹自伤','旧弹自伤','执行失败'].includes(outcome) ? 'is-bad' : ''
   return '<div class="cup-trials">' + c.players.map(p => {
     const trial = p.trial
-    if (!trial) return `<div><div>${player(p)}<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.tokens.toLocaleString()} Token</small></div><small>${phases[p.phase]}</small></div>`
+    const meta = `<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.tokens.toLocaleString()} Token</small>`
+    if (!trial) return `<div class="is-${p.phase}"><div>${player(p)}${meta}</div><div class="cup-trial-empty"></div><div class="cup-trial-choice is-${p.phase}">${phases[p.phase]}</div></div>`
     const {reports,revision,elapsed} = trial
     const time = elapsed == null ? '' : ' · ' + elapsed + 's'
-    const result = reports.map(r => `<span>${r.seat} · ${esc(english ? outcomes[r.outcome] || r.outcome : r.outcome)}
+    const result = reports.map(r => `<span class="${outcomeTone(r.outcome)}">${r.seat} · ${esc(english ? outcomes[r.outcome] || r.outcome : r.outcome)}
       <small>${english ? qty(r.turns,'turn')+' · '+qty(r.shots,'shot') : r.turns+' 回合 · '+r.shots+' 炮'}</small></span>`).join('')
     const state = labels[revision] || (reports.length < 2 ? `${reports.length} / 2` : english ? 'Draft' : '初稿')
-    const canPick = select && !revision && reports.length === 2
+    const stateTone = revision ? 'is-' + revision : reports.length < 2 ? 'is-pending' : 'is-draft'
+    const canPick = select && canRevise(p)
     const info = `<div class="cup-trial-games">${result || (english ? 'Local trial' : '本地试跑')}</div>`
     return `<div><div>${player(p)}${skipButton(c,p)}<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.seconds}s · ${p.tokens.toLocaleString()} Token</small></div>
       ${c.owner && reports.length === 2 ? `<details><summary>${info}</summary>${reports.map(r => `<p>${esc(r.report)}</p>`).join('')}</details>` : info}
-      <div class="cup-trial-choice">${canPick ? `<label><input data-pick="${p.id}" type="checkbox" ${picks.has(p.id) ? 'checked' : ''}
+      <div class="cup-trial-choice ${canPick ? '' : stateTone}">${canPick ? `<label><input data-pick="${p.id}" type="checkbox"
         aria-label="${esc(name(p))} ${english ? 'Revise' : '修改策略'}">${english ? 'Revise' : '修改'}</label>` : state + time}
         ${trial.error ? `<small>${esc(trial.error)}</small>` : ''}</div></div>`
   }).join('') + '</div>'
 }
 
-function programming(c, filter) {
-  if (c.players.some(p => p.trial)) return trials(c, filter.picks)
+function programming(c) {
+  if (c.players.some(p => p.trial)) return trials(c)
   // The API counts receipts. A writing or repairing player also has one open request.
   const requests = p => p.attempts + Number(p.phase === 'writing' || p.phase === 'repairing')
   const retry = c.owner && !c.done && (c.status === 'running' || !c.players.some(p => p.phase === 'pending'))
@@ -492,10 +496,16 @@ async function showCup(id, modal) {
       find('.cup-layout').classList.toggle('wide', tab === 'matrix' || tab === 'stats')
     }
     const html = views[tab](c,filter)
-    if (html === lastView) return
+    // SVG gradient IDs change on each render. Keep open reports and checkbox
+    // focus when polling returns the same review data.
+    const view = tab === 'code' && c.preparation?.stage === 'review'
+      ? JSON.stringify([c.owner, c.status, c.preparation, c.players]) : html
+    if (view === lastView) return
     const prev = switched ? 0 : find('.cup-scroll')?.scrollLeft || 0
     const focus = panel.contains(document.activeElement) ? document.activeElement : null
-    panel.innerHTML = lastView = html
+    lastView = view
+    panel.innerHTML = html
+    if (tab === 'code') updatePicks()
     if (find('.cup-scroll')) find('.cup-scroll').scrollLeft = prev
     if (switched) {
       transition?.cancel()
@@ -542,7 +552,13 @@ async function showCup(id, modal) {
   function updatePicks() {
     const revise = find('#cup-revise')
     if (!revise) return
+    const all = find('#cup-pick-all')
     const n = filter.picks.size
+    all.checked = n === c.players.filter(canRevise).length
+    all.indeterminate = n > 0 && !all.checked
+    for (const input of root.querySelectorAll('[data-pick]')) {
+      input.checked = filter.picks.has(Number(input.dataset.pick))
+    }
     revise.disabled = !n
     revise.textContent = english ? 'Revise (' + n + ')' : '确认修改（' + n + '）'
     find('#cup-start').disabled = n > 0
@@ -569,14 +585,16 @@ async function showCup(id, modal) {
       !c.active ? '排队中' : prepared ? playing : phase)
     const control = c.status === 'running' ? '暂停' : failed ? '重试全部失败' : '继续'
     const action = c.owner ? (finished ? 'new' : waiting ? stage + c.preparation.version : control + skip) : ''
-    const eligible = c.players.some(p => p.trial && !p.trial.revision)
+    const eligible = stage === 'review' && c.players.some(canRevise)
     if (lastAction !== action && !busy) {
       lastAction = action
       find('.cup-actions').innerHTML = !c.owner ? '' : `<button id="cup-usage">AI 用量</button>
         ${skip ? `<button id="cup-skip">${stage ? (english ? 'Skip failed' : '跳过失败模型') : '跳过失败模型并开赛'}</button>` : ''}
         ${waiting ? `
           ${stage === 'draft' ? `<button id="cup-trial" class="cup-primary">${english ? '2 local trials · 0 tokens' : '试跑 2 局 · 0 Token'}</button>` :
-            eligible ? '<button disabled id="cup-revise"></button>' : ''}
+            eligible ? `<span class="cup-trial-choice"><label><input id="cup-pick-all" type="checkbox"
+              aria-label="${english ? 'Select all eligible strategies' : '全选可修改的策略'}">${english ? 'Select all' : '全选'}</label></span>
+              <button disabled id="cup-revise"></button>` : ''}
           <button id="cup-start" class="${stage === 'draft' ? '' : 'cup-primary'}">${english ? 'Start tournament' : '正式开赛'}</button>` :
           finished ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' :
           `<button class="cup-primary" id="cup-control">${control}</button>`}`
@@ -736,6 +754,14 @@ async function showCup(id, modal) {
     }
   }
   root.onchange = e => {
+    if (e.target.id === 'cup-pick-all') {
+      filter.picks.clear()
+      if (e.target.checked) {
+        for (const p of c.players.filter(canRevise)) filter.picks.add(p.id)
+      }
+      updatePicks()
+      return
+    }
     if (e.target.hasAttribute('data-pick')) {
       const i = Number(e.target.dataset.pick)
       if (e.target.checked) filter.picks.add(i)
