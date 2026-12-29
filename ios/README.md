@@ -79,6 +79,10 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (26)
+
+2026-12-29 从提交 `ad0df53` 构建，加入大厅动态预览、双侧滑动返回和狼人杀席位思考提示。交付编号 `581e388d-a91a-47e5-8a64-38929390cb01`。Apple 确认 `BUILD-STATUS: VALID`，内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`。安装包与服务端文件一致，中英文测试说明已回读。记录见 `build/TestFlight-1.0-26/`。真机体验待验证。
+
 ## TestFlight 1.0 (25)
 
 2026-12-29 从提交 `8022498` 构建。狼人杀、俄罗斯方块和四国军棋使用与钢铁防线相同的分层人物资源。四款游戏均支持高刷新率，暂停、变速和切换对局时同步更新角色动作。
