@@ -34,8 +34,8 @@ class Initiative(unittest.TestCase):
         v["ranks"] = {81: ("排长", "营长", "军长")}
         p = Position(v)
         self.assertIn((63, 81), p.scores)
-        actions = facts.actions(p, p.menu())["工兵64"]
-        self.assertIn((82, "必败"), [(m["到"], m.get("注")) for m in actions])
+        actions = facts.actions(p, p.menu(), {})["工兵64"]
+        self.assertIn("64→82必败", actions.values())
 
 
 class Conversation(unittest.TestCase):

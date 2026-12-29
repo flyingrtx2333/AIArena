@@ -69,10 +69,13 @@ def _decide_turn(service, room, task, models):
         # The final move can still be waiting for the post-game conversation.
         turn = room["state"]["turn"] + 1
 
-        def archive_thought(latest):
-            latest["_replay_thought"] = (turn, row["thought"])
+        # Keep provider diagnostics in the call inspector, out of the replay.
+        reason = row.get("reason")
 
-        return answer, archive_thought if row.get("thought") else None
+        def archive_reason(latest):
+            latest["_replay_thought"] = (turn, reason)
+
+        return answer, archive_reason if reason else None
     if not row.get("failure_kind"):
         raise ValueError("模型未返回合法行动")
     reason = junqi.pause_reason(room["state"], task[0], row["failure_kind"])
