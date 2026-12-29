@@ -12,7 +12,7 @@ from aiarena.matches import history
 from aiarena.matches.replay_cache import PUBLIC_MATCH
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC as ROOT
-from aiarena.registry import CATALOG, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
+from aiarena.registry import CATALOG, PLAYER_CATALOG, PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
 
 ORIGIN = "https://arena.flyingrtx.com"
 EN_BYTES = (ROOT / "shared/en.json").read_bytes()
@@ -97,12 +97,12 @@ def public_matches(game, db, *, mid=None, limit=12):
 
 
 def sitemap(matches):
-    routes = ["/", "/history", *(game_path(game) for game in PUBLIC_GAMES)]
+    routes = ["/", "/history", *(game_path(game) for game in PLAYER_GAMES)]
     routes.extend("/watch/" + f["id"] for f in gallery.published_films())
     routes.extend(
         game_path(row["game"], row["id"])
         for row in matches
-        if row["game"] in PUBLIC_GAMES and row["id"] > 0
+        if row["game"] in PLAYER_GAMES and row["id"] > 0
     )
     entries = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -293,12 +293,12 @@ def _json(data):
     )
 
 
-def _lobby_preview(films):
+def _lobby_preview(films, spectator=True):
     # The home page needs neither chapter lists nor the full game descriptions.
     return {
         "catalog": [
             {k: g[k] for k in ("title", "en_title", "genre", "route", "id", "players", "status")}
-            for g in CATALOG
+            for g in (PLAYER_CATALOG if spectator else CATALOG)
         ],
         "films": [
             {k: f[k] for k in ("id", "title", "game", "episode", "duration", "cover", "thumbnail") if k in f}
@@ -336,28 +336,29 @@ def _switch(lang, route):
         </button><div id="arena-languages" popover="auto" translate="no">{"".join(links)}</div>"""
 
 
-def _lobby_games(template, lang):
+def _lobby_games(template, lang, spectator):
     """Render the curated switcher and a crawlable directory, with featured games first."""
     def label(text):
         return escape(EN.get(text, text) if lang == "en" else text)
 
     tabs = []
     cards = []
-    catalog = {g["id"]: g for g in CATALOG}
-    for key in dict.fromkeys((*FEATURED_GAMES, *PUBLIC_GAMES, *catalog)):
+    featured = PLAYER_GAMES if spectator else FEATURED_GAMES
+    catalog = {g["id"]: g for g in (PLAYER_CATALOG if spectator else CATALOG)}
+    for key in dict.fromkeys((*featured, *PUBLIC_GAMES, *catalog)):
         if key not in catalog:
             continue
         game = catalog[key]
         title = label(game["title"])
-        if key in FEATURED_GAMES:
+        if key in featured:
             tabs.append(f'<button class="dock-card" data-game="{key}" disabled>{title}</button>')
         # Only attach the local game's link once the signed-in owner is known.
-        if key in PUBLIC_GAMES:
+        if game["route"] and key in PUBLIC_GAMES:
             action = f'href="{LANGUAGES[lang]}{game_path(key)}"'
             badge = ""
         else:
             action = 'aria-disabled="true"'
-            reason = "仅限站长" if key == "strike" else "即将推出"
+            reason = "仅限站长" if not spectator and key == "strike" else "敬请期待"
             badge = f'<small>{label(reason)}</small>'
         cards.append(
             f'<a data-game="{key}" {action}><span class="game-art">'
@@ -367,9 +368,9 @@ def _lobby_games(template, lang):
     return template.replace("<!--featured-->", "".join(tabs)).replace("<!--directory-->", "".join(cards))
 
 
-def _directory(lang):
+def _directory(lang, available):
     links = []
-    for game in PUBLIC_GAMES:
+    for game in available:
         title = GAMES[game]["title"]
         links.append(
             f'<a href="{LANGUAGES[lang]}{game_path(game)}">{EN.get(title, title) if lang == "en" else title}</a>'
@@ -513,13 +514,14 @@ def _watch(template, film, films, lang, discussion):
             .replace("<!--recommendations-->", "".join(recommendations)))
 
 
-def _history_page(lang, params, fetch, *, fragment=False):
-    catalog = {g: GAMES[g]["title"] for g in PUBLIC_GAMES}
+def _history_page(lang, params, fetch, *, fragment=False, spectator=True):
+    catalog = {g: GAMES[g]["title"] for g in (PLAYER_GAMES if spectator else PUBLIC_GAMES)}
     return history.render_page(params, catalog, EN, LANGUAGES[lang], fetch, fragment=fragment)
 
 
-def history_content(lang, query, fetch, *, fragment=False):
-    return _history_page(lang, parse_qs(query, keep_blank_values=True), fetch, fragment=fragment)[0]
+def history_content(lang, query, fetch, *, fragment=False, spectator=True):
+    return _history_page(lang, parse_qs(query, keep_blank_values=True), fetch,
+                         fragment=fragment, spectator=spectator)[0]
 
 
 def _replay_reads(game, match, params, spectator):
@@ -562,7 +564,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     if packed and guest and spectator and not query and (
         (route == "/rooms" and "games" in guest) or (route == "/history" and public_history)
     ):
-        indexes = {game: fetch(game, limit=None) for game in PUBLIC_GAMES} if route == "/history" else {}
+        indexes = {game: fetch(game, limit=None) for game in PLAYER_GAMES} if route == "/history" else {}
         if all(isinstance(index, history.Index) for index in indexes.values()):
             slot = lang, route, save_data
             revision = packed, _json(guest), tuple(ref(index) for index in indexes.values())
@@ -602,7 +604,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     indexable = route not in ("/games/strike", "/rooms") and not reserved.intersection(params)
     page = 1
     if route == "/history":
-        content, page = _history_page(lang, params, fetch)
+        content, page = _history_page(lang, params, fetch, spectator=spectator)
         # Only a real, unfiltered public page can be indexed. Out-of-range
         # requests are clamped for the UI, but must not create duplicates.
         indexable = public_history and (not params or params == {"page": [str(page)]})
@@ -660,7 +662,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         # pages only a sustained hover on the hall link activates the hints.
         covers = "".join(
             _room_cover(game, preload=True)
-            for game in ROOM_GAMES
+            for game in ROOM_GAMES if not spectator or game in PLAYER_GAMES
         )
         hints += covers if hall else f'<template id="rooms-covers">{covers}</template>'
     if hall and guest and guest.get("games"):
@@ -685,19 +687,19 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         template = template.replace('class="hub-search"', 'class="hub-search" id="history-query"', 1)
         return finish(template.replace("<!--history-->", content))
     if route == "/":
-        template = _lobby_games(template, lang)
+        template = _lobby_games(template, lang, spectator)
         if home is not None:
             rows, films, payload = home
             template = template.replace("<!--summary-->", "")
         else:
             template = template.replace("<!--summary-->", '<link rel="preload" as="fetch" crossorigin href="/api/hub/summary">')
             rows = sorted(
-                (m for g in PUBLIC_GAMES for m in fetch(g, limit=5)),
+                (m for g in (PLAYER_GAMES if spectator else PUBLIC_GAMES) for m in fetch(g, limit=5)),
                 key=lambda m: m["created"],
                 reverse=True,
             )[:5]
             films = gallery.lobby_films()
-            preview = _lobby_preview(films)
+            preview = _lobby_preview(films, spectator)
             if rows:
                 preview["recent"] = rows
             payload = _json(preview)
@@ -736,7 +738,8 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             )
     elif route != "/rooms":
         title, desc = _copy(route, english, match)
-        fallback = f'<noscript><section class="arena-fallback"><h1>{escape(title)}</h1><p>{escape(desc)}</p>{_directory(lang)}</section></noscript>'
+        directory = _directory(lang, PLAYER_GAMES if spectator else PUBLIC_GAMES)
+        fallback = f'<noscript><section class="arena-fallback"><h1>{escape(title)}</h1><p>{escape(desc)}</p>{directory}</section></noscript>'
         template = re.sub(
             r"<body[^>]*>", lambda m: m.group() + fallback, template, count=1
         )

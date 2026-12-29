@@ -58,9 +58,13 @@ struct RoomPanel: View {
     RoomGameOption(id: "mystery", title: "剧本杀", sizes: [6]),
   ]
 
+  private func mayChoose(_ key: String) -> Bool {
+    account.isOwner || Game(rawValue: key)?.isPlayerGame == true
+  }
+
   private var gameOptions: [RoomGameOption] {
-    let keys = games.keys
-    guard !keys.isEmpty else { return Self.fallbackGames }
+    guard games.exists else { return Self.fallbackGames.filter { mayChoose($0.id) } }
+    let keys = games.keys.filter(mayChoose)
     let order = ["mafia", "junqi", "sanguo", "tycoon", "mystery"]
     let sorted = keys.sorted {
       let a = order.firstIndex(of: $0) ?? 99
@@ -332,7 +336,7 @@ struct RoomPanel: View {
               .font(.system(size: 15, weight: .semibold))
               .foregroundStyle(Color(rgb: 0xf5f5f7))
             Spacer()
-            let previousKeys = index["previous"].keys.filter { games[$0].exists }
+            let previousKeys = index["previous"].keys.filter { mayChoose($0) && games[$0].exists }
             if account.signedIn && !previousKeys.isEmpty {
               Button {
                 showQuick.toggle()
@@ -346,7 +350,7 @@ struct RoomPanel: View {
           }
 
           if showQuick {
-            let previousKeys = index["previous"].keys.filter { games[$0].exists }
+            let previousKeys = index["previous"].keys.filter { mayChoose($0) && games[$0].exists }
             if !previousKeys.isEmpty {
               ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {

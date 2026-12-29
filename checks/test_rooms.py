@@ -26,6 +26,8 @@ def request():
     return SimpleNamespace(server=SimpleNamespace(access=access), headers={})
 
 
+# Exercise the room engines independently of the current public rollout.
+@patch.object(rooms, "PLAYER_GAMES", tuple(rooms.GAMES))
 class Table(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

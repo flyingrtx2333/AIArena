@@ -3,7 +3,7 @@
 import logging
 import time
 
-from aiarena.rooms.service import RoomAccessError
+from aiarena.rooms.service import GameUnavailable, RoomAccessError
 
 
 _DENIALS = {
@@ -47,6 +47,8 @@ def action(request, role, body):
         result, cookie = request.app.private_rooms.request(
             request, role, body, player, avatars_for=request.server.players.room_avatars
         )
+    except GameUnavailable:
+        return request.send({"error": "敬请期待"}, 403)
     except RoomAccessError as exc:
         return deny(request, exc.code, body.get("action"))
     except PermissionError:

@@ -44,6 +44,16 @@ import SwiftUI
   var route: Route?
   var stage: StageRoute?
   var hub = Hub.initial
+  var availableGames: [Game] {
+    hub.games.filter { account.isOwner || $0.isPlayerGame }
+  }
+  func canOpen(_ game: Game) -> Bool {
+    guard availableGames.contains(game) else {
+      message = tr("敬请期待", "Coming soon")
+      return false
+    }
+    return true
+  }
   var hubOffline = false
   var selection: Game = .mafia
   private var savedReplays: [String: Replay] = [:]
@@ -57,7 +67,7 @@ import SwiftUI
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     ends = defaults.dictionary(forKey: "councilEnds") as? [String: Int] ?? [:]
-    if let last = defaults.string(forKey: "selectedGame").flatMap(Game.init) {
+    if let last = defaults.string(forKey: "selectedGame").flatMap(Game.init), last.isPlayerGame {
       selection = last
     }
     sound = defaults.object(forKey: "fx") as? Bool ?? true
@@ -125,6 +135,22 @@ import SwiftUI
   func switchLibrary(to ref: String) {
     flush?.cancel()
     flush = nil
+    if localPrefix == "owner." || ref == "owner" {
+      hub = .initial
+      matches = ArenaAPI.samples
+      liveID = nil
+      offline = false
+      indexTask = UUID()
+      archives = [:]
+      historyEntries = [:]
+      historyMetadata = [:]
+      loadingHistory = false
+      if !account.isOwner {
+        route = nil
+        if let game = stage?.game, !game.isPlayerGame { stage = nil }
+        if !selection.isPlayerGame { selection = .mafia }
+      }
+    }
     if ref.isEmpty || ref == "owner" {
       localPrefix = ref.isEmpty ? "" : "owner."
       bookmarks = Set(defaults.stringArray(forKey: localPrefix + "stars") ?? [])
@@ -221,25 +247,26 @@ import SwiftUI
     offline = false
   }
   func refresh() async {
-    async let update: Void = refreshHub()
-    await refreshTank()
-    await update
+    await refreshHub()
+    if availableGames.contains(.tank) { await refreshTank() }
   }
   func refreshHub() async {
+    let owner = account.isOwner
     do {
       let fresh = try await ArenaAPI.shared.hub()
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, owner == account.isOwner else { return }
       hub = fresh
       hubOffline = false
-      if !hub.games.contains(selection) { select(.tank) }
+      if !availableGames.contains(selection), let first = availableGames.first { select(first) }
     } catch {
       if !Task.isCancelled { hubOffline = true }
     }
   }
   func refreshTank() async {
+    guard availableGames.contains(.tank) else { return }
     do {
       let status = try await ArenaAPI.shared.status()
-      if !Task.isCancelled { apply(status) }
+      if !Task.isCancelled && availableGames.contains(.tank) { apply(status) }
     } catch {
       if !Task.isCancelled {
         offline = true
@@ -256,7 +283,7 @@ import SwiftUI
 
   var replayIndex: [Replay] {
     var seen = Set<String>()
-    let rows = hub.games.flatMap { archives[$0] ?? [] } + allReplays
+    let rows = availableGames.flatMap { archives[$0] ?? [] } + allReplays
     return rows.filter { seen.insert($0.key).inserted }.sorted { $0.created > $1.created }
   }
   func loadHistory(_ filter: Game?) async {
@@ -264,8 +291,9 @@ import SwiftUI
     indexTask = token
     loadingHistory = true
     incompleteHistory = false
-    let games = hub.games.filter { filter == nil || filter == $0 }
+    let games = availableGames.filter { filter == nil || filter == $0 }
     defer { if indexTask == token { loadingHistory = false } }
+    guard !games.isEmpty else { return }
     let index = try? await HistoryIndex.load(filter)
     guard !Task.isCancelled, token == indexTask else { return }
     if let index {
@@ -312,14 +340,16 @@ import SwiftUI
     historyEntries = entries
   }
   var allReplays: [Replay] {
-    let available = Set(hub.games)
+    let available = Set(availableGames)
     let current = hub.recent.filter {
       $0.kind != .tank && $0.turns > 0 && $0.kind.map(available.contains) == true
     }
-    return (current + matches.map(Replay.init)).sorted { $0.created > $1.created }
+    let tank = available.contains(.tank) ? matches.map(Replay.init) : []
+    return (current + tank).sorted { $0.created > $1.created }
   }
   func saved(_ bookmarksOnly: Bool) -> [Replay] {
-    var lookup = savedReplays
+    let available = Set(availableGames)
+    var lookup = savedReplays.filter { $0.value.kind.map(available.contains) == true }
     for row in allReplays { lookup[row.key] = row }
     if bookmarksOnly {
       return bookmarks.compactMap { lookup[$0] }.sorted { $0.created > $1.created }
@@ -327,6 +357,7 @@ import SwiftUI
     return history.compactMap { lookup[$0] }
   }
   func select(_ game: Game) {
+    guard canOpen(game) else { return }
     selection = game
     defaults.set(game.rawValue, forKey: "selectedGame")
   }
@@ -346,7 +377,8 @@ import SwiftUI
     return rows.first
   }
   func launch(_ game: Game, replay: Replay? = nil, practice: Bool = false) {
-    guard hub.games.contains(game), replay == nil || replay?.kind == game else {
+    guard canOpen(game) else { return }
+    guard replay == nil || replay?.kind == game else {
       message = tr("该游戏暂未开放", "Game unavailable")
       return
     }
@@ -367,6 +399,7 @@ import SwiftUI
       start: start)
   }
   func open(_ m: Match, turn: Int? = nil, paused: Bool = false) {
+    guard canOpen(.tank) else { return }
     select(.tank)
     let live = liveID == m.id && turn == nil
     let saved = progress[m.key] ?? 0
@@ -378,8 +411,8 @@ import SwiftUI
     let token = UUID()
     lastLink = token
     if let link = GameLink(url) {
-      if !hub.games.contains(link.game) { await refreshHub() }
-      guard token == lastLink, hub.games.contains(link.game) else { return }
+      if !availableGames.contains(link.game) && account.isOwner { await refreshHub() }
+      guard token == lastLink, canOpen(link.game) else { return }
       if let id = link.match {
         var row = replayIndex.first { $0.kind == link.game && $0.id == id }
         if row == nil {
@@ -391,7 +424,7 @@ import SwiftUI
             row = entries.first { $0.replay.id == id && $0.replay.turns > 0 }?.replay
           }
         }
-        guard token == lastLink, !Task.isCancelled else { return }
+        guard token == lastLink, !Task.isCancelled, canOpen(link.game) else { return }
         guard let row else {
           message = tr("回放不可用，请检查网络或局号", "Check your connection or match number.")
           return
@@ -409,6 +442,7 @@ import SwiftUI
       return
     }
     if Game.from(url) == .tank || url.scheme == "aiarena" && url.host == "tank" {
+      guard canOpen(.tank) else { return }
       stage = nil
       select(.tank)
     }
@@ -423,6 +457,7 @@ import SwiftUI
       message = tr("暂不支持此对局链接", "Unsupported match link")
       return
     }
+    guard canOpen(.tank) else { return }
     if !matches.contains(where: { $0.id == target.id }) { await refreshTank() }
     guard token == lastLink else { return }
     guard let m = matches.first(where: { $0.id == target.id }) else {

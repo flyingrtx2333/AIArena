@@ -45,7 +45,7 @@ struct HistoryIndex {
     let url = Hub.origin.appending(path: "/api/hub/history").appending(queryItems: query)
     var request = URLRequest(url: url, timeoutInterval: 12)
     request.httpShouldHandleCookies = false
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await PlayerAccount.gameData(for: request, using: .shared)
     guard (response as? HTTPURLResponse)?.statusCode == 200,
       response.url?.host == Hub.origin.host, data.count < 16_000_000 else { throw ArenaError.invalid }
     return try Self(data: data)
@@ -278,6 +278,7 @@ struct HistoryEntry: Identifiable {
 extension Library {
   func openHistory(_ row: HistoryEntry, continuing: Bool = false) {
     guard let game = row.replay.kind, row.replay.turns > 0 else { return }
+    guard canOpen(game) else { return }
     if game == .tank {
       // Preserve the original provider IDs for offline sample recognition.
       let known = matches.first { $0.key == row.id && $0.latest == row.replay.turns }

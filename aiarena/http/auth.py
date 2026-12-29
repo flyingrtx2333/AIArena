@@ -3,7 +3,7 @@
 import json
 
 from aiarena.identity import members
-from aiarena.registry import PRACTICE_POST
+from aiarena.registry import PLAYER_GAMES, PRACTICE_POST
 
 from . import rooms
 
@@ -32,11 +32,15 @@ def authorize(request, control, session):
         "/api/films/play",
         "/api/films/discussion",
     ):
-        if access.role(request) == "deny":
+        role = access.role(request)
+        if role == "deny":
             if request.path == "/api/rooms":
                 rooms.deny(request, "audience")
             else:
                 request.send({}, 403)
+            return False
+        if role != "owner" and control in PRACTICE_POST and PRACTICE_POST[control].key not in PLAYER_GAMES:
+            request.send({"error": "敬请期待"}, 403)
             return False
     elif (
         control

@@ -83,6 +83,22 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
   private(set) var apple = false
   var signedIn: Bool { !ref.isEmpty }
   var isOwner: Bool { ref == "owner" }
+  private static weak var activeOwner: PlayerAccount?
+
+  // Game readers normally run without credentials. Use the verified owner's
+  // redirect-blocking session only for first-party game and catalog requests.
+  static func gameData(for request: URLRequest, using session: URLSession) async throws -> (Data, URLResponse) {
+    guard let owner = activeOwner, owner.isOwner, let credential = owner.credential, credential.owner,
+      let url = request.url, url.scheme == Hub.origin.scheme, url.host == Hub.origin.host,
+      url.port == Hub.origin.port, url.user == nil, url.password == nil,
+      url.path.hasPrefix("/api/games/") || ["/api/hub/summary", "/api/hub/history"].contains(url.path)
+    else { return try await session.data(for: request) }
+    var signed = request
+    signed.setValue(credential.cookie, forHTTPHeaderField: "Cookie")
+    let response = try await owner.session.data(for: signed)
+    guard owner.isOwner, owner.credential == credential else { throw CancellationError() }
+    return response
+  }
   var usesCloud: Bool { signedIn && !isOwner }
   var status = ""
   var syncing = false
@@ -162,6 +178,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     let next = user["ref"].text
     if ref != next {
       ref = next
+      Self.activeOwner = isOwner ? self : nil
       library.switchLibrary(to: ref)
     }
     profile = user["profile"]
@@ -185,6 +202,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
   func forget(_ library: Library) throws {
     try SessionKey.write("")
     credential = ArenaSession("")
+    if Self.activeOwner === self { Self.activeOwner = nil }
     ref = ""
     profile = Field()
     apple = false

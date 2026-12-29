@@ -6,7 +6,7 @@ from aiarena.cast import voice
 from aiarena.lobby import pages as arena_pages
 from aiarena.media import gallery
 from aiarena.models import connections
-from aiarena.registry import DISABLED
+from aiarena.registry import DISABLED, PLAYER_GAMES
 
 from . import auth, games, lobby, media, members, models, rooms, static
 from .response import ResponseHandler
@@ -39,6 +39,9 @@ class HTTP(ResponseHandler):
         if raw_path.startswith("/api/avatars/") and raw_path.endswith(".png"):
             return members.avatar(self, raw_path)
         if raw_path == "/api/live":
+            game = parse_qs(url.query).get("game", [""])[0]
+            if role != "owner" and game in self.app.sources and game not in PLAYER_GAMES:
+                return self.send({"error": "敬请期待"}, 403)
             return games.live(self, role, url)
         if raw_path == "/api/films/discussion":
             return media.discussion(self, url)
@@ -77,6 +80,8 @@ class HTTP(ResponseHandler):
             return lobby.get(self, role, name, url)
         parts = games.LEGACY.get(name, name).split("/")
         if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in self.app.sources:
+            if role != "owner" and parts[2] not in PLAYER_GAMES:
+                return self.send({"error": "敬请期待"}, 403)
             return games.get(self, role, parts[2], parts[3], url)
         return static.serve(self, role, page, url, name)
 

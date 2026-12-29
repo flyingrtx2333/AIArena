@@ -366,11 +366,13 @@ class ViewerHTTP(unittest.TestCase):
             self.assertEqual(self.request(path)[0], 404)
         for path in ("/api/control", "/api/games/starorbit/control"):
             self.assertEqual(self.request(path, {"action": "pause"})[0], 404)
-        for path in ("/", "/en/", "/history", "/games/tetris", "/api/games/mafia/status"):
+        for path in ("/", "/en/", "/history", "/games/junqi", "/api/games/mafia/status"):
             self.assertEqual(self.request(path)[0], 200)
         data = json.loads(self.request("/api/hub/summary")[2])
         self.assertNotIn("starorbit", data["live"])
-        self.assertEqual(len(data["ranked"]), 9)
+        self.assertEqual({game["id"] for game in data["ranked"]}, {"junqi", "mafia", "tank", "tetris"})
+        owner = json.loads(self.request("/api/hub/summary", cookie=self.provision())[2])
+        self.assertEqual(len(owner["ranked"]), 9)
 
     def test_legacy_art_and_scene_urls(self):
         self.start("arena.example")
@@ -518,7 +520,8 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
         games = json.loads(body)["games"]
-        self.assertIn("tank", games)
+        self.assertEqual(set(games), {"junqi", "mafia", "tank", "tetris"})
+        self.assertEqual(self.request(path + "&game=tycoon")[0], 404)
         for game, status in games.items():
             self.assertEqual(set(status), {"id", "running", "busy", "matches"})
             expected = json.loads(self.request("/api/games/" + game + "/status")[2])
@@ -528,16 +531,16 @@ class ViewerHTTP(unittest.TestCase):
                 self.assertNotIn("roomSeats", row)
                 self.assertNotIn("state", row)
                 self.assertNotIn("ticket", row)
-        one = json.loads(self.request(path + "&game=tank")[2])
-        self.assertEqual(one["games"], {"tank": games["tank"]})
-        self.assertTrue(all(r["game"] == "tank" for r in one["matches"]))
+        one = json.loads(self.request(path + "&game=junqi")[2])
+        self.assertEqual(one["games"], {"junqi": games["junqi"]})
+        self.assertTrue(all(r["game"] == "junqi" for r in one["matches"]))
         self.assertEqual(self.request(path + "&game=unknown")[0], 404)
-        code, headers, raw = self.request(path + "&match=tank-1&match=mafia-2")
+        code, headers, raw = self.request(path + "&match=junqi-1&match=mafia-2")
         self.assertEqual(code, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
-        self.assertEqual(set(json.loads(raw)["games"]), {"tank", "mafia"})
-        for query in ("&match=", "&match=tank--1", "&match=unknown-2", "&game=tank&match=mafia-1",
-                      "&match=tank-1" * 16):
+        self.assertEqual(set(json.loads(raw)["games"]), {"junqi", "mafia"})
+        for query in ("&match=", "&match=junqi--1", "&match=unknown-2", "&game=junqi&match=mafia-1",
+                      "&match=junqi-1" * 16):
             self.assertEqual(self.request(path + query)[0], 400)
 
     def test_code_compression_and_summary_timing(self):
@@ -582,13 +585,13 @@ class ViewerHTTP(unittest.TestCase):
                                 for prefix in ("/api/", "/api/games/starorbit/")]
                     self.assertEqual((old[0], old[2]), (new[0], new[2]))
                     expected = 404 if path == "frame?id=oops" else 400 if path.startswith("counterplay") else 200
-                    if body and cookie != owner:
+                    if cookie != owner:
                         expected = 403
                     self.assertEqual(old[0], expected)
 
     def test_anonymous_status_compression(self):
         self.start("arena.example")
-        for path in ("/api/status", "/api/games/mafia/status", "/api/games/junqi/status"):
+        for path in ("/api/games/mafia/status", "/api/games/junqi/status"):
             raw = self.request(path)[2]
             for _ in range(2):
                 code, headers, data = self.request(path, headers={"Accept-Encoding": "gzip"})
@@ -600,7 +603,7 @@ class ViewerHTTP(unittest.TestCase):
         _, headers, data = self.request("/api/status", headers={"Accept-Encoding": "gzip"}, cookie=cookie)
         self.assertNotIn("Content-Encoding", headers)
         self.assertFalse(json.loads(data)["spectator"])
-        self.assertTrue(json.loads(self.request("/api/status")[2])["spectator"])
+        self.assertEqual(self.request("/api/status")[0], 403)
 
     def test_guest_navigation_and_history_fragment(self):
         self.start("arena.example")
@@ -664,6 +667,33 @@ class ViewerHTTP(unittest.TestCase):
             self.assertEqual(gzip.decompress(data), raw)
         self.assertFalse(json.loads(self.request("/api/rooms/index")[2])["rooms"])
 
+    def test_unreleased_game_routes_and_catalog(self):
+        self.start("arena.example")
+        owner = self.provision()
+        for cookie in ("", "__Host-arena=expired", "__Host-arena_room_old=test"):
+            for api in ("summary", "navigation"):
+                data = json.loads(self.request("/api/hub/" + api, cookie=cookie)[2])
+                self.assertEqual(set(data["roomGames"]), {"junqi", "mafia"})
+                self.assertEqual({g["id"] for g in data["catalog"] if g["route"]}, {"junqi", "mafia", "tank", "tetris"})
+                for g in data["catalog"]:
+                    self.assertEqual(g["status"], "live" if g["route"] else "soon")
+            for path in ("/games/tank", "/en/games/tetris/index.html",
+                         "/api/games/tank/status", "/api/games/tetris/status"):
+                self.assertEqual(self.request(path, cookie=cookie)[0], 200, path)
+            for path in ("/games/tycoon", "/en/games/bubble/index.html", "/index.html", "/games/strike"):
+                code, headers, _ = self.request(path, cookie=cookie)
+                self.assertEqual(code, 303)
+                self.assertTrue(headers["Location"].endswith("/#all-games"))
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(self.request(path, cookie=owner)[0], 200)
+            self.assertEqual(self.request("/api/games/tycoon/status", cookie=cookie)[0], 403)
+            self.assertEqual(self.request("/api/games/sanguo/practice", {}, cookie=cookie)[0], 403)
+            self.assertEqual(self.request("/api/games/tycoon/practice", cookie=cookie)[0], 403)
+            self.assertEqual(self.request("/api/rooms", {"action": "enter", "game": "tycoon"}, cookie=cookie)[0], 403)
+        data = json.loads(self.request("/api/hub/summary", cookie=owner)[2])
+        self.assertTrue(any(g["id"] == "tycoon" and g["route"] for g in data["catalog"]))
+        self.assertEqual(self.request("/api/games/tycoon/status", cookie=owner)[0], 200)
+
     def test_guest_home_is_public_and_respects_sessions(self):
         self.start("arena.example")
 
@@ -712,9 +742,11 @@ class ViewerHTTP(unittest.TestCase):
     def test_live_feed_only_exposes_guest_status(self):
         self.start("arena.example")
         accept = {"Accept": "text/event-stream", "Accept-Encoding": "gzip"}
-        for game in ("starorbit", "mafia", "junqi", "bubble"):
+        for game in ("starorbit", "bubble"):
+            self.assertEqual(self.request("/api/live?game=" + game, headers=accept)[0], 403)
+        for game in ("mafia", "junqi", "tank", "tetris"):
             url = "/api/live?game=" + game
-            status = "/api/status" if game == "starorbit" else "/api/games/" + game + "/status"
+            status = "/api/games/" + game + "/status"
             code, headers, data = self.request(url, headers=accept)
             self.assertEqual(code, 200)
             self.assertIn("no-store", headers["Cache-Control"])
@@ -791,7 +823,7 @@ class ViewerHTTP(unittest.TestCase):
         temporary = headers["Set-Cookie"].split(";")[0]
         self.assertEqual(self.request("/api/hub/usage", cookie=temporary)[0], 403)
         self.assertEqual(
-            self.request("/api/control", {"action": "pause"}, cookie=temporary)[0], 403
+            self.request("/api/games/mafia/control", {"action": "pause"}, cookie=temporary)[0], 403
         )
         change = {
             "username": self.credentials["username"],
@@ -1005,14 +1037,13 @@ class ViewerHTTP(unittest.TestCase):
         ]:
             self.assertEqual(self.request("/api/" + route, {"action": "new"})[0], 403)
         for route in [
-            "hub/summary",
             "status",
-            "games/tetris/status",
-            "games/mafia/status",
             "games/bubble/status",
             "games/tiandao/status",
-            "games/tank/status",
         ]:
+            self.assertEqual(self.request("/api/" + route)[0], 403)
+        for route in ("hub/summary", "games/mafia/status", "games/junqi/status",
+                      "games/tetris/status", "games/tank/status"):
             data = json.loads(self.request("/api/" + route)[2])
             self.assertTrue(data["spectator"])
             self.assertFalse(data["profiles"])

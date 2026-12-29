@@ -33,7 +33,7 @@ actor ArenaAPI {
 
   private func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
     let url = URL(string: Game.tank.apiPath(path), relativeTo: Hub.origin)!.absoluteURL
-    let (data, response) = try await session.data(from: url)
+    let (data, response) = try await PlayerAccount.gameData(for: URLRequest(url: url), using: session)
     guard let status = (response as? HTTPURLResponse)?.statusCode else { throw ArenaError.invalid }
     if status == 404 { throw ArenaError.missing }
     guard status == 200 else { throw ArenaError.invalid }
@@ -44,7 +44,7 @@ actor ArenaAPI {
 
   func hub() async throws -> Hub {
     let url = Hub.origin.appendingPathComponent("api/hub/summary")
-    let (data, response) = try await session.data(from: url)
+    let (data, response) = try await PlayerAccount.gameData(for: URLRequest(url: url), using: session)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ArenaError.invalid }
     return try JSONDecoder().decode(Hub.self, from: data)
   }

@@ -35,6 +35,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
   var unit: String {
     self == .mafia ? tr("阶段", "phases") : self == .junqi ? tr("步", "moves") : tr("回合", "rounds")
   }
+  var isPlayerGame: Bool { self == .junqi || self == .mafia || self == .tank || self == .tetris }
   var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .sanguo }
   func apiPath(_ endpoint: String) -> String { "/api/games/\(id)/" + endpoint }
   var path: String { tr("", "/en") + "/games/" + id }
@@ -175,9 +176,13 @@ struct Hub: Decodable {
     (try? ArenaAPI.resource("showcase", as: Hub.self))
     ?? Hub(catalog: nil, recent: [], live: nil, leaderboard: nil, films: [])
 
+  var directory: [Game] {
+    Game.allCases.filter { game in catalog?.contains { $0.id == game.id } ?? true }
+  }
+
   var games: [Game] {
     Game.allCases.filter { game in
-      game == .tank || (catalog?.contains { $0.id == game.id && $0.status == "live" } ?? true)
+      catalog?.contains { $0.id == game.id && $0.status == "live" } ?? true
     }
   }
   static func shortName(_ model: String) -> String {

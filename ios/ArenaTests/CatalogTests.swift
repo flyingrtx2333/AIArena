@@ -93,8 +93,10 @@ final class CatalogTests: XCTestCase {
     XCTAssertEqual(b.stage?.start, 15)
     b.launch(.junqi, practice: true)
     XCTAssertEqual(b.stage?.practice, true)
+    b.stage = nil
     b.launch(.tiandao)
-    XCTAssertEqual(b.stage?.demo, true)
+    XCTAssertNil(b.stage)
+    XCTAssertEqual(b.message, tr("敬请期待", "Coming soon"))
     b.clearHistory()
     let c = Library(defaults: d)
     XCTAssertEqual(c.saved(true), [wolf])
@@ -134,10 +136,33 @@ final class CatalogTests: XCTestCase {
          {"model_key":"b","wins":2,"matches":3,"games_breakdown":{"mafia":2},"matches_breakdown":{"mafia":2}}]}
       """
     let hub = try JSONDecoder().decode(Hub.self, from: Data(json.utf8))
-    XCTAssertEqual(hub.games, [.mafia, .tank])
+    XCTAssertEqual(hub.games, [.mafia])
+    XCTAssertEqual(hub.directory, [.mafia, .junqi])
     XCTAssertEqual(hub.rankings(nil).map(\.id), ["a", "b"])
     XCTAssertEqual(hub.rankings(.mafia).map(\.id), ["b", "a"])
     XCTAssertTrue(hub.rankings(.junqi).isEmpty)
+  }
+
+  @MainActor func testGuestCannotResumeUnreleasedGames() async throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set("starorbit", forKey: "selectedGame")
+    let library = Library(defaults: defaults)
+    XCTAssertEqual(library.availableGames, [.mafia, .junqi, .tank, .tetris])
+    XCTAssertEqual(library.selection, .mafia)
+    XCTAssertTrue(library.hub.directory.contains(.starorbit))
+    for game in [Game.tank, .tetris] {
+      await library.handle(game.url())
+      XCTAssertEqual(library.selection, game)
+      XCTAssertNil(library.message)
+    }
+    for game in Game.allCases where !game.isPlayerGame {
+      await library.handle(game.url())
+      XCTAssertNil(library.stage)
+      XCTAssertNil(library.route)
+      XCTAssertEqual(library.message, tr("敬请期待", "Coming soon"))
+    }
   }
 
   @MainActor func testCouncilFinalNodeAndHistoryResume() throws {

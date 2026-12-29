@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from aiarena.http import lobby
 from aiarena.identity import members
 from aiarena.identity import owner
 from aiarena.rooms import service as rooms
@@ -133,6 +134,32 @@ class MembersTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "停用"):
             self.action("login", other, email=EMAIL, code=code)
         self.assertIsNone(self.me(other))
+
+    def test_room_host_is_still_a_player_in_the_catalog(self):
+        member = self.register()
+        tables = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(tables.db.close)
+        role = self.access.role(self.req)
+        room, _ = tables.request(self.req, role, dict(action="create", game="junqi", size=4), member)
+        self.assertTrue(room["owner"])
+        self.req.server.players = self.api
+        available = {"junqi", "mafia", "tank", "tetris"}
+        sources = available | {"tycoon"}
+        self.req.app = SimpleNamespace(
+            private_rooms=tables, sources=sources,
+            lobby_summary=lambda **kwargs: ({key: [] for key in sources},
+                                            {key: {} for key in sources}, [], {}),
+        )
+        self.req.anonymous = lambda role: False
+        self.req.send = lambda data, **kwargs: data
+        for endpoint in ("navigation", "summary"):
+            data = lobby.summary(self.req, role, "api/hub/" + endpoint)
+            self.assertTrue(data["account"]["member"] and data["canCreateRooms"])
+            self.assertEqual({g["id"] for g in data["catalog"] if g["route"]}, available)
+            self.assertEqual(set(data["roomGames"]), {"junqi", "mafia"})
+        self.assertEqual(set(data["live"]), available)
+        with self.assertRaises(rooms.GameUnavailable):
+            tables.request(self.req, role, dict(action="create", game="tycoon", size=2), member)
 
     def test_registration_session_storage_and_scope(self):
         profile = self.register()
@@ -335,6 +362,7 @@ class MembersTest(unittest.TestCase):
         self.apply("owner-profile", admin, name="夏风", avatar="kimi")
         self.assertIsNone(restored.owner_picture(changed["avatar"]))
 
+    @patch.object(rooms, "PLAYER_GAMES", tuple(rooms.GAMES))
     def test_room_polls_follow_avatars_without_changing_seats_or_nicknames(self):
         profile = self.register()
         admin = self.client()
@@ -416,6 +444,7 @@ class MembersTest(unittest.TestCase):
             with self.assertRaises(members.Limit):
                 self.action("login", email=EMAIL, password="wrong")
 
+    @patch.object(rooms, "PLAYER_GAMES", tuple(rooms.GAMES))
     def test_member_rooms_are_private_and_local(self):
         tables = rooms.Rooms(":memory:", pace=0)
         self.addCleanup(tables.db.close)

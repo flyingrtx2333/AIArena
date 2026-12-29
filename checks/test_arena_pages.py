@@ -61,17 +61,20 @@ class ArenaPages(unittest.TestCase):
     def fetch(self, game, **options):
         return pages.public_matches(game, self.db, **options) if game == "tank" else []
 
-    def page(self, path):
+    def page(self, path, *, owner=False):
         url = urlsplit(path)
-        return pages.render(*pages.page_for(url.path), url.query, self.fetch).decode()
+        return pages.render(*pages.page_for(url.path), url.query, self.fetch, spectator=not owner).decode()
 
     def test_sitemap_and_language_pairs(self):
         rows = self.fetch("tank")
         self.assertEqual([row["id"] for row in rows], [6])
         xml = pages.sitemap(rows + [dict(rows[0], game="strike")])
         urls = [node.text for node in ElementTree.fromstring(xml).iterfind(".//{*}loc")]
-        self.assertEqual(len(set(urls)), 2 * (len(pages.PUBLIC_GAMES) + 3 + len(gallery.published_films())))
+        self.assertEqual(len(set(urls)), 2 * (len(pages.PLAYER_GAMES) + 3 + len(gallery.published_films())))
         self.assertNotIn(b"strike", xml)
+        self.assertNotIn(b"/games/tycoon", xml)
+        self.assertIn(b"/games/tank", xml)
+        self.assertIn(b"/games/tetris", xml)
         self.assertIn(b"match=6&amp;replay", xml)
         self.assertIn((pages.ORIGIN + "/sitemap.xml").encode(), pages.ROBOTS)
         for url in urls:
@@ -241,6 +244,15 @@ class ArenaPages(unittest.TestCase):
         for prefix in ("", "/en"):
             lobby = self.page(prefix + "/")
             self.assertEqual(re.findall(r'class="dock-card" data-game="(\w+)"', lobby),
+                             ["junqi", "mafia", "tank", "tetris"])
+            cards = re.findall(r'<a data-game="(\w+)" (.*?)</a>', lobby)
+            self.assertEqual({key for key, body in cards if 'href=' in body}, {"junqi", "mafia", "tank", "tetris"})
+            for key, body in cards:
+                if key not in ("junqi", "mafia", "tank", "tetris"):
+                    self.assertIn('aria-disabled="true"', body)
+                    self.assertIn("Coming soon" if prefix else "敬请期待", body)
+            owner = self.page(prefix + "/", owner=True)
+            self.assertEqual(re.findall(r'class="dock-card" data-game="(\w+)"', owner),
                              ["tetris", "tank", "mafia", "junqi"])
             self.assertEqual(lobby.count('id="all-games"'), 1)
             self.assertLess(lobby.index('id="all-games"'), lobby.index('id="gallery"'))
@@ -259,7 +271,7 @@ class ArenaPages(unittest.TestCase):
         )
         self.assertIsNone(pages.page_for("/en/api/login"))
         self.assertIsNone(pages.page_for("/en/missing"))
-        hub = self.page("/en/")
+        hub = self.page("/en/", owner=True)
         self.assertIn('action="/en/history"', hub)
         self.assertIn('href="/en/history"', hub)
         for game in pages.PUBLIC_GAMES:

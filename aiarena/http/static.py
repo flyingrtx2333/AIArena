@@ -9,7 +9,7 @@ from aiarena.lobby import pages as arena_pages
 from aiarena.matches import history_store
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC
-from aiarena.registry import REGISTRY
+from aiarena.registry import PLAYER_GAMES, REGISTRY
 
 from . import lobby
 from . import rooms as rooms_api
@@ -41,7 +41,7 @@ def immutable(request, url, data, mime):
 
 
 def sitemap(request):
-    matches = (row for g in arena_pages.PUBLIC_GAMES for row in request.app.page_matches(g, limit=2000))
+    matches = (row for g in PLAYER_GAMES for row in request.app.page_matches(g, limit=2000))
     body = arena_pages.sitemap(matches)
     tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
     fresh = request.headers.get("If-None-Match") == tag
@@ -68,7 +68,8 @@ def history(request, role, page, url):
         return public.with_private(history_store.private_matches(game, records)) if records else public
 
     if request.headers.get("X-Arena-Fragment") == "results":
-        content = arena_pages.history_content(page[0], url.query, history_matches, fragment=True)
+        content = arena_pages.history_content(page[0], url.query, history_matches,
+                                              fragment=True, spectator=role != "owner")
         return request.send(
             content.encode(),
             mime="text/html; charset=utf-8",
@@ -84,6 +85,7 @@ def history(request, role, page, url):
             guest=lobby.guest_navigation(request, role, page[1]),
             save_data=request.headers.get("Save-Data") == "on",
             public_history=anonymous,
+            spectator=role != "owner",
         ),
         mime="text/html; charset=utf-8",
         cache="private, no-store",
@@ -103,6 +105,7 @@ def render(request, role, page, url):
                 request.app.page_matches,
                 delivery=request.server.bundles,
                 guest=lobby.guest_navigation(request, role, page[1]),
+                spectator=role != "owner",
                 save_data=request.headers.get("Save-Data") == "on",
             ),
             mime="text/html; charset=utf-8",
@@ -144,7 +147,18 @@ def render(request, role, page, url):
     )
 
 
+def _coming_soon(request, page):
+    request.send_response(303)
+    prefix = "/en" if page and page[0] == "en" else ""
+    request.send_header("Location", prefix + "/#all-games")
+    request.send_header("Cache-Control", "no-store")
+    request.send_header("Content-Length", "0")
+    request.end_headers()
+
+
 def serve(request, role, page, url, name):
+    if role != "owner" and page and page[1].startswith("/games/") and page[1][7:] not in PLAYER_GAMES:
+        return _coming_soon(request, page)
     # Packed routes render from a validated in-memory build. Only resolve
     # files for the source fallback, local-only game and static requests.
     if not (
@@ -162,15 +176,10 @@ def serve(request, role, page, url, name):
             or (path.parent == gallery.CATALOG.parent and not gallery.LOCAL)
         ):
             return request.send({}, 404)
-        if role != "owner" and path in (
-            root / "games/strike/index.html",
-            root / "games/strike/game.js",
-        ):
-            request.send_response(303)
-            request.send_header("Location", "/en/" if page and page[0] == "en" else "/")
-            request.send_header("Cache-Control", "no-store")
-            request.end_headers()
-            return
+        if role != "owner" and path.is_relative_to(root / "games"):
+            game = path.relative_to(root / "games").parts[0]
+            if game not in PLAYER_GAMES and (path.suffix == ".html" or path == root / "games/strike/game.js"):
+                return _coming_soon(request, page)
     if page:
         if page[1] == "/history":
             return history(request, role, page, url)

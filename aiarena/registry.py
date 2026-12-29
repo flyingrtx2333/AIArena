@@ -270,6 +270,12 @@ DISABLED = frozenset(filter(None, map(str.strip, os.getenv("ORBIT_DISABLED_GAMES
 REGISTRY = {g.key: g for g in _GAMES if g.key not in DISABLED}
 CATALOG = [g.card for g in REGISTRY.values()]
 PUBLIC_GAMES = tuple(g.key for g in REGISTRY.values() if g.public)
+# Keep the full engine registry for owner testing. New games start closed to players.
+PLAYER_GAMES = tuple(key for key in ("junqi", "mafia", "tank", "tetris") if key in PUBLIC_GAMES)
+PLAYER_CATALOG = [
+    card if card["id"] in PLAYER_GAMES else dict(card, status="soon", route="", badge="SOON")
+    for card in CATALOG
+]
 ROOM_GAMES = tuple(g.key for g in REGISTRY.values() if g.rooms)
 VOICE_GAMES = tuple(g.key for g in sorted(REGISTRY.values(), key=lambda g: g.voice) if g.voice)
 PRACTICE_POST = {f"/api/games/{g.key}/practice": g for g in REGISTRY.values() if g.practice == "POST"}

@@ -11,12 +11,17 @@ from aiarena.matches import history, history_store
 from aiarena.media import gallery
 from aiarena.models import connections, model_names
 from aiarena.models.catalog import MODELS
-from aiarena.registry import CATALOG, REGISTRY, ROOM_GAMES
+from aiarena.registry import CATALOG, PLAYER_CATALOG, PLAYER_GAMES, REGISTRY, ROOM_GAMES
 from aiarena.rooms import service as rooms
 
 from .response import encode_json
 
 RANKED = [{"id": game.key, "title": game.card["title"]} for game in REGISTRY.values() if game.public]
+PLAYER_RANKED = [g for g in RANKED if g["id"] in PLAYER_GAMES]
+
+
+def player_games(data):
+    return {key: value for key, value in data.items() if key in PLAYER_GAMES}
 
 
 class GuestLobby:
@@ -25,7 +30,7 @@ class GuestLobby:
     def __init__(self, archives, board, shared):
         self.board = board
         self.shared = shared
-        self.recent = gallery.recent_matches(archives)
+        self.recent = gallery.recent_matches(player_games(archives))
 
     @cached_property
     def home(self):
@@ -35,8 +40,8 @@ class GuestLobby:
     def api(self):
         data = dict(
             self.shared,
-            catalog=CATALOG,
-            ranked=RANKED,
+            catalog=PLAYER_CATALOG,
+            ranked=PLAYER_RANKED,
             leaderboard=self.board,
             recent=self.recent,
             joinedRooms={},
@@ -50,12 +55,14 @@ class GuestLobby:
 
 
 def lobby_shared(request, role, live):
-    if "strike" in REGISTRY:
-        live["strike"] = {"coach": role == "owner"}
+    if role != "owner":
+        live = player_games(live)
+    elif "strike" in REGISTRY:
+        live = dict(live, strike={"coach": True})
     return dict(
         films=gallery.lobby_films(),
         can_login=request.server.access.audience(request) == "login",
-        roomGames=list(rooms.GAMES),
+        roomGames=list(rooms.GAMES if role == "owner" else player_games(rooms.GAMES)),
         mailReady=bool(request.server.players.mail.config),
         live=live,
     )
@@ -80,7 +87,7 @@ def guest_navigation(request, role, route):
         can_login=access.audience(request) == "login", mailReady=bool(request.server.players.mail.config)
     )
     if route == "/rooms" and access.cookie + "_room_" not in request.headers.get("Cookie", ""):
-        guest["games"] = rooms.game_options()
+        guest["games"] = rooms.game_options(PLAYER_GAMES)
     return guest
 
 
@@ -92,9 +99,10 @@ def get(request, role, name, url):
     if name == "api/hub/history":
         params = parse_qs(url.query, keep_blank_values=True)
         game = params.get("game", [None])[0]
-        if game and game not in arena_pages.PUBLIC_GAMES:
+        available = arena_pages.PUBLIC_GAMES if role == "owner" else PLAYER_GAMES
+        if game and game not in available:
             return request.send({}, 404)
-        games = [game] if game else arena_pages.PUBLIC_GAMES
+        games = [game] if game else available
         if "match" in params:
             if len(params["match"]) > history.PAGE_SIZE or params.get("details") != ["1"]:
                 return request.send({}, 400)
@@ -115,7 +123,8 @@ def get(request, role, name, url):
         return request.send(request.app.value_board.read(), compress=True, edge_ttl=30)
     if name == "api/hub/leaderboard":
         _, _, board, timings = request.app.lobby_summary()
-        return request.send({"leaderboard": board, "ranked": RANKED}, timing=timings, compress=True)
+        ranked = RANKED if role == "owner" else PLAYER_RANKED
+        return request.send({"leaderboard": board, "ranked": ranked}, timing=timings, compress=True)
     if name == "api/hub/overview":
         if role != "owner":
             return request.send({}, 403)
@@ -143,11 +152,12 @@ def summary(request, role, name):
     elif account and not account["setup"]:
         account.update(request.server.players.owner_profile() or {})
     can_host = role == "owner" or bool(member)
+    catalog = CATALOG if role == "owner" else PLAYER_CATALOG
     if name == "api/hub/navigation":
         # No game locks, archives, leaderboards, film catalog or room history.
         catalog = [
-            {k: g[k] for k in ("id", "title", "route") if k in g}
-            for g in CATALOG
+            {k: g[k] for k in ("id", "title", "route", "status") if k in g}
+            for g in catalog
             if g["id"] in request.app.sources
         ]
         return request.send(
@@ -156,7 +166,7 @@ def summary(request, role, name):
                 spectator=role != "owner",
                 can_login=access.audience(request) == "login",
                 canCreateRooms=can_host,
-                roomGames=list(rooms.GAMES),
+                roomGames=list(rooms.GAMES if role == "owner" else player_games(rooms.GAMES)),
                 mailReady=bool(request.server.players.mail.config),
                 catalog=catalog,
                 models=MODELS.copy() if role == "owner" else {},
@@ -177,17 +187,20 @@ def summary(request, role, name):
         )
     # Personal games are visible here, never in the public leaderboard.
     actor = "owner" if role == "owner" else member["id"] if member else None
+    archives = archives.copy() if role == "owner" else player_games(archives)
     for game in ROOM_GAMES:
+        if game not in archives:
+            continue
         if not REGISTRY[game].room_history:
             continue
         archives[game] = archives[game] + request.app.private_rooms.room_history(game, request, actor)
     return request.send(
         {
-            "catalog": CATALOG,
-            "ranked": RANKED,
+            "catalog": catalog,
+            "ranked": RANKED if role == "owner" else PLAYER_RANKED,
             "recent": gallery.recent_matches(archives),
             **shared,
-            "joinedRooms": {} if can_host else request.app.private_rooms.joined_rooms(request),
+            "joinedRooms": {} if can_host else player_games(request.app.private_rooms.joined_rooms(request)),
             "canCreateRooms": can_host,
             "account": account,
             "models": MODELS.copy() if role == "owner" else {},

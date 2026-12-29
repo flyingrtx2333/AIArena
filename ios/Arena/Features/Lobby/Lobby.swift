@@ -115,7 +115,7 @@ struct GameStage: View {
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      GameDock(games: library.hub.games, selected: game, includeAll: false) { item in
+      GameDock(games: library.availableGames, selected: game, includeAll: false) { item in
         if let item { library.select(item) }
       }
       ZStack {
@@ -124,7 +124,7 @@ struct GameStage: View {
         .padding(.horizontal, -20).contentShape(Rectangle())
         .gesture(
           DragGesture(minimumDistance: 26).onEnded { drag in
-            let list = library.hub.games
+            let list = library.availableGames
             guard abs(drag.translation.width) > abs(drag.translation.height) * 1.4,
               let index = list.firstIndex(of: game)
             else { return }
@@ -632,13 +632,13 @@ struct Lobby: View {
           .background(hasFilters ? Color.ice : Color.ice.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
       }.buttonStyle(.plain).accessibilityLabel(tr("筛选", "Filter")).accessibilityIdentifier("filters")
     }.sheet(isPresented: $filtersOpen) {
-      ReplayFilterSheet(games: library.hub.games, rows: library.replayIndex,
+      ReplayFilterSheet(games: library.availableGames, rows: library.replayIndex,
         draft: options, game: filter) { next, selected in
           options = next
           filter = selected
         }
     }
-      .task(id: "\(filter?.id ?? "*")/\(library.screen)/\(retryIndex)/\(library.hub.games.count)") {
+      .task(id: "\(filter?.id ?? "*")/\(library.screen)/\(retryIndex)/\(library.availableGames.count)") {
         if library.screen == 1 { await library.loadHistory(filter) }
       }
     let rows = options.results(library, game: filter, query: query)
@@ -681,7 +681,7 @@ struct Lobby: View {
   private var standings: some View {
     page {
       title(tr("战绩榜", "Standings"))
-      GameDock(games: library.hub.games, selected: ranking) { ranking = $0 }
+      GameDock(games: library.availableGames, selected: ranking) { ranking = $0 }
       let rows = library.hub.rankings(ranking)
       if rows.isEmpty {
         if library.hub.leaderboard == nil && !library.hubOffline {
@@ -758,7 +758,15 @@ struct Lobby: View {
     .task(id: library.screen) {
       if library.screen == 0 || library.screen == 1 { await library.refresh() }
     }
-    .onChange(of: library.account.ref) { _, _ in confirm = false }
+    .onChange(of: library.account.ref) { _, _ in
+      confirm = false
+      ranking = nil
+      filter = nil
+      history = nil
+    }
+    .onChange(of: library.account.isOwner) { _, _ in
+      Task { await library.refresh() }
+    }
     .sheet(isPresented: $showingMember) {
       NavigationStack {
         MemberPanel(library: library)
@@ -822,13 +830,22 @@ struct Lobby: View {
         ) {
           ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], spacing: 14) {
-              ForEach(library.hub.games) { game in
+              ForEach(library.hub.directory) { game in
+                let available = library.availableGames.contains(game)
                 Button {
                   library.select(game)
                   picker = false
                 } label: {
                   VStack(spacing: 6) {
                     Artwork(name: "stage-" + game.id).aspectRatio(540 / 268, contentMode: .fit)
+                      .opacity(available ? 1 : 0.5)
+                      .overlay {
+                        if !available {
+                          Text(tr("敬请期待", "Coming soon")).font(.caption.bold())
+                            .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(.black.opacity(0.78), in: Capsule())
+                        }
+                      }
                     HStack(spacing: 5) {
                       Text(game.title)
                         .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
@@ -843,7 +860,7 @@ struct Lobby: View {
                   .overlay(
                     RoundedRectangle(cornerRadius: 15).stroke(
                       library.selection == game ? Color.ice : Color.white.opacity(0.17)))
-                }.buttonStyle(.plain).accessibilityIdentifier("choose-" + game.id)
+                }.buttonStyle(.plain).disabled(!available).accessibilityIdentifier("choose-" + game.id)
               }
             }.padding(.horizontal, 14).padding(.vertical, 10)
           }

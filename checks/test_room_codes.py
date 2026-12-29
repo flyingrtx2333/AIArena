@@ -34,6 +34,22 @@ class RoomCodes(unittest.TestCase):
     def reserve(self, room, seat, by_code=True):
         return self.send(self.host, "reserve", id=room["id"], ticket=room["ticket"], seat=seat, byCode=by_code)
 
+    def test_unreleased_games_are_owner_only_even_with_an_invitation(self):
+        member = dict(name="秋天", id="friend", avatar="yi")
+        room = self.reserve(self.send(self.host, "create", game="tycoon", size=2, name="北风"), "B")
+        self.assertIn("tycoon", self.send(self.host, "index")["games"])
+        for player in (None, member):
+            self.assertEqual(set(self.send(self.guest, "index", player)["games"]), {"junqi", "mafia"})
+            for action, fields in (
+                ("create", dict(game="tycoon", size=2)), ("quick", dict(game="tycoon")),
+                ("enter", dict(game="tycoon")), ("lookup", dict(code=room["code"])),
+                ("watch_apply", dict(code=room["code"])),
+                ("read", dict(id=room["id"], game="junqi")),
+                ("join", dict(id=room["id"], invite=room["invites"]["B"])),
+            ):
+                with self.subTest(action=action, member=bool(player)), self.assertRaises(rooms.GameUnavailable):
+                    self.send(self.guest, action, player, **fields)
+
     def test_codes_are_unique_stable_and_allow_leading_zeroes(self):
         with patch("aiarena.rooms.service.secrets.randbelow", side_effect=[7, 7, 12]):
             first, second = [self.send(self.host, "create", game="mafia", size=6, name="南风") for _ in range(2)]
@@ -61,6 +77,7 @@ class RoomCodes(unittest.TestCase):
         joined = self.send(self.guest, "join", id=room["id"], invite=room["invites"]["B"], name="朋友")
         self.assertEqual(joined["me"], "B")
 
+    @patch.object(rooms, "PLAYER_GAMES", tuple(rooms.GAMES))
     def test_every_game_only_offers_explicit_code_seats(self):
         for key, game in rooms.GAMES.items():
             with self.subTest(game=key):
@@ -105,6 +122,7 @@ class RoomCodes(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertCountEqual(pool.map(take, ("小舟", "夏天")), ["B", None])
 
+    @patch.object(rooms, "PLAYER_GAMES", tuple(rooms.GAMES))
     def test_account_reentry_and_expiry(self):
         room = self.reserve(self.send(self.host, "create", game="tycoon", size=2, name="北风"), "B")
         member = dict(name="秋天", id="friend", avatar="yi")

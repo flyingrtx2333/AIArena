@@ -68,7 +68,7 @@ actor MatchService {
     while true {
       do {
         try Task.checkCancellation()
-        let result = try await session.data(for: request)
+        let result = try await PlayerAccount.gameData(for: request, using: session)
         if retries > 0, let response = result.1 as? HTTPURLResponse,
           [502, 503, 504].contains(response.statusCode)
         {

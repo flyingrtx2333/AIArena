@@ -106,7 +106,7 @@ function selectGame(index, animate = true) {
   alignSelection(animate)
   byId('hero-title').textContent = g.title
   byId('hero-title').removeAttribute('aria-busy')
-  byId('tele-state').textContent = locked ? '即将推出' : live.running ? '对战进行中'
+  byId('tele-state').textContent = locked ? t('敬请期待') : live.running ? '对战进行中'
     : archived ? (archived.id < 0 ? '真人局回放' : `最新完赛 #${archived.id}`) : summary.spectator ? '暂无比赛' : '已就绪'
   const [players, mode] = g.players.split(' · ')
   showLeader(locked ? null : summary.leaders[g.id])
@@ -242,7 +242,7 @@ function activate(game) {
   })
   const index = featured.findIndex(g => g?.id === game)
   selectGame(Math.max(0, index), false)
-  // Old #game links can point outside the four featured games.
+  // Old #game links can point outside the featured games.
   if (index < 0 && game && !location.search) {
     const card = [...directory.querySelectorAll('[data-game]')].find(el => el.dataset.game === game)
     card?.focus()
@@ -250,7 +250,20 @@ function activate(game) {
   for (const { card } of games) {
     const id = card.dataset.game
     const game = summary.catalog.find(g => g.id === id)
-    if (!game || game.status !== 'live') continue
+    if (!game || game.status !== 'live' || !game.route) {
+      card.removeAttribute('href')
+      card.setAttribute('aria-disabled', 'true')
+      card.querySelectorAll('small, .game-leader, .game-players').forEach(el => el.remove())
+      const badge = document.createElement('small')
+      badge.textContent = t('敬请期待')
+      card.querySelector('.game-art').append(badge)
+      continue
+    }
+    if (!summary.preview && !card.hasAttribute('href')) {
+      card.href = game.route
+      card.removeAttribute('aria-disabled')
+      card.querySelector('small')?.remove()
+    }
     updateCard(card, game, summary.leaders[id])
     if (summary.preview) continue
     if (summary.live[id]?.running) {
@@ -258,13 +271,6 @@ function activate(game) {
       badge.className = 'live'
       badge.textContent = t('直播中')
       card.querySelector('.game-art').append(badge)
-    }
-    if (id === 'strike' && summary.spectator === false) {
-      if (game.route) {
-        card.href = game.route
-        card.removeAttribute('aria-disabled')
-        card.querySelector('small')?.remove()
-      }
     }
   }
 }
@@ -334,6 +340,7 @@ if (initial && !initial.guest) {
   const { catalog, films, recent } = initial
   prepareCatalog(catalog)
   Object.assign(summary, readSnapshot(), { catalog, films, spectator: true, preview: true })
+  summary.recent = summary.recent?.filter(m => catalog.some(g => g.id === m.game && g.status === 'live'))
   // The server embeds only the first page. Keep cached filters and pagination
   // when its public match IDs are still current.
   if (recent && !recent.every((m, i) => {

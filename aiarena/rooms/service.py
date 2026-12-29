@@ -16,7 +16,7 @@ from aiarena.matches.replay_cache import revision
 from aiarena.models import model_names, prompt_guard
 from aiarena.models.catalog import MODELS as MODELS
 from aiarena.paths import database_path
-from aiarena.registry import REGISTRY
+from aiarena.registry import PLAYER_GAMES, REGISTRY
 from aiarena.rooms import social as room_social, value as room_value
 from aiarena.rooms.directory import RoomDirectory, accounts as _accounts, close_version as _close_version
 from aiarena.rooms.state import (
@@ -54,8 +54,12 @@ MAX_ROOMS = 8
 log = logging.getLogger(__name__)
 
 
-def game_options():
-    return {k: {"title": g.title, "sizes": g.sizes} for k, g in GAMES.items()}
+class GameUnavailable(PermissionError):
+    pass
+
+
+def game_options(available=GAMES):
+    return {k: {"title": g.title, "sizes": g.sizes} for k, g in GAMES.items() if k in available}
 
 
 def path():
@@ -415,7 +419,7 @@ class Rooms:
         return (member and (member["name"], member["avatar"]), avatars, options,
                 self.speakers.get(room["id"]), room["id"] in self.workers)
 
-    def _unchanged(self, rid, request, actor, member, avatars_for, seen):
+    def _unchanged(self, rid, request, actor, member, avatars_for, seen, available):
         # Under the room lock. Keep only membership and per-seat stamps, never a
         # player's projection, prompts, capabilities, or the full board.
         current = revision(self.db)
@@ -426,6 +430,8 @@ class Rooms:
         if not cached or not seen:
             return False
         room, expires, stamps = cached
+        if room["game"] not in available:
+            raise GameUnavailable
         if time.time() > expires:
             return False
         seat = _seat(room, self._identity(request, room, actor))
@@ -711,10 +717,12 @@ class Rooms:
                 result.setdefault(room["game"], room["id"])
         return result
 
-    def _index(self, request, actor, avatars_for=None):
+    def _index(self, request, actor, avatars_for=None, *, available=GAMES):
         hosts = []
         records = []
         for r, identity in self._memberships(request, actor):
+            if r["game"] not in available:
+                continue
             hosts.append(r["account"])
             record = dict(r["row"], host=identity == _host(r))
             if record["host"]:
@@ -728,11 +736,11 @@ class Rooms:
                 record["hostAvatar"] = avatars.get(account, record["hostAvatar"])
         return {
             "owner": bool(actor),
-            "games": game_options(),
+            "games": game_options(available),
             "rooms": records,
             "previous": {game: len(json.loads(setup)["models"]) for game, setup in self.db.execute(
                 "SELECT game,setup FROM room_preferences WHERE account=?", (actor,)
-            )} if actor else {},
+            ) if game in available} if actor else {},
         }
 
     def _lookup_code(self, request, actor, code, *, watch=False):
@@ -772,15 +780,25 @@ class Rooms:
         if role == "deny":
             raise PermissionError
         actor = "owner" if role == "owner" else member["id"] if member else None
+        available = GAMES if role == "owner" else PLAYER_GAMES
+
+        def require_game(game):
+            if isinstance(game, str) and game in GAMES and game not in available:
+                raise GameUnavailable
+
+        if action in ("index", "enter", "create", "quick"):
+            require_game(body.get("game"))
         if action == "index" and not actor and body.get("game"):
             return {"owner": False, "joined": self.joined(request, body["game"])}, None
         with self.lock:
             if isinstance(action, str) and action in USAGE_ACTIONS:
+                require_game(USAGE_ACTIONS[action])
                 return self._usage(USAGE_ACTIONS[action], request, actor, body), None
             if action == "index":
-                return self._index(request, actor, avatars_for), None
+                return self._index(request, actor, avatars_for, available=available), None
             if action == "watch_apply":
                 room, offers = self._lookup_code(request, actor, body.get("code"), watch=True)
+                require_game(room["game"])
                 if offers is None:
                     raise ValueError("已入座，请直接返回房间")
                 name = _name(body)
@@ -794,9 +812,11 @@ class Rooms:
                 room = self._load(rid)
                 if not room:
                     raise PermissionError
+                require_game(room["game"])
                 return room_social.public_table(room, GAMES[room["game"]], _desk(room)), None
             if action == "lookup" or (action == "join" and "code" in body):
                 room, offers = self._lookup_code(request, actor, body.get("code"))
+                require_game(room["game"])
                 if offers is None:
                     return {"id": room["id"], "game": room["game"]}, None
                 if action == "lookup":
@@ -860,11 +880,12 @@ class Rooms:
             rid = body.get("id")
             if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16}", rid):
                 raise PermissionError
-            if action == "read" and self._unchanged(rid, request, actor, member, avatars_for, body.get("seen")):
+            if action == "read" and self._unchanged(rid, request, actor, member, avatars_for, body.get("seen"), available):
                 return {"unchanged": True}, None
             room = self._load(rid, polling=action == "read")
             if not room:
                 raise RoomAccessError("room_unavailable")
+            require_game(room["game"])
             access = request.server.access
             key = access.cookie + "_room_" + rid
             identity = self._identity(request, room, actor)
