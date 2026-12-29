@@ -43,6 +43,7 @@ class TankToolTests(unittest.TestCase):
         self.action = dict(move=37, aim=91, fire=True, plan="向右下移动 37° · 开火 91°", radio="")
         self.enterContext(patch.object(solver, "turn_options", side_effect=AssertionError))
         self.enterContext(patch.object(connections, "token_for", return_value=""))
+        self.enterContext(patch.object(connections, "game_options", return_value={}))
         self.enterContext(patch.dict(connections.profiles, {}, clear=True))
 
     def decide(self, *answers, state=None, model="demo|test", seat="A"):
@@ -318,7 +319,7 @@ class TankToolTests(unittest.TestCase):
         self.assertIn("【对局程序·第6回合】", prompt["content"])
         self.assertIn("擦身", prompt["content"])
         self.assertIn("敌(B) 10.500,6.500", prompt["content"])
-        self.assertIn("方位29°", prompt["content"])
+        self.assertNotIn("方位", prompt["content"])
         self.assertNotIn("choice", str(tool))
         self.assertNotIn("菜单", str(request["messages"]))
         self.assertNotIn("右下为正", prompt["content"])

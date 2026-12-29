@@ -17,20 +17,17 @@ def play(state, action):
 
 
 class TankTacticsTests(unittest.TestCase):
-    def test_public_map_keeps_gaps_and_reports_current_sight_lines_only(self):
-        walls = [[4, 2, 3, 2], [1, 2, 0, 2], [2, 5, 2, 3]]
-        for start, end, screened in (
-            ((1.5, 1), (1.5, 3), False),  # between the two horizontal walls
-            ((3.5, 1), (3.5, 3), True),
-            ((1, 4), (3, 4), True),
-            ((1, 1), (3, 3), False),
-            ((1, 3), (3, 3), True),  # endpoint
-            ((2, 2), (2, 6), True),  # collinear
-            ((2, 1), (2, 2), False),
-        ):
-            a, b = (dict(x=x, y=y) for x, y in (start, end))
-            self.assertEqual(prompts._screened(a, b, walls), screened)
-            self.assertEqual(prompts._screened(b, a, walls), screened)
+    def test_walls_change_only_the_map_not_the_enemy_description(self):
+        st = ricochet.create(4, list("AB"), 80)
+        st["walls"] = st["walls"][:4]
+        clear = prompts.build_prompts(st, "A")[1]
+        st["walls"].append([3, 2, 3, 3])
+        blocked = prompts.build_prompts(st, "A")[1]
+        self.assertNotEqual(clear, blocked)
+        for text in (clear, blocked):
+            self.assertIn("敌(B) 10.500,6.500 炮口180° 相距10.30\n", text)
+            self.assertNotIn("车心连线", text)
+            self.assertNotIn("够不到", text)
 
     def test_public_snapshot_includes_all_shells_without_mutating_state(self):
         st = ricochet.create(442194, list("ABCD"), 80)
@@ -43,7 +40,8 @@ class TankTacticsTests(unittest.TestCase):
         before = deepcopy(st)
         _, prompt = prompts.build_prompts(st, "A")
         self.assertEqual(st, before)
-        self.assertEqual(prompt.count("车心连线"), 2)
+        self.assertEqual(prompt.count("敌("), 2)
+        self.assertNotIn("车心连线", prompt)
         self.assertNotIn("秘密行动", prompt)
         self.assertIn("D#8 7.500,1.500 2.600,0.000 0", prompt)
         self.assertIn("A#9 2.500,1.500 -2.600,0.000 1", prompt)
