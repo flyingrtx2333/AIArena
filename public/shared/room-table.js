@@ -150,7 +150,7 @@ export function createRoomTable({
     }
     const old = data
     if (!old) {
-      const back = document.querySelector('a:is([href="/"], [href="/en/"])[aria-label]')
+      const back = document.querySelector('a:is([href="/"], [href="/en/"], [href="/zh-hant/"])[aria-label]')
       if (back) {
         back.href = localPath('/rooms#lobby')
         back.title = '房间大厅'

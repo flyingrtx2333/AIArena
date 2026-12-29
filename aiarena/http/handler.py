@@ -57,17 +57,19 @@ class HTTP(ResponseHandler):
             return gallery.stream_movie(self, raw_path)
         if self.path == arena_pages.EN_URL:
             return static.immutable(self, self.path, arena_pages.EN_BYTES, "application/json; charset=utf-8")
+        if self.path == arena_pages.HANT_URL:
+            return static.immutable(self, self.path, arena_pages.HANT_BYTES, "application/json; charset=utf-8")
         if raw_path == "/robots.txt":
             return self.send(arena_pages.ROBOTS, mime="text/plain; charset=utf-8")
         if raw_path == "/sitemap.xml":
             return static.sitemap(self)
-        if raw_path == "/en":
+        if raw_path in ("/en", "/zh-hant"):
             self.send_response(308)
-            self.send_header("Location", "/en/" + ("?" + url.query if url.query else ""))
+            self.send_header("Location", raw_path + "/" + ("?" + url.query if url.query else ""))
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        game_path = raw_path.removeprefix("/en")
+        game_path = raw_path.removeprefix("/en").removeprefix("/zh-hant")
         if game_path.startswith("/games/") and game_path.split("/")[2] in DISABLED:
             return self.send({}, 404)
         page = arena_pages.page_for(raw_path)

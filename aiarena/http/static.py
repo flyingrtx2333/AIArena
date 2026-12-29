@@ -149,7 +149,7 @@ def render(request, role, page, url):
 
 def _coming_soon(request, page):
     request.send_response(303)
-    prefix = "/en" if page and page[0] == "en" else ""
+    prefix = arena_pages.LANGUAGES[page[0]] if page else ""
     request.send_header("Location", prefix + "/#all-games")
     request.send_header("Cache-Control", "no-store")
     request.send_header("Content-Length", "0")

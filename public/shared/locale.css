@@ -122,3 +122,11 @@ html:lang(en) .cell .piece::before { inset: .2cqw }
   html:lang(en) body[data-mode] header h1 { font-size: 14px; letter-spacing: -.02em }
   html:lang(en) #council-stage #phase-pill { font-size: 11px }
 }
+
+/* Traditional Chinese labels drawn by CSS, outside the DOM translator. */
+html:lang(zh-Hant) .cell[data-camp]::before { content: '營'; }
+html:lang(zh-Hant) #win-odds:not([data-draw]) small:before { content: '預估'; }
+@media (max-width: 700px) {
+  html:lang(zh-Hant) .pm-models-table td:nth-child(3)::before { content: '輸出上限'; }
+  html:lang(zh-Hant) .pm-models-table td:nth-child(5)::before { content: '強度'; }
+}

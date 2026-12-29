@@ -20,7 +20,7 @@ class EnglishCopy(HTMLParser):
         self.untranslated = set()
 
     def check(self, text):
-        if text and re.search("[一-鿿]", text) and text.strip() != "简体中文":
+        if text and re.search("[一-鿿]", text) and text.strip() not in ("简体中文", "繁體中文"):
             self.untranslated.add(text.strip()[:80])
 
     def handle_starttag(self, tag, attrs):
@@ -80,7 +80,7 @@ class ArenaPages(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], [6])
         xml = pages.sitemap(rows + [dict(rows[0], game="strike")])
         urls = [node.text for node in ElementTree.fromstring(xml).iterfind(".//{*}loc")]
-        self.assertEqual(len(set(urls)), 2 * (len(pages.PLAYER_GAMES) + 3 + len(gallery.published_films())))
+        self.assertEqual(len(set(urls)), len(pages.LANGUAGES) * (len(pages.PLAYER_GAMES) + 3 + len(gallery.published_films())))
         self.assertNotIn(b"strike", xml)
         self.assertNotIn(b"/games/tycoon", xml)
         self.assertIn(b"/games/tank", xml)
@@ -90,8 +90,8 @@ class ArenaPages(unittest.TestCase):
         for entry in ElementTree.fromstring(xml).iterfind(".//{*}url"):
             loc = entry.find("{*}loc").text
             path = loc.removeprefix(pages.ORIGIN)
-            if path.startswith("/en/"):
-                path = path.removeprefix("/en")
+            lang, _ = pages.page_for(urlsplit(path).path)
+            path = path.removeprefix(pages.LANGUAGES[lang])
             links = {link.get("hreflang"): link.get("href")
                      for link in entry.findall("{http://www.w3.org/1999/xhtml}link")
                      if link.get("rel") == "alternate"}
@@ -101,7 +101,7 @@ class ArenaPages(unittest.TestCase):
         for url in urls:
             with self.subTest(url=url):
                 path = url.removeprefix(pages.ORIGIN)
-                lang = "en" if path.startswith("/en/") else "zh-CN"
+                lang, _ = pages.page_for(urlsplit(path).path)
                 html = self.page(path)
                 self.assertIn(f'<html lang="{lang}"', html)
                 self.assertEqual(html.count('id="arena-locale"'), 1)
@@ -109,7 +109,7 @@ class ArenaPages(unittest.TestCase):
                 self.assertIn(
                     'rel="canonical" href="' + url.replace("&", "&amp;") + '"', html
                 )
-                self.assertEqual(html.count('rel="alternate"'), 3)
+                self.assertEqual(html.count('rel="alternate"'), len(pages.LANGUAGES) + 1)
                 self.assertIn('name="description"', html)
                 self.assertIn('property="og:title"', html)
                 self.assertNotIn("noindex", html)
@@ -123,7 +123,7 @@ class ArenaPages(unittest.TestCase):
                 self.assertIn(f'property="og:image" content="{data["image"]}"', html)
                 self.assertIn(f'name="twitter:image" content="{data["image"]}"', html)
                 self.assertEqual(data["isPartOf"]["@type"], "WebSite")
-                if path not in ("/", "/en/"):
+                if path not in tuple(prefix + "/" for prefix in pages.LANGUAGES.values()):
                     trail = data["breadcrumb"]["itemListElement"]
                     self.assertEqual(trail[-1]["item"], url)
                     self.assertEqual(trail[0]["item"], pages.ORIGIN + pages.LANGUAGES[lang] + "/")
@@ -154,6 +154,7 @@ class ArenaPages(unittest.TestCase):
         for prefix, keyword, heading in (
             ("", "AI游戏大厅", "AI游戏大厅"),
             ("/en", "AI Game Lobby", "AI Game Lobby"),
+            ("/zh-hant", "AI遊戲大廳", "AI遊戲大廳"),
         ):
             home = self.page(prefix + "/")
             title = re.search(r"<title>(.*?)</title>", home)[1]
@@ -169,8 +170,27 @@ class ArenaPages(unittest.TestCase):
                 html = self.page(prefix + "/games/" + game)
                 title = re.search(r"<title>(.*?)</title>", html)[1]
                 self.assertIn("AI", title)
-                if not prefix:
+                if prefix != "/en":
                     self.assertIn(keyword, title)
+
+    def test_traditional_display_and_route_integrity(self):
+        self.assertEqual(pages.page_for("/zh-hant/games/tank/index.html"), ("zh-Hant", "/games/tank"))
+        self.assertIsNone(pages.page_for("/zh-hant/api/login"))
+        home = self.page("/zh-hant/")
+        self.assertIn('href="/zh-hant/games/tank"', home)
+        self.assertIn('href="/en/"', home)
+        self.assertIn('href="/"', home)
+        self.assertIn('繁體中文', home)
+        self.assertIn(pages.HANT_URL, home)
+        html = pages.hant.markup('<div data-title="简体" title="设置">游戏大厅</div><input value="简体">'
+                                 '<script type="application/json">{"title":"简体"}</script>'
+                                 '<div translate="no">简体中文</div>')
+        self.assertIn('data-title="简体" title="設定">遊戲大廳', html)
+        self.assertIn('value="简体"', html)
+        self.assertIn('{"title":"简体"}', html)
+        self.assertIn('translate="no">简体中文', html)
+        self.assertIn('href="/zh-hant/"', self.page("/zh-hant/games/tank"))
+        self.assertIn('歷史對局', self.page("/zh-hant/history"))
 
     def test_shareable_film(self):
         films = gallery.lobby_films()

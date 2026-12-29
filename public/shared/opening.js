@@ -1,6 +1,6 @@
 // Independent of Three.js. Read the initial status while the scene modules
 // are loading and overlap the first dependent GETs with scene construction.
-const path = location.pathname.replace(/^\/en\//, '/')
+const path = location.pathname.replace(/^\/(?:en|zh-hant)\//, '/')
 const game = path === '/index.html' ? 'starorbit' : path.split('/')[2]
 const params = new URLSearchParams(location.search)
 const orbit = game === 'starorbit'

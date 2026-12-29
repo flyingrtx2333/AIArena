@@ -1,6 +1,8 @@
 // The URL determines the language. Only navigation initiated by the user
 // remembers a preference, so shared links stay reproducible.
 export const english = document.documentElement.lang === 'en'
+const traditional = document.documentElement.lang === 'zh-Hant'
+const languagePrefix = english ? '/en' : traditional ? '/zh-hant' : ''
 
 // Packed pages inline their first-screen styles. Enable the rest in the
 // same cascade position when the first shared module runs.
@@ -41,11 +43,33 @@ window.addEventListener('pagehide', routeDone)
 window.addEventListener('pageshow', routeDone)
 
 const resource = document.getElementById('arena-copy')
-const messages = english && resource
-  ? await fetch(resource.href).then(response => response.json()).catch(() => ({}))
-  : {}
-export const localPath = path => english && /^\/(?!\/|en(?:\/|$))/.test(path) ? '/en' + path : path
-export const t = key => english && Object.hasOwn(messages, key) ? messages[key] : key
+const copy = (english || traditional) && resource
+  ? await fetch(resource.href).then(response => response.json()).catch(() => null)
+  : null
+const messages = english && copy ? copy : {}
+const traditionalMaps = traditional && Array.isArray(copy) ? copy.map(mapping => {
+  const max = Object.create(null)
+  for (const key of Object.keys(mapping)) max[key[0]] = Math.max(max[key[0]] || 0, key.length)
+  return [mapping, max]
+}) : []
+function toTraditional(value) {
+  if (typeof value !== 'string' || !/[\u3400-\u9fff]/.test(value)) return value
+  for (const [mapping, max] of traditionalMaps) {
+    let result = ''
+    for (let i = 0; i < value.length;) {
+      let n = Math.min(max[value[i]] || 0, value.length - i)
+      for (; n > 0; n--) {
+        const key = value.slice(i, i + n)
+        if (Object.hasOwn(mapping, key)) { result += mapping[key]; i += n; break }
+      }
+      if (!n) result += value[i++]
+    }
+    value = result
+  }
+  return value
+}
+export const localPath = path => languagePrefix && /^\/(?!\/|(?:en|zh-hant)(?:\/|$))/.test(path) ? languagePrefix + path : path
+export const t = key => traditional ? toTraditional(key) : english && Object.hasOwn(messages, key) ? messages[key] : key
 
 const button = document.getElementById('arena-locale')
 const menu = document.getElementById('arena-languages')
@@ -53,13 +77,13 @@ if (menu && button) {
   const storageKey = 'arena.language'
   try {
     if (location.pathname === '/' && !location.search && !location.hash && !document.referrer &&
-        localStorage.getItem(storageKey) === 'en') location.replace('/en/')
+        ['en', 'zh-Hant'].includes(localStorage.getItem(storageKey))) location.replace(localStorage.getItem(storageKey) === 'en' ? '/en/' : '/zh-hant/')
   } catch { /* Browsers may disable storage. */ }
 
   function position() {
     const bounds = button.getBoundingClientRect()
     menu.style.left = Math.max(8, Math.min(innerWidth - 174, bounds.right - 164)) + 'px'
-    menu.style.top = Math.max(6, Math.min(innerHeight - 106, bounds.bottom + 6)) + 'px'
+    menu.style.top = Math.max(6, Math.min(innerHeight - menu.querySelectorAll('a').length * 38 - 12, bounds.bottom + 6)) + 'px'
   }
   function linkFor(link) {
     const target = new URL(link.href)
@@ -249,6 +273,7 @@ const labels = [
 ]
 
 function label(value) {
+  if (traditional) return toTraditional(value)
   if (!/[一-鿿]/.test(value)) return value
   const text = value.trim()
   let translated = t(text)
@@ -266,7 +291,7 @@ const ranks = { 司令: 'Cmd', 军长: 'Gen', 师长: 'Div', 旅长: 'Bde', 团�
 const original = 'script,style,textarea,pre,code,[translate=no],[contenteditable],.speech,.dialogue,.thought,.thought-text,.thought-log-resp,.radio,.quote,.bubble-text,.message-content'
 function translate(node) {
   if (node.nodeType === Node.TEXT_NODE) {
-    const next = node.parentElement?.matches('.cell .piece') && Object.hasOwn(ranks, node.data)
+    const next = english && node.parentElement?.matches('.cell .piece') && Object.hasOwn(ranks, node.data)
       ? ranks[node.data] : label(node.data)
     if (next !== node.data) node.data = next
   } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches(original)) {
@@ -280,7 +305,7 @@ function translate(node) {
   }
 }
 
-if (english) {
+if (english || traditional) {
   translate(document.body)
   const updates = new MutationObserver(records => {
     for (const record of records) {

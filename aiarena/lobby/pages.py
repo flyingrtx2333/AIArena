@@ -7,7 +7,7 @@ from html import escape, unescape
 from urllib.parse import parse_qs
 from weakref import ref
 
-from aiarena.lobby import assets
+from aiarena.lobby import assets, hant
 from aiarena.matches import history
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC as ROOT
@@ -34,7 +34,9 @@ PAGES.update(
 ALIASES = {"/" + name: route for route, name in PAGES.items()}
 if "starorbit" in GAMES:
     ALIASES["/index.html"] = "/games/starorbit"
-LANGUAGES = {"zh-CN": "", "en": "/en"}
+LANGUAGES = {"zh-CN": "", "zh-Hant": "/zh-hant", "en": "/en"}
+HANT_BYTES = hant.DICTIONARY.read_bytes()
+HANT_URL = "/shared/zh-hant.json?v=" + hashlib.sha256(HANT_BYTES).hexdigest()[:16]
 ROBOTS = f"User-agent: *\nDisallow: /api/\nSitemap: {ORIGIN}/sitemap.xml\n".encode()
 # Only these already published screenshots may be served outside public/.
 SHARE_IMAGES = {"/share/lobby.png": ROOT.parent / "preview.png"}
@@ -49,7 +51,7 @@ for _game in PUBLIC_GAMES:
 
 
 def page_for(path):
-    lang = "en" if path.startswith("/en/") else "zh-CN"
+    lang = next((tag for tag, prefix in LANGUAGES.items() if prefix and path.startswith(prefix + "/")), "zh-CN")
     path = path.removeprefix(LANGUAGES[lang]).removesuffix("/") or "/"
     route = ALIASES.get(path, path)
     if route in PAGES or route.startswith("/watch/"):
@@ -246,14 +248,16 @@ def _head(lang, route, match, indexable, film=None, page=1):
         "og:type": "video.other" if film else "website",
         "og:site_name": "AI Arena",
         "og:url": url,
-        "og:locale": "en_US" if english else "zh_CN",
-        "og:locale:alternate": "zh_CN" if english else "en_US",
+        "og:locale": {"en": "en_US", "zh-CN": "zh_CN", "zh-Hant": "zh_TW"}[lang],
         "og:title": title,
         "og:description": desc,
         "og:image": image,
         "og:image:alt": title,
     }.items():
         parts.append(f'<meta property="{prop}" content="{escape(value)}">')
+    for tag, locale in (("en", "en_US"), ("zh-CN", "zh_CN"), ("zh-Hant", "zh_TW")):
+        if tag != lang:
+            parts.append(f'<meta property="og:locale:alternate" content="{locale}">')
     for key, value in {"card": "summary_large_image", "title": title, "description": desc,
                        "image": image, "image:alt": title}.items():
         parts.append(f'<meta name="twitter:{key}" content="{escape(value)}">')
@@ -266,7 +270,7 @@ def _head(lang, route, match, indexable, film=None, page=1):
         "inLanguage": lang,
         "image": image,
         "isPartOf": {"@type": "WebSite", "@id": ORIGIN + "/#website", "name": "AI Arena",
-                     "alternateName": ["AIArena", "智核竞技场", "AI游戏大厅", "AI Game Lobby"], "url": ORIGIN + "/"},
+                     "alternateName": ["AIArena", "智核竞技场", "AI游戏大厅", "AI遊戲大廳", "AI Game Lobby"], "url": ORIGIN + "/"},
     }
     home = ORIGIN + LANGUAGES[lang] + "/"
     trail = [("AI Arena", home)]
@@ -337,7 +341,7 @@ def guest_home(shared, recent, board):
 def _switch(lang, route):
     label = "Language" if lang == "en" else "切换语言"
     links = []
-    for tag, name in (("zh-CN", "简体中文"), ("en", "English")):
+    for tag, name in (("zh-CN", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English")):
         current = ' aria-current="page"' if lang == tag else ""
         links.append(
             f'<a lang="{tag}" hreflang="{tag}" href="{LANGUAGES[tag]}{escape(route)}"{current}>{name}</a>'
@@ -505,7 +509,7 @@ def _watch(template, film, films, lang, discussion):
         return re.sub(r"<main\b.*?</main>", lambda _: (
             '<main class="watch-missing"><h1>Video unavailable</h1><a href="/en/">Back to lobby</a></main>'
             if lang == "en" else
-            '<main class="watch-missing"><h1>视频已下架或不存在</h1><a href="/">返回大厅</a></main>'
+            f'<main class="watch-missing"><h1>视频已下架或不存在</h1><a href="{LANGUAGES[lang]}/">返回大厅</a></main>'
         ), template, flags=re.S)
     english = lang == "en"
     initial = (
@@ -546,8 +550,9 @@ def _history_page(lang, params, fetch, *, fragment=False, spectator=True):
 
 
 def history_content(lang, query, fetch, *, fragment=False, spectator=True):
-    return _history_page(lang, parse_qs(query, keep_blank_values=True), fetch,
-                         fragment=fragment, spectator=spectator)[0]
+    content = _history_page(lang, parse_qs(query, keep_blank_values=True), fetch,
+                            fragment=fragment, spectator=spectator)[0]
+    return hant.markup(content) if lang == "zh-Hant" else content
 
 
 def _replay_reads(game, match, params, spectator):
@@ -607,7 +612,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             return cached[1]
 
     def finish(markup):
-        body = markup.encode("utf-8")
+        body = (hant.markup(markup) if lang == "zh-Hant" else markup).encode("utf-8")
         if revision is not None and len(body) <= 128 * 1024:
             delivery.guest_pages[slot] = revision, body
         return body
@@ -656,9 +661,17 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             _translate,
             template,
         )
+    if lang == "zh-Hant":
+        template = template.replace('lang="zh-CN"', 'lang="zh-Hant"', 1)
+        template = template.replace('action="/history"', 'action="/zh-hant/history"')
+        template = re.sub(
+            r'(<a\s[^>]*?\bhref=")(/|/history|/rooms|/games/\w+/?)"', r'\1/zh-hant\2"', template
+        )
     head = _head(lang, route, match, indexable, film, page)
     if english:
         head += f'<link id="arena-copy" rel="preload" as="fetch" href="{EN_URL}" crossorigin>'
+    if lang == "zh-Hant":
+        head += f'<link id="arena-copy" rel="preload" as="fetch" href="{HANT_URL}" crossorigin>'
     template = re.sub(r"<title>.*?</title>", lambda _: head, template, count=1)
     if route.startswith("/games/") and route[7:] in PUBLIC_GAMES and not (
         route in ("/games/mafia", "/games/tycoon") and {"play", "room"}.intersection(params)
@@ -712,7 +725,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             nav = '<link id="room-index" rel="preload" as="fetch" crossorigin href="/api/rooms/index">' + nav
         template = template.replace("<!--navigation-data-->", nav)
     if shell_route == "/watch":
-        return _watch(template, film, films, lang, discussion).encode("utf-8")
+        return finish(_watch(template, film, films, lang, discussion))
     if route == "/history":
         term = escape(params.get("q", [""])[0][:120].strip())
         template = template.replace('value=""', f'value="{term}"', 1)

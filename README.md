@@ -325,7 +325,8 @@ python3 server.py
 
 ### 搜索收录与分享
 
-- [抓取规则](https://arena.flyingrtx.com/robots.txt)指向[站点地图](https://arena.flyingrtx.com/sitemap.xml)。中英文首页、历史对局、公开游戏、已完赛的公开回放和在架集锦各有独立网址。历史列表可沿翻页链接抓取，搜索、筛选、个人历史、房间和邀请页标记为 `noindex`。
+- [抓取规则](https://arena.flyingrtx.com/robots.txt)指向[站点地图](https://arena.flyingrtx.com/sitemap.xml)。简体中文、繁体中文（`/zh-hant/`）和英文（`/en/`）的首页、历史对局、公开游戏、已完赛的公开回放和在架集锦各有独立网址，站点地图和 HTML 均声明互相对应的语言版本。历史列表可沿翻页链接抓取，搜索、筛选、个人历史、房间和邀请页标记为 `noindex`。
+- 繁体中文使用本地 OpenCC 词组字典，服务端输出可直接抓取的繁体内容，浏览器仅为繁体页面加载同一版本字典转换后续界面标签。对局原始 JSON、AI 发言、评论表单值和视频不改写，避免影响游戏规则和证据。字典来源及许可证位于 `public/shared/zh-hant.LICENSE.txt`。
 - 分享回合或章节时可保留 `turn` 或 `t` 参数，页面的规范链接指向整局或整期。对外分享图走 `/share/`，视频仍须从站内播放页加载。
 - 新集锦首次上架会记录 `uploadDate`。更新标题和章节时同步补齐 `public/shared/en.json`，保留原发布日期。可用 `python3 -m unittest checks.test_arena_pages checks.test_gallery checks.test_film_admin` 验证双语页面、分享图和上架流程。
 
