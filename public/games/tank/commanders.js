@@ -71,6 +71,8 @@ export function formatActionSummary(responseRaw) {
     const fire = obj.fire !== false
     if (fire && obj.aim != null) parts.push(`开火 ${obj.aim}°`)
     else if (!fire) parts.push(obj.aim == null ? '停火' : `停火，炮口 ${obj.aim}°`)
+    // A strategy-generation receipt contains no movement order.
+    if (!Object.hasOwn(obj, 'move')) return parts.join(' · ')
     if (obj.move == null || obj.move === -1 || obj.move === 'stay' || obj.move === 'hold') {
       parts.push('原地不动')
     } else {
@@ -80,6 +82,14 @@ export function formatActionSummary(responseRaw) {
   } catch {
     return ''
   }
+}
+
+// A shared strategy is generated once, but each seat issues its own orders.
+// Eliminated tanks keep their last plan in later frames.
+export function programOrder(state, seat) {
+  const tank = state?.tanks[seat]
+  if (!tank || !state.turn || (!tank.alive && !state.motion?.[0]?.[1]?.[seat])) return ''
+  return tank.plan || ''
 }
 
 const phases = { preparing: '准备中', writing: '正在编写策略', ready: '策略就绪', failed: '指令失败' }
@@ -150,7 +160,7 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live,
     if (st.turn || stream) {
       const title = completed ? `✓ ${t('策略就绪')} · ${last.seconds.toFixed(2)}s` : t(label)
       headHtml = `<span class="pilot-stream-head">${title}</span>`
-      bodyText = st.tanks[seat].plan || ''
+      bodyText = programOrder(st, seat)
     }
   } else if (isLiveStream) {
     cls += ' live'
@@ -277,11 +287,15 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
           : isThinking
             ? '思考中'
             : ''
-    const info = [label, t.last_action, speak(t.plan), last && last.seconds + 's'].filter(Boolean).join(' · ')
+    const action = match.config.decision_mode === 'program' ? programOrder(st, seat) : t.plan || t.last_action
+    const info = [label, speak(action), last && last.seconds + 's'].filter(Boolean).join(' · ')
     const slot = pilotSlot(st, i)
     const key = JSON.stringify([seat, slot, t.color, st.seats.length, label, title, radio, flag, actor, t.kills, status.spectator])
     let card = list.children[i]
     if (card?._signature === key) {
+      for (const el of card.querySelectorAll('.pilot-title > [title]')) {
+        if (el.title !== info) el.title = info
+      }
       updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving)
       return
     }

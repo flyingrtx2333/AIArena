@@ -13,6 +13,7 @@ import {
   tickProgramClocks,
   cleanThought,
   formatActionSummary,
+  programOrder,
   portraitInfoFor,
   renderCommanders,
   seatThinkingMeta,
@@ -802,6 +803,7 @@ function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
     renderKillfeed()
   }
   renderRail(emitFx)
+  if (openThoughtSeat && !document.getElementById('thought-modal').hidden) renderThoughtHistory(openThoughtSeat)
   updateFooter()
   if (replayTimer) prefetchFrames(statusData.id, turn + 1, 3)
 }
@@ -935,6 +937,10 @@ function showOpening(state, models) {
   applyFrame(0, { turn: 0, state, events: [] })
 }
 
+function randomSeed() {
+  return Math.floor(Math.random() * 900000 + 100000)
+}
+
 function openNewModal() {
   clearLineupUndo()
   const cur = currentMatch()?.config?.models || {}
@@ -947,7 +953,7 @@ function openNewModal() {
     draftSeats[s] = cur[s] || (cloud.length ? cloud[i % cloud.length] : 'local')
   })
   draftMode = 'program'
-  draftSeed = Math.floor(Math.random() * 900000 + 100000)
+  draftSeed = randomSeed()
   document.getElementById('setup-error').hidden = true
   renderNewModal()
   document.getElementById('new-modal').hidden = false
@@ -974,29 +980,41 @@ function renderNewModal() {
     ? `弹速 ${Number(rules.shell_speed)} → ${Number(rules.speed_cap)} 格/回合 · 第 ${Number(rules.accelerate_after) + 1} 回合起加速`
     : rules ? `弹速 ${Number(rules.shell_speed)} 格/回合` : ''
   body.innerHTML = `
-    <div class="tank-modes" role="radiogroup" aria-label="${t('比赛模式')}">
-      <label><input type="radio" name="decision-mode" value="program"><span>${t('编程赛')}</span></label>
-      <label><input type="radio" name="decision-mode" value="realtime"><span>${t('实时决策赛')}</span></label>
+    <div class="tank-settings">
+      <div class="tank-modes" role="radiogroup" aria-label="${t('比赛模式')}">
+        <label title="${t('模型在开局时编写策略，之后由代码自动对战。')}">
+          <input type="radio" name="decision-mode" value="program">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></svg>${t('编程赛')}</span>
+        </label>
+        <label title="${t('模型每回合读取战场，直接提交一次行动。')}">
+          <input type="radio" name="decision-mode" value="realtime">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>${t('实时决策赛')}</span>
+        </label>
+      </div>
+      <select class="ar-select" id="nm-count" aria-label="${t('赛制')}">
+        <option value="2">${t('双人对决')}</option><option value="4">${t('四人混战')}</option>
+        <option value="8">${t('八人混战')}</option><option value="4v4">${t('4v4 团队战')}</option>
+      </select>
+      <div class="tank-seed">
+        <label for="nm-seed">${t('种子')}</label>
+        <input id="nm-seed" type="number" required value="${escHtml(draftSeed)}" />
+        <button type="button" aria-label="${t('随机种子')}" title="${t('随机种子')}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path stroke-width="3" d="M8 8h.01M12 12h.01M16 16h.01"/></svg>
+        </button>
+      </div>
     </div>
-    <p class="tank-mode-note" id="mode-note"></p>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <select class="ar-select" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option><option value="8">${t('八人混战')}</option><option value="4v4">${t('4v4 团队战')}</option></select>
-      <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-left:auto;white-space:nowrap">种子
-        <input class="ar-input" id="nm-seed" type="number" required style="width:100px" value="${escHtml(draftSeed)}" />
-      </label>
-    </div>
-    <div style="font-size:12px;line-height:1.7;margin:10px 0 14px">
+    <div class="tank-setup-rules">
       ${rules ? `${pace} · ` : ''}<span style="white-space:nowrap">${rules ? `最多反弹 ${Number(rules.max_bounces)} 次 · ` : ''}一击淘汰</span>
     </div>
     <div class="setup-grid${draftCount === 8 ? ' eight-lineup' : ''}">${lineup}</div>
   `
-  const note = body.querySelector('#mode-note')
+  const note = document.getElementById('mode-note')
   const describeMode = () => {
     const routes = seats.map(s => routeKey(draftSeats[s])).filter(key => key !== 'local')
     const unique = new Set(routes).size
-    note.textContent = draftMode !== 'program' ? t('模型每回合读取战场，直接提交一次行动。')
-      : unique < routes.length ? t('同模型共用脚本，各车独立执行。') + ' ' + t('策略请求') + ' × ' + unique
-      : t('模型在开局时编写策略，之后由代码自动对战。')
+    const coding = draftMode === 'program'
+    note.textContent = !unique ? t('本地策略') : coding ? `${t('策略请求')} × ${unique}` : t('逐回合决策')
+    note.title = coding && unique < routes.length ? t('同模型共用脚本，各车独立执行。') : ''
   }
   for (const option of body.querySelectorAll('[name="decision-mode"]')) {
     option.checked = option.value === draftMode
@@ -1015,10 +1033,16 @@ function renderNewModal() {
     draftTeam = count.value === '4v4'
     draftCount = draftTeam ? 8 : Number(count.value)
     renderNewModal()
+    body.querySelector('#nm-count').focus({ preventScroll: true })
   }
   validateLineup(draftSeats, statusData)
-  body.querySelector('#nm-seed').oninput = (e) => {
-    draftSeed = e.target.value
+  const seed = body.querySelector('#nm-seed')
+  body.querySelector('.tank-seed button').onclick = () => {
+    seed.value = randomSeed()
+    seed.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  seed.oninput = () => {
+    draftSeed = seed.value
     clearTimeout(openingTimer)
     openingTimer = setTimeout(prepareOpening, 140)
     validateLineup(draftSeats, statusData)
@@ -1037,11 +1061,20 @@ function renderNewModal() {
 }
 
 function renderThoughtHistory(seat) {
-  const speak = portraitDialogue(currentMatch())
+  const match = currentMatch()
+  const coding = match?.config.decision_mode === 'program'
+  const speak = portraitDialogue(match)
+  const state = activeFrame?.state
+  const order = coding ? programOrder(state, seat) : ''
+  const orderHtml = order ? `
+    <div class="thought-log-item tank-order">
+      <div class="thought-log-head">${t('回合')} ${state.turn} · ${escHtml(seat)} · ${t('策略指令')}</div>
+      <div class="thought-log-resp">${escHtml(order)}</div>
+    </div>` : ''
   const rows = callRows.filter((r) => matchesSeat(r, seat)).slice().reverse()
   const stream = followLive ? statusData.streams?.[seat] : null
   const last = rows[0] || null
-  const meta = seatThinkingMeta(seat, currentMatch(), statusData, last, stream)
+  const meta = seatThinkingMeta(seat, match, statusData, last, stream)
   const titleEl = document.getElementById('thought-title')
   titleEl.innerHTML = `${escHtml(speak(seat))} · ${escHtml(shortModelName(seatModelLabel(seat)))} <span class="pilot-pill ${meta.cls}" title="${escHtml(meta.title)}">${escHtml(meta.text)}</span>`
 
@@ -1054,7 +1087,7 @@ function renderThoughtHistory(seat) {
           return `
         <div class="thought-log-item thought-log-live">
           <div class="thought-log-head">
-            <span><i class="live-dot"></i>回合 ${stream.turn} · ${currentMatch()?.config?.decision_mode === 'program' ? t(stream.thought === '正在编写策略' ? '正在编写策略' : '策略运行中') : t('实时思考中')}</span>
+            <span><i class="live-dot"></i>回合 ${stream.turn} · ${coding ? t(stream.thought === '正在编写策略' ? '正在编写策略' : '策略运行中') : t('实时思考中')}</span>
             <span>${elapsed ? `${elapsed}s` : ''}</span>
           </div>
           <div class="thought-log-body live-scroll">${escHtml(speak(cleanThought(stream.thought, '等待模型响应…')) || '等待模型响应…')}</div>
@@ -1068,21 +1101,22 @@ function renderThoughtHistory(seat) {
         typeof r.reasoning_tokens === 'number'
           ? ` <span class="thought-tok-tag">思考 ${r.reasoning_tokens} tok</span>`
           : ''
-      const actionLine = r.failed ? '' : formatActionSummary(r.response)
+      const actionLine = coding || r.failed ? '' : formatActionSummary(r.response) || r.response
+      const thought = coding ? (r.failed ? '' : t('策略已生成')) : speak(cleanThought(r.thought)) || '（无思考内容）'
       return `
         <div class="thought-log-item">
           <div class="thought-log-head">
-            <span>${r.seat !== seat ? t('共用策略') + ' · ' : ''}回合 ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
+            <span>${r.seat !== seat ? t('共用策略') + ' · ' : ''}${t('回合')} ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
             <span>${r.failed ? '⚠ ' + escHtml(r.failed) : `${r.seconds}s`}</span>
           </div>
-          <div class="thought-log-body">${escHtml(speak(cleanThought(r.thought)) || '（无思考内容）')}</div>
-          ${actionLine ? `<div class="thought-log-resp">${escHtml(actionLine)}</div>` : r.response && !r.failed ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
+          ${thought ? `<div class="thought-log-body">${escHtml(thought)}</div>` : ''}
+          ${actionLine ? `<div class="thought-log-resp">${escHtml(actionLine)}</div>` : ''}
         </div>`
     })
     .join('')
 
   const bodyEl = document.getElementById('thought-body')
-  const html = liveHtml + rowsHtml || '<div style="text-align:center;color:var(--muted);padding:32px 0">暂无思考记录</div>'
+  const html = liveHtml + orderHtml + rowsHtml || '<div style="text-align:center;color:var(--muted);padding:32px 0">暂无思考记录</div>'
   if (bodyEl._lastHtml !== html) {
     bodyEl._lastHtml = html
     bodyEl.innerHTML = html

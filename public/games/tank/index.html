@@ -148,14 +148,18 @@ A#1 3.774,2.761 2.274,1.261 0 | 己弹在我右下方，距我2.60格，向右�
     <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建坦克对局">
       <div class="ar-modal-card narrow">
         <div class="ar-modal-head">
-          <h3>新建坦克大战对局</h3>
+          <h3>新建坦克对局</h3>
           <button class="ar-modal-close" data-close="new-modal">×</button>
         </div>
         <div class="ar-modal-body" id="new-body"></div>
         <div id="setup-error" role="alert" hidden></div>
         <div class="ar-modal-foot">
-          <button class="ar-btn" data-close="new-modal">取消</button>
-          <button class="ar-btn primary" id="btn-start-match">开战</button>
+          <span id="mode-note" role="status"></span>
+          <button class="ar-btn ghost" data-close="new-modal">取消</button>
+          <button class="ar-btn primary" id="btn-start-match">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" stroke="none" d="M3 2a1 1 0 0 1 1.5-.86l10 6a1 1 0 0 1 0 1.72l-10 6A1 1 0 0 1 3 14Z"/></svg>
+            开战
+          </button>
         </div>
       </div>
     </div>

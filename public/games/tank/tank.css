@@ -1252,30 +1252,187 @@ body:has(.arena-shell.mini) {
   display: none;
 }
 
+/* Match setup */
+#new-modal { --gutter: 20px; padding: 12px; }
+#new-modal .ar-modal-card { width: min(704px, 100%); max-height: calc(100dvh - 24px); }
+#new-modal .ar-modal-head { padding: 13px var(--gutter); }
+#new-modal .ar-modal-head h3 { font-size: 16px; }
+#new-body { padding: 16px var(--gutter); }
+.tank-settings {
+  display: grid;
+  grid-template-columns: 1fr 148px 164px;
+  gap: 12px;
+  align-items: stretch;
+}
+.tank-settings svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
 .tank-modes {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:4px;
-  padding:4px;
-  border:1px solid var(--line, #34343d);
-  background:rgba(0,0,0,.2);
-  border-radius:12px;
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  padding: 3px;
+  background: #070b12;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
-.tank-modes label { position:relative; cursor:pointer }
-.tank-modes input { position:absolute; opacity:0; width:1px; height:1px }
+.tank-modes label { position: relative; cursor: pointer; }
+.tank-modes input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .tank-modes span {
-  display:block;
-  padding:9px 4px;
-  text-align:center;
-  border-radius:8px;
-  color:var(--muted);
-  font-size:14px;
-  font-weight:600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
 }
-.tank-modes label:hover span { color:inherit }
-.tank-modes input:checked + span { color:#ffbd58; background:rgba(var(--accent-rgb), .15) }
-.tank-modes input:focus-visible + span { outline:2px solid var(--accent) }
-.tank-mode-note { margin:9px 0 16px; color:var(--muted); font-size:13px; line-height:1.5 }
+.tank-modes label:hover span { color: var(--text); }
+.tank-modes input:checked + span { color: #ffbd58; background: rgba(var(--accent-rgb), .16); }
+.tank-modes input:focus-visible + span { outline: 2px solid var(--accent); }
+.tank-settings select, .tank-seed {
+  min-width: 0;
+  height: 42px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background-color: var(--bg-card);
+  font-size: 13px;
+}
+.tank-seed {
+  display: flex;
+  align-items: center;
+  padding-inline-start: 11px;
+  color: var(--muted);
+}
+.tank-seed:focus-within { border-color: var(--accent); }
+.tank-seed:has([aria-invalid=true]) { border-color: #f09076; }
+.tank-seed input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 8px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 14px var(--mono);
+  appearance: textfield;
+}
+.tank-seed input::-webkit-inner-spin-button { appearance: none; }
+.tank-seed button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 100%;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.tank-seed button:hover { color: var(--accent); }
+.tank-setup-rules { margin: 10px 0 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+#new-body .setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+#new-body .setup-pick-btn { gap: 9px; padding-inline: 9px 12px; }
+/* Share each row's height across both squads when a model name wraps. */
+#new-body .eight-lineup:has(section) { row-gap: 0; }
+.eight-lineup section {
+  display: grid;
+  grid-row: span 5;
+  grid-template-rows: subgrid;
+  min-width: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.eight-lineup h4 { margin: 0; font-size: 14px; }
+.eight-lineup [data-pick-team] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 13px;
+  color: color-mix(in srgb, var(--team), white 18%);
+  background: color-mix(in srgb, var(--team) 10%, transparent);
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.eight-lineup [data-pick-team]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--team);
+}
+.eight-lineup [data-pick-team] span { margin-inline-start: auto; font-size: 12px; font-weight: 500; }
+.eight-lineup [data-pick-team] i { font: 16px/1 sans-serif; }
+.eight-lineup [data-pick-team]:hover { background: color-mix(in srgb, var(--team) 19%, transparent); }
+.eight-lineup section .setup-pick-btn {
+  width: 100%;
+  align-self: stretch;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.eight-lineup section button:focus-visible { outline: 2px solid var(--team); outline-offset: -2px; }
+.eight-lineup section .setup-pick-btn:hover { background: color-mix(in srgb, var(--team) 7%, transparent); }
+#new-modal .ar-modal-foot { padding: 12px var(--gutter); }
+#new-modal .ar-modal-foot .ar-btn { height: 38px; font-size: 14px; }
+#btn-start-match { min-width: 100px; }
+#mode-note { margin-right: auto; color: var(--muted); font-size: 13px; }
+.tank-order .thought-log-resp { color: var(--text); background: none; padding: 0; font: 600 14px/1.5 var(--font); }
+@media (max-width: 676px) {
+  #new-modal { --gutter: 12px; padding: 8px; }
+  #new-modal .ar-modal-card { max-height: calc(100dvh - 16px); }
+  #new-body { padding-block: 12px; }
+  .tank-settings { grid-template-columns: 1fr 1.1fr; gap: 8px; }
+  .tank-modes { grid-column: 1 / -1; }
+  #new-body .setup-grid { gap: 8px; }
+  #new-body .setup-grid:not(.eight-lineup) { grid-template-columns: minmax(0, 1fr); }
+  .tank-setup-rules { margin: 9px 0 12px; }
+  #new-modal .ar-modal-foot { gap: 4px; }
+  #btn-start-match { min-width: 80px; }
+}
+@media (max-width: 520px) {
+  #new-body .eight-lineup .setup-pick-btn { position: relative; gap: 6px; padding: 8px; }
+  .eight-lineup .setup-pick-btn > :is(.lineup-face, .model-logo) { width: 32px; height: 38px; }
+  .eight-lineup .setup-pick-btn > .model-logo { padding: 4px; }
+  .eight-lineup .setup-pick-btn > b {
+    position: absolute;
+    left: 4px;
+    top: calc(50% + 4px);
+    padding: 0 3px;
+    font: 700 11px/15px var(--mono);
+    border-radius: 4px;
+    background: #080d17;
+  }
+  .eight-lineup .setup-pick-meta { font-size: 13px; line-height: 1.24; }
+  .eight-lineup .setup-pick-btn > span:last-child { display: none; }
+  .eight-lineup [data-pick-team] { padding: 0 8px; gap: 4px; font-size: 13px; }
+  .eight-lineup [data-pick-team]::before { display: none; }
+}
+@media (max-width: 365px) {
+  #new-modal { --gutter: 9px; }
+  #new-body .eight-lineup .setup-pick-btn { padding: 6px; gap: 4px; }
+  .eight-lineup .setup-pick-btn > :is(.lineup-face, .model-logo) { width: 25px; }
+  .eight-lineup .setup-pick-meta { font-size: 12px; }
+  .tank-seed { padding-inline-start: 7px; }
+  .tank-seed input { padding-left: 5px; font-size: 13px; }
+}
+@media (max-height: 650px) {
+  #new-modal .ar-modal-head, #new-modal .ar-modal-foot { padding-block: 8px; }
+  #new-body .setup-pick-btn > :is(.lineup-face, .model-logo) { height: 36px; }
+}
 
 .mini .pilot-stream.program-clock {
   display: flex;
@@ -1326,38 +1483,6 @@ body:has(.arena-shell.mini) {
   color: var(--pilot);
 }
 
-#new-modal .ar-modal-card:has(.eight-lineup) {
-  width: min(660px, 96vw);
-  max-height: calc(100dvh - 40px);
-}
-.eight-lineup {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 14px;
-}
-.eight-lineup section { display: grid; gap: 8px; min-width: 0; }
-.eight-lineup h4 { margin: 0; font-size: 13px; }
-.eight-lineup [data-pick-team] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 34px;
-  padding: 4px 9px;
-  border: 1px solid color-mix(in srgb, var(--team) 32%, transparent);
-  border-radius: 8px;
-  color: var(--team);
-  background: color-mix(in srgb, var(--team) 9%, transparent);
-  font: inherit;
-  cursor: pointer;
-}
-.eight-lineup [data-pick-team]:is(:hover, :focus-visible) { border-color: currentColor; }
-.eight-lineup [data-pick-team] span { font-size: 12px; font-weight: 500; }
-.eight-lineup [data-pick-team] i { font: 16px/1 sans-serif; }
-.eight-lineup .setup-pick-btn { gap: 8px; padding-inline: 8px; }
-@media (max-height: 760px) {
-  .eight-lineup .setup-pick-btn > :is(.lineup-face, .model-logo) { width: 36px; height: 40px; }
-  #new-modal:has(.eight-lineup) .tank-mode-note { margin-block: 6px 10px; }
-}
 .mini .eight .pilot { gap: 2px; }
 .mini .eight .pilot-title button { font-size: clamp(12px, 9cqh, 19px); }
 .mini .eight .pilot-title small {
@@ -1391,11 +1516,4 @@ body:has(.arena-shell.mini) {
   .mini .eight .pilot-art canvas { max-width: 100%; }
   .mini .eight .pilot-line { width: 96%; }
   .mini .eight .pilot-actions { gap: 0; }
-}
-@media (max-width: 520px) {
-  #new-modal:has(.eight-lineup) .ar-modal-body { padding: 12px; }
-  .eight-lineup { gap: 6px; }
-  .eight-lineup .setup-pick-btn { gap: 4px; padding: 6px; }
-  .eight-lineup .lineup-face { width: 26px; height: 26px; }
-  .eight-lineup .setup-pick-btn > span:last-child { display: none; }
 }
