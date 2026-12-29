@@ -425,7 +425,7 @@ body:has(.arena-shell.mini) {
   overflow-wrap: anywhere;
   transform: rotate(-2deg);
 }
-.pilot:nth-child(even) .pilot-line span {
+.pilot-right .pilot-line span {
   transform: rotate(2deg);
 }
 .pilot-line span::after {
@@ -439,6 +439,9 @@ body:has(.arena-shell.mini) {
   border: solid #292e46;
   border-width: 0 1.5px 1.5px 0;
   transform: skew(-18deg) rotate(45deg);
+}
+.pilot-right .pilot-line span::after {
+  transform: scaleX(-1) skew(-18deg) rotate(45deg);
 }
 .tank-avatar {
   width: 56px;
