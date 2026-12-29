@@ -112,6 +112,8 @@ class Facts(unittest.TestCase):
         self.assertEqual(seats, set(g.SEATS))
         self.assertGreater(len(sizes), 1)
         self.assertEqual(prefixes, {facts.SYSTEM.encode()})
+        self.assertIn("reason为本步简短私密理由≤80字", facts.SYSTEM)
+        self.assertNotIn("记 左路空虚", facts.SYSTEM)
         self.assertIn("区序南西北东", facts.SYSTEM)
         self.assertNotIn("区序", data)
         for field in ("行动顺序", "敌方当前一步可攻"):
@@ -348,8 +350,9 @@ class Facts(unittest.TestCase):
         self.assertEqual(native["messages"], plain["messages"])
         schema = native["tools"][0]["function"]["parameters"]
         self.assertEqual(set(plain), {"messages"})
-        self.assertEqual(set(schema["properties"]), {"move", "tactic", "mind"})
-        self.assertEqual(schema["required"], ["move"])
+        self.assertEqual(list(schema["properties"]), ["move", "reason", "mind", "tactic"])
+        self.assertEqual(schema["properties"]["reason"], {"type": "string", "maxLength": 80})
+        self.assertEqual(schema["required"], ["move", "reason"])
         for row in (first, second):
             self.assertEqual(row["action"], [60, 75])
             self.assertEqual(row["audit"]["chosen"], chosen)
@@ -362,6 +365,50 @@ class Facts(unittest.TestCase):
             )
             self.assertEqual(len(row["requests"]), 1)
             self.assertNotIn("quip", row["broadcast"])
+
+    def test_private_reason_is_write_only_and_never_changes_the_move(self):
+        state = dict(g.create(0), phase="play")
+        reason = "师长>旅长\r\n71>95\x00" + "守" * 90
+        clean = ("师长>旅长 71→95" + "守" * 90)[:80]
+        wire = json.dumps(dict(move=2, reason=reason, tactic="师长守95"), ensure_ascii=False)
+        self.chat.return_value = (wire, {})
+        done = {}
+        row, _ = self.request(state, LUNA, on_done=done.__setitem__)
+        self.assertEqual(row["audit"]["chosen"], 2)
+        self.assertEqual(row["reason"], clean)
+        self.assertEqual(row["thought"], clean)
+        self.assertEqual(row["broadcast"]["source"], "board")
+        self.assertNotRegex(row["broadcast"]["text"], r"师长|旅长|\d")
+        self.assertEqual(done["A"]["thought"], row["broadcast"]["text"])
+        self.assertNotIn("reason", done["A"])
+        self.assertNotIn("response", done["A"])
+        self.assertNotIn("师长>旅长", str(done))
+
+        answer = {"move": row["action"], "order": memory.order(row)}
+        state = room.resolve(state, {"A": answer})
+        self.assertNotIn("师长>旅长", str([answer, state]))
+        for seat in "BCDA":
+            self.assertEqual(state["active"], seat)
+            self.assertNotIn("师长>旅长", str(room.view(state, seat)))
+            pos = Board(memory.project(state, seat, LUNA))
+            request = facts.factual_messages(pos, pos.menu())
+            self.assertNotIn("师长>旅长", str(request))
+            self.assertNotIn("reason", json.loads(request[1]["content"]))
+            state, _ = g.step(state, {seat: list(next(iter(pos.menu().values()))[:2])})
+
+    def test_native_thought_precedes_reason_and_annotation_errors_are_harmless(self):
+        state = g.create(0)
+        wire = '{"move":2,"reason":"师长>旅长","tactic":"先看看。"}'
+        self.chat.return_value = (wire, {"_thought": "接口返回的内容"})
+        row, _ = self.request(state)
+        self.assertEqual(row["thought"], "接口返回的内容")
+        self.assertEqual(row["reason"], "师长>旅长")
+        self.chat.return_value = (wire, {})
+        with patch("games.junqi.protocol._replay_reason", side_effect=ValueError):
+            row, _ = self.request(state)
+        self.assertEqual(row["audit"]["chosen"], 2)
+        self.assertEqual(row["reason"], "")
+        self.assertEqual(row["thought"], "先看看。")
 
     def test_all_three_hidden_armies_and_private_books_are_isolated(self):
         for seed in range(4):

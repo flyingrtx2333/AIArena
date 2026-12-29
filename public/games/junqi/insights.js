@@ -66,7 +66,7 @@ export function createInsights(changeModel) {
   // The owner ledger is separate from public match frames. Never reuse it after
   // a role change, and do not let a later decision appear while scrubbing back.
   async function sync(api, status, match, turn) {
-    const next = match.id + ':' + status.ownerView
+    const next = match.id + ':' + status.ownerView + ':' + !!match.result
     if (next !== key) {
       key = next
       after = 0

@@ -1464,6 +1464,11 @@ aside button:enabled:active {
   background: color-mix(in srgb, var(--tint) 14%, transparent);
   color: var(--tint);
 }
+#log .replay-thought {
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
 #log .chat-empty {
   color: var(--secondary);
   font-size: 13px;

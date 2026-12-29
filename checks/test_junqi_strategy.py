@@ -216,6 +216,34 @@ class Strategy(unittest.TestCase):
         self.assertNotIn("私有", str([public, messages]))
         self.assertNotIn("_tracks", str(public))
 
+    def test_replay_uses_stored_thought_not_the_done_callback(self):
+        from games.junqi.runner import JunqiManager
+
+        with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
+            manager = JunqiManager()
+        self.addCleanup(manager.db.close)
+        mid = manager.create(0, MODELS)
+        reason = "工兵113→112守旗"
+        wire = json.dumps(dict(move=1, reason=reason, tactic="先稳住。"), ensure_ascii=False)
+        done, live = {}, []
+
+        def reply(*args, **kwargs):
+            args[6]("提交 " + wire)
+            return wire, {}
+
+        with patch.object(connections, "chat", side_effect=reply):
+            row = manager.decide_turn(
+                g.create(0), {"models": MODELS}, on_done=done.__setitem__,
+                publish=lambda _, s: live.append(s),
+            )["A"]
+        self.assertEqual(done["A"]["thought"], "先稳住。")
+        self.assertNotIn(reason, str([done, live, row["action"]]))
+        with manager.db:
+            manager._record_call(mid, 1, "A", row)
+            self.assertNotIn(reason, str(manager.calls(mid)))
+            manager.db.execute("UPDATE matches SET result='和棋' WHERE id=?", (mid,))
+        self.assertEqual(manager.calls(mid)[0]["thought"], reason)
+
     def test_masked_information_invariance(self):
         state = g.create(4)
         other = copy.deepcopy(state)

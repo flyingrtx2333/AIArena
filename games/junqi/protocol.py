@@ -1,6 +1,8 @@
 """One move contract, validated locally for both transports."""
 
 import json
+import re
+import unicodedata
 
 from games.junqi import orders
 
@@ -9,6 +11,7 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "move": {"type": "integer", "minimum": 1},
+        "reason": {"type": "string", "maxLength": 80},
         "mind": {
             "type": "array",
             "items": {"type": "string", "maxLength": 32},
@@ -16,7 +19,7 @@ SCHEMA = {
         },
         "tactic": {"type": "string", "maxLength": 24},
     },
-    "required": ["move"],
+    "required": ["move", "reason"],
     "additionalProperties": False,
 }
 
@@ -32,6 +35,30 @@ def request(messages, native):
         }
     # The system already specifies JSON. Avoid requiring gateway schema support.
     return {"messages": messages}
+
+
+def _replay_reason(value):
+    text = "" if value is None else str(value)
+    text = re.sub(r"[\r\n]+", " ", text)
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cs"))
+    text = re.sub(r"(?<=\d) *[>＞] *(?=\d)", "→", text)
+    return text.strip()[: SCHEMA["properties"]["reason"]["maxLength"]]
+
+
+def live_response(text):
+    """Hide the replay field even in the owner's live call inspector."""
+    if not isinstance(text, str) or not text:
+        return text, ""
+    try:
+        command = orders.read(text)
+    except ValueError:
+        command = None
+    if command is None:
+        return ("" if "reason" in text else text), ""
+    if "reason" not in command:
+        return text, ""
+    reason = _replay_reason(command.pop("reason"))
+    return json.dumps(command, ensure_ascii=False), reason
 
 
 def unpack(text, calls, count):
@@ -64,6 +91,12 @@ def unpack(text, calls, count):
         raise ValueError("move必须为整数")
     if not 1 <= command["move"] <= count:
         raise ValueError("编号越界")
+    # Required when requesting a move, best-effort when accepting one.
+    if "reason" in command:
+        try:
+            command["reason"] = _replay_reason(command["reason"])
+        except Exception:
+            command["reason"] = ""
     if "tactic" in command:
         command["tactic"] = orders.clean(command["tactic"], fields["tactic"]["maxLength"])
     if "mind" in command:

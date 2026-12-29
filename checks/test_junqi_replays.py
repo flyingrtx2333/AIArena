@@ -81,6 +81,53 @@ class JunqiReplays(unittest.TestCase):
             )
             self.api._save(room)
 
+    def test_room_move_thought_only_reaches_the_seated_owner_after_finish(self):
+        from aiarena.models import connections
+        from aiarena.rooms.state import _settle, _tasks
+
+        game = self.play(3)
+        next(game)
+        next(game)
+        desk = self.room
+        del desk["members"]["B"]
+        model = "openai|gpt-6-luna"
+        desk["models"]["B"] = model
+        private = "师长>旅长 71→95"
+        command = json.dumps(dict(move=1, reason="师长>旅长\n71>95"), ensure_ascii=False)
+        reply = {"choices": [{"message": {"content": command}, "finish_reason": "stop"}]}
+        with (
+            patch.object(self.api, "_spawn"),
+            patch.object(rooms, "_models", return_value=[model]),
+            patch.object(connections, "token_for", return_value=""),
+            patch.object(connections, "call", return_value=reply),
+        ):
+            self.api._save(desk)
+            jobs = _tasks(desk)
+            self.api._turn(desk, jobs, "B", jobs["B"])
+        desk.update(self.api._load(self.rid))
+        self.assertEqual(desk["state"]["turn"], 2)
+        self.assertNotIn("师长>旅长", str(desk))
+        self.assertEqual(self.history(), [])
+        query = dict(action="junqi_usage", id=self.rid, match=rooms._hash(desk["matchTag"]))
+        seq = self.api.request(self.req, "owner", query)[0]["calls"][0]["seq"]
+        live = self.api.request(self.req, "owner", dict(query, seq=seq))[0]
+        self.assertNotIn("师长>旅长", str(live))
+        src, paths = next(iter(engine.moves(desk["state"]).items()))
+        desk["answers"]["C"] = [src, next(iter(paths))]
+        _settle(desk, performance=(None, None))
+        self.api._save(desk)
+        mid = desk["replay_id"]
+        frame = self.history("owner", mid, 2)
+        self.assertEqual(frame.pop("thought"), private)
+        self.assertNotIn(private, str(frame))
+        self.assertNotIn("thought", self.history("owner", mid, 3))
+        for actor in ("friend", "other"):
+            self.assertNotIn("thought", self.history(actor, mid, 2))
+        with self.assertRaises(KeyError):
+            self.history("outsider", mid, 2)
+        saved = self.api.request(self.req, "owner", dict(query, seq=seq, replay=mid))[0]
+        self.assertEqual(saved["response"]["choices"][0]["message"]["content"], command)
+
     def test_table_chat_replay_and_piece_reference(self):
         from games.junqi import chat
         game = self.play(3)

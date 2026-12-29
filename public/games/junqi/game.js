@@ -144,6 +144,8 @@ function eventLine(e) {
     ${target}<span class="${e.enemy ? 'clash' : ''}">${e.outcome}</span>
     ${info.length ? '<small>' + info.join(' · ') + '</small>' : ''}
     ${human || replayPlayers ? tableLine(e.report) : ''}
+    ${replayPlayers && replayThought && e.turn === st.turn
+      ? `<span class="table-line replay-thought"><em>${english ? 'Decision' : '走棋思考'}</em>${esc(replayThought)}</span>` : ''}
     </button>`
 }
 let roomChat = true
@@ -204,6 +206,7 @@ const tabs = ['insights', 'moves', 'chat']
 let panel = new URLSearchParams(location.search).has('chat') ? 'chat' : 'insights'
 let chatRows = []
 let replayPlayers = null
+let replayThought = ''
 let canLogin = false
 const stage = createCast($('roster'), render)
 let me = 'A',
@@ -1017,6 +1020,7 @@ async function show(turn, animate = false) {
   selected = null
   legal = {}
   st = frame.state
+  replayThought = replayPlayers ? frame.thought || '' : ''
   st.marksBySeat = frame.marks
   chatRows = frame.chat ?? st.log.filter((e) => e.report?.quip).reverse().map((e) => e.report)
   previousId = current.id

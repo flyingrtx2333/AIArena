@@ -295,6 +295,10 @@ class Menu(TestCase):
 
     def test_optional_text_never_vetoes_a_legal_move(self):
         for extra, expected in (
+            ({"reason": None}, {"reason": ""}),
+            ({"reason": 42}, {"reason": "42"}),
+            ({"reason": "师长>旅长\r\n71 > 95\x00\n守旗"}, {"reason": "师长>旅长 71→95 守旗"}),
+            ({"reason": "守" * 81}, {"reason": "守" * 80}),
             (
                 {"tactic": None, "mind": None},
                 {"tactic": "", "mind": []},
