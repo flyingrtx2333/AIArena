@@ -1164,6 +1164,7 @@ class Table(unittest.TestCase):
 
         # The host's configured fallback routes must not affect this single-model repair case.
         with patch.dict(rooms.MODELS, {key: "test"}, clear=True), patch("aiarena.models.connections.token_for", return_value=""), \
+                patch("aiarena.models.connections.settings", return_value={"mode": "on", "effort": "low", "budget": 4096}), \
                 patch("aiarena.models.connections.call") as send:
             self.create("mafia", 6)
             self.join()
@@ -1193,7 +1194,7 @@ class Table(unittest.TestCase):
             first, second = [call.args[2] for call in send.call_args_list[:2]]
             self.assertEqual(first["model"], second["model"])
             self.assertEqual(first["reasoning"], second["reasoning"])
-            self.assertEqual(first["max_tokens"], second["max_tokens"])
+            self.assertEqual((first["max_tokens"], second["max_tokens"]), (4096, 4096))
             self.assertIn("缺少发言", second["messages"][-1]["content"])
             self.assertNotIn("PRIVATE", str(second) + str(recovered) + str(self.send(self.guest)))
             self.api._save(room)

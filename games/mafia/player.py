@@ -51,6 +51,8 @@ def _system(view, seat, phase):
         goal = f"你想让{team}赢。"
         address = "不必喊人，真要指名才用昵称" if phase == "day_speech" else "提到人用昵称"
         style = f"熟人语音局，{address}，不念座位字母。可以撒谎、改口。"
+    if phase == "day_speech" and len(view["seats"]) == 6 and not view.get("pk") and not view.get("election"):
+        style += "别人的发言只当听来的，别续写他的句子、套他的比喻，也别替他认错。"
     return (
         f"{public_rules(view)}"
         f"你是【{me['role_name']}】，{goal}\n{style}"
@@ -219,7 +221,7 @@ def _speech_sources(view, seat, names):
     return "桌上最早提及的相关短句（含假设或转述，真假未知）：" + "、".join(quotes[:6]) + "。"
 
 
-def _previous_votes(view, seat, names):
+def _previous_votes(view, seat, names, previous=None):
     """Keep ballots distinct. Yesterday's voters include players who have since died."""
     votes = []
     rounds = defaultdict(lambda: defaultdict(list))
@@ -240,11 +242,22 @@ def _previous_votes(view, seat, names):
     for i, ballot in enumerate(rounds.values()):
         for target, voters in ballot.items():
             alive = [s for s in voters if view["players"][s]["alive"]]
-            if 0 < len(alive) < len(voters):
+            partial = 0 < len(alive) < len(voters)
+            # Keep the previous speaker and listener on the same ballot, even after a runoff.
+            relevant = previous and i == len(rounds) - 1 and (seat in voters or previous in voters)
+            if not (partial or relevant):
+                continue
+            label = "复投" if i else "首投"
+            if relevant:
+                reported = "、".join("你" if s == seat else names[s] for s in voters)
+                line = f"昨天{label}，{names[target]}收到{len(voters)}票，投票人是{reported}。"
+            else:
                 reported = "、".join(names[s] for s in voters)
+                line = f"昨天{label}，投给{names[target]}的有{reported}。"
+            if partial:
                 left = "、".join(names[s] for s in alive)
-                label = "复投" if i else "首投"
-                yield f"昨天{label}，投给{names[target]}的有{reported}。当中还在场的是{left}。"
+                line += f"当中还在场的是{left}。"
+            yield line
 
 
 # Vary delivery independently of hidden roles, including on all-one-model tables.
@@ -264,16 +277,20 @@ _VOICES = (
 )
 
 
-def _conversation(view, seat):
-    """Return a private mic cue and whether repeating a public excerpt would be redundant."""
+def _speeches(view):
+    """Ordinary, public mic turns only. A runoff or campaign starts a different conversation."""
     if view.get("pk") or view.get("election"):
-        return "", False
-    heard = [
-        row.get("mentions", ())
-        for row in view["log"]
+        return []
+    return [
+        row for row in view["log"]
         if row["type"] == "speech" and not row.get("secret") and row["day"] == view["day"]
-        and not row.get("campaign") and not row.get("defense")
+        and row.get("seat") in view["seats"] and not row.get("campaign") and not row.get("defense")
     ]
+
+
+def _conversation(view, seat, speeches):
+    """Return a private mic cue and whether repeating a public excerpt would be redundant."""
+    heard = [row.get("mentions", ()) for row in speeches]
     if any(seat in refs for refs in heard):
         return "有人提到你，接不接茬你自己定。想回票就说清投谁，别说成跟他的票。", False
     if protocol.can_skip_echo(view, seat):
@@ -299,6 +316,11 @@ def _task(view, seat, phase, extra, spec, names, mic):
         else:
             cue = ""
         voice = _VOICES[view["seats"].index(seat)]
+        if mic and len(view["seats"]) == 6:
+            return (
+                f"{label}。{timing}{cue}\n现在开麦。{mic}没新话直接过。报信息、自辩就说清楚。\n"
+                f"{voice}说你自己的，十来个字也行。不用再点名起头、复述上家的理由或等过麦的人答。"
+            )
         return (
             f"{label}。{timing}{cue}\n现在开麦。{mic}没话可以过。报信息、替自己辩解时尽管说清楚。\n"
             f"{voice}随口说，十来个字也行。不学别人开头和口误，不总结，不安排下一位。"
@@ -341,7 +363,9 @@ def build_messages(view, seat, phase, extra, *, spec=None):
     alive = e.alive_seats(view)
     lines = [f"你是{names[seat]}（{me['role_name']}）"]
     board = [f"第{view['day']}天 · {_stage(view, phase)}", "存活（顺时针）：" + "、".join(names[s] for s in alive)]
-    mic, repeated = _conversation(view, seat) if phase == "day_speech" else ("", False)
+    speeches = _speeches(view) if phase == "day_speech" else []
+    mic, repeated = _conversation(view, seat, speeches) if speeches else ("", False)
+    previous = speeches[-1]["seat"] if speeches and len(view["seats"]) == 6 else None
     # Keep the full transcript, but do not amplify an exchange by quoting it again.
     if phase == "day_speech" and not repeated and (sources := _speech_sources(view, seat, names)):
         board.append(sources)
@@ -350,7 +374,7 @@ def build_messages(view, seat, phase, extra, *, spec=None):
     if phase == "day_speech" and view["day"] == 1 and view["double_save"] and not view.get("pending_dawn"):
         board.append("首夜自救要花掉解药和毒药，救别人只花解药。平安夜不能确定毒还在。")
     if phase in ("day_speech", "day_vote") and view["day"] > 1 and len(view["seats"]) == 6:
-        board.extend(_previous_votes(view, seat, names))
+        board.extend(_previous_votes(view, seat, names, previous))
     if out := [names[s] for s in view["seats"] if s not in alive]:
         board.append("已出局：" + "、".join(out))
     if (
@@ -399,6 +423,8 @@ def build_messages(view, seat, phase, extra, *, spec=None):
         title = "今日公开发言与事件" if day == view["day"] else f"历史摘要（第{day}天）"
         lines += [f"\n【{title}】", *records]
     lines += ["\n【当前局势】", *board]
+    if previous:
+        lines.append(f"刚才说话的是{names[previous]}。现在轮到你（{names[seat]}）。")
     if phase == "debrief":
         lines += [
             "\n【赛后亮牌】",

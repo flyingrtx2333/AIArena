@@ -300,6 +300,68 @@ class TableContext(unittest.TestCase):
         self.assertNotIn("开局共", request(st, me, "day_speech"))
         self.assertNotIn("开局共", request(table(8), "A"))
 
+    def test_handoff_follows_the_last_public_speech_not_a_pass_secret_or_defense(self):
+        st = table(6)
+        st.update(phase="day_speech", remaining_speakers=["F"])
+        names = st["_cast"]["names"]
+        e._append_log(st, "speech", "昨天的发言", seat="A")
+        st["day"] += 1
+        self.assertNotIn("刚才说话的是", request(st, "F", "day_speech"))
+        e._append_log(st, "speech", "我昨天投错了。", seat="B")
+        e._append_log(st, "speech", "隐藏的发言", seat="C", secret=True)
+        e._append_log(st, "speech", "竞选", seat="A")
+        st["log"][-1]["campaign"] = True
+        e._append_log(st, "speech", "平票", seat="D")
+        st["log"][-1]["defense"] = True
+        e._append_log(st, "pass", "放弃发言", seat="E")
+        before = deepcopy(st)
+        prompt = request(st, "F", "day_speech")
+        self.assertIn(f"刚才说话的是{names['B']}。现在轮到你（{names['F']}）", prompt)
+        self.assertEqual(prompt.count("我昨天投错了。"), 1)
+        self.assertNotIn("隐藏的发言", prompt)
+        self.assertEqual(st, before)
+        self.assertNotIn("刚才说话的是", request(st, "F"))
+        for changes in (dict(pk=["B", "F"]), dict(election=["A", "F"])):
+            self.assertNotIn("刚才说话的是", request(dict(st, **changes), "F", "day_speech"))
+        larger = table(8)
+        larger.update(phase="day_speech", remaining_speakers=["F"])
+        e._append_log(larger, "speech", "换人", seat="B")
+        self.assertNotIn("刚才说话的是", request(larger, "F", "day_speech"))
+
+    def test_handoff_compares_only_the_last_public_ballot_and_preserves_survivors(self):
+        st = table(6)
+        names = st["_cast"]["names"]
+        st.update(phase="day_vote")
+        for seat, target in (("B", "E"), ("C", "A")):
+            e._append_log(st, "vote", "首投", seat=seat, target=target)
+        st["turn"] += 1
+        for seat, target in (("B", "A"), ("E", "A"), ("C", "E"), ("F", "E")):
+            e._append_log(st, "vote", "复投", seat=seat, target=target)
+        e._append_log(st, "vote", "不可见", seat="D", target="E", secret=True)
+        e._kill_player(st, "E", "放逐")
+        st.update(day=2, phase="day_speech", remaining_speakers=["C", "F"])
+        e._append_log(st, "speech", "我也投错了。", seat="B")
+        board = request(st, "C", "day_speech").split("【当前局势】")[-1]
+        self.assertIn(f"昨天复投，{names['A']}收到2票，投票人是{names['B']}、{names['E']}。", board)
+        self.assertIn(f"当中还在场的是{names['B']}。", board)
+        self.assertIn(f"昨天复投，{names['E']}收到2票，投票人是你、{names['F']}。", board)
+        self.assertEqual(board.count("收到2票"), 2)
+        self.assertNotIn("投票人是", request(st, "C", "day_vote"))
+
+    def test_abstention_in_runoff_does_not_reuse_a_previous_target(self):
+        st = table(6)
+        st.update(phase="day_vote")
+        e._append_log(st, "vote", "首投", seat="B", target="A")
+        st["turn"] += 1
+        e._append_log(st, "vote", "弃票", seat="B")
+        e._append_log(st, "vote", "未交票", seat="C")
+        st["log"][-1]["missed"] = True
+        st.update(day=2, phase="day_speech", remaining_speakers=["C"])
+        e._append_log(st, "speech", "我昨天没投。", seat="B")
+        text = request(st, "C", "day_speech")
+        self.assertIn("你昨天的放逐票：未交票", text)
+        self.assertNotIn("投票人是", text)
+
     def test_only_previous_speakers_are_marked_and_quoted_questions_stay_questions(self):
         st = table(6)
         me = seats(st, "villager")[0]
