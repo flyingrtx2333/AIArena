@@ -2,16 +2,19 @@
 
 import json
 import logging
+import multiprocessing
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_names import family, program_cast, route_key
 from games.tank import cup_rules, program, ricochet
 
 
+_PARALLEL = 4
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tank_cups (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL,
@@ -28,6 +31,7 @@ CREATE TABLE IF NOT EXISTS cup_games (
     seed INTEGER NOT NULL, a INTEGER NOT NULL, b INTEGER NOT NULL,
     turn INTEGER NOT NULL DEFAULT 0, winner TEXT NOT NULL DEFAULT '',
     result TEXT NOT NULL DEFAULT '', fault TEXT NOT NULL DEFAULT '', stats TEXT NOT NULL DEFAULT '{}',
+    settled INTEGER,
     PRIMARY KEY (cup, number)
 );
 CREATE INDEX IF NOT EXISTS pending_cup ON cup_games(cup,number) WHERE result='';
@@ -50,11 +54,51 @@ def _entry(key):
     return isinstance(key, str) and "|" in key and key == route_key(key) and key in MODELS
 
 
+def _duel_pool():
+    # Workers receive only a frozen frame and its two strategies, never the manager or DB.
+    return ProcessPoolExecutor(max_workers=_PARALLEL, mp_context=multiprocessing.get_context("spawn"))
+
+
+def _turn(frame, scripts, raw):
+    state = json.loads(zlib.decompress(frame))
+    memory = state.pop("_memory", {})
+    features = program.check_sandbox()
+
+    def decide(seat):
+        view = features(state, seat)
+        view["memory"] = memory.get(seat, {})
+        start = time.perf_counter()
+        action = program.execute(scripts[seat], view)
+        return action, view["memory"], round((time.perf_counter() - start) * 1000, 2)
+
+    actions, elapsed, fault = {}, {}, ""
+    with ThreadPoolExecutor(max_workers=2) as seats:
+        jobs = {s: seats.submit(decide, s) for s in "AB"}
+        for s, job in jobs.items():
+            try:
+                actions[s], memory[s], elapsed[s] = job.result()
+            except program.ScriptError:
+                fault += s
+    if fault:
+        winner = {"A": "B", "B": "A", "AB": ""}[fault]
+        return None, state["turn"], winner, f"{fault} 策略执行失败", fault, raw
+
+    state, _ = ricochet.step(state, actions)
+    stats = json.loads(raw)
+    cup_rules.accumulate(stats, state, elapsed)
+    frame = _pack({**state, "_memory": memory})
+    return frame, state["turn"], state["winner"] or "", state["result"] or "", "", json.dumps(stats)
+
+
 class Cups:
     def __init__(self, manager):
         self.manager = manager
         self.db, self.lock = manager.db, manager.lock
         self.db.executescript(_SCHEMA)
+        # Legacy cups settled strictly by game number. Leave their records untouched.
+        if "settled" not in {r[1] for r in self.db.execute("PRAGMA table_info(cup_games)")}:
+            self.db.execute("ALTER TABLE cup_games ADD COLUMN settled INTEGER")
+        self.playing = set()
         self.wake = threading.Event()
         self.stop = threading.Event()
         self.worker = None
@@ -140,27 +184,25 @@ class Cups:
         ).fetchone()
 
     def _loop(self):
-        # One tournament game at a time, two isolated sandbox seats. Never run
-        # physics, network requests or sandbox workers under the free-play lock.
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="CupDuel") as pool:
-            while not self.stop.is_set():
-                self.wake.clear()
-                if self.stop.is_set():
-                    return
-                with self.lock:
-                    row = self.db.execute("SELECT id FROM tank_cups WHERE status='running' ORDER BY id LIMIT 1").fetchone()
-                    self.active = row[0] if row else None
-                if not row:
-                    self.wake.wait()
-                    continue
-                cid = row[0]
-                try:
+        while not self.stop.is_set():
+            self.wake.clear()
+            if self.stop.is_set():
+                return
+            with self.lock:
+                row = self.db.execute("SELECT id FROM tank_cups WHERE status='running' ORDER BY id LIMIT 1").fetchone()
+                self.active = row[0] if row else None
+            if not row:
+                self.wake.wait()
+                continue
+            cid = row[0]
+            try:
+                with _duel_pool() as pool:
                     self._run(cid, pool)
-                except Exception as exc:
-                    logging.getLogger(__name__).error("Tank cup %s interrupted (%s)", cid, type(exc).__name__)
-                    with self.lock, self.db:
-                        self.db.execute("""UPDATE tank_cups SET status='failed',error='赛事中断，请检查沙盒或存储后继续'
-                            WHERE id=? AND status='running'""", (cid,))
+            except Exception as exc:
+                logging.getLogger(__name__).error("Tank cup %s interrupted (%s)", cid, type(exc).__name__)
+                with self.lock, self.db:
+                    self.db.execute("""UPDATE tank_cups SET status='failed',error='赛事中断，请检查沙盒或存储后继续'
+                        WHERE id=? AND status='running'""", (cid,))
 
     def _prepare(self, cid, state, views, player):
         index, model, repaired = player
@@ -226,74 +268,69 @@ class Cups:
             if not all(scripts.values()):
                 self.db.execute("UPDATE tank_cups SET status='failed',error='部分策略未就绪' WHERE id=?", (cid,))
                 return
-        while True:
-            with self.lock, self.db:
-                if not self._running(cid):
-                    return
-                game = self.db.execute("""SELECT number,a,b,turn,stats FROM cup_games
-                    WHERE cup=? AND result='' ORDER BY number LIMIT 1""", (cid,)).fetchone()
-                if not game:
-                    self.db.execute("UPDATE tank_cups SET status='finished' WHERE id=?", (cid,))
-                    return
-            self._play(cid, game, scripts, pool)
+            pending = deque(self.db.execute("""SELECT number,a,b,turn,stats FROM cup_games
+                WHERE cup=? AND result='' ORDER BY number""", (cid,)))
+            done = self._done(cid)
 
-    def _play(self, cid, game, scripts, pool):
-        number, a, b, turn, raw = game
-        stats = json.loads(raw)
-        state = self._load(cid, number, turn)
-        memory = state.pop("_memory", {})
-        features = program.check_sandbox()
-
-        def decide(seat, player):
-            view = features(state, seat)
-            view["memory"] = memory.get(seat, {})
-            start = time.perf_counter()
-            action = program.execute(scripts[player], view)
-            memory[seat] = view["memory"]
-            return action, round((time.perf_counter() - start) * 1000, 2)
-
-        while True:
+        # One outstanding turn per duel. The supervisor alone commits frames,
+        # including in-flight turns on pause, before a restart can resume them.
+        jobs, batch = {}, []
+        draining = False
+        try:
+            while True:
+                with self.lock:
+                    draining = draining or not self._running(cid)
+                    if draining:
+                        batch.clear()
+                    while not draining and pending and len(jobs) + len(batch) < _PARALLEL:
+                        number, a, b, turn, raw = pending.popleft()
+                        batch.append((number, a, b, self._blob(cid, number, turn), raw))
+                        self.playing.add(number)
+                    if not jobs and not batch:
+                        if not draining:
+                            with self.db:
+                                self.db.execute("UPDATE tank_cups SET status='finished' WHERE id=?", (cid,))
+                        return
+                for number, a, b, frame, raw in batch:
+                    job = pool.submit(_turn, frame, {"A": scripts[a], "B": scripts[b]}, raw)
+                    jobs[job] = (number, a, b)
+                batch.clear()
+                for job in wait(jobs, return_when=FIRST_COMPLETED).done:
+                    number, a, b = jobs.pop(job)
+                    frame, turn, winner, result, fault, raw = job.result()
+                    with self.lock, self.db:
+                        if frame is not None:
+                            self.db.execute("INSERT INTO cup_frames VALUES(?,?,?,?)", (cid, number, turn, frame))
+                        if result:
+                            done += 1
+                            self.playing.remove(number)
+                        else:
+                            batch.append((number, a, b, frame, raw))
+                        self.db.execute("""UPDATE cup_games SET turn=?,winner=?,result=?,fault=?,stats=?,settled=?
+                            WHERE cup=? AND number=?""",
+                            (turn, winner, result, fault, raw, done if result else None, cid, number))
+        finally:
             with self.lock:
-                if not self._running(cid):
-                    return
-            jobs = {s: pool.submit(decide, s, p) for s, p in zip("AB", (a, b))}
-            actions, elapsed, fault = {}, {}, ""
-            for s, job in jobs.items():
-                try:
-                    actions[s], elapsed[s] = job.result()
-                except program.ScriptError:
-                    fault += s
-            if fault:
-                # No synthetic action, kill or mutation of an accepted script.
-                winner = {"A": "B", "B": "A", "AB": ""}[fault]
-                result = f"{fault} 策略执行失败"
-            else:
-                state, _ = ricochet.step(state, actions)
-                cup_rules.accumulate(stats, state, elapsed)
-                winner, result = state["winner"] or "", state["result"] or ""
-                frame = _pack({**state, "_memory": memory})
-            with self.lock, self.db:
-                if not fault:
-                    self.db.execute("INSERT INTO cup_frames VALUES(?,?,?,?)", (cid, number, state["turn"], frame))
-                self.db.execute("""UPDATE cup_games SET turn=?,winner=?,result=?,fault=?,stats=?
-                    WHERE cup=? AND number=?""", (state["turn"], winner, result, fault, json.dumps(stats), cid, number))
-            if result:
-                return
+                self.playing.clear()
 
-    def _load(self, cid, number, turn):
-        with self.lock:
-            if turn == 0:
-                row = self.db.execute("""SELECT opening FROM cup_games JOIN cup_maps USING(cup,seed)
-                    WHERE cup=? AND number=?""", (cid, number)).fetchone()
-            else:
-                row = self.db.execute("SELECT state FROM cup_frames WHERE cup=? AND number=? AND turn=?",
-                                      (cid, number, turn)).fetchone()
+    def _done(self, cid):
+        return self.db.execute("SELECT count(*) FROM cup_games WHERE cup=? AND result!=''", (cid,)).fetchone()[0]
+
+    def _blob(self, cid, number, turn):
+        if turn == 0:
+            row = self.db.execute("""SELECT opening FROM cup_games JOIN cup_maps USING(cup,seed)
+                WHERE cup=? AND number=?""", (cid, number)).fetchone()
+        else:
+            row = self.db.execute("SELECT state FROM cup_frames WHERE cup=? AND number=? AND turn=?",
+                                  (cid, number, turn)).fetchone()
         if not row:
             raise ValueError("找不到帧")
-        return json.loads(zlib.decompress(row[0]))
+        return row[0]
 
     def frame(self, cid, number, turn):
-        state = self._load(cid, number, turn)
+        with self.lock:
+            frame = self._blob(cid, number, turn)
+        state = json.loads(zlib.decompress(frame))
         state.pop("_memory", None)
         return dict(turn=turn, state=state, events=state.get("events", []))
 
@@ -335,28 +372,32 @@ class Cups:
                 raise ValueError("找不到赛事")
             name, created, seeds, status, error = row
             players = self._players(cid, owner)
-            # Only the first unfinished duel can change. During a long game
-            # a spectator needs neither thousands of fixtures nor a new ranking.
-            current = self.db.execute("""SELECT min(number) FROM cup_games
-                WHERE cup=? AND result=''""", (cid,)).fetchone()[0]
-            total = len(players) * (len(players) - 1) * len(json.loads(seeds))
-            done = current - 1 if current else total
+            done = self._done(cid)
             if after is not None and not 0 <= after <= done:
                 raise ValueError("无效赛程进度")
-            unchanged = after == done
-            first = done + 1 if unchanged else 1
-            last = total if after is None else done + 1
-            rows = self.db.execute("""SELECT number,round,seed,a,b,turn,winner,result,fault,stats
-                FROM cup_games WHERE cup=? AND number BETWEEN ? AND ? ORDER BY number""",
-                (cid, first, last)).fetchall()
-            active = self.active == cid
-        games = [dict(number=n, round=r, seed=seed, A=a, B=b, turn=t, winner=w, result=res, fault=f,
-                      stats=json.loads(stats)) for n, r, seed, a, b, t, w, res, f, stats in rows]
+            active = self.active == cid and status == "running"
+            playing = sorted(self.playing) if active else []
+            # A patch carries all open boards and only newly settled results.
+            # Recompute ranks from all finished games whenever the count changes.
+            query = """SELECT number,round,seed,a,b,turn,winner,result,fault,stats,coalesce(settled,number)
+                       FROM cup_games WHERE cup=?"""
+            if after == done:
+                query += " AND result='' AND turn>0"
+            elif after is not None:
+                query += " AND (result!='' OR turn>0)"
+            rows = self.db.execute(query + " ORDER BY number", (cid,)).fetchall()
+        games, changes = [], []
+        for n, r, seed, a, b, t, w, res, f, stats, settled in rows:
+            game = dict(number=n, round=r, seed=seed, A=a, B=b, turn=t, winner=w, result=res, fault=f,
+                        stats=json.loads(stats))
+            games.append(game)
+            if after is not None and (not res or settled > after):
+                changes.append(game)
         data = dict(id=cid, name=name, created=created, seeds=json.loads(seeds), status=status, active=active,
-                    error=error if owner else "", owner=owner, players=players, done=done)
-        if not unchanged:
+                    error=error if owner else "", owner=owner, players=players, done=done, playing=playing)
+        if after != done:
             data["standings"] = cup_rules.standings(len(players), games)
-        data["games"] = games if unchanged else games[after or 0:]
+        data["games"] = games if after is None else changes
         return data
 
     def duel(self, cid, number, owner):
@@ -368,7 +409,7 @@ class Cups:
             seed, a, b, turn, winner, result = row
             players = self._players(cid, owner)
             status, created = self.db.execute("SELECT status,created FROM tank_cups WHERE id=?", (cid,)).fetchone()
-            running = self.active == cid and status == "running" and not result
+            running = self.active == cid and status == "running" and number in self.playing
             # Display the frozen request policy even if the model settings later change.
             policies = {}
             for player, response in self.db.execute("""SELECT player,response FROM cup_players

@@ -221,7 +221,8 @@
 .cup-layout.wide #cup-index { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:0 var(--space) }
 .cup-winner { padding:10px 0 20px; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
 #cup-hall .cup-winner svg { width:26px; height:26px }
-.cup-live { display:grid; grid-template-columns:38% 1fr; gap:6px 14px; padding:6px 0 14px; border-bottom:1px solid var(--line) }
+#cup-feature:has(.cup-live) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr)); column-gap:var(--space) }
+.cup-live { display:grid; grid-template-columns:35% minmax(0,1fr); gap:5px 12px; padding:10px 0; border-bottom:1px solid var(--line) }
 .cup-live canvas { grid-row:span 2; align-self:center; background:#edf1ff }
 .cup-live>span { display:grid; align-content:center; gap:5px; min-width:0 }
 .cup-live .cup-player { white-space:normal }
@@ -290,10 +291,8 @@
   .cup-aside { padding:0; border:none }
   #cup-index { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:0 var(--space) }
   .cup-layout:has(.cup-live) .cup-aside { display:contents }
-  #cup-feature:has(.cup-live) { grid-row:1 }
-  .cup-live { display:flex; align-items:center; gap:12px; font-size:.8125rem }
-  .cup-live canvas { width:98px }
-  .cup-live strong { margin-left:auto; white-space:nowrap }
+  #cup-feature:has(.cup-live) { grid-row:1; display:flex; overflow:auto; scroll-snap-type:x proximity; padding-bottom:4px }
+  .cup-live { flex:0 0 min(85%,266px); font-size:.8125rem; scroll-snap-align:start }
   .cup-roster .cup-row { flex-wrap:wrap }
   .cup-search { order:1; max-width:none; flex-basis:100% }
   #cup-hall .cup-row h2 { margin-right:auto }
@@ -353,7 +352,6 @@
   #cup-form footer .cup-grow { flex-basis:146px; font-size:.8125rem }
   #cup-hall .cup-actions .cup-primary { padding-inline:8px }
   .cup-live { gap:8px }
-  .cup-live canvas { width:70px }
   .cup-live strong { font-size:.75rem }
 }
 @media (prefers-reduced-motion:no-preference) {

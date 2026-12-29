@@ -52,6 +52,8 @@ class CupTests(unittest.TestCase):
         self.addCleanup(lambda: self.manager.close())
         self.cups = self.manager.cups
         self.pool = self.enterContext(ThreadPoolExecutor(max_workers=4))
+        # Keep patched strategy and physics calls in-process for these tests.
+        self.enterContext(patch("games.tank.cups._duel_pool", side_effect=lambda: ThreadPoolExecutor(max_workers=4)))
         self.body = dict(models=list(ROUTES)[:2], seeds=[15], name="友谊赛")
         self.enterContext(patch.object(program, "check_sandbox", return_value=lambda st, s: dict(turn=st["turn"], seat=s)))
         self.enterContext(patch.object(program, "execute", side_effect=lambda code, view: dict(
@@ -111,7 +113,10 @@ class CupTests(unittest.TestCase):
         self.assertEqual(data["status"], "finished")
         self.assertEqual(data["done"], 12)
         patch_data = self.cups.detail(cid, True, after=10)
-        self.assertEqual(patch_data["games"], data["games"][-2:])
+        last = {n for n, in self.manager.db.execute(
+            "SELECT number FROM cup_games WHERE cup=? AND settled>10", (cid,))}
+        self.assertEqual(len(last), 2)
+        self.assertEqual(patch_data["games"], [g for g in data["games"] if g["number"] in last])
         self.assertEqual(patch_data["standings"], data["standings"])
         self.assertNotIn("standings", self.cups.detail(cid, True, after=12))
         self.assertEqual(self.cups.listing(True)["cups"][0]["done"], 12)
@@ -134,7 +139,7 @@ class CupTests(unittest.TestCase):
     def test_patch_before_first_result_and_map_snapshot(self):
         cid = self.cups.create(self.body)
         partial = self.cups.detail(cid, False, after=0)
-        self.assertEqual([game["number"] for game in partial["games"]], [1])
+        self.assertEqual(partial["games"], [])
         self.assertNotIn("standings", partial)
         with self.assertRaises(ValueError):
             self.cups.detail(cid, False, after=1)
@@ -190,15 +195,61 @@ class CupTests(unittest.TestCase):
         for game in data["games"]:
             self.assertNotIn("privateCounter", json.dumps(self.cups.frame(cid, game["number"], 1)))
 
+    def test_out_of_order_results_pause_restart_and_delta(self):
+        cid = self.cups.create({**self.body, "seeds": [5, 7, 9, 11]})
+        release = threading.Event()
+        original = ricochet.step
+
+        def slow_first_map(state, actions):
+            if state["seed"] != 7:
+                if not release.wait(8):
+                    raise TimeoutError
+                actions = {s: {**order, "fire": False} for s, order in actions.items()}
+            return original(state, actions)
+
+        # Let games 3 and 4 finish before 1 and 2. Both free slots should refill.
+        with patch.object(ricochet, "step", side_effect=slow_first_map):
+            self.manager.start()
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    data = self.cups.detail(cid, False, after=0)
+                    if data["playing"] == [1, 2, 5, 6]:
+                        break
+                    time.sleep(.01)
+                self.assertEqual(data["playing"], [1, 2, 5, 6])
+                self.assertEqual(data["done"], 2)
+                self.assertEqual([g["number"] for g in data["games"]], [3, 4])
+                self.assertEqual(data["standings"], cup_rules.standings(2, data["games"]))
+                self.assertEqual(self.cups.listing(False)["cups"][0]["done"], 2)
+                self.assertTrue(self.cups.duel(cid, 6, False)["running"])
+                self.assertFalse(self.cups.duel(cid, 7, False)["running"])
+                self.cups.control(dict(action="cup_pause", cup=cid))
+            finally:
+                release.set()
+                self.restart()
+        patch_data = self.cups.detail(cid, False, after=2)
+        self.assertFalse(patch_data["playing"])
+        self.assertNotIn("standings", patch_data)
+        self.assertEqual([(g["number"], g["turn"]) for g in patch_data["games"]], [(i, 1) for i in (1, 2, 5, 6)])
+        self.cups.control(dict(action="cup_resume", cup=cid))
+        self.cups._run(cid, self.pool)
+        final = self.cups.detail(cid, False, after=2)
+        self.assertEqual(final["done"], 8)
+        self.assertEqual([g["number"] for g in final["games"]], [1, 2, 5, 6, 7, 8])
+        self.assertEqual(final["standings"], self.cups.detail(cid, False)["standings"])
+        self.assertEqual(self.chat.call_count, 2)
+
     def test_worker_pause_resume_restart_and_no_rebilling(self):
         cid = self.cups.create(self.body)
         original = ricochet.step
         paused = threading.Event()
 
         def pause_after_first(st, orders):
-            if not paused.is_set():
-                self.cups.control(dict(action="cup_pause", cup=cid))
-                paused.set()
+            with self.manager.lock:
+                if not paused.is_set():
+                    self.cups.control(dict(action="cup_pause", cup=cid))
+                    paused.set()
             return original(st, orders)
 
         with patch.object(ricochet, "step", side_effect=pause_after_first):
