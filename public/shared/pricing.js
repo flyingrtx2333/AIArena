@@ -165,8 +165,10 @@ export function emptyCost() {
     actual: 0, estimated: 0, snapshot: 0, retro: 0, written: 0 }
 }
 
+const costKeys = Object.keys(emptyCost())
+
 export function addCost(total, cost) {
-  for (const key of Object.keys(total)) total[key] += cost[key] ?? 0
+  for (const key of costKeys) total[key] += cost[key] ?? 0
   return total
 }
 

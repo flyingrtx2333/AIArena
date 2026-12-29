@@ -1,6 +1,6 @@
 """Owner-only usage audit, provider management and connection tests."""
 
-import hashlib
+import gzip
 from urllib.parse import parse_qs
 
 from aiarena.cast import slang, voice
@@ -8,28 +8,24 @@ from aiarena.models import catalog, characters, connections, router_pricing, usa
 from aiarena.models.catalog import MODELS
 from aiarena.registry import REGISTRY
 
-from .response import encode_json
-
 
 def usage(request, role, url):
     if role != "owner":
         return request.send({"error": "仅限站主"}, 403)
-    sources = request.app.usage.sources
+    store = request.app.usage
     params = parse_qs(url.query)
     cursor = params.get("cursor", [""])[0]
-    snapshot = params.get("snapshot") == ["1"]
     try:
-        read = usage_audit.snapshot if snapshot else usage_audit.batch
-        data = read(sources, cursor)
+        if params.get("snapshot") != ["1"]:
+            return request.send(usage_audit.batch(store.sources, cursor))
+        body, tag = store.snapshots.read(cursor, request.headers.get("If-None-Match"))
     except ValueError:
         return request.send({"error": "无效分页参数"}, 400)
-    if snapshot and not cursor and not data["next"]:
-        # Validate the entire projection, including repricing and retired matches.
-        body = encode_json(data).encode()
-        tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
-        fresh = request.headers.get("If-None-Match") == tag
-        return request.send(b"" if fresh else body, 304 if fresh else 200, etag=tag, compress=True)
-    return request.send(data, compress=snapshot)
+    if body is None:
+        return request.send(b"", 304, etag=tag, compress=True)
+    if request.accepts_gzip():
+        return request.send(body, etag=tag, gzipped=True)
+    return request.send(gzip.decompress(body), etag=tag, compress=True)
 
 
 def providers(request, body):

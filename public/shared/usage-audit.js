@@ -418,7 +418,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     status.textContent = tr('正在读取调用记录…', 'Loading usage…')
     try {
       const records = []
-      let cursor = ''
+      let tag, cursor = ''
       do {
         const res = await (first || usage.page(controller.signal, cursor))
         first = null
@@ -434,8 +434,12 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
           return
         }
         if (!res.ok) throw Error()
+        // The initial validator covers the entire report, even across cursors.
+        if (!cursor) tag = res.headers.get('ETag')
         const block = await res.json()
         if (controller.signal.aborted) return
+        // Start the next request before pricing and grouping this page.
+        if (block.next) first = usage.page(controller.signal, block.next)
         for (const values of block.rows) {
           const row = {}
           for (let i = 0; i < block.fields.length; i++) row[block.fields[i]] = values[i]
@@ -443,8 +447,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
         }
         if (!block.next) {
           calls = records.sort((a, b) => b.created - a.created || b.seq - a.seq)
-          const tag = res.headers.get('ETag')
-          if (!cursor && tag) usage.snapshot = { tag, calls }
+          if (tag) usage.snapshot = { tag, calls }
         }
         cursor = block.next
         status.textContent = tr('已读取 ', 'Loaded ') + fmt(records.length)

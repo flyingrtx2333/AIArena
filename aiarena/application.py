@@ -133,8 +133,6 @@ class Application:
             resources.callback(manager.close)
             self.sources[name] = manager
         self.controls = {f"/api/games/{name}/control": game for name, game in self.sources.items()}
-        self.usage = UsageStore(self.sources)
-        resources.callback(self.usage.close)
         self.model_lock = threading.Lock()
         self.public_archives = {}
         for game, source in self.sources.items():
@@ -143,6 +141,9 @@ class Application:
             if reader.db is not source.db:
                 resources.callback(reader.db.close)
             self.public_archives[game] = reader
+        # Read committed usage from the WAL readers without holding simulation locks.
+        self.usage = UsageStore(self.public_archives)
+        resources.callback(self.usage.close)
         self.private_rooms = rooms.Rooms(rooms.path(), self.meter_room)
         resources.callback(self.private_rooms.close)
         # Both the edge and all local addresses read the same public archives.

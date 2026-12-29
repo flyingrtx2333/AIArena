@@ -62,15 +62,21 @@ INITIAL = json.loads(BUNDLED.read_text()) if BUNDLED.exists() else {"at": 0, "mo
 _lock = Lock()
 _history = {}
 _path = None
+_revision = 0
+
+
+def revision():
+    return _revision
 
 
 def load(profile):
-    global _path, _history
+    global _path, _history, _revision
     _path = profile.with_name(profile.name + ".openrouter-rates.json")
     try:
         _history = json.loads(_path.read_text())
     except (OSError, ValueError):
         _history = {}
+    _revision += 1
 
 
 def quote(model, stamp=None):
@@ -93,6 +99,7 @@ def catalog_updates():
 
 def sync(entries, ids):
     """Called only during an explicit catalog refresh; no network in the game loop."""
+    global _revision
     with _lock:
         now = int(time.time())
         updates = dict(_history)
@@ -113,6 +120,7 @@ def sync(entries, ids):
             json.dump(updates, f, separators=(",", ":"), allow_nan=False)
         os.replace(f.name, _path)
         _history.update(updates)
+        _revision += 1
 
 
 def metering(usage):

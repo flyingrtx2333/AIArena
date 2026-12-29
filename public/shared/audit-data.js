@@ -40,7 +40,7 @@ export function normalizeCall(row) {
     unbilled: row.failed ? 0 : cost.missing + cost.unpriced,
     noRate: row.failed ? 0 : cost.unpriced,
     day: created ? dayKey(created) : '',
-    clock: created ? created.toTimeString().slice(0, 8) : '',
+    clock: created ? [created.getHours(), created.getMinutes(), created.getSeconds()].map(pad).join(':') : '',
     matchKey: row.game + (row.match == null ? '' : ' #' + row.match),
   }
 }
@@ -48,6 +48,7 @@ export function normalizeCall(row) {
 export function filterCalls(calls, filters) {
   const { game, provider, status, start, end, query } = filters
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!game && !provider && !status && !start && !end && !words.length) return calls.slice()
   return calls.filter((r) => {
     if ((game && game !== r.game) || (provider && provider !== r.provider)) return false
     if ((start && r.day < start) || (end && (!r.day || r.day > end))) return false

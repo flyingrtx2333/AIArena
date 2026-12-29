@@ -159,14 +159,23 @@ module.exports = async function checkLoading(browser, origin) {
       await route.fulfill({status: 500, json: {error: '服务不可用'}})
     })
     const usageTags = []
+    let continuations = 0
     await page.route('**/api/hub/usage*', async route => {
-      usageTags.push(await route.request().headerValue('if-none-match'))
+      const tag = await route.request().headerValue('if-none-match')
+      if (new URL(route.request().url()).searchParams.get('cursor') === 'mafia:1') {
+        assert.equal(tag, null)
+        continuations++
+        return route.fulfill({
+          json: { fields: ['game', 'seq', 'model', 'input', 'output'], rows: [['mafia', 1, 'foo|bar', 10, 2]] },
+        })
+      }
+      usageTags.push(tag)
       await usage.wait
       if (usageTags.length === 2) return route.fulfill({ status: 304 })
       if (usageTags.length === 3) return route.fulfill({ status: 403 })
       await route.fulfill({
         headers: { ETag: 'W/"audit-1"' },
-        json: { fields: ['game', 'seq', 'model', 'input', 'output'], rows: [['mafia', 1, 'foo|bar', 21, 4]] },
+        json: { fields: ['game', 'seq', 'model', 'input', 'output'], rows: [['mafia', 2, 'foo|bar', 11, 2]], next: 'mafia:1' },
       })
     })
     const film = { id: 'sample', title: '最后一瓶毒', game: '狼人杀', episode: '第四期',
@@ -219,6 +228,7 @@ module.exports = async function checkLoading(browser, origin) {
     assert.equal(await tokens.count(), 0)
     await page.click('#usage-audit [data-act=refresh]')
     assert.equal(await tokens.textContent(), '25')
+    assert.equal(continuations, 2)
     assert.deepEqual(usageTags, [null, 'W/"audit-1"', 'W/"audit-1"', null])
     await page.click('.oc-side [data-page=smtp]')
     await page.getByText('服务不可用', {exact: false}).last().waitFor()

@@ -5,7 +5,7 @@ import sqlite3
 import time
 
 from aiarena.models.model_names import route_key
-from aiarena.models import router_pricing
+from aiarena.models import router_pricing, usage_audit
 from aiarena.paths import RUNS, database_path
 from games.starorbit.ai.inference import INCOMPLETE
 from games.starorbit.simulation.world import start
@@ -48,6 +48,7 @@ class Archive:
             if name not in columns:
                 db.execute(f"ALTER TABLE calls ADD COLUMN {name} {definition}")
 
+        usage_audit.index_calls(db, orbit=True)
         db.commit()
         with db:
             for mid, k, trace in db.execute(

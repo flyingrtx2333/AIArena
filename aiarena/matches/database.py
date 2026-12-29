@@ -3,6 +3,7 @@
 import sqlite3
 
 from aiarena.matches.match_listing import index_usage
+from aiarena.models.usage_audit import index_calls
 
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens")
@@ -51,7 +52,8 @@ def open_match_database(path, *, call_columns, turn_clock=False, initialize=None
         with db:
             db.executescript(_SCHEMA)
             columns = {row[1] for row in db.execute("PRAGMA table_info(calls)")}
-            fields = dict.fromkeys(_TOKEN_COLUMNS, "INTEGER") | call_columns
+            # Early call ledgers did not record a seat. Keep their counters auditable.
+            fields = {"seat": "TEXT NOT NULL DEFAULT ''"} | dict.fromkeys(_TOKEN_COLUMNS, "INTEGER") | call_columns
             for name, kind in fields.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE calls ADD COLUMN {name} {kind}")
@@ -59,6 +61,7 @@ def open_match_database(path, *, call_columns, turn_clock=False, initialize=None
             db.execute(f"CREATE INDEX IF NOT EXISTS calls_match_turn ON calls({turn})")
             db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
             index_usage(db)
+            index_calls(db)
             if initialize:
                 initialize(db)
     except BaseException:

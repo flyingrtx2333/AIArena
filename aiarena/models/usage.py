@@ -69,6 +69,7 @@ class UsageStore:
             self.db.close()
             raise
         self.sources["extra"] = self.db, self.lock
+        self.snapshots = usage_audit.SnapshotCache(self.sources)
 
     def close(self):
         self.db.close()

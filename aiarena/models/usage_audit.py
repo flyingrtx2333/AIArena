@@ -1,9 +1,14 @@
 """Owner-only usage projection. Never load prompts, replies, credentials or error text."""
 
+import gzip
+import json
 import logging
+import secrets
 import sqlite3
+import threading
 import time
 
+from aiarena.matches.replay_cache import revision
 from aiarena.models import router_pricing
 from aiarena.models.model_names import route_key
 
@@ -44,6 +49,14 @@ _EXTRA = "kind,seq,NULL,{context},model,input,output,cached,reasoning,seconds,cr
 _MODEL_CALL = (
     "(model IS NOT 'local' OR input_tokens IS NOT NULL OR output_tokens IS NOT NULL)"
 )
+
+
+def index_calls(db, *, orbit=False):
+    """Keep the keyset scan on compact counters, away from transcript overflow pages."""
+    columns = "phase,model,input,output,cached,reasoning_tokens,seconds,stamp" if orbit else _METER
+    condition = "" if orbit else f" WHERE {_MODEL_CALL}"
+    db.execute(f"""CREATE INDEX IF NOT EXISTS calls_audit
+        ON calls({_BASE},{columns},coalesce(failed, '') != ''){condition}""")
 
 
 def delete_match_calls(db, match_id):
@@ -132,6 +145,56 @@ def snapshot(sources, cursor=""):
         block["rows"].extend(page["rows"])
         block["next"] = page["next"]
     return block
+
+
+class SnapshotCache:
+    """One bounded, owner-only set of gzip pages per application."""
+
+    BUDGET = 1024 * 1024
+
+    def __init__(self, sources):
+        self.sources = sources
+        self.lock = threading.Lock()
+        self.version = None
+        self.tag = None
+        self.pages = {}
+        self.size = 0
+
+    def _version(self):
+        versions = []
+        for db, lock in self.sources.values():
+            with lock:
+                if db.in_transaction:
+                    return None
+                versions.append(revision(db))
+        return tuple(versions), router_pricing.revision()
+
+    def read(self, cursor, validator=None):
+        # The first page validates the whole report, including subsequent cursors.
+        # Never publish a cache entry if a commit or repricing crossed the read.
+        with self.lock:
+            version = self._version()
+            if version is None or version != self.version:
+                self.pages.clear()
+                self.size = 0
+                self.version = version
+                self.tag = None
+            if not cursor and self.tag and self.tag == validator:
+                return None, self.tag
+            if cursor in self.pages:
+                return self.pages[cursor], None if cursor else self.tag
+
+            data = snapshot(self.sources, cursor)
+            raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+            body = gzip.compress(raw, compresslevel=3, mtime=0)
+            if version is None or version != self._version():
+                return body, None
+            if not cursor and not self.tag:
+                self.tag = f'W/"{secrets.token_hex(16)}"'
+            if self.size + len(body) <= self.BUDGET:
+                self.pages[cursor] = body
+                self.size += len(body)
+            return body, None if cursor else self.tag
 
 
 def _tokens(data, *keys):
