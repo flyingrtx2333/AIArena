@@ -1,4 +1,5 @@
 import { charge, emptyCost, addCost, usdCny } from './pricing.js'
+import { routeKey } from './model-names.js'
 
 export const yuan = c => c ? c.CNY + c.USD * usdCny : 0
 export const tokens = row => row.input + row.output
@@ -39,15 +40,51 @@ function timeline(entries) {
   return columns
 }
 
-export function currentUsage(calls, usageOnly = false) {
-  const rows = calls.map(r => ({
-    seat:r.seat || '?', model:r.model || 'local', turn:r.turn, seq:r.seq, phase:r.phase,
-    day:r.day, created:r.created, attempt:r.attempt, send:r.send, retry:r.attempt>1 || r.send>1,
-    cost:usageOnly ? null : charge(r).cost, count:1, failed:r.failed ? 1 : 0, error:r.failed, seconds:r.seconds,
-    input:r.input_tokens ?? 0, output:r.output_tokens ?? 0, cached:r.cached_tokens ?? 0,
-    cacheReported:Number.isInteger(r.cached_tokens), reasoning:r.reasoning_tokens ?? 0,
-    missing:r.model !== 'local' && (r.input_tokens == null || r.output_tokens == null) ? 1 : 0,
+export function callStatus(r) {
+  if (r.degraded || String(r.failed || '').endsWith(' · 本地接管')) return 'degraded'
+  return r.failed ? 'failed' : 'success'
+}
+
+// Both the batch ledger and live calls use this projection. Bill each call
+// before grouping so time-based tiers and reported charges remain exact.
+function meter(r, usageOnly = false) {
+  const input = r.input_tokens ?? r.input, output = r.output_tokens ?? r.output
+  const cached = r.cached_tokens ?? r.cached
+  const status = callStatus(r)
+  return {
+    model:routeKey(r.model) || 'local', status, count:1, failed:Number(status !== 'success'),
+    cost:usageOnly ? null : charge(r).cost, seconds:r.seconds,
+    input:input ?? 0, output:output ?? 0, cached:cached ?? 0,
+    cacheReported:Number.isInteger(cached), reasoning:r.reasoning_tokens ?? r.reasoning ?? 0,
+    missing:r.model !== 'local' && (input == null || output == null) ? 1 : 0,
+  }
+}
+
+export function historySummary(calls) {
+  const rows = calls.map(r => meter(r))
+  const parts = groups(rows,r => r.status + '|' + r.model).map(group => ({
+    ...sum(group), model:group[0].model, status:group[0].status,
   }))
+  return { cost:sum(rows).cost, parts }
+}
+
+export function currentUsage(calls, usageOnly = false, include = null, game = '') {
+  // Identify retries in the original chronology, even when the first attempt
+  // is hidden by the status filter.
+  const attempts = new Set()
+  const rows = []
+  for (const r of calls) {
+    let retry = r.attempt > 1 || r.send > 1
+    if (game === 'tetris') {
+      const key = [r.turn,r.seat,r.model].join(':')
+      retry = attempts.has(key)
+      attempts.add(key)
+    }
+    const row = meter(r, usageOnly)
+    if (include && !include(row)) continue
+    rows.push({ ...row, seat:r.seat || '?', turn:r.turn, seq:r.seq, phase:r.phase,
+      day:r.day, created:r.created, attempt:r.attempt, send:r.send, retry, error:r.failed })
+  }
   const models = groups(rows,r => r.seat + '|' + r.model)
     .map(group => ({
       ...sum(group), seat:group[0].seat, model:group[0].model,
@@ -59,16 +96,27 @@ export function currentUsage(calls, usageOnly = false) {
   return { total:sum(models), models, calls:rows.reverse(), columns:timeline(turns) }
 }
 
-export function historyUsage(matches,costs) {
-  const models = matches.map(m => ({
-    ...m.usage, input:m.usage?.input ?? 0, output:m.usage?.output ?? 0,
-    count:m.usage?.count ?? 0, cached:m.usage?.cached ?? 0, failed:m.usage?.failed ?? 0,
-    turn:m.id, latest:m.latest, cost:costs?.get(m.id),
-    // Older history snapshots only store the sum. Don't infer a reported
-    // zero from a zero sum when no cache information was recorded.
-    cacheReported:!!m.usage?.cached || (!!m.usage?.input && !!costs?.get(m.id)?.priced && !costs.get(m.id).noCacheInfo),
-  }))
-  return { total:sum(models), models, columns:timeline([...models].sort((a,b) => a.turn-b.turn)) }
+export function historyUsage(matches, summaries, include = null) {
+  const models = []
+  let unavailable = 0
+  for (const m of matches) {
+    const item = summaries?.get(m.id)
+    if (item?.cost.unavailable) unavailable++
+    let usage
+    if (item?.parts) {
+      const parts = include ? item.parts.filter(include) : item.parts
+      if (include && !parts.length) continue
+      usage = sum(parts)
+    } else {
+      // A whole-match total is never a valid substitute for filtered calls.
+      if (include) continue
+      usage = { input:0, output:0, count:0, cached:0, failed:0, ...m.usage,
+        cost:item?.cost, cacheReported:!!m.usage?.cached }
+    }
+    models.push({ ...usage, turn:m.id, latest:m.latest })
+  }
+  return { total:sum(models), models, unavailable,
+    columns:timeline([...models].sort((a,b) => a.turn-b.turn)) }
 }
 
 export function shares(rows,metric) {

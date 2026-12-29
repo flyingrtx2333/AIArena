@@ -17,11 +17,11 @@ const asset = output => '/_assets/' + path.basename(output)
 // the lobby and avoid tiny requests for helpers also used by lazy dialogs.
 const sharedPaths = names => new Set(names.map(name => '/shared/' + name + '.js'))
 const lobbyShared = sharedPaths([
-  'locale', 'model-text', 'avatars', 'room-links', 'dialog', 'member-cloud', 'game-icons', 'standings',
+  'locale', 'model-text', 'avatars', 'room-links', 'dialog', 'member-cloud', 'game-icons', 'standings', 'credits',
 ])
 const gameShared = sharedPaths([
   'locale', 'dialog', 'model-text', 'model-names', 'pricing', 'game-loading',
-  'providers-modal', 'replay', 'portraits', 'history-costs', 'token-format',
+  'providers-modal', 'replay', 'portraits', 'history-costs', 'usage-data', 'usage-filters', 'token-format',
 ])
 const perGame = sharedPaths(['animated-seats', 'seat-cues', 'speed-menu'])
 const commonEntry = 'shared:common'

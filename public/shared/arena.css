@@ -1,5 +1,6 @@
 @import './arena-controls.css';
 @import './base.css';
+@import './usage-filters.css';
 
 /* ---------- Game Shell Layout ---------- */
 .arena-shell {
@@ -1352,7 +1353,7 @@
 .um-tabs [data-um=tab-errors] span,.um-table em { color: #ff968d; font-style: normal; }
 .um-metrics {
   margin: 0;
-  padding: 21px 0;
+  padding: 14px 0;
   display: grid;
   grid-template-columns: 1.16fr 1.12fr .98fr 1fr .94fr;
 }
@@ -1372,7 +1373,7 @@
   display: grid;
   grid-template-columns: minmax(0,1.62fr) minmax(315px,1fr);
   gap: 3.2%;
-  padding: 17px 0 21px;
+  padding: 12px 0 14px;
   border-block: 1px solid var(--um-rule);
 }
 .um-share { border-left: 1px solid var(--um-rule); padding-left: clamp(18px,2.5vw,32px); min-width: 0; }
@@ -1622,7 +1623,7 @@
   #shared-usage-modal { --um-plot: 121px; --um-row: 36px; --um-tools: 41px; }
   #shared-usage-modal .ar-modal-head { min-height: 51px; }
   .um-charts { padding: 13px 0 15px; }
-  .um-metrics { padding: 16px 0; }
+  .um-metrics { padding: 10px 0; }
   .um-heading { margin-bottom: 6px; }
   .um-split li { min-height: 20px; }
 }

@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import unittest
 
-from aiarena.application import public_calls, usage_rows
+from aiarena.application import public_calls, usage_rows, viewer_calls
 from aiarena.billing import report, wallet
 from aiarena.matches.database import open_match_database
 from aiarena.matches.match_listing import MatchListing
@@ -59,6 +59,30 @@ class MatchReads(unittest.TestCase):
         with db:
             db.execute(save, (2, '{"score":4}'))
         self.assertEqual(read(), [4, 3])
+
+    def test_filter_outcomes_match_public_rows_without_exposing_error_text(self):
+        db = self.game("bubble")
+        with db:
+            db.executemany("""
+                INSERT INTO calls(match_id,turn,seat,model,created,seconds,failed,reasoning_tokens)
+                VALUES(1,1,'A','provider|test',99,2.5,?,4)
+            """, [("",), ("private failure",), ("private failure · 本地接管",)])
+        history = usage_rows(db, {"id": [1]})["by_match"][1]
+        current = viewer_calls(public_calls(db, "bubble", 1, 0), "guest")["rows"]
+        for rows in (history, current):
+            self.assertNotIn("private failure", str(rows))
+            self.assertEqual([r["seconds"] for r in rows], [2.5] * 3)
+            self.assertEqual([bool(r["failed"]) for r in rows], [False, True, True])
+            self.assertEqual([bool(r.get("degraded")) for r in rows], [False, False, True])
+        self.assertEqual([r["reasoning"] for r in history], [4] * 3)
+
+    def test_history_choices_do_not_reveal_unpublished_mafia_turn(self):
+        db = self.game("mafia")
+        with db:
+            db.executemany("INSERT INTO calls(match_id,turn,seat,model,created) VALUES(1,?,'A',?,1)",
+                           [(1, "provider|visible"), (2, "provider|private")])
+        rows = usage_rows(db, {"id": [1]}, game="mafia")["by_match"][1]
+        self.assertEqual([r["model"] for r in rows], ["provider|visible"])
 
     def test_prices_public_calls_and_value_share_a_meter_index(self):
         for game, thought, response, error, expected in (

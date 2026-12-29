@@ -1,5 +1,6 @@
 @import '/shared/scrollbars.css';
 @import '/shared/model-picker.css';
+@import '/shared/usage-filters.css';
 *,
 *::before,
 *::after {
@@ -2574,3 +2575,7 @@ body.open:has(#drawer:is([data-panel="settlement"],[data-panel="rank"])) { --dra
   #immersive { bottom: 14px }
   footer { max-width: calc(100vw - var(--rail-w) - 134px); height: 52px }
 }
+
+#drawer .um-choices input[type=checkbox] { min-height: 0; padding: 0; }
+#drawer .um-facets select { min-width: 0; padding: 0 4px; appearance: auto; background-image: none; }
+#drawer .um-facets { margin-bottom: 8px; }

@@ -13,7 +13,7 @@ async function localPage(t, origin = 'http://localhost/') {
   await page.route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.pathname === '/') return route.fulfill({contentType:'text/html',body:'<body></body>'})
-    if (!/^\/(shared\/[\w-]+\.(js|json|css)|games\/junqi\/room-usage\.js|logos\.js)$/.test(url.pathname)) return route.abort()
+    if (!/^\/(shared\/[\w-]+\.(js|json|css)|games\/junqi\/room-usage\.js|games\/starorbit\/(reports|director)\.js|logos\.js)$/.test(url.pathname)) return route.abort()
     return route.fulfill({path:path.join(__dirname,'../public',url.pathname)})
   })
   await page.goto(origin)
@@ -184,5 +184,156 @@ test('compact model totals reveal exact counts without opening rows, calls stay 
   assert.equal(await page.locator('.um-item [data-token-exact]').count(),0)
   await page.click('[data-um=rates]')
   assert.match(await page.locator('.um-section-title').innerText(),/1M Token/)
+  assert.deepEqual(errors,[])
+})
+
+test('cup filters use billed routes, support model search and multiselect, and survive tab changes', async t => {
+  const {page,errors} = await localPage(t)
+  page.setDefaultTimeout(4500)
+  await page.addStyleTag({url:'/shared/arena.css'})
+  await page.evaluate(async () => {
+    const {createUsageModal} = await import('/shared/usage-modal.js')
+    const calls = ['flyingrtx|workbuddy_4080:kimi-k3.2-flash','flyingrtx|workbuddy_4080:hy4.1-flash',
+      'flyingrtx|dashscope:kimi-k3.2-flash','openai|gpt-4o','openai|gpt-4o'].map((model,i) => ({
+      model,seq:i+1,seat:String(i+1),turn:1,seconds:i+1,input_tokens:(i+1)*100,output_tokens:5,
+      failed:i===1?'TimeoutError':i===3?'TimeoutError · 本地接管':'',
+    }))
+    const modal = createUsageModal({game:'tank'})
+    const data = {match:{id:-2},models:{},currentOnly:true,calls,matches:[]}
+    modal.open(data)
+    window.liveUpdate = () => modal.update({...data,calls:[...calls,{...calls[1],seq:6}]})
+  })
+  const field = key => page.locator(`[data-um="${key}"]`)
+  const count = () => page.locator('.um-metrics dd').nth(2).innerText()
+  const pick = key => page.locator('.um-choices label:visible').filter({hasText:key})
+  assert.equal(await field('scope-all').count(),0)
+  await field('provider').selectOption({label:'FlyingRTX · WorkBuddy 4080'})
+  assert.equal(await count(),'2')
+  await field('models').click()
+  assert.equal(await page.locator('.um-choices label:visible').count(),2)
+  await field('search').fill('KIMI')
+  assert.equal(await page.locator('.um-choices label:visible').count(),1)
+  assert.ok(await pick('kimi').locator('svg').count())
+  await pick('kimi').click()
+  assert.equal(await count(),'1')
+  assert.equal(await page.locator('.um-metrics dd').nth(1).innerText(),'105')
+  await field('search').fill('')
+  await pick('hy4').click()
+  assert.equal(await count(),'2')
+  await page.keyboard.press('Escape')
+  assert.equal(await field('search').isVisible(),false)
+  await field('tab-errors').click()
+  assert.equal(await page.locator('.um-item').count(),1)
+  await field('tab-calls').click()
+  await field('status').selectOption('failed')
+  assert.equal(await page.locator('.um-item').count(),1)
+  await page.evaluate(() => window.liveUpdate())
+  assert.equal(await count(),'2')
+  assert.equal(await field('status').inputValue(),'failed')
+  await field('reset').click()
+  assert.equal(await count(),'6')
+  await field('status').selectOption('degraded')
+  assert.equal(await count(),'1')
+  assert.match(await page.locator('.um-item').innerText(),/降级/)
+  for (const width of [320,390,768,1280]) {
+    await page.setViewportSize({width,height:780})
+    await field('models').click()
+    assert.ok(await page.locator('.um-facets').evaluate(el => {
+      const box = el.querySelector('.um-pick').getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth+1
+    }), 'filter width '+width)
+    await field('models').click()
+  }
+  assert.deepEqual(errors,[])
+})
+
+test('history filters per receipt, excludes unreadable matches, and retries without refetching good rows', async t => {
+  const {page,errors} = await localPage(t)
+  page.setDefaultTimeout(4500)
+  const requests = []
+  await page.route('**/api/games/tetris/calls?*',route => {
+    requests.push(new URL(route.request().url()).searchParams.getAll('id'))
+    const success = {model:'openai|gpt-4o',input:20,output:5,seconds:2,cached:10,reasoning:3,failed:false}
+    const by_match = {2:[success,{...success,model:'openrouter|gpt-4o',failed:true,input:500}]}
+    if (requests.length > 1) by_match[3] = [{...success,input:60,failed:true}]
+    return route.fulfill({json:{by_match}})
+  })
+  await page.evaluate(async () => {
+    const {createUsageModal} = await import('/shared/usage-modal.js')
+    const modal = createUsageModal({game:'tetris'})
+    const calls = [1,2].map(seq=>({seq,seat:'A',turn:1,model:'openai|gpt-4o',input_tokens:10,
+      output_tokens:5,seconds:seq,failed:seq===1?'timeout':''}))
+    const matches = [1,2,3].map(id=>({id,latest:2,usage:{count:id===3?1:2,input:999,output:1}}))
+    modal.open({match:matches[0],matches,calls,models:{}})
+  })
+  const field = key => page.locator(`[data-um="${key}"]`)
+  const values = () => page.locator('.um-metrics dd').allTextContents()
+  await field('tab-calls').click()
+  await field('status').selectOption('success')
+  assert.match(await page.locator('.um-item').innerText(),/重试成功/)
+  await field('scope-all').click()
+  await field('retry').waitFor()
+  await field('provider').selectOption({label:'OpenAI'})
+  await field('status').selectOption('success')
+  assert.deepEqual((await values()).slice(1),['40','2','33.3%','2.00s'])
+  assert.equal(await page.locator('.um-item').count(),2)
+  assert.equal(await page.locator('[data-bin]').count(),2)
+  await field('status').selectOption('failed')
+  assert.deepEqual((await values()).slice(1,3),['15','1'])
+  await field('retry').click()
+  await field('provider').locator('option:has-text("OpenAI")').waitFor({state:'attached'})
+  assert.deepEqual((await values()).slice(1,3),['80','2'])
+  assert.equal(await page.locator('.um-item').count(),2)
+  await field('reset').click()
+  assert.deepEqual((await values()).slice(1,3),['625','5'])
+  assert.deepEqual(requests,[['2','3'],['3']])
+  assert.deepEqual(errors,[])
+})
+
+test('public tank portraits never become synthetic providers or duplicate per-seat options', async t => {
+  const {page,errors} = await localPage(t)
+  await page.evaluate(async () => {
+    const {createUsageModal} = await import('/shared/usage-modal.js')
+    const modal = createUsageModal({game:'tank'})
+    const calls = ['cast-A|kimi','cast-B|kimi'].map((model,i) => ({
+      model, seq:i+1, seat:'AB'[i], turn:1, input_tokens:100, output_tokens:20,
+    }))
+    modal.open({match:{id:7},models:{'cast-A|kimi':'Kimi','cast-B|kimi':'Kimi'},calls,matches:[]})
+  })
+  assert.equal(await page.locator('[data-um=provider]').count(),0)
+  await page.locator('[data-um=models]').click()
+  assert.equal(await page.locator('.um-choices label').count(),1)
+  await page.locator('.um-choices label').click()
+  assert.equal(await page.locator('.um-item').count(),2)
+  assert.deepEqual(errors,[])
+})
+
+test('StarOrbit ledger uses the same status, billing and model filters for history', async t => {
+  const {page,errors} = await localPage(t)
+  await page.evaluate(async () => {
+    const {createUsageFilters} = await import('/shared/usage-filters.js')
+    const {historySummary} = await import('/shared/usage-data.js')
+    const {historyMetrics} = await import('/games/starorbit/reports.js')
+    const filters = createUsageFilters()
+    const ledger = new Map([[9,historySummary([
+      {model:'openrouter|gpt-4o',input:31,output:4,seconds:1,billing:{usd:.15}},
+      {model:'openai|gpt-4o',input:210,output:15,seconds:5,failed:true},
+    ])]])
+    const draw = () => {
+      const bar = filters.prepare(ledger.get(9).parts,{},draw)
+      const history = historyMetrics([{id:9}],ledger,bar.include,{
+        row:(k,v)=>k+v,action:()=>'',fmt:String,info:String,
+      })
+      document.body.innerHTML = bar.html + history
+      bar.bind(document.body)
+    }
+    draw()
+  })
+  const summary = page.locator('.meter')
+  await page.locator('[data-um=provider]').selectOption({label:'OpenRouter'})
+  assert.match(await summary.innerText(),/35[\s\S]+1\.00s/)
+  await page.locator('[data-um=reset]').click()
+  await page.locator('[data-um=status]').selectOption('failed')
+  assert.match(await summary.innerText(),/225[\s\S]+5\.00s/)
   assert.deepEqual(errors,[])
 })

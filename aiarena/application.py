@@ -23,7 +23,11 @@ from aiarena.registry import PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, schema
 from aiarena.rooms import service as rooms
 
 
-def usage_rows(db, params, *, orbit=False, owner=False):
+# Only the outcome crosses the public boundary. Never return the error text.
+_DEGRADED = "CASE WHEN failed != '' THEN failed LIKE '% · 本地接管' ELSE 0 END"
+
+
+def usage_rows(db, params, *, orbit=False, owner=False, game=None):
     """Batch history pricing without loading responses, thoughts or game frames."""
     ids = list(dict.fromkeys(int(i) for i in params["id"]))
     if not 1 <= len(ids) <= 40 or any(i < 1 or i >= 2**63 for i in ids):
@@ -34,13 +38,21 @@ def usage_rows(db, params, *, orbit=False, owner=False):
         else "input_tokens,output_tokens,cached_tokens,created,reasoning_tokens"
     )
     placeholders = ",".join("?" for _ in ids)
+    bound = ""
+    if game == "mafia" and not owner:
+        # No new model/status choices for a turn still hidden in public_calls.
+        bound = " AND turn <= (SELECT latest FROM matches WHERE id=calls.match_id)"
     groups = {mid: [] for mid in ids}
     router_rows = []
-    for seq, mid, model, inp, out, cached, stamp, reasoning in db.execute(
-        f"SELECT seq,match_id,model,{fields} FROM calls WHERE match_id IN ({placeholders})", ids
+    for seq, mid, model, inp, out, cached, stamp, reasoning, seconds, failed, degraded in db.execute(
+        f"SELECT seq,match_id,model,{fields},seconds,failed != '',{_DEGRADED} "
+        f"FROM calls WHERE match_id IN ({placeholders}){bound} ORDER BY match_id,seq", ids
     ):
         row = {"model": model, "input": inp, "output": out, "cached": cached, "stamp": stamp}
-        if orbit:
+        row.update(seconds=seconds, failed=bool(failed))
+        if degraded:
+            row["degraded"] = True
+        if orbit or reasoning is not None:
             row["reasoning"] = reasoning
         if (model or "").startswith("openrouter|"):
             row.update(seq=seq, reasoning=reasoning)
@@ -113,7 +125,7 @@ def public_calls(db, game, mid, after):
         bound = " AND turn <= (SELECT latest FROM matches WHERE id=?1)"
         fields += f",{RETRIED} AS retried"
     cursor = db.execute(
-        f"SELECT {fields}, coalesce(failed != '', 0) AS failed FROM calls "
+        f"SELECT {fields}, coalesce(failed != '', 0) AS failed, {_DEGRADED} AS degraded FROM calls "
         f"WHERE match_id=?1 AND seq>?2{bound} ORDER BY seq {order}",
         (mid, after),
     )
@@ -146,6 +158,7 @@ def viewer_calls(rows, role):
             "cached_tokens",
             "billing",
             "retried",
+            "degraded",
         }
         rows = [
             {k: v for k, v in row.items() if k in public_fields}
@@ -255,7 +268,7 @@ class Application:
         reader = self.public_archives[game]
         if params.get("usage") == ["1"]:
             with reader.snapshot():
-                result = usage_rows(reader.db, params, orbit=orbit, owner=role == "owner")
+                result = usage_rows(reader.db, params, orbit=orbit, owner=role == "owner", game=game)
                 if game == "tank" and role != "owner":
                     public_program_calls(reader.db, result["by_match"])
                 return result

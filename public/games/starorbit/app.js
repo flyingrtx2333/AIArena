@@ -11,8 +11,9 @@ import { localPath, english } from '../../shared/locale.js'
 import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from '../../shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '../../shared/speed-menu.js'
 import { campaignAt, headline, countryTitle, finalOutcome, firstContacts } from './director.js'
-import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
-import { fillHistoryCosts } from '../../shared/history-costs.js'
+import { metrics, historyMetrics, leaderboard, recap, seasons, settlement } from './reports.js'
+import { createUsageFilters } from '../../shared/usage-filters.js'
+import { fillHistoryCosts, historySummaries } from '../../shared/history-costs.js'
 import { modelPlanets } from './system.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
 import { BRAND_SVGS, matchModelBrand, brandSvg } from '../../logos.js'
@@ -1192,6 +1193,8 @@ function open(name, value, view='orbit') {
   if (name === 'new' && panel !== 'providers' && !pmFromNew) draft = null
   if (name === 'new') pmFromNew = false
   if (name === 'usage') {
+    usageFilters.reset()
+    usageHistory = null
     scope = fog || ''
     phase = ''
     chosenTurn = 0
@@ -1908,6 +1911,8 @@ function system(i) {
   if(battle?.action) return firingLine(battle)+'<div id="after-action" hidden>'+html+'</div>'
   return html
 }
+const usageFilters = createUsageFilters()
+let usageHistory = null, usageBar
 let callRows = [],
   callCount = -1,
   scope = '',
@@ -3001,7 +3006,8 @@ let rankSort = 'score'
 function drawPanel() {
   galaxy.previewRoute()
   const top = $('body').scrollTop
-  const expanded = $('body').querySelectorAll('details[open]')
+  const expanded = $('body').querySelectorAll('details[open]:not(.um-facets details)')
+  const activeFilter = document.activeElement?.closest('.um-facets') && document.activeElement.dataset.um
   let title = '',
     html = ''
   if (panel === 'thought') {
@@ -3056,9 +3062,25 @@ function drawPanel() {
     const budget=target?'<section class="allocation">'+tokenRow('整局预算', match().usage?.tokens, target, ' Token')+
       '<progress max="'+target+'" value="'+(match().usage?.tokens||0)+'"></progress>'+
       (editable?'<label class="row">调整预算<select id="adjust-budget">'+budgetOptions(target)+'</select></label>':'')+'</section>':''
-    html = budget+metrics({ callRows, fog, scope, frames, ids, mid, status, chosenTurn, phase, callCount }, {
-      esc, row, info, action, fmt, stardate, color, crest, label, empireName, resolveNames, match, phases, thoughtText
+    const history = !fog && usageHistory
+    const visible = history ? [...(history.data?.values() || [])].flatMap(m => m.parts || [])
+      : callRows.filter(r => !fog || fog === r.seat)
+    usageBar = usageFilters.prepare(visible, status.models, () => {
+      chosenTurn = 0
+      phase = ''
+      scope = fog || ''
+      drawPanel()
     })
+    const { include } = usageBar
+    const tabs = fog ? '' : '<div class="tabs">' +
+      action('usageHistory','当前对局 #' + mid,'current',history ? '' : 'active') +
+      action('usageHistory','全部历史','all',history ? 'active' : '') + '</div>'
+    html = tabs + usageBar.html + (history
+      ? historyMetrics(history.matches, history.data, include, {row,action,info,fmt})
+      : budget + metrics({
+        callRows:include ? visible.filter(include) : visible, filtered:!!include,
+        fog, scope, frames, ids, mid, status, chosenTurn, phase, callCount,
+      }, {esc,row,info,action,fmt,stardate,color,crest,label,empireName,resolveNames,match,phases,thoughtText}))
   }
   if (panel === 'atlas') {
     title = '星系图鉴 · ' + state().stars.length
@@ -3189,6 +3211,13 @@ function drawPanel() {
   if (glyph) headingEl.insertAdjacentHTML('afterbegin', icon(glyph))
   headingEl.title = title
   $('body').innerHTML = html
+  if (panel === 'usage') {
+    usageBar.bind($('body'))
+    if (activeFilter) $('body').querySelector(`[data-um="${activeFilter}"]`)?.focus({preventScroll:true})
+  } else {
+    $('body').onpointerdown = null
+    usageBar = usageHistory = null
+  }
   if (panel === 'archive') fillHistoryCosts($('body'), 'starorbit', status.matches)
   if($('adjust-budget'))$('adjust-budget').onchange=async e=>{
     await control('budget',{targetTokens:+e.target.value})
@@ -3402,6 +3431,17 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'pmRetry') return saveProvider()
   if (['remove', 'test', 'testEnabled', 'catalog'].includes(act)) return manage(act)
+  if (act === 'usageHistory' && !fog) {
+    usageFilters.reset()
+    usageHistory = key === 'all' ? { matches:status.matches } : null
+    drawPanel()
+    const snapshot = usageHistory
+    if (snapshot) {
+      snapshot.data = await historySummaries('starorbit',snapshot.matches,match(),callRows)
+      if (snapshot === usageHistory && panel === 'usage') drawPanel()
+    }
+    return
+  }
   if (act === 'stats') {
     while (syncing) await new Promise((r) => setTimeout(r, 60))
     await sync(+key)
@@ -3452,7 +3492,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'thought') return open('thought', key)
   if (act === 'exportThoughts') {
     const entries = callRows
-      .filter((r) => r.thought && (!fog || fog === r.seat) && (!scope || scope === r.seat))
+      .filter((r) => r.thought && (!usageBar?.include || usageBar.include(r)) && (!fog || fog === r.seat) && (!scope || scope === r.seat))
       .reverse()
       .map((r) => ({ ...r, date: stardate(r.turn), nation: label(r.seat) }))
     const link = document.createElement('a')

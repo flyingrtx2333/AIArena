@@ -1,5 +1,6 @@
 import { tokenHTML } from '../../shared/token-format.js'
 import { estimate, charge, costLabel, costNote, usdCny, reviewed } from '../../shared/pricing.js'
+import { historyUsage, tokens } from '../../shared/usage-data.js'
 import { territoryTarget, finalOutcome } from './director.js'
 
 function diagnostic(r, info) {
@@ -10,7 +11,20 @@ function diagnostic(r, info) {
   return info(parts.filter(Boolean).join(' · '))
 }
 
-export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosenTurn, phase, callCount }, {
+export function historyMetrics(matches, summaries, include, { row, action, info, fmt }) {
+  if (!summaries) return info('正在读取历史用量…')
+  const { total, models, unavailable } = historyUsage(matches, summaries, include)
+  return `<section class="meter">
+    <div class="headline"><span>${models.length} 局 · Tokens</span><b>${tokenHTML(tokens(total))}</b></div>
+    <div class="numbers"><div>输入<strong>${tokenHTML(total.input)}</strong></div><div>输出<strong>${tokenHTML(total.output)}</strong></div><div>调用次数<strong>${fmt(total.count)}</strong></div></div>
+    ${row('费用 · 人民币', costLabel(total.cost))}
+    ${row('失败请求', total.failed + ' / ' + total.count)}
+    ${row('累计耗时', total.seconds.toFixed(2) + 's')}</section>
+    ${unavailable ? action('usageHistory', unavailable + ' 局明细读取失败 · 重试', 'all','row') : ''}
+    ${models.map(m => action('stats', `#${m.turn}　${m.count} 次 · ${fmt(tokens(m))} Token · ${costLabel(m.cost)}`, m.turn,'row')).join('')}`
+}
+
+export function metrics({ callRows, filtered, fog, scope, frames, ids, mid, status, chosenTurn, phase, callCount }, {
   esc, row, info, action, fmt, stardate, color, crest, label, empireName, resolveNames, match, phases, thoughtText
 }) {
   const rows = callRows.filter((r) => !fog || r.seat === fog)
@@ -32,7 +46,8 @@ export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosen
   const breakdown = (fog ? [fog] : ids)
     .map((c) => [c, total(rows.filter((r) => r.seat === c))])
     .sort((a, b) => b[1] - a[1])
-  const decisions = frames.flatMap(f => Object.entries(f.trace || {}))
+  // Frame-only actions aren't attributable to a particular billed request.
+  const decisions = filtered ? [] : frames.flatMap(f => Object.entries(f.trace || {}))
     .filter(([c]) => (!fog || fog === c) && (!scope || scope === c))
     .map(([, t]) => t)
   const fixes = decisions.filter(t => t.preflight)

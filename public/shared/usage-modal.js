@@ -1,7 +1,8 @@
 import { formatTokens, tokenHTML } from './token-format.js'
 import { rateFor, unitPrice, usdCny, fxSource, reviewed, money, costLabel, costNote, billingNote, billingSource } from './pricing.js'
 import { currentUsage, historyUsage, shares, tokens, yuan } from './usage-data.js'
-import { historyCosts } from './history-costs.js'
+import { historySummaries } from './history-costs.js'
+import { createUsageFilters, modelLabel, providerLabel } from './usage-filters.js'
 import { escHtml, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
 import { BRAND_META, matchModelBrand } from '/logos.js'
 
@@ -12,44 +13,6 @@ function fmtNum(n) {
 function fmtSec(n) {
   const v = Number(n || 0)
   return v >= 10 ? `${v.toFixed(1)}s` : `${v.toFixed(2)}s`
-}
-
-const PROVIDER_LABELS = {
-  flyingrtx: 'FlyingRTX',
-  tencent: '腾讯云 TokenHub · 境内',
-  'tencent-intl': '腾讯云 TokenHub · 新加坡',
-  tokenhub: 'TokenHub.com',
-  bailian: '阿里百炼 · 北京',
-  'bailian-intl': '阿里百炼 · 新加坡',
-  openai: 'OpenAI',
-  deepseek: 'DeepSeek',
-  gemini: 'Google AI Studio',
-  openrouter: 'OpenRouter',
-  anthropic: 'Anthropic',
-  siliconflow: '硅基流动',
-  zhipu: '智谱 GLM',
-  volcengine: '火山方舟',
-  nvidia: 'NVIDIA',
-}
-
-function modelLabel(models, key) {
-  if (!key || key === 'local') return '本地启发式'
-  return models?.[key] || key.split('|').pop()
-}
-
-function providerLabel(models, key) {
-  const raw = String(key)
-  const bar = raw.indexOf('|')
-  if (bar <= 0) return ''
-  const provider = raw.slice(0, bar)
-  const rawModel = raw.slice(bar + 1)
-  const full = String(models?.[key] || '')
-  const base = full.includes(' / ') ? full.split(' / ')[0] : PROVIDER_LABELS[provider] || provider
-  if (provider === 'flyingrtx' && rawModel.includes(':')) {
-    const source = rawModel.slice(0, rawModel.indexOf(':'))
-    return source ? `${base} · ${source}` : base
-  }
-  return base
 }
 
 const collator = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'})
@@ -260,7 +223,7 @@ function bindWheel(root,order) {
   }
 }
 
-function table(rows,{ history, calls, active, failure, unit, expanded, diagnostics, sort, usageOnly }) {
+function table(rows,{ history, calls, active, unit, expanded, diagnostics, sort, usageOnly }) {
   const usageLabel = calls ? exactUsage : tokenHTML
   const max = rows.reduce((n,r) => Math.max(n,tokens(r)),1)
   return `<table class="um-table${diagnostics ? ' um-diagnostics' : ''}">
@@ -285,7 +248,7 @@ function table(rows,{ history, calls, active, failure, unit, expanded, diagnosti
           </span>`
       const outcome = calls
         ? `<td>${r.failed
-          ? `<em>${diagnostics && r.error ? escHtml(r.error) : r.retry ? '重试失败' : failure}</em>`
+          ? `<em>${r.status === 'degraded' ? '降级' : diagnostics && r.error ? escHtml(r.error) : r.retry ? '重试失败' : '失败'}</em>`
           : r.retry ? '重试成功' : '成功'}</td>`
         : `<td>${fmtNum(r.count)}</td><td class="um-failed">${r.failed ? `<em>${fmtNum(r.failed)}</em>` : '0'}
           ${diagnostics && r.failed ? `<small>失败累计 ${r.failedSeconds.toFixed(2)}s</small>` : ''}</td>`
@@ -440,12 +403,12 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   document.body.appendChild(root)
 
   const unit = game === 'mafia' ? '阶段' : '回合'
-  const failure = ['tank','tetris','mafia'].includes(game) ? '失败' : '失败 / 降级'
+  const facets = createUsageFilters()
   let ctx = { match:null, matches:[], calls:[], models:{} }
   let scope = 'current', tab = 'models', metric, filter, expanded
   let seat = '', phase = '', sorts = {}
   let prices = false, details = false, limit = 40
-  let lastView, costs, revision = 0, opener, exchange
+  let lastView, summaries, revision = 0, opener, exchange
   const query = selector => root.querySelector(selector)
   function selectTab(key,selection = null) {
     if (key === 'models' || selection) {
@@ -457,6 +420,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     limit = 40
   }
   function resetView() {
+    facets.reset()
     prices = details = false
     metric = null
     selectTab('models')
@@ -563,7 +527,14 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   function drawOverview(content,all,tableKey,sort) {
     const { match, matches, models, calls, usageOnly } = ctx
     const diagnostics = !all && ctx.diagnostics
-    const data = all ? historyUsage(matches,costs) : currentUsage(calls,usageOnly)
+    const receipts = all ? [...(summaries?.values() || [])].flatMap(item => item.parts || []) : calls
+    const controlsBar = facets.prepare(receipts, models, () => {
+      seat = phase = ''
+      selectTab(tab)
+      draw(true)
+    })
+    const data = all ? historyUsage(matches,summaries,controlsBar.include)
+      : currentUsage(calls,usageOnly,controlsBar.include,game)
     const { total } = data
     const showCalls = !all && tab !== 'models'
     const identities = new Map()
@@ -596,16 +567,6 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       })
       for (const r of data.models) r.color = colors.get(r.turn) || '#8190a8'
     }
-    if (showCalls && game === 'tetris') {
-      const attempts = new Set()
-      // Calls are newest first. Count attempts before filtering or pagination.
-      for (let i = data.calls.length - 1; i >= 0; i--) {
-        const r = data.calls[i]
-        const key = [r.turn, r.seat, r.model].join(':')
-        r.retry = attempts.has(key)
-        attempts.add(key)
-      }
-    }
     let rows = showCalls ? data.calls : data.models
     if (diagnostics && !showCalls && !sort) rows.sort((a,b)=>b.failedSeconds-a.failedSeconds || b.longest-a.longest)
     if (tab === 'errors') rows = rows.filter(r => r.failed)
@@ -637,6 +598,9 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     if (total.failed || tab === 'errors') tabs.push(['errors',all ? '异常对局' : '异常',all ? data.models.filter(r => r.failed).length : total.failed])
     const warnings = [total.cost && costNote(total.cost),total.missing && fmtNum(total.missing) + ' 次用量不全'].filter(Boolean)
     content.innerHTML = `
+      ${controlsBar.html}
+      ${all && !summaries ? '<div class="um-warning" role="status">正在读取历史用量…</div>' : ''}
+      ${data.unavailable ? `<div class="um-warning" role="status">${data.unavailable} 局明细读取失败${controlsBar.include?'，未计入筛选结果':''} <button data-um="retry">重试</button></div>` : ''}
       ${headline(total,usageOnly)}
       ${total.count ? `<div class="um-charts">${histogram(data,all ? '对局' : unit,filter,usageOnly)}${distribution(order,mode,usageOnly)}</div>` : ''}
       <div class="um-tools">
@@ -650,9 +614,12 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       ${details ? breakdown(total,usageOnly) + (warnings.length ? `<div class="um-warning">${escHtml(warnings.join(' · '))}</div>` : '') : ''}
       ${filter ? `<button data-um="clear">${escHtml(filter.label)} · ${rows.length} ${all ? '局' : '次调用'} ${icon('close')}</button>` : ''}
       ${controls}
-      ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure:usageOnly ? '失败' : failure,unit,expanded,diagnostics,sort,usageOnly })
+      ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,unit,expanded,diagnostics,sort,usageOnly })
         : `<div class="um-empty">${tab === 'errors' ? '暂无异常' : '暂无调用记录'}</div>`}
       ${rows.length > limit ? `<button data-um="more">加载更多 · ${limit} / ${fmtNum(rows.length)} ${icon('down')}</button>` : ''}`
+    controlsBar.bind(content)
+    const retry = query('[data-um=retry]')
+    if (retry) retry.onclick = () => render(true)
     if (controls) {
       const apply = () => { expanded = null; limit = 40; draw() }
       const player = query('[data-um=seat]')
@@ -705,12 +672,12 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     if (!force && signature === lastView) return
     lastView = signature
     const version = ++revision
-    costs = null
+    if (force || scope !== 'all') summaries = null
     draw(force, !force)
     if (scope === 'all') {
-      historyCosts(game,ctx.matches,ctx.match,ctx.calls).then(result => {
+      historySummaries(game,ctx.matches,ctx.match,ctx.diagnostics ? null : ctx.calls).then(result => {
         if (version !== revision || root.hidden) return
-        costs = result
+        summaries = result
         draw()
       })
     }
@@ -721,7 +688,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       e.stopPropagation()
       close()
     } else if (e.key === 'Tab') {
-      const items = root.querySelectorAll('button,select,a[href],summary,[tabindex="0"]')
+      const items = [...root.querySelectorAll('button:enabled,select,input,a[href],summary,[tabindex="0"]')].filter(el => el.getClientRects().length)
       const first = items[0], last = items[items.length-1]
       if (e.shiftKey && e.target === first || !e.shiftKey && e.target === last) {
         e.preventDefault()
@@ -731,7 +698,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     }
   })
   function update(next) {
-    if (next && ctx.match?.id !== next.match?.id) selectTab('models')
+    if (next && ctx.match?.id !== next.match?.id && scope === 'current') resetView()
     ctx = next || ctx
     if (!root.hidden) render()
   }
