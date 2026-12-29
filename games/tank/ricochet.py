@@ -66,13 +66,6 @@ def create(seed, seats, max_turns):
     return st
 
 
-def suggest(st, seat):
-    """Legacy local-only entry point for replay tools."""
-    from games.tank.bots import choose_local_action
-
-    return choose_local_action(st, seat)[0]
-
-
 def action_warning(state, seat, action, *, check_stall=True, arena=None):
     """Review exactly one proposed order. No opponent orders or candidate search."""
     if not action["fire"] and not state["shells"] and action["move"] is None:
@@ -122,96 +115,6 @@ def action_warning(state, seat, action, *, check_stall=True, arena=None):
         if distance < MOVE_DIST * .1:
             return f"移动受阻，{prefix}受墙或车体阻挡，实际仅移动{distance:.2f}。"
     return ""
-
-
-def command(data):
-    """Deprecated legacy replay adapter. Live submissions use turn_tool.parse."""
-    raw_fire = data.get("fire", True)
-    if isinstance(raw_fire, bool):
-        fire = raw_fire
-    elif isinstance(raw_fire, (int, float)):
-        fire = bool(raw_fire)
-    elif isinstance(raw_fire, str):
-        fire = raw_fire.strip().lower() not in ("false", "0", "no", "off", "")
-    else:
-        fire = bool(raw_fire)
-
-    raw_aim = data.get("aim")
-    if fire:
-        aim = int(raw_aim) % 360
-    elif raw_aim is None or (
-        isinstance(raw_aim, str) and raw_aim.strip().lower() in ("", "none", "null")
-    ):
-        aim = None
-    else:
-        aim = int(raw_aim) % 360
-
-    raw_move = data.get("move")
-    if (
-        raw_move is None
-        or raw_move is False
-        or raw_move == -1
-        or isinstance(raw_move, str)
-        and raw_move.strip().lower() in ("", "-1", "stay", "hold", "none", "null")
-    ):
-        move = None
-    else:
-        move = int(raw_move) % 360
-
-    return {
-        "fire": fire,
-        "aim": aim,
-        "move": move,
-        "plan": str(data.get("plan", ""))[:60],
-        "radio": str(data.get("radio", ""))[:40],
-    }
-
-
-def parse_reply(text):
-    """Deprecated pipe/JSON replay adapter for historical orders."""
-    raw = (text or "").strip()
-    if not raw:
-        return None
-    # Strip optional markdown code fences
-    cleaned = raw.strip("`").strip()
-    if cleaned.lower().startswith("json"):
-        cleaned = cleaned[4:].strip()
-    for line in cleaned.splitlines():
-        s = line.strip()
-        if not s or s.startswith(("{", "}")):
-            continue
-        if s.count("|") >= 2:
-            parts = [p.strip() for p in s.split("|", 4)]
-            f_raw = parts[0].lower()
-            if f_raw in ("0", "1", "true", "false"):
-
-                def _opt(v):
-                    return (
-                        None
-                        if (not v or v.lower() in ("-", "null", "none", "stay", "hold"))
-                        else v
-                    )
-
-                return command(
-                    {
-                        "fire": f_raw in ("1", "true"),
-                        "aim": _opt(parts[1]),
-                        "move": _opt(parts[2]),
-                        "plan": "" if len(parts) < 4 or parts[3] == "-" else parts[3],
-                        "radio": "" if len(parts) < 5 or parts[4] == "-" else parts[4],
-                    }
-                )
-    # Fallback: extract JSON object
-    import json
-    import re
-
-    m = re.search(r"\{.*\}", raw, re.DOTALL)
-    if m:
-        try:
-            return command(json.loads(m.group(0)))
-        except (ValueError, KeyError, TypeError):
-            return None
-    return None
 
 
 def step(state, actions):
