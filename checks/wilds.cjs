@@ -721,10 +721,34 @@ async function browserTest() {
                   winner: '',
                   result: finishedResult,
                   created: 1700000000,
+                  usage: { count: 1, failed: 0 },
                   config: {
                     scenario: 'joint',
                     models: { 小栎: defaultModel, 阿澈: defaultModel, 南星: defaultModel },
                   },
+                },
+              ],
+            },
+          }),
+        )
+        await page.route('**/api/games/wilds/calls**', (route) =>
+          route.fulfill({
+            json: {
+              rows: [
+                {
+                  seq: 1,
+                  turn: 1,
+                  seat: '小栎',
+                  model: defaultModel,
+                  input_tokens: 900,
+                  output_tokens: 180,
+                  reasoning_tokens: 60,
+                  cached_tokens: 0,
+                  seconds: 2.1,
+                  created: 1700000010,
+                  failed: '',
+                  thought: '',
+                  response: '{"act":"build"}',
                 },
               ],
             },
@@ -759,6 +783,13 @@ async function browserTest() {
         assert.equal(await page.locator('#people .model-logo').count(), 3)
         assert.equal(await page.locator('#people .actor-face img').count(), 3)
         assert.equal(await page.locator('#tags .model-logo').count(), 3)
+        assert(await page.isVisible('#usageBtn'))
+        await page.click('#usageBtn')
+        await page.waitForSelector('#shared-usage-modal:not([hidden])')
+        const usageText = await page.innerText('#shared-usage-modal')
+        assert(usageText.includes('AI 用量') && usageText.includes('1.08K') && usageText.includes('调用次数\n1'), usageText.slice(0, 300))
+        await page.click('#shared-usage-modal [data-um="close"]')
+        await page.waitForSelector('#shared-usage-modal', { state: 'hidden' })
         await page.click('#liveFinish')
         await page.waitForFunction(() => document.querySelector('#matchLabel').textContent.includes('手动结束'))
         assert.equal(controls.at(-1).action, 'finish')

@@ -1,6 +1,7 @@
 import { t } from '/shared/locale.js'
 import { matchModelBrand, brandSvg } from '/logos.js'
 import { createModelPicker, shortModelName } from '/shared/providers-modal.js'
+import { createUsageModal } from '/shared/usage-modal.js'
 import { B, R, H, CHUNK, clamp, mix } from './world.js'
 import {
   steps,
@@ -239,6 +240,16 @@ export function spectate(world, scene, game) {
     }
   }
   const picker = createModelPicker()
+  const usage = createUsageModal({
+    game: 'wilds',
+    seatColors: { 小栎: '#e36a30', 阿澈: '#167f96', 南星: '#9453ab' },
+  })
+  const usageData = () => ({
+    match: activeMatch,
+    matches: serverStatus?.matches || [],
+    models: serverStatus?.models || modelLabels,
+    calls: matchCalls,
+  })
   const modes = [...$('modes').children]
   const rows = actors.map((p, i) => {
     const row = control(
@@ -414,12 +425,14 @@ export function spectate(world, scene, game) {
             ? t('已暂停') + ' · ' + t('回合') + ' ' + turns.length
             : t('待开始')
       label.textContent = '#' + activeMatch.id + ' · ' + scenarioLabel + ' · ' + stateText
+      $('usageBtn').hidden = false
       $('liveToggle').textContent = t(activeRun ? '暂停' : '开始')
       $('liveToggle').disabled = !liveNow || busy
       $('liveStep').disabled = !liveNow || busy || activeRun
       $('liveFinish').disabled = !liveNow || busy
     } else {
       dot.hidden = true
+      $('usageBtn').hidden = true
       label.textContent = t(modeNames[mode] || mode)
       $('liveToggle').disabled = true
       $('liveStep').disabled = true
@@ -934,6 +947,38 @@ export function spectate(world, scene, game) {
     if (!res.ok) throw new Error(data.error || '操作失败')
     return data
   }
+  let matchCalls = [],
+    callsPromise = null
+  async function syncCalls(force = false) {
+    if (!serverMode || !activeMatch) return
+    const expected = activeMatch.usage?.count || 0
+    if (!force && expected <= matchCalls.length) return
+    if (callsPromise) return callsPromise
+    const id = activeMatch.id
+    const after = matchCalls.at(-1)?.seq || 0
+    callsPromise = (async () => {
+      try {
+        const res = await fetch('/api/games/wilds/calls?id=' + id + '&after=' + after, {
+          cache: 'no-store',
+        })
+        if (!res.ok || activeMatch?.id !== id) return
+        const data = await res.json()
+        if (Array.isArray(data.rows) && data.rows.length) {
+          const seen = new Set(matchCalls.map((r) => r.seq))
+          for (const row of data.rows) {
+            if (!seen.has(row.seq)) {
+              seen.add(row.seq)
+              matchCalls.push(row)
+            }
+          }
+        }
+        usage.update(usageData())
+      } finally {
+        callsPromise = null
+      }
+    })()
+    return callsPromise
+  }
   async function loadServerMatch(wantedId = null, silent = false) {
     const res = await fetch('/api/games/wilds/status', { cache: 'no-store' })
     if (!res.ok) throw new Error('status')
@@ -948,7 +993,9 @@ export function spectate(world, scene, game) {
       if (!serverMode && !ready && turns.length) setTurn()
       return
     }
-    const frameChanged = !serverMode || targetId !== match.id || match.latest !== turns.length
+    const switchedMatch = !serverMode || targetId !== match.id
+    if (switchedMatch) matchCalls = []
+    const frameChanged = switchedMatch || match.latest !== turns.length
     serverMode = true
     live = false
     targetId = match.id
@@ -972,6 +1019,8 @@ export function spectate(world, scene, game) {
     } else {
       refresh()
     }
+    syncCalls(false).catch(() => {})
+    usage.update(usageData())
     if (data.error && targetId === data.id && !match.result) {
       $('problem').textContent = data.error
       $('problem').hidden = false
@@ -979,6 +1028,10 @@ export function spectate(world, scene, game) {
       $('problem').hidden = true
     }
     schedulePoll()
+  }
+  $('usageBtn').onclick = async () => {
+    await syncCalls(true).catch(() => {})
+    usage.open(usageData())
   }
   function schedulePoll() {
     clearTimeout(pollTimer)
