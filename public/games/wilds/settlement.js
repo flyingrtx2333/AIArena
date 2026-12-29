@@ -8,7 +8,7 @@ export const extended = (mode) => mode === 'lives' || local(mode)
 export const isLife = (mode) => extended(mode) || mode === 'days' || mode === 'feast'
 export const duration = (mode) => (extended(mode) ? continuationTurns : isLife(mode) ? dayTurns : rounds)
 export function settlement(mode, world = meadow()) {
-  const actors = residents()
+  const actors = residents(Boolean(world.open))
   function replay(edition) {
     replays[edition].forEach((choices, i) => {
       begin(actors, choices)

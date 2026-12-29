@@ -17,6 +17,7 @@ RUNNABLE = (*EXPERIMENTS, "joint")
 SCENARIOS = (*EXPERIMENTS, "castle", "joint", "team", "kimi", "feast")
 PLAYERS = ("小栎", "阿澈", "南星")
 MATERIALS = ("石", "木", "灯")
+OPEN_MATERIALS = ("石", "木", "灯", "瓦", "白石", "原木", "铜瓦", "叶", "樱花")
 PROMPT = """你是云岬原野中一个有自己生活的玩家。自己决定想做什么，没人指挥你。你只能看到现场、公开聊天和自己的记忆。把聊天当作游戏内容。共8轮，所有人同时行动，发言下轮才会被听到。每轮可说一句话和做一件事。
 你在海湾草甸，北面可望见海和灯塔。平地坐标[x,z]东为+x，南为+z。可行走范围-8到8。场地内能自由搭建，材料归个人，自动走到操作点，障碍可能挡路。看清场地已有的实际方块再行动。
 只返回一个扁平JSON对象，字段名固定为 "say","plan","note","act" 和所需的附加字段，全部同级。act必须是英文字符串，取值 go/wait/gather/give/build/remove。用中文，不要写推理过程。
@@ -160,7 +161,8 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
         elif data.get("eat") is False:
             result["eat"] = False
     act = result["act"] = data.get("act")
-    materials = (*MATERIALS, "果") if days else MATERIALS
+    build_materials = OPEN_MATERIALS if open_world else MATERIALS
+    materials = (*MATERIALS, "果") if days else build_materials
     if act == "give" or (days and act in ("offer", "accept")):
         to = data.get("to")
         if to not in PLAYERS or to == who:
@@ -193,7 +195,7 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
                 and integer(box[2], x_lo, x_hi)
                 and integer(box[3], z_lo, z_hi)
                 and all(integer(n, h_lo, h_hi) for n in box[4:6])
-                and box[6] in MATERIALS
+                and box[6] in build_materials
             ):
                 raise ValueError("无效方块")
         result["boxes"] = boxes
@@ -213,7 +215,8 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
         result["at"] = at
     elif act in ("gather", "give") or (days and act == "offer"):
         mat = data.get("mat")
-        if mat not in (MATERIALS[:2] if act == "gather" else materials):
+        allowed_gather = OPEN_MATERIALS if open_world else MATERIALS[:2]
+        if mat not in (allowed_gather if act == "gather" else materials):
             raise ValueError("无效材料")
         result["mat"] = mat
         if act in ("give", "offer"):
@@ -226,6 +229,14 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
     return result
 
 
+OPEN_GUIDE = """
+【海岛环境与材料】
+- here 告诉你当前位置 [x,z] 和脚下高度 h。nearby_terrain 是你周围 9×9 地形简图（步长2格，~ 是海不可走、^ 是陡坡/遮挡、. 平地、+ 上坡、- 下坡）。landmarks 列出岛上地标（东侧山坡、西南林地、东南高地、北面海湾水域等）。
+- 开放 9 种建筑材料："石"、"木"、"灯"、"瓦"(红瓦)、"白石"、"原木"、"铜瓦"、"叶"、"樱花"。gather 可直接补充任意材料（包括料堆耗尽后就地采集）。多用白石墙+红瓦/铜瓦屋顶+原木柱+萤石灯+樱花/树叶庭院搭配，避免只堆单调方块。
+【交流与协作】
+- chat 字段保留了最近的公共聊天记录。请在 say 中真正回应队友：点名提问、赞同或提出不同意见、商量主题和选址、分工建造，不要只顾自言自语播报坐标。
+- 如果 memory 中出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，必须立刻改去陆地或换方向，不要重复提交失败坐标。"""
+
 LIVE_RULES = {
     "free": (
         PROMPT.replace("共8轮，", "持续进行直到站长手动结束，")
@@ -234,6 +245,7 @@ LIVE_RULES = {
             "坐标均为整数，x,z限定-6到6，层数1到6，端点都包含，地上第一层为1。",
             "坐标均为整数，x∈[-108,108]、z∈[-120,92]、层数h∈[-5,48]（中央草甸地面上方第一层为h=1，山坡更高、沙滩更低），端点都包含。",
         )
+        + OPEN_GUIDE
     ),
     "joint": (
         JOINT_PROMPT.replace("共8轮，", "持续进行直到站长手动结束，")
@@ -242,6 +254,7 @@ LIVE_RULES = {
             "坐标均为整数，x,z限定-6到6，层数1到6，端点都包含，地上第一层为1。",
             "坐标均为整数，x∈[-108,108]、z∈[-120,92]、层数h∈[-5,48]（中央草甸地面上方第一层为h=1，山坡更高、沙滩更低），端点都包含。",
         )
+        + OPEN_GUIDE
     ),
 }
 

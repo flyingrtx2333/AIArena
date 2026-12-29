@@ -1,6 +1,6 @@
 import { lifeView, fruit, transfer, barter, finishLife } from './life.js'
 import { Y, Z, walkable, surface, grid, localView, witness, startWitnesses, visible } from './perception.js'
-import { B, World, R, H, index } from './world.js'
+import { B, World, R, H, SEA, index } from './world.js'
 import { edit, overlaps } from './play.js'
 
 export const people = ['小栎', '阿澈', '南星']
@@ -8,7 +8,17 @@ export const free = 'openrouter|nvidia/nemotron-3.5-super-vl:free'
 export const defaultModel = 'flyingrtx|workbuddy_4080:kimi-k3.2-flash'
 export const steps = 320
 export const rounds = 8
-const ids = { 石: B.brick, 木: B.wood, 灯: B.lamp }
+const ids = {
+  石: B.brick,
+  木: B.wood,
+  灯: B.lamp,
+  瓦: B.tile,
+  白石: B.chalk,
+  原木: B.log,
+  铜瓦: B.copper,
+  叶: B.green,
+  樱花: B.pink,
+}
 const goods = { ...ids, 果: fruit }
 const stock = { 石: [], 木: [] }
 for (let h = 3; h > 0; h--)
@@ -34,14 +44,23 @@ export function meadow(open = false) {
   w.changes.clear()
   w.owners = new Map()
   w.open = Boolean(open)
+  w.chat = w.open ? [] : null
   return w
 }
-export function residents() {
+export function residents(open = false) {
   return people.map((name, i) => {
     const bag = Array(20).fill(0)
     bag[B.brick] = 32
-    bag[B.wood] = 22
-    bag[B.lamp] = 3
+    bag[B.wood] = open ? 24 : 22
+    bag[B.lamp] = open ? 6 : 3
+    if (open) {
+      bag[B.tile] = 16
+      bag[B.chalk] = 16
+      bag[B.log] = 16
+      bag[B.copper] = 12
+      bag[B.green] = 12
+      bag[B.pink] = 12
+    }
     return {
       name,
       x: [-2.5, 0.5, 3.5][i],
@@ -69,7 +88,17 @@ function decodeOwner(id) {
   const x = Math.floor(col / W) - R
   return [x, zz - Z, y - Y + 1, y]
 }
-const matChar = { [B.wood]: '木', [B.brick]: '石', [B.lamp]: '灯' }
+const matChar = {
+  [B.wood]: '木',
+  [B.brick]: '石',
+  [B.lamp]: '灯',
+  [B.tile]: '瓦',
+  [B.chalk]: '白石',
+  [B.log]: '原木',
+  [B.copper]: '铜瓦',
+  [B.green]: '叶',
+  [B.pink]: '樱花',
+}
 function land(w) {
   if (w.open) {
     if (!w.owners.size) return ['空草地']
@@ -117,6 +146,41 @@ function land(w) {
   }
   return rows.length ? ['各行x范围:从底到顶，_是空', ...rows] : ['空草地']
 }
+const OPEN_LANDMARKS = [
+  '海湾草甸[0,0]',
+  '北面海湾水域(z≤-15为海，不可走)',
+  '东侧山坡[22,8]',
+  '西南林地[-24,18]',
+  '东南高地[24,22]',
+  '西侧木堆[-10,0]',
+  '东侧石堆[10,0]',
+]
+function terrainView(w, p) {
+  const [px, pz] = grid(p)
+  const W = R * 2
+  const baseY = w.ground[(px + R) * W + (pz + Z + R)] || Y
+  const rows = ['周边地形(步长2, .=平地 +=上坡 -=下坡 ~=海 ^=陡/挡):']
+  for (let dz = -8; dz <= 8; dz += 2) {
+    let row = ''
+    for (let dx = -8; dx <= 8; dx += 2) {
+      const tx = px + dx,
+        tz = pz + dz,
+        zz = tz + Z
+      if (tx < -R + 4 || tx > R - 5 || zz < -R + 4 || zz > R - 5) {
+        row += '~'
+        continue
+      }
+      const gy = w.ground[(tx + R) * W + (zz + R)]
+      if (gy <= SEA) row += '~'
+      else if (w.get(tx, gy, zz) || w.get(tx, gy + 1, zz) || Math.abs(gy - baseY) >= 4) row += '^'
+      else if (gy > baseY) row += '+'
+      else if (gy < baseY) row += '-'
+      else row += '.'
+    }
+    rows.push(`z=${String(pz + dz).padStart(3)} ${row}`)
+  }
+  return { here: { at: [px, pz], h: baseY - Y + 1 }, nearby_terrain: rows, landmarks: OPEN_LANDMARKS }
+}
 export function observe(w, actors, player) {
   const [x, z] = grid(player)
   const extra = w.life
@@ -133,7 +197,8 @@ export function observe(w, actors, player) {
         ),
       )
     : { memory: player.history.slice(-7) }
-  const bag = Object.fromEntries(Object.keys(w.life ? goods : ids).map((m) => [m, player.bag[goods[m]]]))
+  const bagKeys = w.open ? Object.keys(ids) : Object.keys(w.life ? goods : ids)
+  const bag = Object.fromEntries(bagKeys.map((m) => [m, player.bag[goods[m]]]))
   if (player.senses) return localView(w, actors, player, bag, extra)
   return {
     name: player.name,
@@ -143,6 +208,7 @@ export function observe(w, actors, player) {
     stock: Object.fromEntries(
       Object.entries(stock).map(([m, cells]) => [m, cells.filter((c) => get(w, ...c)).length]),
     ),
+    ...(w.open ? { ...terrainView(w, player), chat: (w.chat || []).slice(-12) } : {}),
     ...extra,
   }
 }
@@ -166,7 +232,10 @@ function targets(d) {
         for (const b of range(z, z2)) for (const a of range(x, x2)) queue.push([a, b, h, m])
     }
   if (d.act === 'remove') queue.reverse()
-  if (d.act === 'gather') for (const c of stock[d.mat]) queue.push([...c, d.mat])
+  if (d.act === 'gather') {
+    if (stock[d.mat]) for (const c of stock[d.mat]) queue.push([...c, d.mat])
+    else queue.push([])
+  }
   if (d.act === 'go') queue.push(d.at)
   if (['give', 'accept', 'forage'].includes(d.act)) queue.push([])
   return queue
@@ -248,15 +317,16 @@ export const verbs = {
   rest: '休息',
 }
 export function report(p) {
-  const { d, n, miss, queue } = p.job
-  const fail = miss || queue.length ? ' · 未完成' : ''
+  const { d, n, miss, queue, reason } = p.job
+  const detail = reason ? `（${reason}）` : ''
+  const fail = miss || queue.length ? ' · 未完成' + detail : ''
   if (d.act === 'missing') return '未返回动作'
   if (d.act === 'wait') return p.life ? '停留' : '休息'
   if (d.act === 'rest') return '休息'
   if (d.act === 'forage') return '摘果 ' + n + ' 份' + fail
   if (d.act === 'offer') return '向' + d.to + '提议用' + d.count + d.mat + '换' + d.price + d.want
   if (d.act === 'accept') return n ? '与' + d.to + '完成交换' : '交换未成交'
-  if (d.act === 'go') return n ? '走到 ' + d.at.join(',') : '路被挡住'
+  if (d.act === 'go') return n ? '走到 ' + d.at.join(',') : '路被挡住' + detail
   if (d.act === 'give') return '送给' + d.to + ' ' + n + ' ' + d.mat + fail
   return verbs[d.act] + ' ' + n + ' 块' + (d.mat || '') + fail
 }
@@ -294,6 +364,22 @@ function work(w, actors, p, burst) {
   const placing = d.act === 'build',
     gathering = d.act === 'gather'
   const weak = p.life && (!p.life.full || !p.life.energy)
+  // In open-world live matches, let players replenish any material locally once
+  // piles are empty or for non-pile building materials so work never stalls.
+  if (gathering && w.open && !j.arrived) {
+    const pile = stock[d.mat]
+    const left = pile ? pile.filter((c) => get(w, ...c)).length : 0
+    if (!pile || !left) {
+      const amount = d.mat === '灯' ? 6 : 16
+      p.bag[ids[d.mat]] += amount
+      j.n = amount
+      queue.length = 0
+      j.arrived = true
+      p.swing = 1
+      j.cool = 6
+      return
+    }
+  }
   // In this period a gather request visits the pile, even after it has run out.
   // Never use the unseen inventory of a distant pile to cancel the trip.
   if (gathering && w.life?.signs && !j.arrived) {
@@ -371,7 +457,16 @@ function work(w, actors, p, burst) {
     }
     const next = route(w, p, x, z, other || bush ? 1.5 : hasBlock ? 3.25 : 0, placing && h <= 2)
     if (!next) {
-      j.reason ||= '无路可达'
+      if (w.open) {
+        const W = R * 2
+        const gy =
+          x >= -R + 4 && x <= R - 5 && z + Z >= -R + 4 && z + Z <= R - 5
+            ? w.ground[(x + R) * W + (z + Z + R)]
+            : 0
+        j.reason ||= gy <= SEA ? '前方是海面不可走' : '无路可达'
+      } else {
+        j.reason ||= '无路可达'
+      }
       j.miss++
       queue.shift()
       continue
@@ -446,6 +541,7 @@ export function tick(w, actors, turn, step, burst) {
     p.result = report(p)
     const { plan, note } = p.job.d
     p.history.push({ turn, plan, note, result: p.result, say: p.say })
+    if (w.open && p.say) w.chat.push({ turn, by: p.name, say: p.say })
   }
   if (w.life) finishLife(w, actors, turn)
 }

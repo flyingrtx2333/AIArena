@@ -380,6 +380,40 @@ class Residents(unittest.TestCase):
                 self.assertEqual(nxt["site"]["highest"], 8)
                 self.assertEqual(nxt["site"]["blocks"], 8)
                 self.assertNotIn("超出施工范围", nxt["players"][guide.PLAYERS[0]]["result"])
+                # Rich open-world palette + terrain perception + chat history + open gather.
+                for mat in ("瓦", "白石", "樱花"):
+                    self.assertEqual(
+                        guide.decision(
+                            {"act": "build", "boxes": [[0, 0, 0, 0, 1, 1, mat]]},
+                            guide.PLAYERS[0],
+                            open_world=True,
+                        )["boxes"][0][6],
+                        mat,
+                    )
+                    with self.assertRaises(ValueError):
+                        guide.decision(
+                            {"act": "build", "boxes": [[0, 0, 0, 0, 1, 1, mat]]},
+                            guide.PLAYERS[0],
+                        )
+                self.assertEqual(
+                    guide.decision({"act": "gather", "mat": "瓦"}, guide.PLAYERS[0], open_world=True)["mat"],
+                    "瓦",
+                )
+                obs = nxt["observations"][guide.PLAYERS[1]]
+                self.assertIn("nearby_terrain", obs)
+                self.assertIn("landmarks", obs)
+                self.assertIn("chat", obs)
+                self.assertTrue(any(m["by"] == guide.PLAYERS[0] and m["say"] == "高塔" for m in obs["chat"]))
+                nxt2, _ = mgr.simulate(
+                    nxt,
+                    {
+                        guide.PLAYERS[0]: {"act": "gather", "mat": "瓦", "say": ""},
+                        guide.PLAYERS[1]: {"act": "go", "at": [0, -24], "say": ""},
+                        guide.PLAYERS[2]: {"act": "wait", "say": ""},
+                    },
+                )
+                self.assertIn("取材 16 块瓦", nxt2["players"][guide.PLAYERS[0]]["result"])
+                self.assertIn("前方是海面不可走", nxt2["players"][guide.PLAYERS[1]]["result"])
             finally:
                 mgr.close()
 

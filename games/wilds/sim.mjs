@@ -27,7 +27,7 @@ function sanitize(d) {
 }
 
 const world = meadow(true)
-const actors = residents()
+const actors = residents(true)
 
 const allTurns = []
 for (let i = 0; i < historyTurns.length; i++) {
@@ -80,6 +80,7 @@ process.stdout.write(
   JSON.stringify({
     turn: allTurns.length,
     open: true,
+    chat: (world.chat || []).slice(-20),
     seed,
     scenario,
     seats: [...people],

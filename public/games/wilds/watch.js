@@ -1014,7 +1014,19 @@ export function spectate(world, scene, game) {
         if (match.result && turns.length) seek(turns.length, true)
         else seek(turns.length || 1)
       } else if (turns.length) {
-        seek(turns.length)
+        // Never teleport mid-animation during live watching. Append turns and
+        // let frame() advance seamlessly once the current round finishes.
+        if (turn === 0) {
+          seek(1)
+        } else if (!running || ended || step >= steps) {
+          ended = false
+          turn = Math.min(turn + 1, turns.length)
+          step = 0
+          running = true
+          setTurn()
+        } else {
+          caption()
+        }
       }
     } else {
       refresh()
@@ -1375,7 +1387,9 @@ export function spectate(world, scene, game) {
   let skyTime
   function frame(dt) {
     if (running && ready) {
-      time += dt * speed
+      const behind = serverMode ? Math.max(0, turns.length - turn) : 0
+      const effectiveSpeed = behind >= 3 ? Math.max(speed, 4) : behind >= 1 ? Math.max(speed, 2) : speed
+      time += dt * effectiveSpeed
       while (time >= 0.05 && step < steps) {
         time -= 0.05
         tick(world, actors, turn, step++, ({ x, y, z, id }) => game.burst(x, y, z, id))
