@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolE
 
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_names import family, program_cast, route_key
-from games.tank import cup_rules, physics, program, ricochet
+from games.tank import cup_practice, cup_rules, physics, program, ricochet
 
 
 _PARALLEL = 4
@@ -94,7 +94,7 @@ class Cups:
     def __init__(self, manager):
         self.manager = manager
         self.db, self.lock = manager.db, manager.lock
-        self.db.executescript(_SCHEMA)
+        self.db.executescript(_SCHEMA + cup_practice.SCHEMA)
         # Legacy cups settled strictly by game number. Leave their records untouched.
         if "settled" not in {r[1] for r in self.db.execute("PRAGMA table_info(cup_games)")}:
             self.db.execute("ALTER TABLE cup_games ADD COLUMN settled INTEGER")
@@ -111,6 +111,7 @@ class Cups:
         with self.lock, self.db:
             if self.worker:
                 return
+            cup_practice.recover(self.db)
             # A paid request with no durable receipt must never be silently sent twice.
             self.db.execute("""UPDATE cup_players SET phase='failed',error='服务重启时请求中断'
                 WHERE phase IN ('writing','repairing')""")
@@ -148,11 +149,12 @@ class Cups:
             program.check_sandbox()
         except (program.BadStrategy, ImportError, OSError):
             raise ValueError("编程沙盒不可用") from None
+        rules = dict(shell_speed=speed, max_bounces=limit,
+                     speed_cap=min(physics.MAX_SHELL_SPEED, round(speed + 2, 1)))
         openings = []
         for seed in seeds:
             opening = ricochet.create(seed, "AB", 80)
-            opening.update(shell_speed=speed, max_bounces=limit,
-                           speed_cap=min(physics.MAX_SHELL_SPEED, round(speed + 2, 1)))
+            opening.update(rules)
             openings.append((seed, _pack(opening)))
         with self.lock, self.db:
             cid = self.db.execute(
@@ -161,6 +163,7 @@ class Cups:
             ).lastrowid
             self.db.executemany("INSERT INTO cup_maps VALUES(?,?,?)",
                                 [(cid, seed, frame) for seed, frame in openings])
+            cup_practice.register(self.db, cid, seeds, rules)
             # Scores and receipts always use the underlying route. Pin the selected
             # portrait separately so a later binding change cannot recast a cup.
             self.db.executemany("INSERT INTO cup_players(cup,player,model,label,cast_model) VALUES(?,?,?,?,?)",
@@ -205,7 +208,9 @@ class Cups:
         if type(cid) is not int or not 0 < cid < 2**63:
             raise ValueError("无效赛事")
         with self.lock, self.db:
-            if action == "cup_pause":
+            if action in ("cup_trial", "cup_revise", "cup_start"):
+                changed = cup_practice.control(self.db, cid, body)
+            elif action == "cup_pause":
                 changed = self.db.execute("UPDATE tank_cups SET status='paused' WHERE id=? AND status='running'", (cid,))
             elif action == "cup_resume":
                 changed = self.db.execute("""UPDATE tank_cups SET status='running',error=''
@@ -260,13 +265,17 @@ class Cups:
                     self.db.execute("""UPDATE tank_cups SET status='failed',error='赛事中断，请检查沙盒或存储后继续'
                         WHERE id=? AND status='running'""", (cid,))
 
-    def _prepare(self, cid, state, views, player):
+    def _prepare(self, cid, state, views, player, revision=None):
         index, model, repaired = player
 
         def progress(started, repairing):
             with self.lock, self.db:
                 if not self._running(cid):
                     raise program.BadStrategy("已暂停，等待继续")
+                if revision:
+                    self.db.execute("""UPDATE cup_trials SET revision='sending', started=?
+                        WHERE cup=? AND player=? AND revision='queued'""", (int(time.time()), cid, index))
+                    return
                 self.db.execute("""UPDATE cup_players SET phase=?, started=coalesce(started,?),
                     repaired=max(repaired,?) WHERE cup=? AND player=?""",
                     ("repairing" if repairing else "writing", int(time.time()), repairing, cid, index))
@@ -277,6 +286,12 @@ class Cups:
             with self.lock, self.db:
                 seq = self.manager._record_call(-cid, 0, seat, row)
                 self.db.execute("UPDATE calls SET trace=?,program=? WHERE seq=?", (row.get("trace"), code, seq))
+                if revision:
+                    outcome = "fallback" if not code else "kept" if code == revision[0] else "changed"
+                    self.db.execute("""UPDATE cup_trials SET revision=?,error=? WHERE cup=? AND player=?""",
+                                    (outcome, row["failed"], cid, index))
+                    if outcome != "changed":
+                        return
                 if code:
                     self.db.execute("""UPDATE cup_players SET receipt=?,phase='ready',error=''
                         WHERE cup=? AND player=?""", (seq, cid, index))
@@ -291,15 +306,39 @@ class Cups:
         try:
             if not _entry(route_key(model)):
                 raise ValueError
-            program.generate(state, str(index + 1), model, validate, save, progress, can_repair=not repaired)
+            program.generate(state, str(index + 1), model, validate, save, progress,
+                             can_repair=not repaired, revision=revision)
             return
         except program.BadStrategy as exc:
             error = str(exc)
         except ValueError:
             error = "模型或沙盒配置无效"
         with self.lock, self.db:
+            if revision:
+                self.db.execute("""UPDATE cup_trials SET revision='fallback',error=?
+                                   WHERE cup=? AND player=? AND revision IN ('queued','sending')""",
+                                (error, cid, index))
+                return
             self.db.execute("UPDATE cup_players SET phase='failed',error=? WHERE cup=? AND player=?",
                             (error, cid, index))
+
+    def _revise(self, cid):
+        with self.lock:
+            selected = self.db.execute("""SELECT p.player,coalesce(p.cast_model,p.model),p.repaired,
+                    c.program,t.reports FROM cup_trials t JOIN cup_players p USING(cup,player)
+                    JOIN calls c ON c.seq=t.draft WHERE t.cup=? AND t.revision='queued'""", (cid,)).fetchall()
+        if not selected:
+            return
+        opening = self.frame(cid, 1, 0)["state"]
+        features = program.check_sandbox()
+        views = {s: features(opening, s) for s in "AB"}
+        with ThreadPoolExecutor(max_workers=len(selected), thread_name_prefix="CupRevision") as writers:
+            jobs = []
+            for i, model, repaired, code, reports in selected:
+                revision = (code, [r["report"] for r in json.loads(reports)])
+                jobs.append(writers.submit(self._prepare, cid, opening, views, (i, model, repaired), revision))
+            for job in jobs:
+                job.result()
 
     def _write(self, cid):
         with self.lock:
@@ -336,7 +375,15 @@ class Cups:
                 self.wake.wait()
 
     def _run(self, cid, pool):
-        self._write(cid)
+        with self.lock:
+            row = self.db.execute("SELECT stage FROM cup_preparation WHERE cup=?", (cid,)).fetchone()
+        stage = row[0] if row else None
+        if stage in (None, "draft"):
+            self._write(cid)
+        elif stage == "testing":
+            cup_practice.run(self, cid, pool, _turn, _PARALLEL)
+        elif stage == "revising":
+            self._revise(cid)
         with self.lock, self.db:
             if not self._running(cid):
                 return
@@ -347,6 +394,18 @@ class Cups:
                 WHERE cup=? AND phase!='skipped'""", (cid,)))
             if not all(scripts.values()):
                 self.db.execute("UPDATE tank_cups SET status='failed',error='部分策略未就绪' WHERE id=?", (cid,))
+                return
+            if stage is not None and stage != "frozen":
+                # Only a separate owner action can cross each boundary.
+                if stage == "testing" and self.db.execute(
+                        "SELECT 1 FROM cup_trials WHERE cup=? AND json_array_length(reports)<2", (cid,)).fetchone():
+                    return
+                if stage == "revising" and self.db.execute(
+                        "SELECT 1 FROM cup_trials WHERE cup=? AND revision='queued'", (cid,)).fetchone():
+                    return
+                if stage in ("testing", "revising"):
+                    self.db.execute("UPDATE cup_preparation SET stage='review' WHERE cup=?", (cid,))
+                self.db.execute("UPDATE tank_cups SET status='waiting' WHERE id=?", (cid,))
                 return
             pending = deque(self.db.execute("""SELECT number,a,b,turn,stats FROM cup_games
                 WHERE cup=? AND result='' ORDER BY number""", (cid,)))
@@ -468,6 +527,7 @@ class Cups:
                 raise ValueError("找不到赛事")
             name, created, seeds, status, error = row
             players = self._players(cid, owner)
+            preparation = cup_practice.describe(self.db, cid, players, owner)
             done = self._done(cid)
             if after is None:
                 opening = self._blob(cid, 1, 0)
@@ -494,6 +554,8 @@ class Cups:
         entrants = [p["id"] for p in players if p["phase"] != "skipped"]
         data = dict(id=cid, name=name, created=created, seeds=json.loads(seeds), status=status, active=active,
                     error=error if owner else "", owner=owner, players=players, done=done, playing=playing)
+        if preparation:
+            data["preparation"] = preparation
         data["total"] = len(entrants) * (len(entrants) - 1) * len(data["seeds"])
         if after is None:
             rules = json.loads(zlib.decompress(opening))

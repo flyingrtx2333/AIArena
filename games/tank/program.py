@@ -216,10 +216,21 @@ def _task(state):
             .replace("{cap}", f'{state.get("speed_cap", physics.MAX_SHELL_SPEED):g}'))
 
 
-def _attempt(route, task, run, repair):
+def _attempt(route, task, run, repair, revision=None):
     limit = route.saved["budget"]
     messages = [{"role": "user", "content": task}]
-    if repair:
+    if revision:
+        source, reports = revision
+        messages.extend([
+            {"role": "assistant", "content": source},
+            {"role": "user", "content": (
+                "赛前试跑结果。两张练习图，对手是同一个本地陪练。每局独立，步数从每回合起点算。\n"
+                + "\n".join(reports)
+                + "\n根据你自己的实战表现，自行决定如何改进跨地图策略。仅此一次修改机会。"
+                  "只返回完整的 function decide(g) {...}，保留原策略时原样返回。"
+            )},
+        ])
+    elif repair:
         source, error = repair
         messages.extend([
             {"role": "assistant", "content": source},
@@ -264,8 +275,8 @@ def _attempt(route, task, run, repair):
     return start, elapsed, usage, code, actions, problem
 
 
-def generate(state, seat, model, run, save, progress, *, can_repair=True):
-    """Generate one frozen policy, sharing validation, metering and the repair budget."""
+def generate(state, seat, model, run, save, progress, *, can_repair=True, revision=None):
+    """Use the same validation and ledger for initial scripts and requested revisions."""
     route = ai._resolve_model_route(model, game="tank-program")
     task = _task(state)
     settings = policy(model, route.saved)
@@ -276,16 +287,18 @@ def generate(state, seat, model, run, save, progress, *, can_repair=True):
     while True:
         progress(started, bool(repair))
         with traces.capture() as sends:
-            start, elapsed, usage, code, actions, problem = _attempt(route, task, run, repair)
+            start, elapsed, usage, code, actions, problem = _attempt(route, task, run, repair, revision)
         # One receipt and one private trace per transport attempt, before any retry.
         receipt = {"program": not problem, "repair": bool(repair), **settings}
+        if revision:
+            receipt["revision"] = True
         if retrying:
             receipt["transport_retry"] = True
         if isinstance(problem, TransportError):
             receipt["transport"] = problem.details
         row = ai._result(
             seat, model, start, usage=usage, error=str(problem) if problem else "",
-            thought="" if problem else "策略修复成功" if repair else "策略已生成",
+            thought="" if problem else "赛前修改完成" if revision else "策略修复成功" if repair else "策略已生成",
             response=json.dumps(receipt),
         )
         if elapsed is not None:
@@ -295,6 +308,9 @@ def generate(state, seat, model, run, save, progress, *, can_repair=True):
         save(seat, row, code if not problem else None)
         if not problem:
             return actions, round(time.monotonic() - started, 2)
+        if revision:
+            # Exactly one authorized send, even on disconnect or a bad submission.
+            raise problem
         # One extra send for the entire generation, including a possible repair.
         # Reuse the same prompt, settings and (if present) QuickJS diagnostic.
         if isinstance(problem, TransportError) and not retried:

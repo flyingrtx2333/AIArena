@@ -75,7 +75,7 @@ class Rules(unittest.TestCase):
         self.assertNotIn("activity", winner["stats"])
 
 
-class CupTests(unittest.TestCase):
+class CupFixture(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, ORBIT_TANK_DB=str(Path(tmp) / "test.db")))
@@ -99,6 +99,12 @@ class CupTests(unittest.TestCase):
         self.manager.close()
         self.manager = TankManager()
         self.cups = self.manager.cups
+
+class CupTests(CupFixture):
+    def setUp(self):
+        super().setUp()
+        # Existing tournaments have no preparation record and keep their old flow.
+        self.enterContext(patch("games.tank.cup_practice.register"))
 
     def test_input_rejected_before_work(self):
         for invalid in [dict(models=["local", "local"]), dict(models=[next(iter(ROUTES))] * 2),
