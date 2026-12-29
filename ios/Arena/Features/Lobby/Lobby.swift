@@ -442,8 +442,7 @@ struct Lobby: View {
   }
   private var header: some View {
     HStack(spacing: 0) {
-      Artwork(name: "wordmark", ext: "png").frame(width: 124, height: 30)
-        .accessibilityElement().accessibilityLabel("AI Arena")
+      AppWordmark(size: 30)
       Spacer(minLength: 0)
       if library.hubOffline || library.offline {
         Button {

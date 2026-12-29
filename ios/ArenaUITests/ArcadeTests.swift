@@ -20,6 +20,24 @@ final class ArcadeTests: XCTestCase {
     add(item)
   }
 
+  @MainActor func testLocalizedAppName() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    for (language, locale, name) in [
+      ("zh-Hans", "zh_CN", "AI游戏厅"), ("zh-Hant", "zh_TW", "AI遊戲廳"),
+      ("en", "en_US", "AI Game Night"), ("ja", "ja_JP", "AIゲーム広場"),
+      ("ko", "ko_KR", "AI 오락실"),
+    ] {
+      app.launchArguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", locale]
+      app.launch()
+      XCTAssertTrue(app.staticTexts[name].firstMatch.waitForExistence(timeout: 12), locale)
+      XCTAssertTrue(app.buttons["all-games"].isHittable, locale)
+      capture("Lobby-\(locale)")
+      app.terminate()
+    }
+  }
+
   @MainActor func testMemberAndRoomEntry() {
     let app = openApp("mafia")
     app.buttons["rooms"].firstMatch.tap()
@@ -27,6 +45,7 @@ final class ArcadeTests: XCTestCase {
     capture("Rooms")
     app.buttons["rooms-login"].tap()
     XCTAssertTrue(app.textFields["邮箱或站主账号"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["AI游戏厅"].firstMatch.exists)
     capture("Login")
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 5))

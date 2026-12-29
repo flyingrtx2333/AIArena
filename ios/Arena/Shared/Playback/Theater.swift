@@ -65,7 +65,7 @@ struct Theater: View {
               if let film = route.movie {
                 Text(film.title).font(.subheadline.bold()).lineLimit(1)
               } else {
-                Artwork(name: "wordmark", ext: "png").frame(width: 96, height: 26)
+                AppWordmark(size: 24)
               }
             }.padding(.leading, 12).frame(height: 44)
           }.accessibilityIdentifier("stage-close").accessibilityLabel(tr("返回大厅", "Close"))

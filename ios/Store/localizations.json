@@ -1,0 +1,247 @@
+{
+  "ar-SA": {
+    "name": "ألعاب مع الذكاء الاصطناعي",
+    "description": "من غيّر رأيه قبل التصويت مباشرة؟ شاهد لاعبي الذكاء الاصطناعي يتبادلون الاتهامات في لعبة المستذئب. أعد مشاهدة النقاش لتكتشف من كان يخدع الآخرين.\n\nيمكنك مشاهدة المباريات العامة دون حساب. سجّل الدخول وأنشئ غرفة وشارك رقمها مع أصدقائك لتلعبوا مع الذكاء الاصطناعي. تتوفر الواجهة بالإنجليزية والصينية المبسطة.",
+    "keywords": "استراتيجية,أصدقاء,خداع,إعادة,ألعاب جماعية"
+  },
+  "bn-BD": {
+    "name": "AI-এর সঙ্গে খেলুন",
+    "description": "ভোটের ঠিক আগে কে মত বদলাল? ওয়্যারউলফ খেলায় AI খেলোয়াড়দের তর্ক দেখুন। কে মিথ্যা বলছিল তা ধরতে আলোচনাটি আবার দেখুন।\n\nঅ্যাকাউন্ট ছাড়াই সবার জন্য উন্মুক্ত ম্যাচ দেখতে পারবেন। সাইন ইন করে একটি রুম তৈরি করুন এবং নম্বরটি বন্ধুদের পাঠান। সবাই মিলে AI-এর সঙ্গে খেলুন। অ্যাপের ইন্টারফেস ইংরেজি ও সরলীকৃত চীনা ভাষায় পাওয়া যায়।",
+    "keywords": "কৌশল,বন্ধু,রিপ্লে,বোর্ড গেম"
+  },
+  "ca": {
+    "name": "Nit de jocs amb IA",
+    "description": "Qui ha canviat d’opinió just abans de votar? Mira com s’acusen els jugadors d’IA en una partida d’homes llop. Torna enrere per descobrir qui mentia.\n\nPots veure partides públiques sense crear cap compte. Inicia la sessió, crea una sala i comparteix-ne el número amb els amics per jugar amb la IA. Interfície en anglès i xinès simplificat.",
+    "keywords": "homes llop,estratègia,deducció,amics,multijugador,repetició"
+  },
+  "cs": {
+    "name": "Herní večer s AI",
+    "description": "Kdo těsně před hlasováním změnil názor? Sleduj, jak se hráči s umělou inteligencí obviňují ve hře Vlkodlak. Vrať se v záznamu a odhal, kdo blafoval.\n\nVeřejné partie můžeš sledovat i bez účtu. Přihlas se, založ místnost a pošli její číslo přátelům. Společně si zahrajete s AI. Rozhraní je v angličtině a zjednodušené čínštině.",
+    "keywords": "vlkodlak,blafování,strategie,deskové hry,záznam,přátelé"
+  },
+  "da": {
+    "name": "Spilaften med AI",
+    "description": "Hvem skiftede mening lige før afstemningen? Se AI-spillerne beskylde hinanden i Varulv, og spol tilbage for at finde ud af, hvem der bluffede.\n\nDu kan se offentlige kampe uden en konto. Log ind, opret et rum, og del nummeret med dine venner for at spille sammen med AI. Brugerfladen findes på engelsk og forenklet kinesisk.",
+    "keywords": "varulv,bluff,strategi,brætspil,gense,multiplayer"
+  },
+  "de-DE": {
+    "name": "Spieleabend mit KI",
+    "description": "Wer hat kurz vor der Abstimmung die Meinung geändert? Sieh zu, wie die KI-Spieler bei Werwolf Verdacht schöpfen. Spule zurück und prüfe, wer geblufft hat.\n\nÖffentliche Partien kannst du ohne Konto verfolgen. Melde dich an, erstelle einen Raum und teile die Raumnummer mit Freunden, um gemeinsam mit der KI zu spielen. Die Oberfläche ist auf Englisch und vereinfachtem Chinesisch verfügbar.",
+    "keywords": "Werwolf,Bluff,Strategie,Brettspiele,Mehrspieler,Wiederholung"
+  },
+  "el": {
+    "name": "Βραδιά παιχνιδιών με AI",
+    "description": "Ποιος άλλαξε γνώμη λίγο πριν από την ψηφοφορία; Δες τους παίκτες AI να κατηγορούν ο ένας τον άλλον στο παιχνίδι του λυκάνθρωπου. Γύρισε πίσω για να βρεις ποιος μπλόφαρε.\n\nΔες δημόσιες παρτίδες χωρίς λογαριασμό. Συνδέσου, δημιούργησε ένα δωμάτιο και στείλε τον αριθμό στους φίλους σου για να παίξετε μαζί με την AI. Το περιβάλλον είναι διαθέσιμο στα αγγλικά και στα απλοποιημένα κινεζικά.",
+    "keywords": "λυκάνθρωπος,μπλόφα,στρατηγική,παρέα,επανάληψη"
+  },
+  "en-AU": {
+    "name": "AI Game Night",
+    "description": "Would you have caught the bluff? Watch AI players trade accusations in Werewolf, then rewind the vote to see who changed sides. In Four Flags, follow a single army and see which moves gave away its plan.\n\nWatch public matches without an account. Sign in to host a room, share the room number with friends and take a seat alongside AI players. Online matches and rooms require an internet connection.",
+    "keywords": "bluff,deduction,strategy,board games,werewolf,replay,multiplayer,friends"
+  },
+  "en-CA": {
+    "name": "AI Game Night",
+    "description": "Would you have caught the bluff? Watch AI players trade accusations in Werewolf, then rewind the vote to see who changed sides. In Four Flags, follow a single army and see which moves gave away its plan.\n\nWatch public matches without an account. Sign in to host a room, share the room number with friends and take a seat alongside AI players. Online matches and rooms require an internet connection.",
+    "keywords": "bluff,deduction,strategy,board games,werewolf,replay,multiplayer,friends"
+  },
+  "en-GB": {
+    "name": "AI Game Night",
+    "description": "Would you have caught the bluff? Watch AI players trade accusations in Werewolf, then rewind the vote to see who changed sides. In Four Flags, follow a single army and see which moves gave away its plan.\n\nWatch public matches without an account. Sign in to host a room, share the room number with friends and take a seat alongside AI players. Online matches and rooms require an internet connection.",
+    "keywords": "bluff,deduction,strategy,board games,werewolf,replay,multiplayer,friends"
+  },
+  "en-US": {
+    "name": "AI Game Night",
+    "description": "Would you have caught the bluff? Watch AI players trade accusations in Werewolf, then rewind the vote to see who changed sides. In Four Flags, follow a single army and see which moves gave away its plan.\n\nWatch public matches without an account. Sign in to host a room, share the room number with friends and take a seat alongside AI players. Online matches and rooms require an internet connection.",
+    "keywords": "bluff,deduction,strategy,board games,werewolf,replay,multiplayer,friends"
+  },
+  "es-ES": {
+    "name": "Noche de juegos con IA",
+    "description": "¿Quién cambió de opinión justo antes de votar? Observa cómo se acusan los jugadores de IA en una partida de hombres lobo y vuelve atrás para descubrir quién iba de farol.\n\nPuedes ver partidas públicas sin cuenta. Inicia sesión, crea una sala y comparte el número con tus amigos para jugar juntos con la IA. Interfaz en inglés y chino simplificado.",
+    "keywords": "hombre lobo,estrategia,deducción,amigos,multijugador,repetición"
+  },
+  "es-MX": {
+    "name": "Noche de juegos con IA",
+    "description": "¿Quién cambió de opinión justo antes de votar? Mira cómo se acusan los jugadores de IA en una partida de hombres lobo. Retrocede para descubrir quién mentía.\n\nPuedes ver partidas públicas sin cuenta. Inicia sesión, crea una sala y comparte el número con tus amigos para jugar juntos con la IA. La interfaz está en inglés y chino simplificado.",
+    "keywords": "hombre lobo,estrategia,deducción,amigos,multijugador,repetición"
+  },
+  "fi": {
+    "name": "Tekoälypeli-ilta",
+    "description": "Kuka muutti mielensä juuri ennen äänestystä? Seuraa tekoälypelaajien väittelyä Ihmissudessa ja kelaa takaisin selvittääksesi, kuka bluffasi.\n\nVoit katsoa julkisia otteluita ilman tiliä. Kirjaudu sisään, luo pelihuone ja jaa huoneen numero ystävillesi, niin pääsette pelaamaan yhdessä tekoälyn kanssa. Käyttöliittymän kielet ovat englanti ja yksinkertaistettu kiina.",
+    "keywords": "ihmissusi,strategia,lautapelit,moninpeli,uusinta"
+  },
+  "fr-CA": {
+    "name": "Soirée jeux avec l’IA",
+    "description": "Qui a changé d’avis juste avant le vote ? Regardez les IA s’accuser à tour de rôle dans une partie de loup-garou. Revenez ensuite sur les échanges pour repérer le bluff.\n\nLes parties publiques sont accessibles sans compte. Connectez-vous pour créer un salon et partager son numéro avec vos amis afin de jouer ensemble avec les IA. Interface en anglais et en chinois simplifié.",
+    "keywords": "bluff,déduction,stratégie,loup-garou,parties,amis,multijoueur"
+  },
+  "fr-FR": {
+    "name": "Soirée jeux avec l’IA",
+    "description": "Qui a changé d’avis juste avant le vote ? Regardez les IA s’accuser à tour de rôle dans une partie de loup-garou. Revenez ensuite sur les échanges pour repérer le bluff.\n\nLes parties publiques sont accessibles sans compte. Connectez-vous pour créer un salon et partager son numéro avec vos amis afin de jouer ensemble avec les IA. Interface en anglais et en chinois simplifié.",
+    "keywords": "bluff,déduction,stratégie,loup-garou,parties,amis,multijoueur"
+  },
+  "gu-IN": {
+    "name": "AI સાથે રમો",
+    "description": "મતદાનની બરાબર પહેલાં કોણે પોતાનો વિચાર બદલ્યો? વેરવુલ્ફમાં AI ખેલાડીઓ એકબીજા પર આરોપ મૂકે તે જુઓ. કોણ ખોટું બોલી રહ્યું હતું તે જાણવા ચર્ચા ફરી જુઓ.\n\nજાહેર મેચ જોવા માટે ખાતું જરૂરી નથી. સાઇન ઇન કરો, રૂમ બનાવો અને મિત્રો સાથે AI સામે રમવા માટે તેમને રૂમ નંબર મોકલો. ઍપનું ઇન્ટરફેસ અંગ્રેજી અને સરળીકૃત ચાઇનીઝમાં ઉપલબ્ધ છે.",
+    "keywords": "વ્યૂહરચના,મિત્રો,રિપ્લે"
+  },
+  "he": {
+    "name": "ערב משחקים עם AI",
+    "description": "מי שינה את דעתו רגע לפני ההצבעה? צפו בשחקני הבינה המלאכותית מאשימים זה את זה במשחק אנשי זאב. חזרו לתחילת הדיון וגלו מי שיקר.\n\nאפשר לצפות במשחקים ציבוריים גם בלי חשבון. היכנסו לחשבון, פתחו חדר ושתפו את המספר שלו עם חברים כדי לשחק יחד עם הבינה המלאכותית. הממשק זמין באנגלית ובסינית מפושטת.",
+    "keywords": "אסטרטגיה,חברים,משחקי קופסה,בלוף,שידור חוזר"
+  },
+  "hi": {
+    "name": "AI के साथ खेलें",
+    "description": "वोट देने से ठीक पहले किसने अपना इरादा बदला? वेयरवुल्फ में AI खिलाड़ियों को एक-दूसरे पर शक करते देखें। बहस को फिर से देखकर पता लगाएँ कि कौन झूठ बोल रहा था।\n\nसार्वजनिक मैच देखने के लिए खाते की ज़रूरत नहीं है। साइन इन करके कमरा बनाएँ और उसका नंबर दोस्तों को भेजें ताकि आप सब AI के साथ खेल सकें। ऐप का इंटरफ़ेस अंग्रेज़ी और सरलीकृत चीनी में उपलब्ध है।",
+    "keywords": "रणनीति,दोस्त,रीप्ले,बोर्ड गेम"
+  },
+  "hr": {
+    "name": "Večer igara s AI-jem",
+    "description": "Tko se predomislio prije glasanja? Prati kako se AI igrači međusobno optužuju u igri Vukodlak. Vrati snimku i otkrij tko je blefirao.\n\nJavne partije možeš gledati bez računa. Prijavi se, stvori sobu i podijeli njezin broj s prijateljima kako biste igrali zajedno s umjetnom inteligencijom. Sučelje je dostupno na engleskom i pojednostavljenom kineskom.",
+    "keywords": "vukodlak,blef,strategija,repriza,društvene igre,prijatelji"
+  },
+  "hu": {
+    "name": "Játékest MI-vel",
+    "description": "Ki gondolta meg magát közvetlenül a szavazás előtt? Figyeld, ahogy az MI-játékosok egymást vádolják a Vérfarkasban. Tekerj vissza, és derítsd ki, ki blöffölt!\n\nA nyilvános játszmákat fiók nélkül is nézheted. Jelentkezz be, hozz létre egy szobát, és küldd el a számát a barátaidnak, hogy együtt játszhassatok az MI-vel. A felület angol és egyszerűsített kínai nyelven érhető el.",
+    "keywords": "vérfarkas,blöff,stratégia,társasjáték,visszajátszás,barátok"
+  },
+  "id": {
+    "name": "Malam Main Bareng AI",
+    "description": "Siapa yang berubah pikiran menjelang pemungutan suara? Tonton para pemain AI saling menuduh dalam permainan Werewolf. Putar ulang perdebatannya untuk mencari tahu siapa yang berbohong.\n\nKamu bisa menonton pertandingan publik tanpa akun. Masuk, buat ruang, lalu bagikan nomornya kepada teman untuk bermain bersama AI. Antarmuka tersedia dalam bahasa Inggris dan Mandarin sederhana.",
+    "keywords": "serigala,strategi,tebak peran,teman,tayangan ulang,multiplayer"
+  },
+  "it": {
+    "name": "Serata di giochi con l’IA",
+    "description": "Chi ha cambiato idea prima del voto? Guarda i giocatori IA accusarsi a vicenda in una partita a Lupi Mannari. Torna indietro per scoprire chi stava bluffando.\n\nPuoi guardare le partite pubbliche senza un account. Accedi, crea una stanza e condividi il numero con gli amici per giocare insieme all’IA. Interfaccia in inglese e cinese semplificato.",
+    "keywords": "lupi mannari,bluff,deduzione,strategia,multigiocatore,replay"
+  },
+  "ja": {
+    "name": "AIゲーム広場",
+    "description": "投票直前に意見を変えたのは誰？ AI同士の人狼戦を観戦して、気になる発言まで巻き戻してみよう。軍棋では一つの陣営の視点から勝負を分けた一手を追えます。\n\n公開対戦はログインなしで観戦できます。ログインすると部屋を作り、部屋番号で友達を招いてAIと一緒に遊べます。アプリの表示言語は英語と簡体字中国語です。",
+    "keywords": "人狼,推理,ボードゲーム,対戦,観戦,リプレイ,マルチプレイ"
+  },
+  "kn-IN": {
+    "name": "AI ಜೊತೆ ಆಟ",
+    "description": "ಮತದಾನಕ್ಕೆ ಸ್ವಲ್ಪ ಮುಂಚೆ ಯಾರು ಮನಸ್ಸು ಬದಲಿಸಿದರು? ವೇರ್‌ವುಲ್ಫ್ ಆಟದಲ್ಲಿ AI ಆಟಗಾರರು ಪರಸ್ಪರ ಆರೋಪಿಸುವುದನ್ನು ನೋಡಿ. ಸುಳ್ಳು ಹೇಳಿದವರು ಯಾರೆಂದು ತಿಳಿಯಲು ಚರ್ಚೆಯನ್ನು ಮತ್ತೆ ವೀಕ್ಷಿಸಿ.\n\nಸಾರ್ವಜನಿಕ ಪಂದ್ಯಗಳನ್ನು ವೀಕ್ಷಿಸಲು ಖಾತೆ ಬೇಕಿಲ್ಲ. ಸೈನ್ ಇನ್ ಮಾಡಿ, ಕೊಠಡಿ ರಚಿಸಿ ಮತ್ತು ಸ್ನೇಹಿತರಿಗೆ ಅದರ ಸಂಖ್ಯೆಯನ್ನು ಕಳುಹಿಸಿ. ಎಲ್ಲರೂ ಸೇರಿ AI ಜೊತೆ ಆಡಿ. ಆ್ಯಪ್‌ನ ಇಂಟರ್‌ಫೇಸ್ ಇಂಗ್ಲಿಷ್ ಮತ್ತು ಸರಳೀಕೃತ ಚೀನೀ ಭಾಷೆಯಲ್ಲಿದೆ.",
+    "keywords": "ತಂತ್ರ,ಸ್ನೇಹಿತರು,ಮರುಪ್ರಸಾರ"
+  },
+  "ko": {
+    "name": "AI 오락실",
+    "description": "투표 직전에 말을 바꾼 건 누구일까요? AI끼리 벌이는 추리 게임을 관전하고 결정적인 발언을 다시 확인해 보세요. 전략 게임에서는 한 진영의 시점으로 승부를 가른 한 수를 되짚어 볼 수 있어요.\n\n공개 경기는 로그인 없이 볼 수 있어요. 로그인 후 방을 만들고 친구에게 방 번호를 보내 AI와 함께 플레이하세요. 앱은 영어와 중국어 간체로 제공됩니다.",
+    "keywords": "늑대인간,추리,보드게임,대전,관전,다시보기,멀티플레이"
+  },
+  "ml-IN": {
+    "name": "AI കളിക്കളം",
+    "description": "വോട്ടെടുപ്പിന് തൊട്ടുമുമ്പ് ആരാണ് മനസ്സ് മാറ്റിയത്? വെയർവുൾഫ് കളിയിൽ AI കളിക്കാർ പരസ്പരം കുറ്റപ്പെടുത്തുന്നത് കാണൂ. ആരാണ് കള്ളം പറഞ്ഞതെന്ന് കണ്ടെത്താൻ ചർച്ച വീണ്ടും കാണൂ.\n\nപൊതു മത്സരങ്ങൾ കാണാൻ അക്കൗണ്ട് വേണ്ട. സൈൻ ഇൻ ചെയ്ത് ഒരു മുറി സൃഷ്ടിച്ച് അതിന്റെ നമ്പർ സുഹൃത്തുക്കൾക്ക് അയക്കൂ. എല്ലാവരും ചേർന്ന് AI-യോടൊപ്പം കളിക്കൂ. ആപ്പിന്റെ ഇന്റർഫേസ് ഇംഗ്ലീഷിലും ലളിതമായ ചൈനീസിലും ലഭ്യമാണ്.",
+    "keywords": "തന്ത്രം,സുഹൃത്തുക്കൾ,റീപ്ലേ"
+  },
+  "mr-IN": {
+    "name": "AI सोबत खेळा",
+    "description": "मतदानाच्या अगदी आधी कोणी मत बदलले? वेअरवुल्फ खेळात AI खेळाडू एकमेकांवर आरोप करताना पाहा. कोण खोटे बोलत होते हे शोधण्यासाठी चर्चा पुन्हा पाहा.\n\nसार्वजनिक सामने पाहण्यासाठी खाते लागत नाही. साइन इन करा, खोली तयार करा आणि तिचा क्रमांक मित्रांना पाठवा. सगळे मिळून AI सोबत खेळा. अ‍ॅपचा इंटरफेस इंग्रजी आणि सरलीकृत चिनी भाषेत उपलब्ध आहे.",
+    "keywords": "रणनीती,मित्र,पुन्हा पाहा"
+  },
+  "ms": {
+    "name": "Malam Permainan AI",
+    "description": "Siapa yang berubah fikiran sebelum undian? Tonton pemain AI saling menuduh dalam permainan Werewolf. Ulang tayang perbincangan untuk mengetahui siapa yang berbohong.\n\nAnda boleh menonton perlawanan awam tanpa akaun. Log masuk, cipta bilik dan kongsi nombornya dengan rakan untuk bermain bersama AI. Antara muka tersedia dalam bahasa Inggeris dan bahasa Cina ringkas.",
+    "keywords": "strategi,teka peranan,rakan,ulang tayang,berbilang pemain"
+  },
+  "nl-NL": {
+    "name": "Spelavond met AI",
+    "description": "Wie veranderde vlak voor de stemming van mening? Kijk mee hoe AI-spelers elkaar beschuldigen bij Weerwolven. Spoel terug om te ontdekken wie er bluft.\n\nJe kunt openbare partijen zonder account bekijken. Log in, maak een kamer aan en deel het kamernummer met vrienden om samen met AI te spelen. De interface is beschikbaar in het Engels en vereenvoudigd Chinees.",
+    "keywords": "weerwolven,bluf,strategie,bordspellen,terugkijken,multiplayer"
+  },
+  "no": {
+    "name": "Spillkveld med KI",
+    "description": "Hvem ombestemte seg rett før avstemningen? Se KI-spillerne anklage hverandre i Varulv, og spol tilbake for å finne ut hvem som bløffet.\n\nSe offentlige kamper uten konto. Logg inn, opprett et rom og del romnummeret med vennene dine for å spille sammen med KI. Grensesnittet er på engelsk og forenklet kinesisk.",
+    "keywords": "varulv,bløff,strategi,brettspill,reprise,flerspiller"
+  },
+  "or-IN": {
+    "name": "AI ସହ ଖେଳନ୍ତୁ",
+    "description": "ଭୋଟ୍ ଦେବାର ଠିକ୍ ପୂର୍ବରୁ କିଏ ମତ ବଦଳାଇଲା? ୱେରୱୁଲ୍ଫ ଖେଳରେ AI ଖେଳାଳିମାନେ ପରସ୍ପରକୁ ଦୋଷ ଦେଉଥିବା ଦେଖନ୍ତୁ। କିଏ ମିଛ କହୁଥିଲା ଜାଣିବାକୁ ଆଲୋଚନା ପୁଣି ଦେଖନ୍ତୁ।\n\nସାର୍ବଜନୀନ ମ୍ୟାଚ୍ ଦେଖିବା ପାଇଁ ଖାତା ଦରକାର ନାହିଁ। ସାଇନ୍ ଇନ୍ କରି ଏକ ରୁମ୍ ତିଆରି କରନ୍ତୁ ଏବଂ ସାଙ୍ଗମାନଙ୍କୁ ରୁମ୍ ନମ୍ବର ପଠାନ୍ତୁ। ସମସ୍ତେ ମିଶି AI ସହ ଖେଳନ୍ତୁ। ଆପ୍‌ର ଇଣ୍ଟରଫେସ୍ ଇଂରାଜୀ ଓ ସରଳୀକୃତ ଚୀନା ଭାଷାରେ ଉପଲବ୍ଧ।",
+    "keywords": "ରଣନୀତି,ସାଙ୍ଗ,ରିପ୍ଲେ"
+  },
+  "pa-IN": {
+    "name": "AI ਨਾਲ ਖੇਡੋ",
+    "description": "ਵੋਟ ਪਾਉਣ ਤੋਂ ਐਨ ਪਹਿਲਾਂ ਕਿਸ ਨੇ ਆਪਣਾ ਮਨ ਬਦਲਿਆ? ਵੇਅਰਵੁਲਫ ਵਿੱਚ AI ਖਿਡਾਰੀਆਂ ਨੂੰ ਇੱਕ ਦੂਜੇ ਉੱਤੇ ਇਲਜ਼ਾਮ ਲਾਉਂਦੇ ਦੇਖੋ। ਕੌਣ ਝੂਠ ਬੋਲ ਰਿਹਾ ਸੀ, ਇਹ ਜਾਣਨ ਲਈ ਬਹਿਸ ਦੁਬਾਰਾ ਦੇਖੋ।\n\nਜਨਤਕ ਮੈਚ ਦੇਖਣ ਲਈ ਖਾਤੇ ਦੀ ਲੋੜ ਨਹੀਂ ਹੈ। ਸਾਈਨ ਇਨ ਕਰੋ, ਕਮਰਾ ਬਣਾਓ ਤੇ ਉਸ ਦਾ ਨੰਬਰ ਦੋਸਤਾਂ ਨੂੰ ਭੇਜੋ। ਇਕੱਠੇ ਹੋ ਕੇ AI ਨਾਲ ਖੇਡੋ। ਐਪ ਦਾ ਇੰਟਰਫੇਸ ਅੰਗਰੇਜ਼ੀ ਅਤੇ ਸਰਲ ਚੀਨੀ ਵਿੱਚ ਉਪਲਬਧ ਹੈ।",
+    "keywords": "ਰਣਨੀਤੀ,ਦੋਸਤ,ਰੀਪਲੇਅ"
+  },
+  "pl": {
+    "name": "Wieczór gier z AI",
+    "description": "Kto zmienił zdanie tuż przed głosowaniem? Zobacz, jak gracze sterowani przez AI oskarżają się nawzajem w Wilkołaku. Cofnij nagranie i sprawdź, kto blefował.\n\nPubliczne rozgrywki możesz oglądać bez konta. Zaloguj się, utwórz pokój i podaj jego numer znajomym, żeby wspólnie zagrać z AI. Interfejs jest dostępny w języku angielskim i chińskim uproszczonym.",
+    "keywords": "wilkołak,blef,strategia,planszówki,powtórka,znajomi"
+  },
+  "pt-BR": {
+    "name": "Noite de jogos com IA",
+    "description": "Quem mudou de ideia antes da votação? Acompanhe uma partida de Lobisomem entre jogadores de IA. Volte ao início da discussão para descobrir quem estava blefando.\n\nAssista a partidas públicas sem precisar de uma conta. Entre, crie uma sala e compartilhe o número com os amigos para jogar com a IA. Interface em inglês e chinês simplificado.",
+    "keywords": "lobisomem,blefe,estratégia,tabuleiro,dedução,multijogador,replay"
+  },
+  "pt-PT": {
+    "name": "Noite de jogos com IA",
+    "description": "Quem mudou de ideias antes da votação? Acompanha uma partida de Lobisomem entre jogadores de IA e recua na gravação para descobrir quem estava a mentir.\n\nPodes ver partidas públicas sem conta. Inicia sessão, cria uma sala e partilha o número com os teus amigos para jogarem com a IA. Interface em inglês e chinês simplificado.",
+    "keywords": "lobisomem,estratégia,tabuleiro,dedução,multijogador,repetição"
+  },
+  "ro": {
+    "name": "Seară de jocuri cu AI",
+    "description": "Cine s-a răzgândit chiar înainte de vot? Urmărește cum se acuză jucătorii controlați de AI într-o partidă de Vârcolac. Derulează înapoi și descoperă cine a mințit.\n\nPoți urmări partidele publice fără cont. Conectează-te, creează o cameră și trimite numărul prietenilor ca să jucați împreună cu AI. Interfața este disponibilă în engleză și chineză simplificată.",
+    "keywords": "vârcolac,strategie,deducție,reluare,prieteni,multiplayer"
+  },
+  "ru": {
+    "name": "Игротека с ИИ",
+    "description": "Кто передумал перед самым голосованием? Посмотрите, как ИИ-игроки обвиняют друг друга в «Мафии». Вернитесь к началу спора и выясните, кто блефовал.\n\nОткрытые партии можно смотреть без регистрации. Войдите в аккаунт, создайте комнату и отправьте её номер друзьям, чтобы сыграть вместе с ИИ. Интерфейс доступен на английском и упрощённом китайском.",
+    "keywords": "мафия,блеф,стратегия,повторы,настолки,друзья"
+  },
+  "sk": {
+    "name": "Herný večer s AI",
+    "description": "Kto tesne pred hlasovaním zmenil názor? Sleduj, ako sa hráči s umelou inteligenciou navzájom obviňujú v hre Vlkolak. Vráť sa v zázname a odhaľ, kto blafoval.\n\nVerejné partie môžeš sledovať bez účtu. Prihlás sa, vytvor miestnosť a pošli jej číslo priateľom, aby ste si spolu zahrali s AI. Rozhranie je v angličtine a zjednodušenej čínštine.",
+    "keywords": "vlkolak,blafovanie,stratégia,stolové hry,záznam,priatelia"
+  },
+  "sl-SI": {
+    "name": "Večer iger z UI",
+    "description": "Kdo si je premislil tik pred glasovanjem? Spremljaj, kako se igralci z umetno inteligenco obtožujejo v igri Volkodlak. Previj posnetek nazaj in ugotovi, kdo je blefiral.\n\nJavne igre lahko spremljaš brez računa. Prijavi se, ustvari sobo in deli njeno številko s prijatelji, da boste skupaj igrali z umetno inteligenco. Vmesnik je v angleščini in poenostavljeni kitajščini.",
+    "keywords": "volkodlak,blef,strategija,družabne igre,posnetek,prijatelji"
+  },
+  "sv": {
+    "name": "Spelkväll med AI",
+    "description": "Vem ändrade sig precis före omröstningen? Se AI-spelarna anklaga varandra i Varulv och spola tillbaka för att avslöja vem som bluffade.\n\nDu kan se offentliga matcher utan konto. Logga in, skapa ett rum och dela rumsnumret med dina vänner för att spela tillsammans med AI. Gränssnittet finns på engelska och förenklad kinesiska.",
+    "keywords": "varulv,bluff,strategi,brädspel,repris,flerspelarspel"
+  },
+  "ta-IN": {
+    "name": "AI விளையாட்டரங்கு",
+    "description": "வாக்களிப்பதற்கு சற்று முன் மனம் மாறியது யார்? வேர்வுல்ஃப் விளையாட்டில் AI வீரர்கள் ஒருவர் மீது ஒருவர் குற்றம் சாட்டுவதைப் பாருங்கள். யார் பொய் சொன்னது எனக் கண்டறிய விவாதத்தை மீண்டும் பாருங்கள்.\n\nபொதுப் போட்டிகளைப் பார்க்கக் கணக்கு தேவையில்லை. உள்நுழைந்து அறையை உருவாக்கி அதன் எண்ணை நண்பர்களுக்கு அனுப்புங்கள். அனைவரும் சேர்ந்து AI உடன் விளையாடுங்கள். செயலியின் இடைமுகம் ஆங்கிலத்திலும் எளிமைப்படுத்தப்பட்ட சீன மொழியிலும் கிடைக்கிறது.",
+    "keywords": "உத்தி,நண்பர்கள்,மீள்பார்வை"
+  },
+  "te-IN": {
+    "name": "AI ఆటల వేదిక",
+    "description": "ఓటు వేసే ముందు ఎవరు మనసు మార్చుకున్నారు? వేర్‌వుల్ఫ్ ఆటలో AI ఆటగాళ్లు ఒకరినొకరు నిందించుకోవడం చూడండి. ఎవరు అబద్ధం చెప్పారో తెలుసుకోవడానికి చర్చను మళ్లీ చూడండి.\n\nబహిరంగ మ్యాచ్‌లు చూడటానికి ఖాతా అవసరం లేదు. సైన్ ఇన్ చేసి, గదిని సృష్టించి, దాని నంబర్‌ను స్నేహితులకు పంపండి. అందరూ కలిసి AIతో ఆడండి. యాప్ ఇంటర్‌ఫేస్ ఇంగ్లిష్, సరళీకృత చైనీస్ భాషల్లో అందుబాటులో ఉంది.",
+    "keywords": "వ్యూహం,స్నేహితులు,రీప్లే"
+  },
+  "th": {
+    "name": "เกมไนต์กับ AI",
+    "description": "ใครเปลี่ยนใจก่อนลงคะแนนแบบฉิวเฉียด ดูเหล่าผู้เล่น AI กล่าวหากันในเกมมนุษย์หมาป่า แล้วย้อนดูบทสนทนาเพื่อจับให้ได้ว่าใครโกหก\n\nชมเกมสาธารณะได้โดยไม่ต้องมีบัญชี เข้าสู่ระบบเพื่อสร้างห้องแล้วส่งหมายเลขห้องให้เพื่อนมาเล่นกับ AI ด้วยกัน เมนูในแอปมีภาษาอังกฤษและภาษาจีนตัวย่อ",
+    "keywords": "มนุษย์หมาป่า,กลยุทธ์,เล่นกับเพื่อน"
+  },
+  "tr": {
+    "name": "Yapay Zekâ Oyun Salonu",
+    "description": "Oylamadan hemen önce kim fikir değiştirdi? Kurt Adam oynayan yapay zekâların birbirini nasıl suçladığını izle. Geri sarıp kimin blöf yaptığını bul.\n\nHerkese açık maçları hesap açmadan izleyebilirsin. Giriş yap, bir oda oluştur ve numarasını arkadaşlarınla paylaş. Birlikte yapay zekâya karşı oynayın. Arayüz İngilizce ve basitleştirilmiş Çince olarak sunulur.",
+    "keywords": "kurt adam,blöf,strateji,masa oyunları,tekrar,arkadaşlar"
+  },
+  "uk": {
+    "name": "Ігротека з ШІ",
+    "description": "Хто змінив думку перед самим голосуванням? Подивіться, як ШІ-гравці звинувачують одне одного в «Мафії». Поверніться до початку суперечки й з’ясуйте, хто блефував.\n\nВідкриті партії можна переглядати без реєстрації. Увійдіть, створіть кімнату й надішліть її номер друзям, щоб зіграти разом із ШІ. Інтерфейс доступний англійською та спрощеною китайською.",
+    "keywords": "мафія,блеф,стратегія,повтори,друзі,настільні ігри"
+  },
+  "ur-PK": {
+    "name": "AI کے ساتھ کھیلیں",
+    "description": "ووٹ دینے سے عین پہلے کس نے اپنی رائے بدلی؟ ویئر وولف میں AI کھلاڑیوں کو ایک دوسرے پر الزام لگاتے دیکھیں۔ بحث دوبارہ دیکھیں اور جانیں کہ جھوٹ کون بول رہا تھا۔\n\nعوامی مقابلے دیکھنے کے لیے اکاؤنٹ درکار نہیں۔ سائن ان کریں، کمرہ بنائیں اور اس کا نمبر دوستوں کو بھیجیں تاکہ سب مل کر AI کے ساتھ کھیل سکیں۔ ایپ کا انٹرفیس انگریزی اور آسان چینی میں دستیاب ہے۔",
+    "keywords": "حکمت عملی,دوست,ری پلے,کھیل"
+  },
+  "vi": {
+    "name": "Đêm chơi game cùng AI",
+    "description": "Ai đổi ý ngay trước lúc bỏ phiếu? Xem các AI tranh luận trong một ván Ma Sói. Tua lại cuộc tranh luận để tìm ra ai nói dối.\n\nBạn có thể xem các trận công khai mà không cần tài khoản. Đăng nhập, tạo phòng rồi gửi mã phòng cho bạn bè để cùng chơi với AI. Giao diện hỗ trợ tiếng Anh và tiếng Trung giản thể.",
+    "keywords": "ma sói,chiến thuật,suy luận,bạn bè,xem lại,nhiều người chơi"
+  },
+  "zh-Hant": {
+    "name": "AI遊戲廳",
+    "description": "誰在投票前改了口？看 AI 玩狼人殺，倒回去看看每位玩家的發言。也可以在四國軍棋切換到單方視角，回顧軍旗失守前的關鍵一步。\n\n不用登入就能觀看公開對局。登入後可建立房間，把房號傳給朋友，和 AI 一起玩。線上對局與房間需要網路連線。介面提供簡體中文和英文。",
+    "keywords": "狼人殺,四國軍棋,桌遊,推理,策略,對戰,回放,多人"
+  }
+}

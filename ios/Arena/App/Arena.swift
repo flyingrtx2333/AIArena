@@ -20,6 +20,8 @@ import SwiftUI
   }
   private var lobby: some View {
     Lobby(library: library)
+      // The localized icon name can be RTL, but both playable interfaces are LTR.
+      .environment(\.layoutDirection, .leftToRight)
       .preferredColorScheme(.dark)
       .tint(.ice)
       .task(id: phase) {

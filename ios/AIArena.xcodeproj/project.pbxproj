@@ -44,7 +44,7 @@
 	CODE_SIGN_STYLE = Automatic;
 	GENERATE_INFOPLIST_FILE = YES;
 	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
-	CURRENT_PROJECT_VERSION = 20;
+	CURRENT_PROJECT_VERSION = 21;
 	MARKETING_VERSION = "1.0";
 	INFOPLIST_FILE = "Info.plist";
 	ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -60,7 +60,7 @@
 	CODE_SIGN_STYLE = Automatic;
 	GENERATE_INFOPLIST_FILE = YES;
 	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
-	CURRENT_PROJECT_VERSION = 20;
+	CURRENT_PROJECT_VERSION = 21;
 	MARKETING_VERSION = "1.0";
 	INFOPLIST_FILE = "Info.plist";
 	ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -316,7 +316,7 @@
 };
 	buildConfigurationList = 00000000000000000000AE24;
 	developmentRegion = "zh-Hans";
-	knownRegions = ("zh-Hans",en,Base,);
+	knownRegions = ("ar","bn","ca","cs","da","de","el","en","es","fi","fr","gu","he","hi","hr","hu","id","it","ja","kn","ko","ml","mr","ms","nb","nl","or","pa","pl","pt","ro","ru","sk","sl","sv","ta","te","th","tr","uk","ur","vi","zh-Hans","zh-Hant",Base,);
 	mainGroup = 00000000000000000000AE21;
 	productRefGroup = 00000000000000000000AE20;
 	projectDirPath = "";

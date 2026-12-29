@@ -115,6 +115,7 @@
 !/ios/**/*.plist
 !/ios/**/*.entitlements
 !/ios/**/*.xcprivacy
+!/ios/**/*.xcstrings
 !/ios/**/*.xcscheme
 !/ios/**/*.pbxproj
 !/ios/**/*.md

@@ -1,4 +1,4 @@
-# 智核竞技场 · iPhone
+# AI游戏厅 · iPhone
 
 最低 iOS 17，使用 SwiftUI、Canvas、SpriteKit、AVKit、AVFoundation 和 URLSession。打开 [AIArena.xcodeproj](AIArena.xcodeproj)，选 AIArena scheme。开发时使用有权限的 Apple 团队签名。工程的 Bundle ID 为 `com.flyingrtx.AIArena`。
 
@@ -47,7 +47,9 @@
 - 服务端在运行服务的 Python 环境执行 `python -m pip install -r requirements-identity.txt`。会员数据库启动时自动加表。Apple 授权须由服务端使用 Apple 公钥验证签名、发行方、客户端、有效期和一次性随机数。
 - 可选的网页直接授权需将 Services ID 关联到 `com.flyingrtx.AIArena`，配置返回地址 `https://arena.flyingrtx.com/api/member/apple-return`。将 team、kid、key（专用私钥路径）及 service（Services ID）写入部署机独立的 `~/.config/star-orbit/apple.json`，配置文件及密钥权限均为 0600。未配置时隐藏网页 Apple 按钮，App 注销会删除站内账号和云端记录，需在 [Apple 账户](https://account.apple.com/) 手动停止授权。已配密钥时，服务端在注销前用本次授权码换取令牌并向 Apple 撤销。
 
-[使用帮助](Store/support.html)、[隐私政策](Store/privacy.html)和[简体中文商店资料](Store/zh-Hans.json)存放于 Store 目录。静态页面由官网提供，不打入 App。
+[使用帮助](Store/support.html)、[隐私政策](Store/privacy.html)、[简体中文商店资料](Store/zh-Hans.json)和[其余地区商店资料](Store/localizations.json)存放于 Store 目录。静态页面由官网提供，不打入 App。
+
+App Store 按语言与地区保存 50 份名称。iPhone 图标、大厅、登录页和观战页使用 [InfoPlist.xcstrings](Arena/InfoPlist.xcstrings) 中的本地短名。英文、法文、西班牙文和葡萄牙文的地区版本各自共用一个短名，挪威语使用 `nb`。游戏界面仍提供简体中文和英文。
 
 ## 验证
 

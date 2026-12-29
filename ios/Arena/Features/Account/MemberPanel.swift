@@ -201,7 +201,7 @@ struct MemberPanel: View {
   }
   private var login: some View {
     VStack(spacing: 18) {
-      Artwork(name: "wordmark", ext: "png").frame(width: 174, height: 44).padding(.vertical, 16)
+      AppWordmark(size: 42).padding(.vertical, 16)
       appleButton("login")
       HStack {
         Rectangle().frame(height: 1)
