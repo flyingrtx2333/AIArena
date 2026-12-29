@@ -126,10 +126,15 @@ final class ArcadeTests: XCTestCase {
     capture("FlagsHome")
     app.buttons["all-games"].tap()
     XCTAssertTrue(app.buttons["choose-tiandao"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["choose-tiandao"].isEnabled)
+    for game in ["mafia", "junqi", "tank", "tetris"] {
+      let card = app.buttons["choose-" + game]
+      XCTAssertTrue(card.exists && card.isEnabled, game)
+    }
     capture("Directory")
-    app.buttons["choose-tiandao"].tap()
+    app.buttons["choose-tetris"].tap()
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["featured"].label.contains("天道争锋"))
+    XCTAssertTrue(app.buttons["featured"].label.contains("俄罗斯方块"))
     app.buttons["搜索"].tap()
     let field = app.textFields["search"]
     XCTAssertTrue(field.waitForExistence(timeout: 8))
