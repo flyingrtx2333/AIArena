@@ -1,6 +1,5 @@
 """Public ricochet observations and the separate local heuristic player."""
 
-import json
 import math
 import random
 import re
@@ -10,6 +9,7 @@ from dataclasses import dataclass, field
 
 from aiarena.cast import expressions
 from games.tank import escape, exchange, radar
+from games.tank.turn_tool import load_object
 from games.tank.physics import (
     HIT_R,
     MOVE_DIST,
@@ -341,6 +341,16 @@ def _shots(st, seat, enemies, tracks, blocked, routes):
     return shots
 
 
+def _shot_score(shot, crowding, *, winning, score=0):
+    score += 0.65 - 0.12 * shot.tick / STEPS - 0.10 * shot.bounces
+    score += 0.12 * min(shot.cuts, 3)
+    # Speculative fire adds returning hazards without closing enemy exits.
+    if not winning:
+        speculative = 1 - min(shot.cuts, 3) / 3
+        score -= crowding * speculative * min(1.8, 0.65 + 0.4 * shot.tick / STEPS)
+    return score
+
+
 @dataclass
 class Options:
     moves: list[Move]
@@ -386,17 +396,7 @@ class Options:
                     else 0
                 )
                 if shot:
-                    score += 0.65 - 0.12 * shot.tick / STEPS - 0.10 * shot.bounces
-                    score += 0.12 * min(shot.cuts, 3)
-                    # Don't crowd the arena with speculative shots that
-                    # neither hit nor close exits.
-                    if not (race and race.wins):
-                        speculative = 1 - min(shot.cuts, 3) / 3
-                        score -= (
-                            crowding
-                            * speculative
-                            * min(1.8, 0.65 + 0.4 * shot.tick / STEPS)
-                        )
+                    score = _shot_score(shot, crowding, winning=bool(race and race.wins), score=score)
                 space = self.space.get(key)
                 if space:
                     # Only the final kill ends play. In a melee even a sure
@@ -569,22 +569,6 @@ class Options:
             ]
             move, shot = random.Random(self.seed).choice(candidates)
         return _command(move, shot)
-
-
-def _unique_fields(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("重复字段")
-    return fields
-
-
-def load_object(text):
-    """Reject duplicate fields before decoding any turn or tool envelope."""
-    try:
-        obj = json.loads(text, object_pairs_hook=_unique_fields)
-    except (ValueError, RecursionError):
-        return None
-    return obj if isinstance(obj, dict) else None
 
 
 def _radio(text, shot):

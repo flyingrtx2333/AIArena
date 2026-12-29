@@ -151,7 +151,7 @@ class TankTacticsTests(unittest.TestCase):
         self.assertNotIn(37, [m.angle for m, _ in choices.menu.values()])
         self.assertIsNone(choices.parse("99|乱选|-"))
         self.assertIsNone(choices.parse("距离20米"))
-        self.assertTrue(ai._is_structured_reply("20|侧移|-"))
+        self.assertFalse(ai._is_structured_reply("20|侧移|-"))
         with (
             patch.object(ai.connections, "token_for", return_value=""),
             patch.object(

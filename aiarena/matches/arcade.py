@@ -349,6 +349,7 @@ class ArcadeManager(Supervisor):
             ),
         )
         router_pricing.save(self.db, cursor.lastrowid, actual, d)
+        return cursor.lastrowid
 
     def acting_seats(self, state):
         return [s for s in state["seats"] if state[self.player_key][s]["alive"]]
