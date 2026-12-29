@@ -76,7 +76,7 @@ class TraceTest(unittest.TestCase):
 
     def test_rejected_actions_and_legacy_retries(self):
         invalid = reply("vote", {"target": "BAD_DRAFT"})
-        valid = reply("vote", {"target": self.wolf})
+        valid = reply("vote", {"target": self.wolf, "thought": "他说漏了"})
         limited = {"choices": [{"finish_reason": "length", "message": {"content": ""}}],
                    "usage": {"completion_tokens": 4096, "completion_tokens_details": {"reasoning_tokens": 4096}}}
         with traces.scope(self.store, "2"), patch.object(
@@ -105,7 +105,7 @@ class TraceTest(unittest.TestCase):
         room.update(state=self.st, phase="playing", matchTag="only-this-hand")
         api._save(room)
         query = f"room={room['id']}&match={traces.room_key(room)}"
-        response = reply("vote", {"target":self.wolf}, prompt_tokens=123, completion_tokens=46,
+        response = reply("vote", {"target":self.wolf, "thought":"他说漏了"}, prompt_tokens=123, completion_tokens=46,
                          prompt_cache_hit_tokens=7, completion_tokens_details={"reasoning_tokens":22})
         with patch.object(connections, "call", return_value=response):
             multiplayer.bot(api, room, (self.me,"day_vote",{}), self.models)
@@ -126,7 +126,7 @@ class TraceTest(unittest.TestCase):
         with patch.object(connections, "call", return_value=whisper) as send:
             multiplayer.bot(api, room, (self.wolf, "whisper", {"round": 1}), {self.wolf: GEMINI})
         self.assertEqual(self.get(query+"&seq=2")[1], {"request": send.call_args.args[2], "response": whisper})
-        with patch.object(connections, "call", return_value=reply("wolf_vote", {"target": "pass"})):
+        with patch.object(connections, "call", return_value=reply("wolf_vote", {"target": "pass", "thought": "想留平安夜"})):
             multiplayer.bot(api, room, (self.wolf, "night", {}), {self.wolf: GEMINI})
         calls = self.get(query)[1]["calls"]
         self.assertEqual([c["phase"] for c in calls], ["day_vote", "whisper", "night"])
@@ -167,7 +167,7 @@ class TraceTest(unittest.TestCase):
         self.addCleanup(api.db.close)
         room = api._create({"game":"mafia","size":8,"name":"北风"}, "owner", None)
         room.update(state=self.st,matchTag="match-one")
-        with patch.object(connections, "call", return_value=reply("vote", {"target":self.wolf})):
+        with patch.object(connections, "call", return_value=reply("vote", {"target":self.wolf, "thought":"他说漏了"})):
             multiplayer.bot(api, room, (self.me,"day_vote",{}), self.models)
         room.update(ticket="rotated", phase="finished")
         self.st.update(result="胜",winner_team="good")

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chooseShot, decisionsFor, visibleLines } from '../public/games/mafia/highlights.js'
+import { chooseShot, decisionsFor, visibleLines, reason } from '../public/games/mafia/highlights.js'
 import { perspective } from '../public/games/mafia/perspective.js'
 import { timeline, replaySteps, discussion, syncDeadline } from '../public/games/mafia/timeline.js'
 import { caption, sequence, roomSequence, openingNight } from '../public/games/mafia/actions.js'
@@ -488,7 +488,7 @@ test('completed room review toggles AI secret events without changing the ordina
   assert.equal(sequence(before,after,true).some(step=>step.kind==='wolf'),false)
 })
 
-test('participant review shows actual team deliberation and explicitly missing witch rationale',()=>{
+test('participant review shows actual team deliberation without inventing a missing witch rationale',()=>{
   const whisper = {type:'whisper',seat:'B',turn:4,day:2,phase:'night',round:1,secret:true,text:'先刀可能带节奏的知微'}
   const final = {type:'wolf_chat',seat:'C',turn:4,day:2,phase:'night',secret:true,target:'A',text:'决定刀知微'}
   const pass = {type:'witch',seat:'A',turn:4,day:2,phase:'night',secret:true,target:'',text:'未使用药水'}
@@ -501,15 +501,27 @@ test('participant review shows actual team deliberation and explicitly missing w
   v.state.log.push(final)
   v.action = {kind:'wolf',hit:true,sources:['C'],targets:['A']}
   assert.deepEqual(automatic(v).fact,['千夜 · 密议原话',whisper.text])
-  assert.equal(automatic(v).quote,'本次行动未提供理由。')
+  assert.equal(automatic(v).quote,'')
   v.state.log.push(pass)
   v.action = {kind:'hold',hit:true,sources:['A'],targets:[],potions:{heal:true,poison:true}}
-  assert.equal(automatic(v).quote,'本次行动未提供理由。')
+  assert.equal(automatic(v).quote,'')
   v.people = {A:{human:true}}
   assert.equal(automatic(v).quote,'系统无从得知真人玩家的行动理由。')
   pass.text += '（保留解药等待更明确信息）'
   assert.equal(automatic(v).quote,'保留解药等待更明确信息')
   assert.equal(automatic(v,false),undefined)
+})
+
+test('review shows the matching AI annotation, including joint kills and individual votes',()=>{
+  const first = {type:'wolf_chat',seat:'B',turn:4,day:2,phase:'night',target:'A',text:'提议刀知微',decision_note:'他昨天带票'}
+  const result = {...first,seat:'',text:'决定刀知微',decision_note:undefined}
+  const v = scene([first,result],{kind:'wolf',hit:true,sources:['B','C'],targets:['A']})
+  v.state.review = v.recorded = true
+  assert.equal(automatic(v).quote,'他昨天带票')
+  const own = {...vote,decision_note:'他说的和投的不一样'}
+  assert.equal(chooseShot(v,[own],'B',true,own).quote,own.decision_note)
+  assert.equal(reason({...own,type:'speech',text:'我过'}),'我过')
+  assert.equal(reason({...own,type:'witch',text:'未使用药水'}),own.decision_note)
 })
 
 test('human replay actions distinguish an unknown motive from a missing AI note',()=>{
@@ -522,7 +534,7 @@ test('human replay actions distinguish an unknown motive from a missing AI note'
     assert.equal(shot.quote,'系统无从得知真人玩家的行动理由。')
     assert.equal(shot.source,'真人操作')
   }
-  assert.equal(chooseShot(v,[vote],'B',true,vote).quote,'本次行动未提供理由。')
+  assert.equal(chooseShot(v,[vote],'B',true,vote).quote,'')
   v.state.review = false
   assert.equal(automatic(v).quote,'')
 })

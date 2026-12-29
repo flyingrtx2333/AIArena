@@ -123,7 +123,7 @@ class TestMafiaEngine(unittest.TestCase):
         st = mafia_engine.standard(4041)
         with patch.object(api, "token_for", return_value=""), \
                 patch.object(api, "chat", side_effect=[("", {"_finish": "length"}),
-                    ('{"target":"E"}', {"_thought": "PRIVATE"})]) as send:
+                    ('{"target":"E","thought":"他带了票"}', {"_thought": "PRIVATE"})]) as send:
             move, row = mafia_ai._call_model(st, "D", "openai|test", "night", {})
             self.assertEqual(move["target"], "E")
             self.assertEqual(send.call_count, 2)

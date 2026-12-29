@@ -19,6 +19,7 @@ export function reason(row) {
   // Saved notes are part of the decision log, including in older replays.
   if (!row) return ''
   if (['speech','farewell','whisper'].includes(row.type)) return row.text
+  if (row.decision_note) return row.decision_note
   const text = row.weight ? row.text.replace(/ · 1\.5 票$/,'') : row.text
   const index = text.indexOf('（')
   if (row.type !== 'wolf_chat' && index !== -1 && text.endsWith('）')) return text.slice(index+1,-1)
@@ -28,7 +29,7 @@ export function reason(row) {
 export function missingReason(person) {
   return person?.human
     ? {quote:'系统无从得知真人玩家的行动理由。',source:'真人操作'}
-    : {quote:'本次行动未提供理由。',source:'行动记录'}
+    : {quote:'',source:'行动记录'}
 }
 
 function evidence(rows, seat, target, names) {
@@ -86,7 +87,7 @@ function actionShot(v, rows) {
       quote:reason(quote), source:farewell ? '出局遗言' : '本轮发言',
       fact:[count + ' 票', voters.map(s => names[s]).join('、')] }
   }
-  const wolf = resolved.findLast(r => r.type === 'wolf_chat' && r.target === target)
+  const wolf = resolved.findLast(r => r.type === 'wolf_chat' && r.seat && r.target === target)
   const seat = a.kind === 'wolf' ? wolf?.seat : a.sources.at(-1)
   if (!seat || !to) return
   const row = resolved.findLast(r => r.seat === seat && r.target === target && ['wolf_chat','seer','witch','hunter'].includes(r.type))

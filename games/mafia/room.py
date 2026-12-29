@@ -347,7 +347,7 @@ def resolve(state, answers, *, events_out=None):
     if hunter:
         player.remember(state, hunter, answers["shot"], "hunter_shot")
     if "badge" in answers:
-        player.remember(state, state["lost"], answers["badge"], "badge")
+        player.remember(state, state["lost"], answers["badge"], "badge", turn=state["turn"])
     if state.get("lost"):
         former = state.pop("lost")
         badge_events = [{"type": "badge_lost", "seat": former}]

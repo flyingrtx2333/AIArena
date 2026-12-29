@@ -93,7 +93,7 @@ def save(db, room, timestamp, seats):
     # No model requests, agent scratch state, seeds, invites or pending answers.
     journal = {k: st[k] for k in ("players", "log", "phase", "sheriff", "witch_potions", "finish_phase")
                if k in st}
-    # Only the short, voluntary AI annotations belong in participant review.
+    # Only the short AI annotations belong in participant review.
     # Never archive human notes, ongoing memos or native reasoning.
     notebooks = {}
     for seat, entries in st.get("_agency", {}).get("history", {}).items():
@@ -138,6 +138,24 @@ def _legacy(log, turn):
             else:
                 potions["poison" if engine.used_poison(row) else "heal"] = False
     return dict(phase=phase, day=day, sheriff=sheriff, witch_potions=potions)
+
+
+def _attach_reasons(view):
+    """Match saved annotations to their resolved event, never to a nearby action."""
+    phases = {"wolf_chat": "night", "seer": "night", "witch": "night",
+              "vote": "day_vote", "election_vote": "day_vote", "hunter": "hunter_shot", "badge": "badge"}
+    notes = {}
+    for seat, entries in view["notebooks"].items():
+        for entry in entries:
+            if entry.get("note"):
+                key = seat, entry["day"], entry["turn"], entry["phase"]
+                notes[key] = entry["note"] if key not in notes else None
+    for row in view["log"]:
+        phase = phases.get(row["type"])
+        if not phase or not row["seat"] or row.get("missed"):
+            continue
+        if note := notes.get((row["seat"], row["day"], row["turn"], phase)):
+            row["decision_note"] = note
 
 
 def frame(db, participant, mid, turn, *, review=False, owner=False):
@@ -194,6 +212,7 @@ def frame(db, participant, mid, turn, *, review=False, owner=False):
             if seat not in humans and (notes := [entry for entry in entries if entry["turn"] <= turn]):
                 view["notebooks"][seat] = notes
         view["review"] = True
+        _attach_reasons(view)
         view["review_activity"] = [
             entry if owner else {k: entry[k] for k in ("seat", "phase", "day", "turn", "seconds",
                                                        "input", "output", "cached", "reasoning") if k in entry}

@@ -172,7 +172,7 @@ class ProtocolTest(unittest.TestCase):
                                model="flyingrtx|workbuddy_4080:hy4.1-flash")
         self.assertIn("tools", other[0])
         self.st["phase"] = "day_vote"
-        _, _, vote = self.act("day_vote", [reply("vote", {"target": self.wolf})], model=kimi)
+        _, _, vote = self.act("day_vote", [reply("vote", {"target": self.wolf, "thought": "他改票了"})], model=kimi)
         self.assertIn("tools", vote[0])
 
     def test_workbuddy_kimi_whisper_and_farewell_use_validated_json(self):
@@ -212,9 +212,26 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(len(sent), 1)
             self.assertNotRegex(str(row), "想呀|记住")
         self.st["phase"] = "day_vote"
-        move, _, sent = self.act("day_vote", [plain(json.dumps({"target": "弃票", "memo": "多" * 500}))])
-        self.assertEqual(move, {"target": "abstain", "memo": "多" * protocol.MEMO_LIMIT})
+        move, _, sent = self.act("day_vote", [plain(json.dumps({"target": "弃票", "thought": "没听清", "memo": "多" * 500}))])
+        self.assertEqual(move, {"target": "abstain", "thought": "没听清", "memo": "多" * protocol.MEMO_LIMIT})
         self.assertEqual(len(sent), 1)
+
+    def test_ai_vote_requires_a_short_replay_reason_in_both_transports(self):
+        self.st["phase"] = "day_vote"
+        for missing in ({}, {"thought": "   "}):
+            with self.subTest(missing=missing):
+                move, row, _ = self.act("day_vote", [
+                    reply("vote", {"target": self.wolf, **missing}),
+                    reply("vote", {"target": self.wolf, "thought": "我记得他改票了"}),
+                ])
+                self.assertEqual(row["attempts"][0]["issue"], "missing_thought")
+                self.assertEqual(move["thought"], "我记得他改票了")
+                self.assertNotIn(move["thought"], str(row))
+        view = e.agent_view(self.st, self.me)
+        for minimal in (False, True):
+            spec = protocol.bind(view, self.me, "day_vote", for_model=True, minimal=minimal)
+            self.assertIn("thought（必填", spec.json_messages([{"content": ""}])[-1]["content"])
+            self.assertEqual(spec.validate({"target": self.wolf})[1], "missing_thought")
 
     def test_target_forms_do_not_expand_the_legal_set(self):
         st = self.st
@@ -254,15 +271,15 @@ class ProtocolTest(unittest.TestCase):
         self.st.update(phase="day_vote", pk=[self.wolf, self.ally])
         move, row, sent = self.act(
             "day_vote",
-            [reply("vote", {"target": self.me, "memo": "BAD_DRAFT"}), reply("vote", {"target": self.ally})],
+            [reply("vote", {"target": self.me, "memo": "BAD_DRAFT"}), reply("vote", {"target": self.ally, "thought": "他改票了"})],
         )
-        self.assertEqual(move, {"target": self.ally})
+        self.assertEqual(move, {"target": self.ally, "thought": "他改票了"})
         self.assertEqual(row["attempts"][0]["issue"], "target")
         self.assertEqual([req["reasoning_effort"] for req in sent], ["high"] * 2)
         self.assertEqual(sent[0]["tool_choice"]["function"]["name"], "vote")
         schema = sent[0]["tools"][0]["function"]["parameters"]
         self.assertEqual(schema["properties"]["target"]["enum"], [self.wolf, self.ally, "abstain"])
-        self.assertEqual(schema["required"], ["target"])
+        self.assertEqual(schema["required"], ["target", "thought"])
         self.assertEqual(sent[1]["messages"][:-1], sent[0]["messages"])
         self.assertNotIn("BAD_DRAFT", str([sent[1], row]))
         self.assertNotIn(self.wolf, room.pending(self.st, {}))
@@ -417,12 +434,12 @@ class ProtocolTest(unittest.TestCase):
         for hidden in (self.ally, self.me):
             move, row, sent = self.act(
                 "night",
-                [reply("use_potion", {"action": "save"}), reply("use_potion", {"action": "pass"})],
+                [reply("use_potion", {"action": "save"}), reply("use_potion", {"action": "pass", "thought": "还不确定"})],
                 witch,
                 {"wolf_target": hidden},
             )
             self.assertEqual(row["attempts"][0]["issue"], "action")
-            self.assertEqual(move, {"action": "pass"})
+            self.assertEqual(move, {"action": "pass", "thought": "还不确定"})
             requests.append(sent)
         self.assertEqual(*requests)
         st["witch_potions"]["poison"] = False

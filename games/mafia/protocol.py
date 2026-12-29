@@ -48,6 +48,7 @@ class Field:
 
 
 THOUGHT = Field("私密，本次判断", clip=THOUGHT_LIMIT)
+DECISION = Field("赛后复盘用一句话说明这次选择的依据，没线索就直说，不写推理过程", required=True, clip=120)
 MEMO = Field(f"私密，覆盖备忘，保留前{MEMO_LIMIT}字，省略则沿用", clip=MEMO_LIMIT)
 SPEECH = Field("说出口的原话，发言后自动结束本次行动", limit=SPEECH_LIMIT)
 
@@ -119,7 +120,7 @@ class Spec:
         if self.prepare:
             self.prepare(move)
         for key, field in self.fields.items():
-            if key not in move:
+            if key not in move or (field.required and move[key] == ""):
                 if field.required:
                     return None, "missing_" + key
             elif move[key] is None and not field.required:
@@ -258,7 +259,7 @@ ACTIONS = {
 }
 
 
-def bind(view, seat, phase, extra=None, *, minimal=False):
+def bind(view, seat, phase, extra=None, *, minimal=False, for_model=False):
     """Bind once for the wire format, validation and human choice lists."""
     me = view["players"][seat]
     key = "night:" + me["role"] if phase == "night" else phase
@@ -271,7 +272,14 @@ def bind(view, seat, phase, extra=None, *, minimal=False):
         allowed = allowed and view["phase"] == expected and not view.get("lost")
         if phase != "farewell":
             allowed = allowed and me["alive"]
-    fields = spec.fields if minimal or phase == "debrief" else {"thought": THOUGHT, **spec.fields, "memo": MEMO}
+    if for_model and phase in ("night", "day_vote", "hunter_shot", "badge"):
+        # Only the model writes a short replay annotation. Never require a
+        # reason from a human, or mix the annotation into spoken dialogue.
+        fields = {**spec.fields, "thought": DECISION}
+        if not minimal:
+            fields["memo"] = MEMO
+    else:
+        fields = spec.fields if minimal or phase == "debrief" else {"thought": THOUGHT, **spec.fields, "memo": MEMO}
     return replace(spec, fields=fields, allowed=allowed, cast=view.get("_cast"))
 
 

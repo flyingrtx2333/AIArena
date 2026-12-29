@@ -103,6 +103,17 @@ class CouncilReplays(unittest.TestCase):
         self.assertTrue(engine.used_poison({"text": "使用毒药，毒杀 D 号"}))
         self.assertFalse(engine.used_poison({"text": "使用解药（不毒杀）"}))
 
+    def test_reasons_never_cross_phases_seats_or_runoff_boundaries(self):
+        rows = [dict(type=kind, seat=seat, day=1, turn=t) for kind, seat, t in (
+            ("vote", "B", 4), ("vote", "B", 5), ("hunter", "B", 5), ("vote", "C", 5),
+            ("whisper", "B", 5), ("vote", "B", 6), ("badge", "B", 5))]
+        notes = [dict(day=1, turn=t, phase=phase, note=text) for phase, t, text in (
+            ("day_vote", 4, "首投"), ("day_vote", 5, "复投"), ("hunter_shot", 5, "开枪"),
+            ("badge", 5, "传徽"), ("day_vote", 6, "冲突"), ("day_vote", 6, "另一条"))]
+        replays._attach_reasons({"log": rows, "notebooks": {"B": notes}})
+        self.assertEqual([r.get("decision_note") for r in rows],
+                         ["首投", "复投", "开枪", None, None, None, "传徽"])
+
     def test_review_reveals_only_finished_ai_records_to_participants(self):
         # One AI wolf; the other wolf is a human whose private note must
         # remain private from a participating non-wolf even after the game.
@@ -144,6 +155,12 @@ class CouncilReplays(unittest.TestCase):
         self.assertEqual(view["players"][ai]["role"], "wolf")
         self.assertEqual(view["notebooks"], {ai: [{"day": 1, "turn": 1, "phase": "night", "note": "核对票型"}]})
         self.assertNotIn(human_wolf, view["notebooks"])
+        self.assertEqual([(r["seat"], r["type"], r["decision_note"]) for r in view["log"]
+                          if "decision_note" in r], [(ai, "wolf_chat", "核对票型")])
+        self.assertNotIn("decision_note", str(fetch(actor, 3, False)))
+        votes = fetch(actor, 3, True)["state"]["log"]
+        self.assertEqual([r["decision_note"] for r in votes if r["type"] == "vote" and "decision_note" in r],
+                         ["终" * 120])
         self.assertTrue(any(r["type"] == "wolf_chat" and r["seat"] == ai for r in view["log"]))
         self.assertFalse(any(r["secret"] and r["seat"] == human_wolf for r in view["log"]))
         self.assertTrue(any(e["type"] == "wolf_chat" and e["seat"] == ai for e in full["events"]))
