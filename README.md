@@ -334,10 +334,11 @@ python3 server.py
 
 - [在线大厅](https://arena.flyingrtx.com/) 的 HTTPS 入口在 **yunyou**。Nginx 处理 HTTP/2、限流和公开静态缓存，未命中的请求经私网 FRP 转到 Mac mini。游戏进程、账号、存档和集锦原件仍在 Mac mini。备份和发布素材在源站进行，调整反向代理在 yunyou 进行。
 - 集锦媒体存放在 `runs/highlights/preview/`。首页和推荐列表优先加载 640 × 360 缩略图，播放页沿用原封面。旧片可按[制作手册](docs/game-video-workflow.md#官网精彩集锦)批量补图。仅离线预览前两期时使用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2`。
-- 首次部署可运行 `npm ci --prefix tools/web`。配置了 `ORBIT_EDGE_PORT` 时，启动服务会从 `public/` 在内存中合并脚本和样式，按内容生成地址并缓存一年。源码改动后，页面请求会触发后台刷新，保留上一版供已打开的页面使用。未安装打包依赖时自动使用源文件。可用 `ORBIT_PACK=1` 在本地测试，或用 `ORBIT_PACK=0` 关闭。
+- 在最终发布目录安装依赖（`npm ci --prefix tools/web`），源文件准备好后，切换服务前运行 `python -m aiarena.lobby.prepack`。该命令构建并回读校验公开资源和页面模板，再原子替换 `build/arena-web.zip`。构建失败时保留旧包。配置 `ORBIT_EDGE_PORT` 的实例在启动时核对源文件大小和修改时间，命中后直接载入，不再轮询源码。部署过程中请保留文件时间戳。每次修改打包输入后重新预打包并重启，已运行的进程不会自动切换资源。
+- 未找到有效预打包文件时，服务回退到原有的后台构建，缺少 Node 时可使用源文件。开发环境不设置 `ORBIT_EDGE_PORT`，用 `ORBIT_PACK=1` 启用增量打包和热更新，或用 `ORBIT_PACK=0` 关闭打包。带内容版本的资源仍可缓存一年。
 - 原始脚本、样式和角色配置缓存 30 秒，图片、音效缓存 1 小时，到期可用 ETag 校验。yunyou 的 Nginx 静态缓存上限为 256 MiB，连续 7 天未访问的文件会被清理。保留期限不会延长文件的有效期。静态资源独立限流，每 IP 每秒 100 次，允许突发 260 次。
 - 静态缓存只收录源站标记 `X-Arena-Asset: 1` 的公开文件。带 Cookie 的请求可以读取已缓存的公开文件，但响应不写入共享缓存。查询参数、Authorization、Range 和强制刷新会绕过缓存。
-- yunyou 还会短暂复用源站明确许可的游客响应。首页空闲时缓存 5 秒，有游戏运行或计算时新响应缓存 1 秒。历史首页缓存 5 秒，游戏页面框架 15 秒，房间大厅框架 20 秒，四国军棋地图、三国烽火和剧本杀规则 60 秒。浏览器仍需重新验证。该策略限无 Cookie 的普通 GET，跨站跳转、查询参数、省流模式、局部搜索和强制刷新均绕过。账号、实际房间、实时状态、回放、头像、集锦和用量接口始终回源。
+- yunyou 还会短暂复用源站明确许可的游客响应。首页空闲时缓存 5 秒，有游戏运行或计算时新响应缓存 1 秒。历史首页缓存 5 秒，简体中文、繁体中文和英文的游戏页面及房间大厅框架 60 秒，四国军棋地图、三国烽火和剧本杀规则 60 秒。浏览器仍需重新验证。该策略限无 Cookie 的普通 GET，跨站跳转、查询参数、省流模式、局部搜索和强制刷新均绕过。账号、实际房间、实时状态、回放、头像、集锦和用量接口始终回源。
 - 游客直接访问首页时，HTML 已带公开对局、游戏状态、排行榜和集锦列表。带有登录或房间 Cookie，或浏览器标记为跨站跳转时，页面会另行请求 `/api/hub/summary` 校验身份并加载个人数据。排查重复请求时请区分这两种路径。
 - 账号、房间和战报的小头像位于 `public/shared/actors/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/shared/actors/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv poses/openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
 
@@ -347,7 +348,7 @@ python3 server.py
 2. Mac mini 的 `com.flyingrtx.arena.frpc-media` 通过 [media-tunnel.py](tools/web/media-tunnel.py) 和[模板](tools/web/media-tunnel.toml)复用原有的单站点 HTTP 配置。启动参数依次为 Python 3.11+、脚本、frpc、主配置的绝对路径。更换隧道密钥后需要同步重启两个客户端。确认 yunyou 的 `127.0.0.1:18081` 已监听，且指向与主通道相同的 Mac mini 受保护入口。
 3. 在 Nginx 的 `http` 中引入 [guest-maps.conf](tools/web/guest-maps.conf) 和 [media-upstream.conf](tools/web/media-upstream.conf)。保留 `arena_files` 缓存区和 `arena_frp` 上游。在站点的 `location /` 内、静态资源规则前引入 [guest-location.conf](tools/web/guest-location.conf) 和 [media-location.conf](tools/web/media-location.conf)，继承原有的 Host、入口密钥和限流设置。先 `nginx -t`，再平滑重载。
 4. 游客缓存独占 `/var/cache/arena-guest`，上限 32 MiB。只有源站同时返回允许的 `X-Accel-Expires`、`Cache-Control: no-cache` 和 `Vary: Accept-Encoding` 才能写入。缓存键按源站的 gzip 协商规则分组，浏览器仍能收到 Vary。改动压缩算法或新增 Vary 维度时，同步更新两端规则和缓存键版本。不要全站忽略 Cache-Control 或 Vary。
-5. 冷缓存由一个请求填充，5 秒未完成时允许另一个请求补位，等待超过 8 秒可独立回源。已有副本过期时，首个请求等待源站更新，只有同时到达的其他游客可以读旧副本。首页和历史页每 30 秒切换一次缓存键，其他游客页面和规则每 100 秒切换一次，限制可沿用的旧副本年龄。切换时即使未到原有效期也需重新填充。
+5. 冷缓存由一个请求填充，5 秒未完成时允许另一个请求补位，等待超过 8 秒可独立回源。大厅和游戏页的游客框架过期后，仍在同一代缓存键内的首个访问可直接使用旧副本，同时触发后台更新。首页、历史页和规则过期后，首个请求等待源站更新，同时到达的其他游客可以读旧副本。首页和历史页每 30 秒切换一次缓存键，其他游客页面和规则每 100 秒切换一次，限制可沿用的旧副本年龄。切换时即使未到原有效期也需重新填充。
 6. 媒体入口连接失败时，Nginx 可在发送响应前回退到原 HTTP 通道，仍按每个请求校验发布状态、访问来源和 Range。
 
 ### 访问速度排查

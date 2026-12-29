@@ -186,12 +186,15 @@ def build(previous=None):
 
 
 class Bundles:
-    def __init__(self, *, background=False):
-        self.current = None
+    def __init__(self, *, background=False, release=None):
+        self.current = release
         self.previous = {}
         self.guest_pages = {}
-        self.check_after = 0
+        # Published trees are immutable. Only development builds poll sources.
+        self.check_after = None if release is not None else 0
         self.lock = threading.Lock()
+        if release is not None:
+            return
         if background:
             self.schedule_check()
         else:
@@ -225,7 +228,9 @@ class Bundles:
     def schedule_check(self):
         # Checking hundreds of source mtimes on a busy external disk must
         # never block a page request. Serve one complete revision throughout.
-        if time.monotonic() >= self.check_after and self.lock.acquire(blocking=False):
+        if self.check_after is None or time.monotonic() < self.check_after:
+            return
+        if self.lock.acquire(blocking=False):
             threading.Thread(target=self.check_sources, daemon=True).start()
 
     def prepare(self, route):

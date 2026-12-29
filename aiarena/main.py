@@ -9,7 +9,7 @@ from aiarena import network
 from aiarena.application import Application
 from aiarena.http import HTTP
 from aiarena.identity import members, owner
-from aiarena.lobby import delivery
+from aiarena.lobby import delivery, prepack
 
 
 class ArenaServer(ThreadingHTTPServer):
@@ -36,9 +36,11 @@ def main():
     host = os.getenv("ORBIT_PUBLIC_HOST", "")
     edge_port = os.getenv("ORBIT_EDGE_PORT")
     packed = os.getenv("ORBIT_PACK", "1" if edge_port else "0") == "1"
-    # Serve source modules while the first packed revision is building.
-    # Both listeners can accept API requests without waiting for Node.
-    bundles = delivery.Bundles(background=True) if packed else None
+    bundles = None
+    if packed:
+        # Local development keeps the incremental builder and source watching.
+        release = prepack.load() if edge_port else None
+        bundles = delivery.Bundles(background=True, release=release)
     access = owner.Access(account, port, "" if edge_port else host)
     with ExitStack() as resources:
         app = Application()

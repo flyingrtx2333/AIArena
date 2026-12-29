@@ -34,11 +34,14 @@ def read(path, encoding="gzip", extra=None, barrier=None):
         data = response.read()
         status = response.getheader("X-Arena-Cache")
         assert response.status == 200 and not response.getheader("Set-Cookie"), path
-        if extra:
+        if extra is not None:
             assert status == "BYPASS", (path, extra.keys(), status)
         else:
             assert response.getheader("Cache-Control") == "no-cache"
-            assert status in ("MISS", "EXPIRED", "UPDATING", "HIT"), (path, status)
+            allowed = {"MISS", "EXPIRED", "UPDATING", "HIT"}
+            if path.endswith("/rooms") or "/games/" in path:
+                allowed.add("STALE")
+            assert status in allowed, (path, status)
             expected = "gzip" if "gzip" in encoding.split(", ") else "identity"
             assert response.getheader("Content-Encoding", "identity") == expected, encoding
             if expected == "gzip":
@@ -68,6 +71,25 @@ def check(path):
     assert counts["MISS"] + counts["EXPIRED"] <= 1, "Check cache lock timeouts and origin latency"
 
 
+def check_shell(path):
+    samples = [read(path)]
+    for _ in range(12):
+        if samples[-1][0] in ("STALE", "UPDATING"):
+            time.sleep(0.25)
+        samples.append(read(path))
+        if samples[-1][0] == "HIT":
+            break
+    assert any(status == "HIT" for status, _ in samples), (path, samples)
+    for headers in ({"Cookie": "__Host-arena_room_test=1"}, {"Authorization": "0"},
+                    {"Sec-Fetch-Site": "cross-site"}, {"Save-Data": "on"},
+                    {"Cache-Control": "no-cache"}, {"X-Arena-Fragment": "results"}):
+        read(path, extra=headers)
+    read(path + "?test=1", extra={})
+    print(path, [status for status, _ in samples], "bypass checks passed")
+
+
 if __name__ == "__main__":
     for route in ("/", "/history"):
         check(route)
+    for route in ("/rooms", "/en/rooms", "/zh-hant/rooms", "/games/mafia"):
+        check_shell(route)

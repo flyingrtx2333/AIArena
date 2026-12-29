@@ -1100,8 +1100,9 @@ class ViewerHTTP(unittest.TestCase):
         self.assertNotIn("X-Accel-Expires", self.request("/")[1])
         self.port, self.host, self.origin = self.edge_port, "arena.example", "https://arena.example"
         edge = {"X-Arena-Edge": self.edge_file.read_text().strip()}
-        for path, seconds in (("/", "5"), ("/en/history", "5"), ("/rooms", "20"),
-                              ("/games/mafia", "15"), ("/api/games/junqi/map", "60")):
+        for path, seconds in (("/", "5"), ("/en/history", "5"), ("/zh-hant/history", "5"),
+                              ("/rooms", "60"), ("/zh-hant/rooms", "60"), ("/en/rooms", "60"),
+                              ("/games/mafia", "60"), ("/api/games/junqi/map", "60")):
             with self.subTest(path=path):
                 code, headers, _ = self.request(path, headers=edge)
                 self.assertEqual(code, 200)
@@ -1113,7 +1114,8 @@ class ViewerHTTP(unittest.TestCase):
                   {"Sec-Fetch-Site": "cross-site"}, {"Save-Data": "on"}, {"Range": "bytes=0-1"},
                   {"X-Arena-Fragment": "results"}, {"Cookie": "__Host-arena_room_test=1"}):
             with self.subTest(header=next(iter(h))):
-                self.assertNotIn("X-Accel-Expires", self.request("/history", headers=edge | h)[1])
+                for path in ("/history", "/rooms", "/zh-hant/rooms", "/games/mafia"):
+                    self.assertNotIn("X-Accel-Expires", self.request(path, headers=edge | h)[1])
         for path in ("/?login=rooms", "/history?q=test", "/games/mafia?room=demo",
                      "/games/tetris?match=1&replay", "/api/hub/summary", "/api/hub/navigation",
                      "/api/games/tetris/status", "/api/hub/usage", "/games/strike"):

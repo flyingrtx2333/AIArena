@@ -14,6 +14,8 @@ from aiarena.registry import PLAYER_GAMES, REGISTRY
 from . import lobby
 from . import rooms as rooms_api
 
+GUEST_SHELL_TTL = 60
+
 
 def bundle(request, raw_path):
     data = request.server.bundles.lookup(raw_path) if request.server.bundles else None
@@ -112,7 +114,7 @@ def render(request, role, page, url):
             cache="private, no-store",
             compress=True,
             snapshot=anonymous and not url.query,
-            edge_ttl=20 if anonymous else 0,
+            edge_ttl=GUEST_SHELL_TTL if anonymous else 0,
         )
     # An external link can omit a Strict session cookie that the subsequent
     # same-origin API call will carry. Keep that two-step path for those arrivals.
@@ -128,7 +130,7 @@ def render(request, role, page, url):
         and request.anonymous(role)
     ):
         # Only the public shell. Status, replays and room requests stay live.
-        edge_ttl = 15
+        edge_ttl = GUEST_SHELL_TTL
     return request.send(
         arena_pages.render(
             *page,
