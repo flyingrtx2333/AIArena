@@ -5,6 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const root = path.resolve(__dirname, '../../public')
 const out = path.resolve(__dirname, '../Arena/Resources')
+const publicOnly = process.argv.includes('--public-only')
 
 async function pack(browser) {
   const page = await browser.newPage({viewport:{width:1920,height:1080}})
@@ -27,7 +28,7 @@ async function pack(browser) {
     fs.writeFileSync(path.join(out,name+'.webp'),bytes)
     console.log(name, bytes.length)
   }
-  save('tank-table',await page.evaluate(async()=>{
+  if (!publicOnly) save('tank-table',await page.evaluate(async()=>{
     const {tabletop}=await import('/games/tank/ricochet.js')
     const layer=document.createElement('canvas')
     layer.width=1560
@@ -37,8 +38,10 @@ async function pack(browser) {
     tabletop(g,{width:12,height:8,walls:[]},120)
     return layer.toDataURL('image/webp',.96)
   }))
-  const keys = await page.evaluate(async()=>{
+  const keys = await page.evaluate(async publicOnly=>{
     const cast=await (await fetch('/shared/actors/cast.json')).json()
+    const {rigNames}=await import('/shared/actors/public-rigs.js')
+    const names=cast.map(c=>c.key).concat(rigNames)
     const {createActorRenderer}=await import('/shared/actors/renderer.js')
     const renderer=createActorRenderer()
     const {dialogue}=await import('/shared/actors/performance.js')
@@ -49,7 +52,7 @@ async function pack(browser) {
       canvas.width=w*4
       canvas.height=h*4
       const ctx=canvas.getContext('2d')
-      const index=cast.findIndex(c=>c.key===name)
+      const index=names.indexOf(name)
       const eyes=t=>gaze(t,index*31,0,0,0,0,0).blink
       let blink=0
       while(eyes(blink)<.99 && blink<10) blink+=.004
@@ -76,8 +79,8 @@ async function pack(browser) {
       }
       return canvas.toDataURL('image/webp',.88)
     }
-    return cast.map(c=>c.key)
-  })
+    return publicOnly ? rigNames : names
+  },publicOnly)
   for(const name of keys) save('duel-'+name,await page.evaluate(key=>window.sheet(key),name))
 }
 ;(async()=>{

@@ -1,6 +1,12 @@
 import SwiftUI
 
 enum Cast {
+  // Public room identities have independent face and performance assets.
+  static let publicNames = [
+    "xiaoyu": "小雨", "xiaobai": "小白", "tangli": "棠梨", "qingshan": "青山",
+    "aliya": "阿梨", "wutong": "梧桐", "nanxing": "南星", "moli": "茉莉",
+    "shian": "时安", "zhixia": "知夏", "mingchuan": "明川", "yuelan": "月岚",
+  ]
   private static let types = [
     "gpt": "openai", "deepseek": "deepseek", "glm": "zhipu", "gemini": "gemini",
     "doubao": "doubao", "hunyuan": "hunyuan", "nvidia": "nvidia",
@@ -11,6 +17,7 @@ enum Cast {
   ]
   static let cache = NSCache<NSString, UIImage>()
   static func brand(_ model: String) -> String? {
+    if publicNames[model] != nil { return model }
     // Provider names can contain a different brand from the selected model.
     let id = Hub.shortName(model).lowercased()
     if Hub.isMiMo(id) { return "mimo" }
@@ -27,12 +34,28 @@ enum Cast {
   }
 
   static func portrait(_ model: String, _ pose: Int) -> UIImage? {
+    if model == "unassigned" { return UIImage(named: "Mark") }
     guard let brand = brand(model), (0..<6).contains(pose) else { return nil }
+    let isPublic = publicNames[brand] != nil
     let key = "\(brand)-\(pose)" as NSString
     if let image = cache.object(forKey: key) { return image }
+    if isPublic && pose != 0, let sheet = UIImage(named: "duel-\(brand).webp")?.cgImage {
+      let tile = [0, 15, 12, 8, 10, 13][pose]
+      let w = sheet.width / 4, h = sheet.height / 4
+      if let crop = sheet.cropping(to: CGRect(x: tile % 4 * w, y: tile / 4 * h, width: w, height: h)) {
+        let image = UIImage(cgImage: crop)
+        cache.setObject(image, forKey: key)
+        return image
+      }
+    }
     guard let path = Bundle.main.path(forResource: brand, ofType: "webp"),
       let sheet = UIImage(contentsOfFile: path)?.cgImage
     else { return nil }
+    if isPublic {
+      let image = UIImage(cgImage: sheet)
+      cache.setObject(image, forKey: key)
+      return image
+    }
     let w = sheet.width / 3
     let h = sheet.height / 2
     let rect = CGRect(x: (pose % 3) * w + 8, y: (pose / 3) * h + 4, width: w - 16, height: h - 8)

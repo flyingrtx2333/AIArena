@@ -348,7 +348,9 @@ struct ModelMark: View {
   var body: some View {
     let key = Cast.brand(model)
     Group {
-      if let key {
+      if let key, Cast.publicNames[key] != nil {
+        Portrait(model: key).clipShape(Circle())
+      } else if let key {
         Artwork(name: "mark-" + key, ext: "png")
       } else {
         Image(systemName: "cpu").resizable().scaledToFit().foregroundStyle(Color.slate)

@@ -254,7 +254,7 @@ struct ParticipantFace: View {
   var body: some View {
     PlayerFace(avatar: model, size: size)
       .overlay(alignment: .bottomTrailing) {
-        if Cast.brand(model) != nil {
+        if Cast.publicNames[model] == nil, Cast.brand(model) != nil {
           ModelMark(model: model).padding(2).background(Color.black, in: Circle())
             .offset(x: 5, y: 3)
         }

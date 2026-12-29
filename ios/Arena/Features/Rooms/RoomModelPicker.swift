@@ -69,7 +69,7 @@ struct RoomModelPickerSheet: View {
               Image(systemName: "cpu")
                 .font(.system(size: 28))
                 .foregroundStyle(Color.dim)
-              Text(tr("当前账号未配置云端模型，可点击「房号邀请」邀请好友入座", "No cloud models configured for this account. Use Invite by code to add friends."))
+              Text(tr("暂无开放的 AI 形象", "No AI characters available"))
                 .font(.subheadline)
                 .foregroundStyle(Color.dim)
                 .multilineTextAlignment(.center)
@@ -97,6 +97,8 @@ struct RoomModelPickerSheet: View {
                           .foregroundStyle(Color.ice)
                           .frame(width: 24, height: 24)
                           .background(Color.ice.opacity(0.12), in: Circle())
+                      } else if Cast.publicNames[key] != nil {
+                        PlayerFace(avatar: key, size: 36)
                       } else {
                         ModelMark(model: key)
                           .frame(width: 24, height: 24)

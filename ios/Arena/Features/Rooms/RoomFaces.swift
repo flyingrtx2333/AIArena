@@ -17,6 +17,8 @@ struct RoomFaces {
       let p = seats[key]
       if p["human"].flag {
         if !p["avatar"].text.isEmpty { portraits[key] = p["avatar"].text }
+      } else if p["avatar"].text == "unassigned" {
+        portraits[key] = "unassigned"
       } else if let brand = Cast.brand(p["avatar"].text) ?? Cast.brand(p["model"].text) {
         portraits[key] = brand
       }

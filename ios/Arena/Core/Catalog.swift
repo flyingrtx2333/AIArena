@@ -202,6 +202,7 @@ struct Hub: Decodable {
       options: .regularExpression) != nil
   }
   static func label(_ model: String) -> String {
+    if let name = Cast.publicNames[model] { return name }
     let name = shortName(model)
     if isMiMo(name) {
       guard let end = name.range(of: "mimo", options: .caseInsensitive)?.upperBound else {

@@ -20,6 +20,8 @@ struct PlayerFace: View {
             Image(systemName: "person.fill").foregroundStyle(Color.dim)
           }
         }.frame(width: size, height: size).clipped().offset(y: -size * 0.32)
+      } else if avatar == "unassigned" || Cast.publicNames[avatar] != nil {
+        Portrait(model: avatar).frame(width: size, height: size).offset(y: -size * 0.32)
       } else if avatar == "yi" {
         Artwork(name: "mark-yi", ext: "png").padding(12).offset(y: -size * 0.32)
       } else {
