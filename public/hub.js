@@ -213,6 +213,7 @@ function updateCard(card, game, leader) {
   }
   const players = game.id === 'strike' ? game.players : game.players.split(' · ')[0]
   count.textContent = players.replaceAll(' / ', '/')
+  count.title = game.players
   card.querySelector('.game-leader')?.remove()
   if (!leader) return
   const badge = document.createElement('span')
