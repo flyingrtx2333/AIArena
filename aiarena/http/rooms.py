@@ -23,9 +23,10 @@ def action(request, role, body):
         )
     except PermissionError:
         return request.send({"error": "无法进入房间，请检查邀请或重新登录"}, 403)
-    if body.get("action") in ("act", "read") and result.get("game") == "junqi" and result.get("state"):
-        # A private board includes the entire public conversation. Compress
-        # this response in transit only, never cache it across seats.
+    # Compress the private list and complete seat views in transit only.
+    # Lobby invitations and small unchanged polls keep their existing path.
+    operation = body.get("action")
+    if operation == "index" or (operation in ("act", "read") and result.get("state")):
         return request.send(
             result, cookie=cookie, compress=True, timing={"room": time.monotonic() - started}
         )

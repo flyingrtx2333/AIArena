@@ -221,7 +221,10 @@ class Packed(unittest.TestCase):
                 self.assertIsNone(result)
                 continue
             html, hints = result
-            self.assertEqual(html.count('rel="stylesheet"'), 1)
+            sheets = re.findall(r'<link rel="stylesheet" href="([^"]+)"', html)
+            has_shell = route.startswith("/games/") and 'href="/shared/arena.css"' in pages.shell(route)
+            self.assertEqual(len(sheets), 2 if has_shell else 1, route)
+            self.assertEqual(len(sheets), len(set(sheets)), route)
             urls = re.findall(r'(?:src|href)="(/_assets/[^"]+)"', html + hints)
             self.assertGreater(len(urls), 2)
             for url in urls:
@@ -275,6 +278,23 @@ class Packed(unittest.TestCase):
             self.assertIn(assets.ROOT / f"shared/{name}.js", self.bundle.current.inputs)
         self.assertNotIn("/shared/model-names.json", assets.preload_modules(pages.shell("/history")))
 
+    def test_game_scripts_share_boot_code_and_watch_physical_sources(self):
+        shared = None
+        shell = set()
+        for game in ("junqi", "mafia", "tank", "tetris"):
+            html, hints = self.bundle.prepare("/games/" + game)
+            urls = set(re.findall(r'(?:src|href)="(/_assets/[^"]+\.js)"', html + hints))
+            shell.add(delivery.STYLE.findall(html)[0])
+            self.assertLessEqual(len(urls), 5, game)
+            shared = urls if shared is None else shared & urls
+        self.assertTrue(any(b"arena.language" in self.bundle.lookup(url) for url in shared))
+        self.assertEqual(len(shell), 1)
+        self.assertIn(b".arena-shell", self.bundle.lookup(shell.pop()))
+        inputs = self.bundle.current.groups["games"].inputs
+        for name in ("animated-seats", "seat-cues", "speed-menu"):
+            self.assertIn(assets.ROOT / f"shared/{name}.js", inputs)
+        self.assertFalse(any("?" in path.name for path in inputs))
+
     def test_media_and_lazy_imports(self):
         html, hints = self.bundle.prepare("/games/mafia")
         self.assertIn(assets.ROOT / "games/mafia/reactions.json", self.bundle.current.inputs)
@@ -282,7 +302,7 @@ class Packed(unittest.TestCase):
         self.assertIn(assets.ROOT / "shared/voice-presets.json", self.bundle.current.inputs)
         self.assertNotIn("sigils.webp", html)
         self.assertIn("actor.frag", hints)
-        css = self.bundle.lookup(delivery.STYLE.findall(html)[0])
+        css = self.bundle.lookup(delivery.STYLE.findall(html)[-1])
         self.assertIn(b"/games/mafia/hall.webp", css)
         lobby = "".join(self.bundle.prepare("/"))
         scripts = b"".join(self.bundle.lookup(url) for url in re.findall(r'(/_assets/[^"]+\.js)"', lobby))

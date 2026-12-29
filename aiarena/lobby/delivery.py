@@ -81,15 +81,15 @@ def prepare_page(template, data, sheets):
             links.append(f'<template id="leaderboard-imports">{missing}</template>')
     template = SCRIPT.sub(lambda m: m[0].replace(m[1], entries[m[1]]), template)
     groups = style_groups(template)
-    css = sheets[groups[0]]
-    if len(groups) == 2:
+    if groups[0] == NAV_DIALOGS:
+        css = sheets[NAV_DIALOGS]
         # Paint the navigation and first screen without waiting for the
         # shared game shell, account dialogs and model editor.
         critical = data["files"][sheets[groups[1]]]
         style = (f'<link rel="stylesheet" href="{css}" media="print" id="arena-dialogs">'
                  f'<style>{critical}</style>')
     else:
-        style = f'<link rel="stylesheet" href="{css}">'
+        style = "".join(f'<link rel="stylesheet" href="{sheets[group]}">' for group in groups)
     first = iter([style])
     template = STYLE.sub(lambda _: next(first, ""), template)
     return template, "".join(links)
@@ -100,6 +100,9 @@ def style_groups(template):
     if "/shared/navigation.css" in styles:
         critical = tuple(path for path in styles if path not in NAV_DIALOGS)
         return NAV_DIALOGS, ("/shared/base.css", *critical)
+    # Keep the shared game shell cacheable when switching games.
+    if styles[:1] == ("/shared/arena.css",) and len(styles) > 1:
+        return styles[:1], styles[1:]
     return (styles,)
 
 

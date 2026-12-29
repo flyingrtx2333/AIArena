@@ -53,7 +53,7 @@ class HTTP(ResponseHandler):
         if gallery.LOCAL and raw_path in gallery.MOVIES:
             return gallery.stream_movie(self, raw_path)
         if self.path == arena_pages.EN_URL:
-            return self.send(arena_pages.EN_BYTES, cache="public, max-age=31536000, immutable")
+            return static.immutable(self, self.path, arena_pages.EN_BYTES, "application/json; charset=utf-8")
         if raw_path == "/robots.txt":
             return self.send(arena_pages.ROBOTS, mime="text/plain; charset=utf-8")
         if raw_path == "/sitemap.xml":

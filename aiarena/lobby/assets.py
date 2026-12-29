@@ -11,7 +11,7 @@ from aiarena.models import model_names
 
 CODE = {".js", ".css", ".vert", ".frag"}
 MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
-MANIFESTS = {ROOT / "shared/actors/cast.json", ROOT / "games/mafia/reactions.json",
+MANIFESTS = {ROOT / "shared/en.json", ROOT / "shared/actors/cast.json", ROOT / "games/mafia/reactions.json",
              ROOT / "games/mafia/rules.json",
              ROOT / "shared/model-names.json", ROOT / "shared/voice-presets.json",
              ROOT / "shared/openrouter-rates.json"}

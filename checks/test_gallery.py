@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiarena.identity import owner
+from aiarena.lobby import pages
 from aiarena.media import gallery
 from aiarena.matches import history_store, live
 from aiarena.models import usage_audit
@@ -541,13 +542,17 @@ class ViewerHTTP(unittest.TestCase):
 
     def test_code_compression_and_summary_timing(self):
         self.start("arena.example")
-        for path in ("/hub.js", "/shared/arena.css", "/three.core.min.js"):
+        for path in ("/hub.js", "/shared/arena.css", "/three.core.min.js", pages.EN_URL, "/shared/en.json"):
             _, _, raw = self.request(path)
             code, headers, data = self.request(path, headers={"Accept-Encoding": "gzip"})
             self.assertEqual(code, 200)
             self.assertEqual(headers["Vary"], "Accept-Encoding")
             self.assertEqual(headers["Content-Encoding"], "gzip")
             self.assertEqual(gzip.decompress(data), raw)
+            if path.startswith("/shared/en.json"):
+                self.assertEqual(raw, pages.EN_BYTES)
+                self.assertLess(len(data), len(raw) // 2)
+                self.assertEqual("immutable" in headers["Cache-Control"], path == pages.EN_URL)
             code, _, data = self.request(path, headers={
                 "Accept-Encoding": "gzip", "If-None-Match": headers["ETag"],
             })
@@ -639,6 +644,25 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(json.loads(raw), json.loads(self.request("/api/rooms", {"action": "index"}, cookie=cookie)[2]))
         self.assertEqual(json.loads(self.request(api)[2])["rooms"], [])
         self.assertEqual(self.request(api, cookie=cookie, headers={"Origin": "https://other.example"})[0], 403)
+
+    def test_room_index_compression_preserves_private_views(self):
+        self.start("arena.example")
+        cookie = self.provision()
+        for game, size in (("mafia", 8), ("junqi", 4), ("tycoon", 4)):
+            status, _, _ = self.request("/api/rooms", {"action": "create", "game": game, "size": size,
+                                                       "name": "Host"}, cookie=cookie)
+            self.assertEqual(status, 200)
+        raw = self.request("/api/rooms/index", cookie=cookie)[2]
+        self.assertEqual(len(json.loads(raw)["rooms"]), 3)
+        for path, body in (("/api/rooms/index", None), ("/api/rooms", {"action": "index"})):
+            status, headers, data = self.request(path, body, cookie=cookie, headers={"Accept-Encoding": "gzip"})
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Content-Encoding"], "gzip")
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertNotIn("X-Accel-Expires", headers)
+            self.assertLess(len(data), len(raw))
+            self.assertEqual(gzip.decompress(data), raw)
+        self.assertFalse(json.loads(self.request("/api/rooms/index")[2])["rooms"])
 
     def test_guest_home_is_public_and_respects_sessions(self):
         self.start("arena.example")

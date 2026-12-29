@@ -19,7 +19,13 @@ def bundle(request, raw_path):
     data = request.server.bundles.lookup(raw_path) if request.server.bundles else None
     if data is None:
         return request.send({}, 404)
-    tag = f'"{raw_path.rsplit("/", 1)[-1]}"'
+    mime = "text/css" if raw_path.endswith(".css") else "text/javascript"
+    return immutable(request, raw_path, data, mime)
+
+
+def immutable(request, url, data, mime):
+    """Only content-versioned public assets may use the long-lived cache."""
+    tag = f'"{url.rsplit("/", 1)[-1]}"'
     fresh = any(
         v.strip().removeprefix("W/") in ("*", tag)
         for v in request.headers.get("If-None-Match", "").split(",")
@@ -27,7 +33,7 @@ def bundle(request, raw_path):
     return request.send(
         b"" if fresh else data,
         304 if fresh else 200,
-        "text/css" if raw_path.endswith(".css") else "text/javascript",
+        mime,
         cache="public, max-age=31536000, immutable",
         etag=tag,
         compress=True,
