@@ -17,7 +17,7 @@ from aiarena.models import connections, router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_value import ValueBoard
 from aiarena.models.usage import UsageStore
-from aiarena.registry import PUBLIC_GAMES, REGISTRY, schema
+from aiarena.registry import PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, schema
 from aiarena.rooms import service as rooms
 
 
@@ -152,7 +152,7 @@ class Application:
         self.history_responses = history_store.PublicIndex()
         self.guest_summaries = GuestSummaries(self.public_archives)
         resources.callback(self.guest_summaries.worker.shutdown)
-        self.value_board = ValueBoard(self.public_archives, self.private_rooms)
+        self.value_board = ValueBoard(self.public_archives, self.private_rooms, games=PLAYER_GAMES)
         self._leaders = None
         self._warmup = None
         self.spectator_feed = lru_cache(maxsize=24)(self._make_feed)
@@ -269,7 +269,9 @@ class Application:
         ):
             board = cached[2]
         else:
-            board = leaderboard(archives, MODELS, tokens)
+            # Owner previews stay in history but never contribute to the shared standings.
+            ranked = {game: matches for game, matches in archives.items() if game in PLAYER_GAMES}
+            board = leaderboard(ranked, MODELS, tokens)
             self._leaders = (snapshots, MODELS.copy(), board)
         timings = {"locks": waiting, "db": loaded - start - waiting, "board": time.monotonic() - loaded}
         return archives, live, board, timings

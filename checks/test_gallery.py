@@ -421,8 +421,13 @@ class ViewerHTTP(unittest.TestCase):
         data = json.loads(self.request("/api/hub/summary")[2])
         self.assertNotIn("starorbit", data["live"])
         self.assertEqual({game["id"] for game in data["ranked"]}, {"junqi", "mafia", "tank", "tetris"})
-        owner = json.loads(self.request("/api/hub/summary", cookie=self.provision())[2])
-        self.assertEqual(len(owner["ranked"]), 9)
+        cookie = self.provision()
+        owner = json.loads(self.request("/api/hub/summary", cookie=cookie)[2])
+        self.assertIn("bubble", owner["live"])
+        self.assertEqual(owner["ranked"], data["ranked"])
+        for session in ("", cookie):
+            board = json.loads(self.request("/api/hub/leaderboard", cookie=session)[2])
+            self.assertEqual(board["ranked"], data["ranked"])
 
     def test_legacy_art_and_scene_urls(self):
         self.start("arena.example")

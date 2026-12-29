@@ -17,8 +17,7 @@ from aiarena.rooms import service as rooms
 
 from .response import encode_json
 
-RANKED = [{"id": game.key, "title": game.card["title"]} for game in REGISTRY.values() if game.public]
-PLAYER_RANKED = [g for g in RANKED if g["id"] in PLAYER_GAMES]
+RANKED = [{"id": game.key, "title": game.card["title"]} for game in REGISTRY.values() if game.key in PLAYER_GAMES]
 
 
 def player_games(data):
@@ -42,7 +41,7 @@ class GuestLobby:
         data = dict(
             self.shared,
             catalog=PLAYER_CATALOG,
-            ranked=PLAYER_RANKED,
+            ranked=RANKED,
             leaderboard=self.board,
             recent=self.recent,
             joinedRooms={},
@@ -124,8 +123,7 @@ def get(request, role, name, url):
         return request.send(request.app.value_board.read(), compress=True, edge_ttl=30)
     if name == "api/hub/leaderboard":
         _, _, board, timings = request.app.lobby_summary()
-        ranked = RANKED if role == "owner" else PLAYER_RANKED
-        return request.send({"leaderboard": board, "ranked": ranked}, timing=timings, compress=True)
+        return request.send({"leaderboard": board, "ranked": RANKED}, timing=timings, compress=True)
     if name == "api/hub/overview":
         if role != "owner":
             return request.send({}, 403)
@@ -211,7 +209,7 @@ def summary(request, role, name):
     return request.send(
         {
             "catalog": catalog,
-            "ranked": RANKED if role == "owner" else PLAYER_RANKED,
+            "ranked": RANKED,
             "recent": history_store.recent_matches(archives),
             **shared,
             "joinedRooms": {} if can_host else player_games(request.app.private_rooms.joined_rooms(request)),

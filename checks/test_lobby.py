@@ -88,6 +88,24 @@ class PublicLobby(unittest.TestCase):
         self.assertEqual([(r["wins"], r["matches"], r["tokens"]) for r in rows], [(1, 2, 115)])
         self.assertEqual({m["id"] for m in self.reader.matches(limit=None)}, {1, 2, 5, 7})
 
+    def test_owner_preview_games_do_not_contribute_to_shared_rankings(self):
+        from aiarena.application import Application
+
+        source = Mock(status={"running": False, "busy": False})
+        app = Mock(sources={"tank": source, "bubble": source}, _leaders=None)
+        preview = dict(winner="A", result="won", config={"models": {"A": "local", "B": "preview"}})
+        app.guest_summaries.read.return_value = {
+            "tank": self.reader.summary()[0],
+            "bubble": ([preview], {"local": 900, "preview": 200}, 1),
+        }
+        archives, live, rows, _ = Application.lobby_summary(app, guest=True)
+        self.assertEqual(archives["bubble"], [preview])
+        self.assertEqual(live["bubble"]["matches"], 1)
+        row, = rows
+        self.assertEqual((row["wins"], row["matches"], row["tokens"]), (1, 1, 10))
+        for field in ("games_breakdown", "matches_breakdown", "tokens_breakdown"):
+            self.assertEqual(set(row[field]), {"tank"})
+
     def test_memory_summary_does_not_cache_uncommitted_rows(self):
         with closing(sqlite3.connect(":memory:")) as db:
             self.writer.backup(db)

@@ -134,6 +134,11 @@ class ValueTests(unittest.TestCase):
             clock.return_value += 60
             merged, = board.read()["rows"]
             self.assertEqual((merged["matches"], merged["calls"], merged["ok"]), (2, 3, 2))
+            # A closed game must contribute neither its public nor its room attempts.
+            source = SimpleNamespace(db=self.db, snapshot=nullcontext)
+            limited = ValueBoard({"tank": source, "tycoon": source}, api, games=("tank",))
+            visible, = limited.read()["rows"]
+            self.assertEqual((visible["game"], visible["calls"]), ("tank", 1))
             self.assertEqual((merged["input"], merged["output"], merged["seconds"]), (37, 14, 4))
             self.assertNotIn("PRIVATE", json.dumps(merged))
             room.update(phase="finished")

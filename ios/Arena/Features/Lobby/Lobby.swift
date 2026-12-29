@@ -496,7 +496,7 @@ struct Lobby: View {
     page {
       header
       GameStage(library: library, previewEnabled: previewEnabled) {
-        ranking = library.selection
+        ranking = library.selection.isPlayerGame ? library.selection : nil
         library.screen = 2
       } showHistory: {
         history = library.selection
@@ -694,7 +694,7 @@ struct Lobby: View {
   private var standings: some View {
     page {
       title(tr("战绩榜", "Standings"))
-      GameDock(games: library.availableGames, selected: ranking) { ranking = $0 }
+      GameDock(games: library.availableGames.filter(\.isPlayerGame), selected: ranking) { ranking = $0 }
       let rows = library.hub.rankings(ranking)
       if rows.isEmpty {
         if library.hub.leaderboard == nil && !library.hubOffline {

@@ -93,9 +93,10 @@ def _aggregate(db, source, params, now):
 class ValueBoard:
     """Single-flight refresh with a rolling window per public archive."""
 
-    def __init__(self, archives, rooms=None):
+    def __init__(self, archives, rooms=None, *, games=None):
         self.rooms = rooms
-        self.archives = archives
+        self.games = games
+        self.archives = {k: v for k, v in archives.items() if games is None or k in games}
         self.lock = threading.Lock()
         self.data = None
         self.windows = {}
@@ -122,6 +123,8 @@ class ValueBoard:
                 # medians, thresholds, pricing and call-weighted averages.
                 combined = {(r["game"], r["model"]): r for r in rows}
                 for room in room_rows:
+                    if self.games is not None and room["game"] not in self.games:
+                        continue
                     key = (room["game"], room["model"])
                     if key in combined:
                         public = combined[key]
