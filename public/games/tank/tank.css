@@ -795,6 +795,13 @@ body:has(.arena-shell.mini) {
   background: rgba(219, 234, 254, 0.88);
   color: #1d4ed8;
 }
+.pilot-pill.mismatch {
+  background: #fff6dd;
+  border-color: #e9bd68;
+  color: #854600;
+  white-space: normal;
+  text-align: center;
+}
 .pilot-pill.off {
   border-color: #cbd5e1;
   background: rgba(241, 245, 249, 0.85);
@@ -811,6 +818,11 @@ body:has(.arena-shell.mini) {
   background: rgba(148, 163, 184, 0.14);
   border-color: rgba(148, 163, 184, 0.32);
   color: #cbd5e1;
+}
+#thought-title .pilot-pill.mismatch {
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd477;
 }
 #thought-title .pilot-pill.on {
   background: rgba(56, 189, 248, 0.16);
@@ -1448,6 +1460,7 @@ body:has(.arena-shell.mini) {
   font: 700 clamp(11px, 5.6cqw, 14px)/1.3 var(--font);
   color: #42516c;
 }
+.mini .program-clock[data-phase="repairing"] { color: #854600; background: #fff6dd; }
 .mini .program-clock[data-phase="writing"] { color: #164dbd; }
 .mini .program-clock[data-phase="ready"] { color: #04744c; background: #e1fff1; }
 .mini .program-clock[data-phase="ready"] span::before { content: '✓ '; }

@@ -39,7 +39,7 @@ export function lineupRows(seats, draft, status, colors) {
 
 // Only mounted seats participate. A hidden C or D in two-player mode must
 // neither block the match nor be silently reassigned after a provider edit.
-export function validateLineup(draft, { models, profiles }) {
+export function validateLineup(draft, { models, profiles }, effortFor) {
   const modal = document.getElementById('new-modal')
   const submit = modal.querySelector('#btn-start-match, #launch')
   const error = modal.querySelector('#setup-error, #new-error')
@@ -49,7 +49,7 @@ export function validateLineup(draft, { models, profiles }) {
     const key = draft[seat]
     const unavailable = key !== 'local' && !Object.hasOwn(models, key)
     const detail = button.querySelector('small')
-    const text = unavailable ? t('模型不可用') : seatEffort(key, profiles)
+    const text = unavailable ? t('模型不可用') : effortFor?.(key) ?? seatEffort(key, profiles)
     if (detail.textContent !== text) detail.textContent = text
     if (unavailable) {
       missing.push(button.dataset.pickSeat || button.querySelector('strong').textContent)

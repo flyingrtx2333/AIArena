@@ -49,6 +49,25 @@ class ProgrammingContract(unittest.TestCase):
                     self.assertEqual(body["reasoning_effort"], "low")
                 self.assertEqual(saved, {"budget": 1024, "mode": "off", "effort": "high"})
 
+    def test_declared_levels_are_display_only_and_scoped_to_a_route(self):
+        from aiarena.models import efforts
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ai.connections, "FILE", Path(tmp) / "p.json"):
+            rows = [
+                {"id": "cn:test", "reasoning_supported_efforts": ["high", "unknown"]},
+                {"id": "global:test", "reasoning_supported_efforts": ["high"]},
+                {"id": "multi", "reasoning": {"supported_efforts": ["high", "low"]}},
+                {"id": "cn:different", "reasoning_supported_efforts": ["low"]},
+                {"id": "global:different", "reasoning_supported_efforts": ["high"]},
+            ]
+            self.assertEqual(efforts.sync("flyingrtx", "pool:", rows), 2)
+            self.assertEqual(program.policy("flyingrtx|pool:test"),
+                             dict(requested="low", supported=["high"], limit=16384))
+            self.assertEqual(efforts.supported("flyingrtx|pool:multi"), ["low", "high"])
+            self.assertEqual(efforts.supported("flyingrtx|pool:different"), [])
+            self.assertEqual(efforts.supported("flyingrtx|other:test"), [])
+            self.assertEqual(program.policy("lan-test|test")["requested"], "on")
+
     def test_mode_is_scoped_to_new_game(self):
         m = object.__new__(TankManager)
         self.assertEqual(m.new_options({}), {"decision_mode": "program"})
@@ -282,6 +301,66 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(self.step(), 2)
         self.assertEqual(self.chat.call_count, 3)
 
+    def test_repair_shared_code_once_without_tactical_feedback(self):
+        models = dict.fromkeys("ABCDEFGH", "flyingrtx|demo")
+        self.m.control(dict(action="new", models=models, team_mode=True))
+        self.mid = self.m.active_id()
+        broken = "function decide(g) {\n  return moves[0];\n}"
+        fixed = CODE.replace("g.bearing", "g.me.seat.charCodeAt(0)")
+        self.chat.side_effect = [(broken, dict(USAGE, _thought="private")), (fixed, USAGE)]
+        self.assertEqual(self.step(), 1)
+        self.assertEqual(self.chat.call_count, 2)
+        first, second = self.chat.call_args_list
+        for call in (first, second):
+            self.assertEqual(call.args[4], 16384)
+            self.assertTrue(call.kwargs["single_attempt"])
+            self.assertEqual(call.kwargs["preference"]["effort"], "low")
+        messages = second.kwargs["messages"]
+        self.assertEqual(messages[:1], first.kwargs["messages"])
+        self.assertEqual(messages[1], {"role":"assistant", "content":broken})
+        self.assertIn("ReferenceError: moves is not defined（第 2 行）", messages[2]["content"])
+        self.assertNotIn("private", str(messages))
+        for field in ("g.moves", "g.shots", "g.me.seat", "g.targets", "g.allies", "g.selfHit"):
+            self.assertIn(field, first.args[3])
+        rows = self.m.calls(self.mid)
+        self.assertEqual([bool(r["failed"]) for r in rows], [True, False])
+        self.assertEqual([json.loads(r["response"])["repair"] for r in rows], [False, True])
+        self.assertEqual(sum(r["output_tokens"] for r in rows), 40)
+        tanks = self.m.frame(self.mid, 1)["state"]["tanks"]
+        self.assertEqual([tanks[s]["angle"] for s in models], list(range(65,73)))
+        self.assertEqual(self.step(), 2)
+        self.assertEqual(self.chat.call_count, 2)
+
+    def test_failed_repair_is_not_repeated_after_restart_or_manual_retry(self):
+        invalid = CODE.replace("move:-1", "move:false")
+        self.chat.side_effect = lambda p, t, model, *a, **kw: (invalid if model == "two" else CODE, USAGE)
+        self.assertEqual(self.step(), 0)
+        self.assertEqual(self.chat.call_count, 3)
+        self.m.close()
+        self.m = TankManager()
+        self.addCleanup(self.m.close)
+        self.assertEqual(self.step(), 0)
+        self.assertEqual(self.chat.call_count, 4)
+        self.assertEqual(self.chat.call_args.args[2], "two")
+        self.chat.side_effect = None
+        self.assertEqual(self.step(), 1)
+        self.assertEqual(self.chat.call_count, 5)
+
+    def test_only_executable_script_errors_get_a_repair(self):
+        self.m.control(dict(action="new", models=dict.fromkeys("AB", "demo|one")))
+        self.mid = self.m.active_id()
+        for text, usage in (("broken", USAGE), (CODE, dict(USAGE, _thought=CODE)),
+                            (CODE, dict(USAGE, _finish="length"))):
+            self.chat.reset_mock()
+            self.chat.return_value = text, usage
+            self.assertEqual(self.step(), 0)
+            self.chat.assert_called_once()
+        self.chat.reset_mock()
+        self.chat.side_effect = [("function decide(g) { return {; }", USAGE), (CODE, USAGE)]
+        self.assertEqual(self.step(), 1)
+        self.assertIn("SyntaxError", self.chat.call_args.kwargs["messages"][-1]["content"])
+        self.assertEqual(self.chat.call_count, 2)
+
     def test_four_seats_share_no_pending_orders(self):
         st = ricochet.create(3, list("ABCD"), 80)
         cfg = dict(decision_mode="program", models={s: "demo|" + s for s in "ABCD"})
@@ -335,9 +414,10 @@ class ProgramTests(unittest.TestCase):
         self.assertNotIn("private", self.m.status["error"])
         self.assertIn("H 号坦克", self.m.status["error"])
         self.assertNotIn("A 号坦克", self.m.status["error"])
-        self.assertEqual(self.chat.call_count, 1)
-        self.assertEqual(len(self.m.calls(self.mid)), 1)
-        self.assertTrue(self.m.calls(self.mid)[0]["failed"])
+        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(len(self.m.calls(self.mid)), 2)
+        self.assertTrue(all(c["failed"] for c in self.m.calls(self.mid)))
+        self.assertNotIn("private", self.chat.call_args.kwargs["messages"][-1]["content"])
         self.chat.return_value = (
             "function decide(g){if(g.targets.length!==4 || g.allies.length!==3 || "
             "g.targets.some(t=>(t.enemy.seat<'E')===(g.me.seat<'E'))) throw Error();"
@@ -345,13 +425,13 @@ class ProgramTests(unittest.TestCase):
             USAGE,
         )
         self.assertEqual(self.step(), 1)
-        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(self.chat.call_count, 3)
         self.assertIn("4v4", self.chat.call_args.args[3])
         self.assertTrue(self.m.match_info(self.mid)["config"]["team_mode"])
         self.m.control(dict(action="new", models=models, team_mode=True))
         self.mid = self.m.active_id()
         self.assertEqual(self.step(), 1)
-        self.assertEqual(self.chat.call_count, 3)
+        self.assertEqual(self.chat.call_count, 4)
 
     def test_isolation_timeout_and_type_guards(self):
         st = ricochet.create(1, list("AB"), 80)

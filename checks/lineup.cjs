@@ -272,11 +272,13 @@ async function checkTankTeams(page) {
 async function checkTankOrders(page) {
   const model = 'openai|gpt-6-luna'
   const api = '**/api/games/tank/'
-  const receipt = {seq:1, turn:1, seat:'A', model, seconds:1, thought:'策略已生成', response:'{"program":true}'}
+  const receipt = {seq:1, turn:1, seat:'A', model, seconds:1, thought:'策略已生成',
+    response:JSON.stringify({program:true, repair:true, requested:'low', supported:['high'], limit:16384})}
   const orders = {A:'向右移动 0° · 开火 48°', B:'原地 · 停火，炮口 72°'}
   await page.route(api + 'status', async route => {
     const data = await (await route.fetch()).json()
     const match = data.matches.find(m => m.id === data.id)
+    data.program_models = { [model]: {requested:'low', supported:['high'], limit:16384} }
     Object.assign(match, {latest:1, usage:{count:1}})
     Object.assign(match.config, {decision_mode:'program', models:{A:model, B:model}})
     await route.fulfill({json:data})
@@ -292,10 +294,18 @@ async function checkTankOrders(page) {
   })
   try {
     await page.goto('/games/tank/')
+    await page.click('#btn-new')
+    const effort = page.locator('[data-pick-seat="A"] small')
+    assert.equal(await effort.innerText(), '仅支持 高')
+    await page.click('.tank-modes label:last-child')
+    assert.notEqual(await effort.innerText(), '仅支持 高')
+    await page.click('.ar-modal-foot [data-close=new-modal]')
     for (const [seat, plan] of Object.entries(orders)) {
       await page.click(`[data-seat="${seat}"] .pilot-title button`)
       const body = page.locator('#thought-body')
-      await body.getByText('策略已生成').waitFor()
+      await body.getByText('策略修复成功').waitFor()
+      assert.match(await page.innerText('#thought-title'), /请求档位 · 低 · 仅支持 高/)
+      assert.match(await page.getAttribute('#thought-title .pilot-pill', 'title'), /平台支持 · 高.*16K/s)
       assert.equal(await body.locator('.thought-log-resp').innerText(), plan)
       assert.equal((await body.innerText()).includes('共用策略'), seat === 'B')
       assert.doesNotMatch(await body.innerText(), /原地不动|\bprogram\b/)

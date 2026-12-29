@@ -97,9 +97,17 @@ class TankManager(ArcadeManager):
         match = next((m for m in data["matches"] if m["id"] == data["id"]), None)
         if not match or match["config"].get("decision_mode") != "program":
             return data
+        from games.tank import program
+        if not match["result"]:
+            # The public listing contains portrait aliases, never provider keys.
+            with self.lock:
+                models = self.match_info(match["id"])["config"]["models"]
+            data["program_policy"] = {
+                "match": match["id"],
+                "seats": {s: program.policy(k) for s, k in models.items() if k != "local"},
+            }
         if (not data["running"] and not data["busy"] and not data["error"]
                 and not match["result"] and match["usage"]["failed"]):
-            from games.tank import program
             if failure := program.pending_failure(self, match):
                 data.update(error=str(failure), public_error=failure.public_error)
         if streams:
@@ -112,7 +120,8 @@ class TankManager(ArcadeManager):
                     phase = "failed" if row.get("failed") else "ready"
                     progress[seat] = dict(phase=phase, seconds=row.get("seconds"))
                 elif start is not None:
-                    progress[seat] = dict(phase="writing", seconds=round(now - start, 2))
+                    phase = "repairing" if row.get("repairing") else "writing"
+                    progress[seat] = dict(phase=phase, seconds=round(now - start, 2))
                 elif not match["latest"]:
                     progress[seat] = dict(phase="preparing")
             if not match["latest"] or any("writing_since" in r for r in streams.values()):

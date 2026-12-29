@@ -14,6 +14,8 @@ import {
   cleanThought,
   formatActionSummary,
   programOrder,
+  programReceipt,
+  programEffort,
   portraitInfoFor,
   renderCommanders,
   seatThinkingMeta,
@@ -105,7 +107,7 @@ const providerModal = createProvidersModal({
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles
-    if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
+    if (!document.getElementById('new-modal').hidden) validateDraft()
     renderRail()
   },
 })
@@ -629,7 +631,9 @@ function updateFooter() {
   const finished = viewTurn === m?.latest && !Number.isFinite(motionStart) && m?.result
   const maxT = m?.config?.max_turns || 80
   const coding = m?.config?.decision_mode === 'program'
-  const writing = Object.values(statusData.program_progress || {}).some(s => s.phase === 'writing')
+  const phases = Object.values(statusData.program_progress || {}).map(s => s.phase)
+  const stage = phases.includes('repairing') ? '正在修复策略'
+    : phases.includes('writing') ? '正在编写策略' : m?.latest ? '策略运行中' : '准备中'
   const latest = m?.latest || 0
   const frame = activeFrame?.state
   const speed = frame?.muzzle_speed > frame?.shell_speed ? ` · 弹速 ${frame.muzzle_speed.toFixed(1)}` : ''
@@ -642,7 +646,7 @@ function updateFooter() {
       ? m.result
       : statusData.running
         ? statusData.busy
-          ? coding ? t(writing ? '正在编写策略' : latest ? '策略运行中' : '准备中') : 'AI 思考中…'
+          ? coding ? t(stage) : 'AI 思考中…'
           : '激战中'
         : '已暂停'
   const scrub = document.getElementById('scrub')
@@ -853,7 +857,7 @@ async function readMatch() {
     deferredLog = replayId !== null && raw.spectator
     if (launching || statusData.id !== prevId) return
     statusData = viewing(raw)
-    if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
+    if (!document.getElementById('new-modal').hidden) validateDraft()
     if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
     providerModal.setProfiles(statusData.profiles)
     if (statusData.id !== prevId) {
@@ -945,6 +949,14 @@ function openNewModal() {
   document.getElementById('new-modal').hidden = false
 }
 
+function validateDraft() {
+  return validateLineup(draftSeats, statusData, key => {
+    if (draftMode !== 'program' || key === 'local') return
+    const effort = programEffort(statusData.program_models?.[key])
+    return effort?.warning || effort?.request || t('档位未记录')
+  })
+}
+
 function renderNewModal() {
   const seats = SEATS.slice(0, draftCount)
   const teams = draftTeam ? [
@@ -999,13 +1011,14 @@ function renderNewModal() {
     const routes = seats.map(s => routeKey(draftSeats[s])).filter(key => key !== 'local')
     const unique = new Set(routes).size
     const coding = draftMode === 'program'
-    note.textContent = !unique ? t('本地策略') : coding ? `${t('策略请求')} × ${unique}` : t('逐回合决策')
-    note.title = coding && unique < routes.length ? t('同模型共用脚本，各车独立执行。') : ''
+    note.textContent = !unique ? t('本地策略') : coding ? `${t('初始请求')} × ${unique}` : t('逐回合决策')
+    note.title = coding && unique ? t('同模型共用脚本，技术错误可自修一次。') : ''
   }
   for (const option of body.querySelectorAll('[name="decision-mode"]')) {
     option.checked = option.value === draftMode
     option.onchange = () => {
       draftMode = option.value
+      validateDraft()
       prepareOpening()
       describeMode()
     }
@@ -1021,7 +1034,7 @@ function renderNewModal() {
     renderNewModal()
     body.querySelector('#nm-count').focus({ preventScroll: true })
   }
-  validateLineup(draftSeats, statusData)
+  validateDraft()
   const seed = body.querySelector('#nm-seed')
   body.querySelector('.tank-seed button').onclick = () => {
     seed.value = randomSeed()
@@ -1031,7 +1044,7 @@ function renderNewModal() {
     draftSeed = seed.value
     clearTimeout(openingTimer)
     openingTimer = setTimeout(prepareOpening, 140)
-    validateLineup(draftSeats, statusData)
+    validateDraft()
   }
   body.querySelector('.setup-grid').onclick = (event) => {
     const seat = event.target.closest('[data-pick-seat]')?.dataset.pickSeat
@@ -1073,7 +1086,7 @@ function renderThoughtHistory(seat) {
           return `
         <div class="thought-log-item thought-log-live">
           <div class="thought-log-head">
-            <span><i class="live-dot"></i>回合 ${stream.turn} · ${coding ? t(stream.thought === '正在编写策略' ? '正在编写策略' : '策略运行中') : t('实时思考中')}</span>
+            <span><i class="live-dot"></i>回合 ${stream.turn} · ${coding ? t(stream.repairing ? '正在修复策略' : stream.thought === '正在编写策略' ? '正在编写策略' : '策略运行中') : t('实时思考中')}</span>
             <span>${elapsed ? `${elapsed}s` : ''}</span>
           </div>
           <div class="thought-log-body live-scroll">${escHtml(speak(cleanThought(stream.thought, '等待模型响应…')) || '等待模型响应…')}</div>
@@ -1088,11 +1101,12 @@ function renderThoughtHistory(seat) {
           ? ` <span class="thought-tok-tag">思考 ${r.reasoning_tokens} tok</span>`
           : ''
       const actionLine = coding || r.failed ? '' : formatActionSummary(r.response) || r.response
-      const thought = coding ? (r.failed ? '' : t('策略已生成')) : speak(cleanThought(r.thought)) || '（无思考内容）'
+      const repair = coding && programReceipt(r)?.repair
+      const thought = coding ? (r.failed ? '' : t(repair ? '策略修复成功' : '策略已生成')) : speak(cleanThought(r.thought)) || '（无思考内容）'
       return `
         <div class="thought-log-item">
           <div class="thought-log-head">
-            <span>${r.seat !== seat ? t('共用策略') + ' · ' : ''}${t('回合')} ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
+            <span>${r.seat !== seat ? t('共用策略') + ' · ' : ''}${repair ? t('技术自修') + ' · ' : ''}${t('回合')} ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
             <span>${r.failed ? '⚠ ' + escHtml(r.failed) : `${r.seconds}s`}</span>
           </div>
           ${thought ? `<div class="thought-log-body">${escHtml(thought)}</div>` : ''}
@@ -1320,7 +1334,7 @@ document.getElementById('btn-matches').onclick = openMatches
 
 document.getElementById('btn-start-match').onclick = async () => {
   await providerModal.settled()
-  if (document.getElementById('new-modal').hidden || !validateLineup(draftSeats, statusData)) return
+  if (document.getElementById('new-modal').hidden || !validateDraft()) return
   stopReplay()
   const models = {}
   SEATS.slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
@@ -1352,7 +1366,7 @@ document.getElementById('btn-start-match').onclick = async () => {
     launching = null
     for (const el of shell.querySelectorAll('.arena-foot, .arena-rail, .bar-right')) el.inert = false
     submit.removeAttribute('aria-busy')
-    validateLineup(draftSeats, statusData)
+    validateDraft()
   }
   followLive = true
   await poll()
