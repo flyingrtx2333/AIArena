@@ -26,6 +26,7 @@ const gameCount = n => english ? qty(n,'game') : `共 ${n} 局`
 const status = (value, text = states[value]) => `<span class="cup-status ${value}">${text}</span>`
 const pct = (n, d) => d ? (100 * n / d).toFixed(1).replace(/\.0$/, '') + '%' : '—'
 const avg = (n, d) => d ? (n / d).toFixed(1) : '—'
+const tokenCount = p => p.tokens?.toLocaleString() ?? '—'
 const randomSeed = () => Math.floor(Math.random() * 1000000)
 const root = document.createElement('main')
 const find = selector => root.querySelector(selector)
@@ -362,7 +363,8 @@ function trials(c) {
   const outcomeTone = outcome => outcome === '胜' ? 'is-win' : ['新弹自伤','旧弹自伤','执行失败'].includes(outcome) ? 'is-bad' : ''
   return `<div class="cup-trials" data-trial-count="${count}">` + c.players.map(p => {
     const trial = p.trial
-    const meta = `<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.tokens.toLocaleString()} Token</small>`
+    const duration = trial && p.seconds != null ? ` · ${p.seconds}s` : ''
+    const meta = `<small>${p.attempts} ${english ? 'calls' : '次请求'}${duration} · ${tokenCount(p)} Token</small>`
     if (!trial) return `<div class="is-${p.phase}"><div>${player(p)}${meta}</div><div class="cup-trial-empty"></div><div class="cup-trial-choice is-${p.phase}">${phases[p.phase]}</div></div>`
     const {reports,revision,elapsed} = trial
     const time = elapsed == null ? '' : ' · ' + elapsed + 's'
@@ -372,7 +374,7 @@ function trials(c) {
     const stateTone = revision ? 'is-' + revision : reports.length < count ? 'is-pending' : 'is-draft'
     const canPick = select && canRevise(c,p)
     const info = `<div class="cup-trial-games">${result || (english ? 'Local trial' : '本地试跑')}</div>`
-    return `<div><div>${player(p)}${skipButton(c,p)}<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.seconds}s · ${p.tokens.toLocaleString()} Token</small></div>
+    return `<div><div>${player(p)}${skipButton(c,p)}${meta}</div>
       ${c.owner && reports.length === count ? `<details><summary>${info}</summary>${reports.map(r => `<p>${esc(r.report)}</p>`).join('')}</details>` : info}
       <div class="cup-trial-choice ${canPick ? '' : stateTone}">${canPick ? `<label><input data-pick="${p.id}" type="checkbox"
         aria-label="${esc(name(p))} ${english ? 'Revise' : '修改策略'}">${english ? 'Revise' : '修改'}</label>` : state + time}
@@ -394,7 +396,7 @@ function programming(c) {
       <td>${p.elapsed != null ? p.elapsed+'s' : p.attempts ? p.seconds+'s' : '—'}</td>
       <td>${requests(p)}</td>
       <td>${p.attempts ? p.attempts === 1 && p.phase === 'ready' ? '是' : '否' : '—'}</td>
-      <td>${p.repaired ? '是' : '—'}</td><td>${p.tokens?.toLocaleString() ?? '—'}</td></tr>`), 'cup-detail cup-code')
+      <td>${p.repaired ? '是' : '—'}</td><td>${tokenCount(p)}</td></tr>`), 'cup-detail cup-code')
 }
 
 function statistics(c) {
