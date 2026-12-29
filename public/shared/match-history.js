@@ -1,6 +1,6 @@
 import { bindGameDialogs, confirmAction, showError } from './dialog.js'
 import { avatars, avatarStyle, customAvatarUrl } from './avatars.js'
-import { english } from './locale.js'
+import { english, t } from './locale.js'
 import { replayLink } from './replay.js'
 import { roomPlayers } from './room-players.js'
 import { escHtml, modelLogoSvg, shortModelName } from './providers-modal.js'
@@ -207,6 +207,7 @@ export function createMatchHistory({ game, colors, status, act }) {
       <div class="mh-top">
         <div class="mh-meta">
           <strong class="mh-id">${title}</strong>
+          ${game === 'tank' ? `<span>${t(m.config.decision_mode === 'program' ? '编程赛' : '实时决策赛')}</span>` : ''}
           ${mystery ? `<span>${escHtml(m.title)}</span>` : ''}
           ${active && !room ? '<span class="mh-badge is-current">当前</span>' : ''}
           ${room ? '<span class="mh-badge is-room">真人</span>' : ''}

@@ -41,14 +41,33 @@ class TankManager(ArcadeManager):
     summary_keys = ("score", "kills", "hp", "max_hp", "alive", "ko_turn")
     default_seed = 8842
     default_models = staticmethod(_default_models)
-    new_state = staticmethod(ricochet.create)
+
+    @staticmethod
+    def new_state(seed, seats, max_turns, *, decision_mode="realtime"):
+        if decision_mode not in ("realtime", "program"):
+            raise ValueError("未知坦克测试模式")
+        if decision_mode == "program":
+            from games.tank import program
+            try:
+                program.check_sandbox()
+            except (program.BadStrategy, ImportError):
+                raise ValueError("编程沙盒不可用") from None
+        return ricochet.create(seed, seats, max_turns)
+
+    def new_options(self, body):
+        # Only new matches default to programming. Legacy configs stay real-time.
+        return {"decision_mode": body.get("decision_mode", "program")}
+
     simulate = staticmethod(ricochet.step)
     decide_turn = staticmethod(decide_turn)
 
     def __init__(self):
         super().__init__(database_path("tank"))
-        if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
+        columns = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
+        if "trace" not in columns:
             self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
+        if "program" not in columns:
+            self.db.execute("ALTER TABLE calls ADD COLUMN program TEXT")
 
     def status_payload(self, include_models=True):
         data = super().status_payload(include_models)
@@ -89,13 +108,19 @@ class TankManager(ArcadeManager):
         turn = state["turn"] + 1
         models = config["models"]
 
-        def save(seat, row):
+        def save(seat, row, code=None):
             # Account for every attempt, including invalid replies. A player
             # who already answered must not be charged again on resume.
             with self.lock, self.db:
                 seq = self._record_call(mid, turn, seat, row)
                 if row.get("trace"):
                     self.db.execute("UPDATE calls SET trace=? WHERE seq=?", (row["trace"], seq))
+                if code is not None:
+                    self.db.execute("UPDATE calls SET program=? WHERE seq=?", (code, seq))
+
+        if config.get("decision_mode") == "program":
+            from games.tank import program
+            return program.collect(self, mid, state, models, save)
 
         pending, interrupted = self._resume_calls(mid, turn, models)
         if state["turn"] and any(s not in pending and models.get(s) != "local" for s in self.acting_seats(state)):

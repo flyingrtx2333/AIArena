@@ -54,6 +54,7 @@ const ctx = canvas.getContext('2d')
 
 let statusData = { id: 0, matches: [], models: {}, profiles: {}, running: false, busy: false, speed: 1, streams: {} }
 let draftCount = 2
+let draftMode = 'program'
 let motionStart = -Infinity
 let destructionTimes = new Map()
 let duration = 650
@@ -610,6 +611,8 @@ function updateFooter() {
   const m = currentMatch()
   const finished = viewTurn === m?.latest && !Number.isFinite(motionStart) && m?.result
   const maxT = m?.config?.max_turns || 80
+  const coding = m?.config?.decision_mode === 'program'
+  const writing = !m?.latest || Object.values(statusData.streams || {}).some(s => s.thought === '正在编写策略')
   const latest = m?.latest || 0
   const frame = activeFrame?.state
   const speed = frame?.muzzle_speed > frame?.shell_speed ? ` · 弹速 ${frame.muzzle_speed.toFixed(1)}` : ''
@@ -622,7 +625,7 @@ function updateFooter() {
       ? m.result
       : statusData.running
         ? statusData.busy
-          ? 'AI 思考中…'
+          ? coding ? t(writing ? '正在编写策略' : '策略运行中') : 'AI 思考中…'
           : '激战中'
         : '已暂停'
   const scrub = document.getElementById('scrub')
@@ -640,7 +643,7 @@ function updateFooter() {
   scrub.dataset.playing = String(playing)
   play.classList.toggle('playing', playing)
   play.setAttribute('aria-label', playing ? '暂停' : retry ? '重试未完成的指令' : '播放')
-  document.getElementById('round-no').textContent = 'ROUND ' + String(viewTurn).padStart(2, '0')
+  document.getElementById('round-no').textContent = t(coding ? '编程赛' : '实时决策赛') + ' · ' + String(viewTurn).padStart(2, '0')
   scrub.style.setProperty('--played', (100 * viewTurn / (latest || 1)) + '%')
   document.getElementById('btn-speed').textContent = `${localSpeed || statusData.speed || 1}×`
   const banner = document.getElementById('banner')
@@ -859,6 +862,7 @@ function openNewModal() {
   ;['A', 'B', 'C', 'D'].forEach((s, i) => {
     draftSeats[s] = cur[s] || (cloud.length ? cloud[i % cloud.length] : 'local')
   })
+  draftMode = 'program'
   draftSeed = Math.floor(Math.random() * 900000 + 100000)
   document.getElementById('setup-error').hidden = true
   renderNewModal()
@@ -873,6 +877,11 @@ function renderNewModal() {
     ? `弹速 ${Number(rules.shell_speed)} → ${Number(rules.speed_cap)} 格/回合 · 第 ${Number(rules.accelerate_after) + 1} 回合起加速`
     : rules ? `弹速 ${Number(rules.shell_speed)} 格/回合` : ''
   body.innerHTML = `
+    <div class="tank-modes" role="radiogroup" aria-label="${t('比赛模式')}">
+      <label><input type="radio" name="decision-mode" value="program"><span>${t('编程赛')}</span></label>
+      <label><input type="radio" name="decision-mode" value="realtime"><span>${t('实时决策赛')}</span></label>
+    </div>
+    <p class="tank-mode-note" id="mode-note"></p>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <select class="ar-select" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option></select>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-left:auto;white-space:nowrap">种子
@@ -884,6 +893,20 @@ function renderNewModal() {
     </div>
     <div class="setup-grid">${lineupRows(seats, draftSeats, statusData, SEAT_COLORS)}</div>
   `
+  const note = body.querySelector('#mode-note')
+  const describeMode = () => {
+    note.textContent = t(draftMode === 'program'
+      ? '模型在开局时编写策略，之后由代码自动对战。'
+      : '模型每回合读取战场，直接提交一次行动。')
+  }
+  for (const option of body.querySelectorAll('[name="decision-mode"]')) {
+    option.checked = option.value === draftMode
+    option.onchange = () => {
+      draftMode = option.value
+      describeMode()
+    }
+  }
+  describeMode()
   const count = body.querySelector('#nm-count')
   count.value = String(draftCount)
   count.onchange = () => {
@@ -925,7 +948,7 @@ function renderThoughtHistory(seat) {
           return `
         <div class="thought-log-item thought-log-live">
           <div class="thought-log-head">
-            <span><i class="live-dot"></i>回合 ${stream.turn} · 实时思考中</span>
+            <span><i class="live-dot"></i>回合 ${stream.turn} · ${currentMatch()?.config?.decision_mode === 'program' ? t(stream.thought === '正在编写策略' ? '正在编写策略' : '策略运行中') : t('实时思考中')}</span>
             <span>${elapsed ? `${elapsed}s` : ''}</span>
           </div>
           <div class="thought-log-body live-scroll">${escHtml(speak(cleanThought(stream.thought, '等待模型响应…')) || '等待模型响应…')}</div>
@@ -1180,7 +1203,7 @@ document.getElementById('btn-start-match').onclick = async () => {
   submit.disabled = true
   submit.setAttribute('aria-busy', 'true')
   try {
-    await apiPost({ action: 'new', models, seed: Number(draftSeed), max_turns: 80 })
+    await apiPost({ action: 'new', models, decision_mode: draftMode, seed: Number(draftSeed), max_turns: 80 })
   } catch (e) {
     error.hidden = false
     error.textContent = e.message

@@ -1,5 +1,5 @@
 import { voice } from '../../shared/voice.js'
-import { english } from '/shared/locale.js'
+import { english, t } from '/shared/locale.js'
 import { thinkingBadge } from '/shared/thinking.js'
 import { portraitDialogue, portraitModels, roster } from '/shared/model-names.js'
 import { BRAND_COLORS, brandSvg, matchModelBrand } from '/logos.js'
@@ -100,7 +100,16 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live,
   let cls = 'pilot-stream'
   let headHtml = ''
   let bodyText = ''
-  if (isLiveStream) {
+  const coding = match?.config?.decision_mode === 'program'
+  if (coding && !stream?.failed && !last?.failed) {
+    const generating = isLiveStream && stream.thought === '正在编写策略'
+    const label = generating ? '正在编写策略' : st.turn ? '策略指令' : isDoneStream ? '策略就绪' : '策略运行中'
+    if (isLiveStream) cls += ' live'
+    if (st.turn || stream) {
+      headHtml = `<span class="pilot-stream-head">${t(label)}</span>`
+      bodyText = st.tanks[seat].plan || ''
+    }
+  } else if (isLiveStream) {
     cls += ' live'
     const elapsed = stream.started ? Math.max(0, Math.round((Date.now() / 1000 - stream.started) * 10) / 10).toFixed(1) : ''
     headHtml = `<span class="pilot-stream-head"><i class="live-dot"></i>实时思考中${elapsed ? ` · ${elapsed}s` : ''}</span>`

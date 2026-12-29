@@ -101,13 +101,22 @@ def _ascii_map(st):
     return "\n".join(lines + overflow)
 
 
-def _shells(shells):
+def _shells(st, seat):
+    shells = st["shells"]
     if not shells:
         return "无在途弹"
+    me = st["tanks"][seat]
     lines = ["在途弹 车#弹号 x,y vx,vy(格/回合) 已反弹次数"]
     for b in shells:
+        dx, dy = b["x"] - me["x"], b["y"] - me["y"]
+        position = f"在我{heading(bearing(dx, dy))}方" if dx or dy else "与我同点"
+        owner = "己弹" if b["owner"] == seat else "敌弹"
+        angle = bearing(b["vx"], b["vy"])
+        speed = math.hypot(b["vx"], b["vy"])
         lines.append(f"{b['owner']}#{b['id']} {b['x']:.3f},{b['y']:.3f} "
-                     f"{b['vx']:.3f},{b['vy']:.3f} {b['bounces']}")
+                     f"{b['vx']:.3f},{b['vy']:.3f} {b['bounces']} | "
+                     f"{owner}{position}，距我{math.hypot(dx, dy):.2f}格，"
+                     f"向{heading(angle)}{angle}°飞行，速度{speed:.2f}格/回合")
     return "\n".join(lines)
 
 
@@ -195,7 +204,7 @@ def build_prompts(st, seat, *, protocol="tool"):
         sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
         lines.append(f"敌({s}) {t['x']:.3f},{t['y']:.3f}{_motion(t)} 炮口{t['angle']}° "
                      f"相距{gap:.2f}{change} 车心连线{sight}{out_of_range}")
-    lines.append(_shells(st["shells"]))
+    lines.append(_shells(st, seat))
     return JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT, "\n".join(lines)
 
 
