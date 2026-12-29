@@ -21,7 +21,7 @@ const lobbyShared = sharedPaths([
 ])
 const gameShared = sharedPaths([
   'locale', 'dialog', 'model-text', 'model-names', 'pricing', 'game-loading',
-  'providers-modal', 'replay', 'portraits', 'history-costs',
+  'providers-modal', 'replay', 'portraits', 'history-costs', 'token-format',
 ])
 const perGame = sharedPaths(['animated-seats', 'seat-cues', 'speed-menu'])
 const commonEntry = 'shared:common'

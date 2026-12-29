@@ -83,6 +83,7 @@ struct HistoryEntry: Identifiable {
     let won: Bool
     let score: Int?
     let metrics: String
+    let usage: TokenCount?
     let eliminated: Bool
     var label: String { nickname.isEmpty ? Hub.label(model) : nickname }
     func matches(_ query: String) -> Bool {
@@ -173,11 +174,15 @@ struct HistoryEntry: Identifiable {
       let p = row["summary"][seat]
       let raw = models[seat].text
       let metrics: String
+      var seatUsage: TokenCount?
       if game == .starorbit, row["seats"][seat].exists {
         let activity = row["seats"][seat]
-        metrics = tr(
-          "输入 \(activity["input"].int)   输出 \(activity["output"].int)",
-          "In \(activity["input"].int)   Out \(activity["output"].int)")
+        let counts = TokenCount([
+          (tr("输入", "In"), activity["input"].exists ? activity["input"].int : nil),
+          (tr("输出", "Out"), activity["output"].exists ? activity["output"].int : nil),
+        ])
+        seatUsage = counts
+        metrics = counts.compact
       } else if !p.exists {
         metrics = ""
       } else {
@@ -221,7 +226,7 @@ struct HistoryEntry: Identifiable {
       return Player(
         id: seat, model: raw.isEmpty ? name : raw, nickname: row["names"][seat].text,
         won: winners.contains(seat), score: p["score"].exists ? p["score"].int : nil,
-        metrics: metrics, eliminated: p["alive"].exists && !p["alive"].flag)
+        metrics: metrics, usage: seatUsage, eliminated: p["alive"].exists && !p["alive"].flag)
     }
   }
 

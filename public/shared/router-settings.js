@@ -33,7 +33,7 @@ export function editLimits(model, caps = {}, apply) {
   dialog.className = 'or-limits'
   dialog.setAttribute('aria-labelledby', 'or-limits-title')
   dialog.innerHTML = `<form method="dialog">
-    <header><strong id="or-limits-title">模型限价</strong><span>美元 / 百万 Token</span></header>
+    <header><strong id="or-limits-title">模型限价</strong><span>美元 / 1M Token</span></header>
     <div class="or-model" translate="no"></div>
     <div class="or-fields">
       <label>输入上限<input name="prompt" type="number" inputmode="decimal" min="0" step="any" placeholder="不限" autofocus></label>

@@ -1,3 +1,4 @@
+import { tokenHTML } from './token-format.js'
 import { english, t } from './locale.js'
 import { escHtml as esc, shortModelName, upstreamSource, upstreamVendors } from './model-text.js'
 import { matchModelBrand, brandSvg } from '/logos.js'
@@ -55,7 +56,7 @@ function draw(row, max) {
     <td class="lv-rate"><strong>${(rate * 100).toFixed(2)}%</strong>
       <span><i style="width:${100 * rate}%"></i></span><small class="lv-mobile">${ok}/${calls}</small></td>
     <td class="lv-latency" title="${tr('成功调用计时样本', 'Timed successes')} ${number(row.timed)} / ${number(ok)}">${row.latency == null ? '—' : row.latency < 1 ? Math.round(row.latency * 1000) + ' ms' : row.latency.toFixed(2) + ' s'}</td>
-    <td class="lv-tokens">${tokens == null ? '—' : number(Math.round(tokens)) + partial}</td>
+    <td class="lv-tokens">${tokens == null ? '—' : tokenHTML(Math.round(tokens)) + partial}</td>
     <td class="lv-price">${price == null ? '—' : price === 0 ? tr('免费', 'Free') : price.toFixed(4) + partial}</td>
     <td class="lv-calls" title="${tr('已报用量', 'Metered')} ${number(row.metered)} / ${number(calls)}">${count}</td>
   </tr>`

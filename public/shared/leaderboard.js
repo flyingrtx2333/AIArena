@@ -1,3 +1,4 @@
+import { tokenHTML } from './token-format.js'
 import { stats, byWins } from './standings.js'
 import { games } from './game-icons.js'
 import { localPath, t } from './locale.js'
@@ -26,12 +27,6 @@ matchMedia('(max-width: 620px)').addEventListener('change', syncLayout)
 function icon(id) {
   const paths = games[id]
   return paths ? `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>` : ''
-}
-
-function tokenText(n) {
-  if (!n) return '—'
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M'
-  return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n)
 }
 
 function scores(rows) {
@@ -73,7 +68,7 @@ function detail(row) {
   const link = localPath('/history') + '?' + search
   return `<div class="lb-detail-head">
     <bdi translate="no">${escHtml(name)}</bdi>
-    <span title="${labelTokens(row.tokens)}">${row.tokens ? tokenText(row.tokens) + ' tok' : '—'}</span>
+    <span title="${labelTokens(row.tokens)}">${row.tokens ? tokenHTML(row.tokens) + ' Token' : '—'}</span>
     <a href="${escHtml(link)}">${t('历史对局')}${chevron}</a>
   </div>
   <div class="lb-games">${played.map(s => `
@@ -81,7 +76,7 @@ function detail(row) {
       title="${t('胜场')} ${s.wins} / ${t('总场次')} ${s.matches} · ${labelTokens(s.tokens)}">
       ${icon(s.game)}<span>${escHtml(titles.get(s.game))}</span>
       <span>${s.wins} / ${s.matches}</span><strong>${Math.round(s.rate * 100)}%</strong>
-      <span>${s.tokens ? tokenText(s.tokens) + ' tok' : '—'}</span>
+      <span>${s.tokens ? tokenHTML(s.tokens, { inButton: true }) + ' Token' : '—'}</span>
     </button>`).join('')}
   </div>`
 }
@@ -95,7 +90,7 @@ function rowHtml(r) {
     </button></td>
     <td class="lb-wins">${r.wins}</td><td class="lb-matches">${r.matches}</td>
     <td class="lb-rate"><div><span><i style="width:${pct}%"></i></span>${pct}%</div></td>
-    <td class="lb-tokens" title="${labelTokens(r.tokens)}">${tokenText(r.tokens)}</td>
+    <td class="lb-tokens" title="${labelTokens(r.tokens)}">${r.tokens ? tokenHTML(r.tokens) : '—'}</td>
     ${r.game === 'all' ? `<td class="lb-top"><div>${highlights(r.played)}</div></td>` : ''}
     <td class="lb-open">${chevron}</td>
   </tr>`

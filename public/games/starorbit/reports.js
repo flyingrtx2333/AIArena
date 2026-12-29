@@ -1,3 +1,4 @@
+import { tokenHTML } from '../../shared/token-format.js'
 import { estimate, charge, costLabel, costNote, usdCny, reviewed } from '../../shared/pricing.js'
 import { territoryTarget, finalOutcome } from './director.js'
 
@@ -43,11 +44,11 @@ export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosen
   const inputSum = sum(all, 'input')
   const cost = estimate(all)
   return `<section class="meter">
- <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${fmt(total(all))}</b></div>
- <div class="numbers"><div>输入<strong>${fmt(inputSum)}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
+ <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${tokenHTML(total(all))}</b></div>
+ <div class="numbers"><div>输入<strong>${tokenHTML(inputSum)}</strong></div><div>输出<strong>${tokenHTML(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
  ${row('预估费用 · 人民币', callCount < 0 ? '加载中…' : costLabel(cost))}
  ${all.length ? info([`公开单价 ${reviewed}`, cost.USD && `美元折算 ${usdCny}`, costNote(cost), cost.noCacheInfo && '未报缓存按普通输入计'].filter(Boolean).join(' · ')) : ''}
- ${cached > 0 ? row('前缀缓存命中', `${fmt(cached)}（${inputSum ? Math.round((100 * cached) / inputSum) : 0}%）`) : ''}
+ ${cached > 0 ? `<div class="row"><span>前缀缓存命中</span><strong>${tokenHTML(cached)}（${inputSum ? Math.round((100 * cached) / inputSum) : 0}%）</strong></div>` : ''}
  ${failed ? row('失败请求', failed + ' / ' + all.length) : ''}
  ${fixes.length ? row('军令纠错通过', fixes.filter(t => t.repaired).length + ' / ' + fixes.length + ' 国次') : ''}
  ${localChecks ? row('本地预检 · 未追加调用', localChecks + ' 国次') : ''}
@@ -63,7 +64,7 @@ export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosen
    .join('')}</div>
  <div class="axis"><span>${all.length ? stardate(all.at(-1).turn) : '—'}</span><span>${all.length ? stardate(all[0].turn) : '—'}</span></div></section>
  <div class="subhead">帝国用量 ${action('scope', '全部', '', !scope ? 'active' : '')}</div>
- ${breakdown.map(([c, v]) => `<button class="barRow ${scope === c ? 'active' : ''}" style="--c:${color(c)}" data-act="scope" data-key="${c}" title="${esc(label(c))}">${crest(c)}<span>${esc(empireName(c))}</span><i><b style="width:${(100 * v) / Math.max(breakdown[0][1], 1)}%"></b></i>${fmt(v)}</button>`).join('')}
+ ${breakdown.map(([c, v]) => `<button class="barRow ${scope === c ? 'active' : ''}" style="--c:${color(c)}" data-act="scope" data-key="${c}" title="${esc(label(c))}">${crest(c)}<span>${esc(empireName(c))}</span><i><b style="width:${(100 * v) / Math.max(breakdown[0][1], 1)}%"></b></i>${tokenHTML(v, { inButton: true })}</button>`).join('')}
  ${all.some((r) => r.thought) ? action('exportThoughts', '导出思考时间线 · JSON', '', 'row') : ''}
  <div class="subhead">调用历史 · ${data.length} ${chosenTurn ? action('pickTurn', stardate(chosenTurn) + ' ×', chosenTurn, 'active') : ''}</div>
  <div class="tabs">${Object.entries({ '': '全部', ...phases, error: '失败' })

@@ -1,3 +1,4 @@
+import { tokenHTML } from './token-format.js'
 import { bindGameDialogs, confirmAction, showError } from './dialog.js'
 import { avatars, avatarStyle, customAvatarUrl } from './avatars.js'
 import { english } from './locale.js'
@@ -218,7 +219,7 @@ export function createMatchHistory({ game, colors, status, act }) {
           <div class="mh-usage">
             ${room
               ? (m.start ? '<span class="mh-warn">残局回放</span>' : '')
-              : `${m.usage?.tokens ? `<span class="mh-tok" title="总 Token">${m.usage.tokens.toLocaleString()} tok</span>` : ''}
+              : `${m.usage?.tokens != null ? `<span class="mh-tok">${tokenHTML(m.usage.tokens)} Token</span>` : ''}
                  <b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用"><i class="ar-skeleton" aria-hidden="true"></i></b>
                  ${warning ? `<span class="mh-warn">${warning}</span>` : ''}`}
           </div>

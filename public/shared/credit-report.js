@@ -1,3 +1,4 @@
+import { tokenHTML } from './token-format.js'
 import { english } from './locale.js'
 import { escHtml as esc } from './model-text.js'
 
@@ -170,8 +171,8 @@ function edit(host, api, d, budget, done) {
 function model(r) {
   return '<div class="cr-model"><b translate="no">' + (r.game ? game(r.game) + ' · ' : '') + esc(r.model) +
     (r.seats ? ' × ' + r.seats : '') + '</b><strong>' + cost(r) + '</strong><small>' + counts(r) + ' · ' + billed(r) +
-    (r.input == null ? '' : '<br>' + tr('输入 ', 'Input ') + num(r.input) + tr(' · 缓存 ', ' · Cached ') +
-      num(r.cached) + tr(' · 输出 ', ' · Output ') + num(r.output) +
+    (r.input == null ? '' : '<br>' + tr('输入 ', 'Input ') + tokenHTML(r.input) + tr(' · 缓存 ', ' · Cached ') +
+      tokenHTML(r.cached) + tr(' · 输出 ', ' · Output ') + tokenHTML(r.output) +
       (r.noTokens ? tr(' · 缺用量 ', ' · Missing usage ') + r.noTokens : '')) + '</small></div>'
 }
 

@@ -142,3 +142,47 @@ test('copy a single exchange as JSON, including on an HTTP origin', async t => {
   assert.deepEqual(JSON.parse(await copied()),{request,response:null})
   assert.deepEqual(errors,[])
 })
+
+test('token units carry cleanly at boundaries and leave quoted prices precise', () => {
+  const {formatTokens} = require('../public/shared/token-format.js')
+  const {unitPrice} = require('../public/shared/pricing.js')
+  for (const [n, expected] of [
+    [null,'—'], [0,'0'], [856,'856'], [999,'999'], [1000,'1K'], [1005,'1.01K'],
+    [12_680,'12.68K'], [986_320,'986.32K'], [999_994,'999.99K'], [999_995,'1M'],
+    [1_100_000,'1.1M'], [19_864_830,'19.86M'], [999_994_999,'999.99M'],
+    [999_995_000,'1B'], [1_256_000_000,'1.26B'],
+  ]) assert.equal(formatTokens(n),expected)
+  assert.equal(unitPrice(2.5,'¥'),'¥2.50')
+  assert.equal(unitPrice(.000035,'$'),'$0.000035')
+})
+
+test('compact model totals reveal exact counts without opening rows, calls stay exact', async t => {
+  const {page,errors} = await localPage(t)
+  await page.setViewportSize({width:390,height:844})
+  await page.addStyleTag({url:'/shared/arena.css'})
+  await page.evaluate(async () => {
+    const {createUsageModal} = await import('/shared/usage-modal.js')
+    const modal = createUsageModal({game:'tetris'})
+    const calls = [{seq:1, turn:1, seat:'A', model:'openai|gpt-4o', seconds:1,
+      input_tokens:19_852_150, output_tokens:12_680, cached_tokens:986_320}]
+    modal.open({match:{id:1,latest:1,names:{}},matches:[],calls,models:{},diagnostics:true})
+  })
+  const total = page.locator('.um-metrics [data-token-exact]')
+  assert.equal(await total.innerText(),'19.86M')
+  assert.equal(await total.getAttribute('title'),'19,864,830 Token')
+  await total.click()
+  const exact = page.locator('[role=status][popover]')
+  assert.equal(await exact.innerText(),'19,864,830 Token')
+  await page.setViewportSize({width:1280,height:860})
+  await page.locator('.um-item .um-usage data').click()
+  assert.equal(await exact.innerText(),'19,864,830 Token')
+  assert.equal(await page.locator('.um-cache data').innerText(),'986.32K')
+  await total.press('Enter')
+  assert.equal(await exact.innerText(),'19,864,830 Token')
+  await page.click('[data-um=tab-calls]')
+  assert.equal(await page.locator('.um-item .um-usage').innerText(),'19,864,830')
+  assert.equal(await page.locator('.um-item [data-token-exact]').count(),0)
+  await page.click('[data-um=rates]')
+  assert.match(await page.locator('.um-section-title').innerText(),/1M Token/)
+  assert.deepEqual(errors,[])
+})

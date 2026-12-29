@@ -217,8 +217,11 @@ struct CreditReport: View {
       LabeledContent((showGame ? title(row) + " · " : "") + row["model"].text, value: total(row)).bold()
       breakdown(row)
       if row["input"].exists {
-        Text(tr("输入 \(row["input"].int) · 缓存 \(row["cached"].int) · 输出 \(row["output"].int)",
-                "Input \(row["input"].int) · Cached \(row["cached"].int) · Output \(row["output"].int)")).font(.caption)
+        TokenCountText(count: TokenCount([
+          (tr("输入", "Input"), row["input"].int),
+          (tr("缓存", "Cached"), row["cached"].exists ? row["cached"].int : nil),
+          (tr("输出", "Output"), row["output"].exists ? row["output"].int : nil),
+        ])).font(.caption)
         if row["noTokens"].int > 0 {
           Text(tr("缺少用量 \(row["noTokens"].int) 次", "Missing usage for \(row["noTokens"].int) calls"))
             .font(.caption).foregroundStyle(.orange)

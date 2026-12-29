@@ -258,6 +258,12 @@ export function costNote(cost) {
   ].filter(Boolean).join(' · ')
 }
 
+// Quoted prices are per 1M tokens. Preserve sub-cent rates and the source currency.
+const rateNumber = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2, maximumFractionDigits: 12, useGrouping: false,
+})
+export const unitPrice = (n, symbol) => symbol + rateNumber.format(n)
+
 export function money(n, symbol = '¥', digits = 4) {
   if (n === 0) return symbol + '0.00'
   const precision = n < 0.0001 ? 6 : digits

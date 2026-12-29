@@ -34,7 +34,7 @@ export async function showModelPrices(root, quotes, fallback = '') {
   const labels = root.querySelectorAll('[data-model-price]')
   if (!labels.length && !quotes) return
   try {
-    const { rateFor, setRouterPrices, reviewed } = await import('./pricing.js')
+    const { rateFor, setRouterPrices, reviewed, unitPrice } = await import('./pricing.js')
     if (quotes) setRouterPrices(quotes)
     const now = Date.now() / 1000
     const en = document.documentElement.lang === 'en'
@@ -49,18 +49,18 @@ export async function showModelPrices(root, quotes, fallback = '') {
         continue
       }
       const unit = rate.currency === 'CNY' ? '¥' : '$'
-      const [input, read, output] = rate.rates
+      const [input, read, output] = rate.rates.map(n => unitPrice(n, unit))
       const extra = rate.request ? ' + ' + unit + rate.request + (en ? '/request' : '/次') : ''
       const tier = en ? ({高峰:'peak', 空闲:'off-peak', 分时:'time-based', 限时五折:'50% off', 长上下文:'long context'})[rate.tier] : rate.tier
-      const price = en ? `In ${unit}${input} · Out ${unit}${output} / 1M` : `输入 ${unit}${input} · 输出 ${unit}${output} / 百万`
-      el.textContent = input || output || rate.request ? price + extra + (tier ? ' · ' + tier : '') : '免费'
+      const price = (en ? `In ${input} · Out ${output}` : `输入 ${input} · 输出 ${output}`) + ' / 1M Token'
+      el.textContent = rate.rates.some(n => n > 0) || rate.request ? price + extra + (tier ? ' · ' + tier : '') : '免费'
       const stamp = rate.asOf ? new Date(rate.asOf * 1000).toISOString().slice(0, 10) : reviewed
       el.title = [
         isRouter ? '' : rate.name,
-        en ? 'Per million tokens' : '每百万 Token',
-        (en ? 'Cache read ' : '缓存读取 ') + unit + read,
-        rate.write != null && (en ? 'Cache write ' : '缓存写入 ') + unit + rate.write,
-        rate.hour != null && (en ? '1h write ' : '1 小时写入 ') + unit + rate.hour,
+        price,
+        (en ? 'Cache read ' : '缓存读取 ') + read,
+        rate.write != null && (en ? 'Cache write ' : '缓存写入 ') + unitPrice(rate.write, unit),
+        rate.hour != null && (en ? '1h write ' : '1 小时写入 ') + unitPrice(rate.hour, unit),
         stamp,
       ].filter(Boolean).join(' · ')
       el.hidden = false

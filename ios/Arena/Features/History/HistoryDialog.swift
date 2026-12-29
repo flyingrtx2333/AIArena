@@ -286,7 +286,7 @@ private struct HistoryRow: View {
         } else if row.missing > 0 {
           Text(tr("用量不全", "Partial")).foregroundStyle(Color.sand)
         }
-        if let tokens = row.tokens { Text("\(tokens.formatted()) Token").monospacedDigit() }
+        if let tokens = row.tokens { TokenCountText(count: TokenCount(tokens)) }
       }.font(.caption).foregroundStyle(Color.slate).padding(.top, 9)
       if expanded {
         HStack {
@@ -302,6 +302,14 @@ private struct HistoryRow: View {
     .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
   }
 
+  @ViewBuilder private func playerMetrics(_ p: HistoryEntry.Player) -> some View {
+    if let usage = p.usage {
+      TokenCountText(count: usage)
+    } else {
+      Text(p.metrics)
+    }
+  }
+
   private func playerLine(_ p: HistoryEntry.Player) -> some View {
     let won = !concealed && p.won
     return HStack(spacing: 8) {
@@ -313,7 +321,7 @@ private struct HistoryRow: View {
           .font(.system(size: 13, weight: .medium))
           .fixedSize(horizontal: false, vertical: true)
         if expanded && !wide && !concealed && !p.metrics.isEmpty {
-          Text(p.metrics).font(.caption).foregroundStyle(Color.slate)
+          playerMetrics(p).font(.caption).foregroundStyle(Color.slate)
         }
       }
       if won {
@@ -326,11 +334,11 @@ private struct HistoryRow: View {
           .accessibilityLabel(tr("得分 \(score)", "Score \(score)"))
       }
       if wide && !concealed && !p.metrics.isEmpty {
-        Text(p.metrics).font(.caption).foregroundStyle(Color.slate)
+        playerMetrics(p).font(.caption).foregroundStyle(Color.slate)
           .frame(width: 156, alignment: .trailing)
       }
     }.frame(minHeight: expanded && !wide ? 44 : 24).padding(.vertical, expanded ? 2 : 0)
-      .accessibilityElement(children: .combine)
+      .accessibilityElement(children: p.usage == nil ? .combine : .contain)
   }
 }
 

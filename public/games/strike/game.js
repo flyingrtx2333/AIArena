@@ -1,3 +1,4 @@
+import { tokenHTML } from '../../shared/token-format.js'
 import { gameReady } from '/shared/game-loading.js'
 import { bindSpeedMenu } from '/shared/speed-menu.js'
 import { roster, byId, guide, styles, keys } from './roster.js'
@@ -235,11 +236,11 @@ function finish() {
       '　·　末局最高 ' +
       best +
       ' 连击' +
-      (spent ? '　·　' + spent + ' tokens' : '') +
       (current.noStorage ? '　·　回放保存失败' : ''),
     current.replay ? '重新播放' : '再来一局',
     () => start(current.replay),
   )
+  if (spent) $('detail').insertAdjacentHTML('beforeend', `　·　${tokenHTML(spent)} Token`)
   sync()
 }
 function tick() {

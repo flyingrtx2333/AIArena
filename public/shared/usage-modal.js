@@ -1,4 +1,5 @@
-import { rateFor, usdCny, fxSource, reviewed, money, costLabel, costNote, billingNote, billingSource } from './pricing.js'
+import { formatTokens, tokenHTML } from './token-format.js'
+import { rateFor, unitPrice, usdCny, fxSource, reviewed, money, costLabel, costNote, billingNote, billingSource } from './pricing.js'
 import { currentUsage, historyUsage, shares, tokens, yuan } from './usage-data.js'
 import { historyCosts } from './history-costs.js'
 import { escHtml, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
@@ -54,7 +55,7 @@ function providerLabel(models, key) {
 const collator = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'})
 
 const knownUsage = (r,value) => r.missing && !value ? null : value
-const usageLabel = value => value == null ? '—' : fmtNum(value)
+const exactUsage = value => value == null ? '—' : fmtNum(value)
 
 function sortRows(rows, sort) {
   if (!sort) return
@@ -101,12 +102,12 @@ function priceList(models, calls, sort) {
     const unit = rate.currency === 'CNY' ? '¥' : '$'
     const stamp = rate.asOf ? ' · ' + new Date(rate.asOf * 1000).toISOString().slice(0,10) : ''
     const flat = rate.request ? ' + $' + rate.request + '/次' : ''
-    const write = rate.write == null ? '—' : unit + rate.write + (rate.hour == null ? '' : ' / ' + unit + rate.hour + ' (1h)')
+    const write = rate.write == null ? '—' : unitPrice(rate.write, unit) + (rate.hour == null ? '' : ' / ' + unitPrice(rate.hour, unit) + ' (1h)')
     const factor = rate.currency === 'CNY' ? 1 : usdCny
     const [read, hit, completion] = rate.rates.map(n => n * factor)
     rows.set(id, { name, source:rate.name, read, hit, completion, cacheWrite:rate.write == null ? null : rate.write * factor,
       html:`<tr>${label}<td>${source}${stamp}${rate.tier ? ' · ' + rate.tier : ''}${flat}</td>
-      ${rate.rates.map(n => `<td class="num">${unit}${n}</td>`).join('')}<td class="num">${write}</td></tr>` })
+      ${rate.rates.map(n => `<td class="num">${unitPrice(n, unit)}</td>`).join('')}<td class="num">${write}</td></tr>` })
   }
   for (const r of calls) {
     used.add(r.model)
@@ -119,8 +120,9 @@ function priceList(models, calls, sort) {
   }
   const list = [...rows.values()]
   sortRows(list, sort)
+  const en = document.documentElement.lang === 'en'
   return `<div class="um-prices">
-    <div class="um-section-title">每百万文本 Token · 汇率 ${reviewed} · <a href="${fxSource}" target="_blank" rel="noreferrer">1 美元 ≈ ${usdCny} 元 ↗</a></div>
+    <div class="um-section-title">${en ? 'Rate / 1M Token · FX' : '单价 / 1M Token · 汇率'} ${reviewed} · <a href="${fxSource}" target="_blank" rel="noreferrer">${en ? `1 USD ≈ ${usdCny} CNY` : `1 美元 ≈ ${usdCny} 元`} ↗</a></div>
     <div class="um-table-wrap"><table class="um-table">
       <thead><tr>${heading(sort,'name','模型')}${heading(sort,'source','价格来源')}
         ${heading(sort,'read','普通输入','num')}${heading(sort,'hit','缓存命中','num')}
@@ -145,7 +147,7 @@ const glyphs = {
 }
 const icon = name => `<svg aria-hidden="true" class="um-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphs[name]}"/></svg>`
 const percent = n => (n * 100).toFixed(1).replace(/\.0$/,'') + '%'
-const tokenLabel = r => usageLabel(knownUsage(r,tokens(r)))
+const tokenLabel = r => tokenHTML(knownUsage(r,tokens(r)))
 const hitRate = r => r.input && r.cacheReported ? percent(r.cached / r.input) : '—'
 const avg = r => r.count ? fmtSec(r.seconds/r.count) : '—'
 
@@ -162,21 +164,22 @@ function headline(stats, usageOnly) {
 function breakdown(s, usageOnly) {
   const cost = s.cost
   const parts = [
-    ['失败',fmtNum(s.failed)], ['累计耗时',fmtSec(s.seconds)], ['缓存命中',s.cacheReported ? fmtNum(s.cached) + ' (' + hitRate(s) + ')' : '—'],
-    ['思考 Token',fmtNum(s.reasoning)],
+    ['失败',fmtNum(s.failed)], ['累计耗时',fmtSec(s.seconds)], ['缓存命中',s.cacheReported ? tokenHTML(s.cached) + ' (' + hitRate(s) + ')' : '—'],
+    ['思考 Token',tokenHTML(s.reasoning)],
   ]
   if (!usageOnly) parts.push(['可计价',cost ? fmtNum(cost.priced) + ' 次' : '…'],
                              ['缓存未报',cost ? fmtNum(cost.noCacheInfo) + ' 次' : '…'])
   if (cost?.actual) parts.push(['平台实扣',fmtNum(cost.actual) + ' 次'])
   if (cost?.snapshot) parts.push(['快照估算',fmtNum(cost.snapshot) + ' 次'])
   if (cost?.retro) parts.push(['其中历史补算',fmtNum(cost.retro) + ' 次'])
-  if (cost?.written) parts.push(['缓存写入',fmtNum(cost.written)])
+  if (cost?.written) parts.push(['缓存写入',tokenHTML(cost.written)])
   if (cost?.USD) parts.push(['原币费用',money(cost.USD,'$',6) + ' + ' + money(cost.CNY,'¥',6)])
   return `<dl class="um-meta">${parts.map(([key,value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>`
 }
 
 function histogram({columns,total},unit,filter,usageOnly) {
   const byCount = tokens(total) === 0
+  const labelValue = byCount ? fmtNum : tokenHTML
   const value = byCount ? r => r.count : tokens
   const split = byCount ? r => r.failed : r => r.output
   const labels = byCount ? ['成功','异常'] : ['输入','输出']
@@ -186,7 +189,7 @@ function histogram({columns,total},unit,filter,usageOnly) {
   const step = Math.max(1,10 ** Math.floor(Math.log10(peak/3)))
   const tick = Math.ceil(peak/3/step)*step
   const stride = Math.ceil(columns.length/8)
-  const scale = [3,2,1,0].map(n => `<i style="bottom:${n/3*100}%"><span>${fmtNum(tick*n)}</span></i>`).join('')
+  const scale = [3,2,1,0].map(n => `<i style="bottom:${n/3*100}%"><span>${byCount ? fmtNum(tick*n) : formatTokens(tick*n)}</span></i>`).join('')
   const bars = columns.map((b,i) => {
     const pos = (i+.5)/columns.length
     const left = pos < .5 ? 'left' : 'right'
@@ -205,8 +208,8 @@ function histogram({columns,total},unit,filter,usageOnly) {
   }).join('')
   return `<div class="um-trend ${byCount ? 'um-by-count' : ''}">
     <div class="um-heading"><strong>${title}${byCount ? '调用' : '用量'}</strong>
-      <span class="um-key"><i></i>${labels[0]} <b>${fmtNum(value(total)-split(total))}</b></span>
-      <span class="um-key"><i></i>${labels[1]} <b>${fmtNum(split(total))}</b></span>
+      <span class="um-key"><i></i>${labels[0]} <b>${labelValue(value(total)-split(total))}</b></span>
+      <span class="um-key"><i></i>${labels[1]} <b>${labelValue(split(total))}</b></span>
     </div>
     <div class="um-plot">${scale}${bars}</div>
   </div>`
@@ -258,6 +261,7 @@ function bindWheel(root,order) {
 }
 
 function table(rows,{ history, calls, active, failure, unit, expanded, diagnostics, sort, usageOnly }) {
+  const usageLabel = calls ? exactUsage : tokenHTML
   const max = rows.reduce((n,r) => Math.max(n,tokens(r)),1)
   return `<table class="um-table${diagnostics ? ' um-diagnostics' : ''}">
     <thead><tr>
@@ -296,17 +300,17 @@ function table(rows,{ history, calls, active, failure, unit, expanded, diagnosti
           ${id}${icon(details ? 'down' : 'next')}
         </button></td>
         ${usageOnly ? '' : `<td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}${source ? '<small>' + source + '</small>' : ''}</td>`}
-        <td class="um-usage"><div><span class="um-meter"><i style="width:${tokens(r)/max*100}%;background:${escHtml(r.color)}"></i></span>${tokenLabel(r)}</div></td>
+        <td class="um-usage"><div><span class="um-meter"><i style="width:${tokens(r)/max*100}%;background:${escHtml(r.color)}"></i></span>${usageLabel(knownUsage(r,tokens(r)))}</div></td>
         <td class="um-extra">${input}</td>
         <td class="um-extra">${output}</td>
-        <td class="um-cache">${r.cacheReported ? fmtNum(r.cached) : '—'}${r.cached ? ` <small>${hitRate(r)}</small>` : ''}</td>
+        <td class="um-cache">${r.cacheReported ? usageLabel(r.cached) : '—'}${r.cached ? ` <small>${hitRate(r)}</small>` : ''}</td>
         ${outcome}<td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}
           ${diagnostics && !calls ? `<small>最长 ${fmtSec(r.longest)}</small>` : ''}</td></tr>
         ${details ? `<tr><td class="um-expanded" colspan="${(calls ? 8 : 9) - Number(!!usageOnly)}">
           ${diagnostics ? `#${escHtml(r.seq)} · ${new Date(r.created*1000).toLocaleTimeString('zh-CN')} · 第 ${escHtml(r.attempt)} 次尝试 · 第 ${escHtml(r.send)} 次发送 · ` : ''}
           ${history ? '#' + r.turn + ' · ' + r.latest + ' ' + unit : (r.phase ? escHtml(r.phase) + ' · ' : '') + escHtml(r.model)}
-          · 输入 ${input} · 输出 ${output} · 思考 ${fmtNum(r.reasoning)}
-          · 缓存 ${r.cacheReported ? fmtNum(r.cached) : '未报告'} · ${fmtSec(r.seconds)}
+          · 输入 ${input} · 输出 ${output} · 思考 ${usageLabel(r.reasoning)}
+          · 缓存 ${r.cacheReported ? usageLabel(r.cached) : '未报告'} · ${fmtSec(r.seconds)}
           ${r.missing ? ' · 用量不全' : ''} ${escHtml(note)}
           ${r.error ? `<em>${escHtml(r.error)}</em>` : ''}</td></tr>` : ''}`
     }).join('')}</tbody></table>`

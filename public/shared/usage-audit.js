@@ -1,3 +1,4 @@
+import { formatTokens, tokenHTML } from './token-format.js'
 import { english } from './locale.js'
 import { escHtml as esc, shortModelName } from './providers-modal.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
@@ -117,7 +118,9 @@ function gameShares(panel, groups, gameName) {
       const node = nodes[j]
       node.querySelector('b').textContent = percent
       node.querySelector('span').textContent = names[i] ?? (values.some((v) => v === 0) ? tr('合计为零', 'Zero total') : tr('暂无数据', 'No data'))
-      node.querySelector('small').textContent = i < 0 ? '—' : measure.text(groups[i])
+      const detail = node.querySelector('small')
+      if (measure === measures.total) detail.innerHTML = tokenHTML(value)
+      else detail.textContent = i < 0 ? '—' : measure.text(groups[i])
       node.style.setProperty('--share', colors[i] || 'var(--au-muted)')
     })
   }
@@ -138,7 +141,7 @@ function trend(points, metric) {
   const max = Math.max(...values)
   const unit = 10 ** Math.floor(Math.log10(max || 1))
   const top = metric === 'cache' ? 100 : Math.ceil((max || 1) / unit) * unit
-  const axis = (n) => (metric === 'cost' ? '¥' : '') + compact.format(n) + (metric === 'cache' ? '%' : '')
+  const axis = (n) => metric === 'total' ? formatTokens(n) : (metric === 'cost' ? '¥' : '') + compact.format(n) + (metric === 'cache' ? '%' : '')
   const grid = [0, 0.5, 1].map((v) => `<span style="bottom:${v * 100}%">${axis(v * top)}</span>`).join('')
   // Start a new path after an unreported value. A quiet interval and missing data differ.
   const segments = []
@@ -204,8 +207,8 @@ function metrics(s, allowDrill) {
   return [
     heading(
       tr('总 Token', 'Total tokens'),
-      fmt(s.total),
-      `${tr('输入', 'In')} ${fmt(s.input)} · ${tr('输出', 'Out')} ${fmt(s.output)}`,
+      tokenHTML(s.total),
+      `${tr('输入', 'In')} ${tokenHTML(s.input)} · ${tr('输出', 'Out')} ${tokenHTML(s.output)}`,
     ),
     heading(
       tr('调用记录', 'Calls'),
@@ -215,7 +218,7 @@ function metrics(s, allowDrill) {
     heading(
       tr('缓存命中率', 'Cache hit rate'),
       ratio(s.cached, s.cacheInput),
-      `${fmt(s.cached)} / ${fmt(s.cacheReports ? s.cacheInput : null)} ${tr('已报输入', 'reported input')}`,
+      `${tokenHTML(s.cached)} / ${tokenHTML(s.cacheReports ? s.cacheInput : null)} ${tr('已报输入', 'reported input')}`,
     ),
     heading(
       s.cost.actual ? billingSource(s.cost, english) : tr('预估费用', 'Est. cost'),
@@ -579,9 +582,9 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
       const mark = r.sample.model === 'local' ? icon('local') : brandSvg(matchModelBrand(r.sample.name), 'au-brand')
       const name = model ? shortModelName(r.sample.name) : title
       const width = max ? (measure.value(r) / max) * 100 : 0
-      return `<button data-rank="${i}" title="${esc(title)}" aria-label="${esc(title)} · ${measure.text(r)}">
+      return `<button data-rank="${i}" title="${esc(title)}" aria-label="${esc(title)} · ${measure.text(r)}${metric === 'total' ? ' Token' : ''}">
         <span>${model ? mark : ''}<span>${esc(name)}</span></span>
-        <i><i style="width:${width}%"></i></i><b>${measure.text(r)}</b></button>`
+        <i><i style="width:${width}%"></i></i><b>${metric === 'total' ? tokenHTML(r.total, { inButton: true }) : measure.text(r)}</b></button>`
     }).join('')
     $('.au-rank').innerHTML = `<div class="au-chart-head"><strong>${tabs[rankBy]} · ${measure.name}</strong>
       <small>TOP 5</small></div>${bars || span(tr('暂无该指标数据', 'No reported data'), 'au-no-data')}`
@@ -601,6 +604,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
 
   function table(rows, start) {
     const details = tab === 'calls'
+    const usage = details ? fmt : tokenHTML
     const cols = [
       ['key', details ? tr('模型 / 来源 / 时间', 'Model / Source / Time') : tabs[tab]],
       ['count', details ? tr('状态', 'Status') : tr('调用 / 失败', 'Calls / Failed')],
@@ -629,11 +633,11 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
         const cells = [
           details ? detailName(r) : groupName(r, start + i),
           state,
-          '<b>' + fmt(r.total) + '</b>',
-          fmt(r.input),
-          fmt(r.cached) + cacheRate,
-          fmt(r.output),
-          fmt(r.reasoning),
+          '<b>' + usage(r.total) + '</b>',
+          usage(r.input),
+          usage(r.cached) + cacheRate,
+          usage(r.output),
+          usage(r.reasoning),
           duration(details ? r.seconds : r.timed ? r.seconds / r.timed : null),
           amount(r.cost) + priceNotice(r) + (basis ? '<small class="au-basis">' + basis + '</small>' : ''),
         ]
@@ -680,9 +684,9 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
           'OpenRouter ' + tr('平台实扣', 'reported') + ' ' + fmt(totals.cost.actual),
           tr('快照估算', 'Estimated') + ' ' + fmt(totals.cost.snapshot),
           tr('其中历史补算', 'Backfilled') + ' ' + fmt(totals.cost.retro),
-          tr('缓存写入 Token', 'Cache writes') + ' ' + fmt(totals.cost.written),
+          tr('缓存写入 Token', 'Cache writes') + ' ' + tokenHTML(totals.cost.written),
         ] : []),
-        tr('推理 Token', 'Reasoning tokens') + ' ' + fmt(totals.reasoning),
+        tr('推理 Token', 'Reasoning tokens') + ' ' + tokenHTML(totals.reasoning),
         tr('累计耗时', 'Total time') + ' ' + duration(totals.timed ? totals.seconds : null),
         tr('缓存未报', 'Cache unknown') + ' ' + fmt(totals.count - totals.cacheReports),
         tr('用量不全', 'Incomplete usage') + ' ' + fmt(totals.missing),

@@ -154,7 +154,7 @@
   "限价": "Cap",
   "已限价": "Capped",
   "模型限价": "Model price caps",
-  "美元 / 百万 Token": "USD / 1M tokens",
+  "美元 / 1M Token": "USD / 1M Token",
   "输入上限": "Input limit",
   "不限": "No cap",
   "清除限价": "Clear caps",

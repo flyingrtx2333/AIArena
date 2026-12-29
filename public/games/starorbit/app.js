@@ -1,3 +1,4 @@
+import { formatTokens, tokenHTML } from '../../shared/token-format.js'
 import { createModelPicker, describeModel, shortModelName } from '../../shared/providers-modal.js'
 import { openingGet } from '/shared/opening.js'
 import { providerSync, cachedModels, cacheModels } from '../../shared/provider-sync.js'
@@ -195,6 +196,8 @@ const history = () =>
         .map((e) => ({ ...e, turn: s.turn }))
         .reverse(),
     )
+const tokenRow = (label, a, b, suffix = '') =>
+  `<div class="row"><span>${esc(label)}</span><strong>${tokenHTML(a)} / ${tokenHTML(b)}${suffix}</strong></div>`
 const row = (k, v, c = '') =>
   '<div class="row"><span>' +
   esc(k) +
@@ -1632,7 +1635,7 @@ function empire(c) {
       .join('') +
     '</div>' +
     section('模型消耗 · 整局') +
-    row('输入 / 输出 Token', (usage.input ?? '—') + ' / ' + (usage.output ?? '—')) +
+    tokenRow('输入 / 输出 Token', usage.input, usage.output) +
     row('累计请求 / 失败', (usage.count || 0) + ' / ' + (usage.failed || 0)) +
     (usage.missing ? info(usage.missing + ' 次调用未返回完整用量，合计仅含已知值。') : '') +
     action('seatCalls', '查看调用记录', c, 'row') +
@@ -2252,7 +2255,7 @@ function decisionPanel(c) {
   const today = calls.filter((r) => !r.active && r.turn === at)
   const elapsed = today.reduce((sum, r) => sum + (r.seconds || 0), 0)
   const tokens = (key) => today.every((r) => Number.isFinite(r[key]))
-    ? today.reduce((sum, r) => sum + r[key], 0).toLocaleString('zh-CN')
+    ? tokenHTML(today.reduce((sum, r) => sum + r[key], 0))
     : '—'
   const usage = today.length
     ? '<div class="decision-usage"><span>调用<b>' + today.length + ' 次</b></span>' +
@@ -2854,7 +2857,7 @@ function mapGoal(count, width) {
   return '单国' + solo + `。\n联盟满 5 天后连续 3 天控制 ${Math.ceil(total * 4 / 5)} / ${total} 星系。`
 }
 function budgetOptions(value) {
-  return [100000,150000,200000].map((n,i)=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+['经济','均衡','高配'][i]+' · '+n/10000+' 万 Token</option>').join('')
+  return [100000,150000,200000].map((n,i)=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+['经济','均衡','高配'][i]+' · '+formatTokens(n)+' Token</option>').join('')
 }
 function newGame() {
   const count = draft?.count ?? 4,
@@ -3011,7 +3014,7 @@ function drawPanel() {
     title = 'AI 调用与用量'
     const target=match().config.targetTokens
     const editable=!status.spectator && live() && !status.running && !status.busy && !match().result
-    const budget=target?'<section class="allocation">'+row('整局预算',fmt(match().usage?.tokens||0)+' / '+fmt(target)+' Token')+
+    const budget=target?'<section class="allocation">'+tokenRow('整局预算', match().usage?.tokens, target, ' Token')+
       '<progress max="'+target+'" value="'+(match().usage?.tokens||0)+'"></progress>'+
       (editable?'<label class="row">调整预算<select id="adjust-budget">'+budgetOptions(target)+'</select></label>':'')+'</section>':''
     html = budget+metrics({ callRows, fog, scope, frames, ids, mid, status, chosenTurn, phase, callCount }, {
@@ -3051,7 +3054,7 @@ function drawPanel() {
             '</small><small class="summary">' +
             fmt(m.usage?.count) +
             ' 次调用　' +
-            fmt(m.usage?.tokens) +
+            tokenHTML(m.usage?.tokens) +
             ' Tokens' +
             ' · 预估 <b data-match-cost="' + m.id + '">…</b>' +
             (m.usage?.missing ? ' · 部分未知' : '') +
