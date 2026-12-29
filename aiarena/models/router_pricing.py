@@ -55,6 +55,22 @@ def normalize(raw):
     return prices
 
 
+def endpoint(row):
+    """Live routing data is separate from historical billing rates."""
+    def median(key):
+        data = row.get(key + "_last_30m")
+        return _number(data.get("p50") if isinstance(data, dict) else data)
+
+    prices = normalize(row.get("pricing")) or {}
+    return {
+        "tag": row["tag"], "name": row.get("provider_name") or row["tag"],
+        "quantization": row.get("quantization") or "",
+        "input": prices.get("in"), "output": prices.get("out"),
+        "uptime": _number(row.get("uptime_last_30m")),
+        "latency": median("latency"), "throughput": median("throughput"),
+    }
+
+
 # The bundled rate sheet is immutable. Later catalog pulls keep a private,
 # append-only timeline by model. Old requests never inherit a newer price.
 BUNDLED = PUBLIC / "shared/openrouter-rates.json"

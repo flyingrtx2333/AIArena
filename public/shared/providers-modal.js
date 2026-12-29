@@ -3,7 +3,7 @@ import { characters, family, modelSearchTerms, routeKey, standIn } from './model
 import { bindDialogKeys, confirmRemoveProvider } from './dialog.js'
 import { english, t } from './locale.js'
 import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
-import { routingControls, limitButton, editLimits } from './router-settings.js'
+import { routingControls, limitButton, editLimits, providerButton, editProviders } from './router-settings.js'
 import { providerSync, cachedModels, cacheModels } from './provider-sync.js'
 
 const VENDORS = [
@@ -310,7 +310,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       budget: Number(saved.budget ?? (lan ? 1024 : 4096)),
       mode: saved.mode || (lan ? 'off' : 'on'),
       effort: saved.effort || 'low',
-      ...(activeVendor === 'openrouter' ? { max_price: saved.max_price ?? {} } : {}),
+      ...(activeVendor === 'openrouter' ? { max_price: saved.max_price ?? {}, provider: saved.provider ?? {} } : {}),
     }
   }
 
@@ -363,6 +363,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                   <div class="pm-model-cell">
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
                     ${modelCaption(activeVendor, m, 'pm-model-id')}
+                    ${activeVendor === 'openrouter' ? providerButton(escHtml(m), d.options[m]?.provider) : ''}
                     ${embedded ? modelInputs(d, m) : ''}
                   </div>
                 </td>
@@ -667,6 +668,15 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
 
   root.addEventListener('click', (e) => {
     if (e.target === root && !embedded) return close()
+    const routed = e.target.closest('[data-router-provider]')?.dataset.routerProvider
+    if (routed && activeVendor === 'openrouter') {
+      const draft = draftFor(activeVendor)
+      return editProviders(routed, draft.options[routed]?.provider, provider => {
+        draft.options[routed] = { ...draft.options[routed], provider }
+        renderTableBody(false)
+        save()
+      })
+    }
     const model = e.target.closest('[data-router-limit]')?.dataset.routerLimit
     if (model && activeVendor === 'openrouter') {
       const draft = draftFor(activeVendor)

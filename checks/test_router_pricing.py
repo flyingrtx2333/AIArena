@@ -142,6 +142,68 @@ class RouterPricing(unittest.TestCase):
             connections.save("openrouter", "", [model], preferences={model: {"max_price": {}}}, routing="latency")
             self.assertEqual(connections._router_policy(model), {"allow_fallbacks": True, "sort": "latency"})
 
+    def test_per_model_endpoints_persist_preview_and_inherit(self):
+        model, other = "org/item", "org/item:free"
+        pin = {"order": ["cloudflare/fp8"], "allow_fallbacks": False}
+        caps = {"completion": 0.2}
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(connections, "FILE", Path(folder) / "profiles.json"),
+              patch.dict(connections.profiles, clear=True),
+              patch.object(connections, "call", return_value={"choices": [{"message": {"content": "ok"}}]}) as send):
+            connections.save("openrouter", "mock-only-token", [model, other],
+                             preferences={model: {"provider": pin, "max_price": caps}})
+            connections.save("openrouter", "", [model, other], preferences={model: {"effort": "low"}})
+            self.assertEqual(connections.public()["openrouter"]["options"][model]["provider"], pin)
+            self.assertEqual(connections._router_policy(other), {"sort": "price", "allow_fallbacks": True})
+            connections.chat("openrouter", "", model, "test", 50)
+            self.assertEqual(send.call_args.args[2]["provider"], {**pin, "max_price": caps})
+            preview = {"provider": {"order": ["a", "b/fp8"], "ignore": ["c"]}}
+            connections.chat("openrouter", "", model, "test", 50, router_preview=preview)
+            self.assertEqual(send.call_args.args[2]["provider"],
+                             {**preview["provider"], "max_price": caps, "allow_fallbacks": True})
+            self.assertEqual(connections._router_policy(model), {**pin, "max_price": caps})
+            connections.save("openrouter", "", [model, other],
+                             preferences={model: {"provider": {"ignore": ["a"]}}}, routing="latency")
+            self.assertEqual(connections._router_policy(model),
+                             {"sort": "latency", "ignore": ["a"], "allow_fallbacks": True, "max_price": caps})
+            connections.save("openrouter", "", [model, other], preferences={model: {"provider": {}}})
+            self.assertNotIn("provider", connections.public()["openrouter"]["options"][model])
+            self.assertEqual(connections._router_policy(model),
+                             {"allow_fallbacks": True, "sort": "latency", "max_price": caps})
+
+    def test_invalid_endpoints_leave_settings_intact(self):
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(connections, "FILE", Path(folder) / "profiles.json"),
+              patch.dict(connections.profiles, clear=True)):
+            connections.save("openrouter", "mock-only-token", ["org/item"])
+            original = connections.FILE.read_bytes()
+            for value in [None, "bad", {"order": "a"}, {"ignore": ["a", "a"]}, {"sort": "price"},
+                          {"order": ["a/b"], "ignore": ["a"]}, {"allow_fallbacks": 0}, {"order": ["a?"]}]:
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    connections.save("openrouter", "", ["org/item"], preferences={"org/item": {"provider": value}})
+                self.assertEqual(connections.FILE.read_bytes(), original)
+
+    def test_endpoint_catalog_filters_and_normalizes(self):
+        row = {"tag": "x/fp8", "provider_name": "X", "pricing": {"prompt": "0.00000015", "completion": "0"},
+               "uptime_last_30m": 99.5, "throughput_last_30m": {"p50": 117}, "private": "hidden"}
+        with (patch.dict(connections.profiles, clear=True),
+              patch("urllib.request.build_opener") as build):
+            for bad in ["org/..", "../test", "org/model?x=1", "org//bad", None]:
+                with self.assertRaises(ValueError):
+                    connections.router_endpoints(bad)
+            build.assert_not_called()
+            opened = build.return_value.open
+            opened.return_value.__enter__.return_value.read.return_value = json.dumps(
+                {"data": {"endpoints": [row, row, {"tag": "<bad>"}]}}).encode()
+            self.assertEqual(connections.router_endpoints("org/item:free"), [{
+                "name": "X", "tag": "x/fp8", "input": 0.15, "output": 0, "uptime": 99.5,
+                "quantization": "", "throughput": 117, "latency": None,
+            }])
+            self.assertEqual(opened.call_args.args[0].full_url, "https://openrouter.ai/api/v1/models/org/item/endpoints")
+            opened.side_effect = OSError("secret")
+            with self.assertRaisesRegex(ValueError, "无法获取 OpenRouter"):
+                connections.router_endpoints("org/item")
+
     def test_invalid_router_limits_do_not_overwrite_settings(self):
         with (tempfile.TemporaryDirectory() as folder,
               patch.object(connections, "FILE", Path(folder) / "profiles.json"),

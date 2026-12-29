@@ -73,6 +73,8 @@ def providers(request, body):
     key = body.get("key", "")
     if p == "openrouter" and action == "prices":
         return request.send({"prices": router_pricing.catalog_updates()})
+    if p == "openrouter" and action == "endpoints":
+        return request.send({"endpoints": connections.router_endpoints(body.get("model"))})
     if action == "catalog":
         inputs = {}
         items = connections.catalog(p, key, inputs=inputs)
@@ -86,8 +88,9 @@ def providers(request, body):
         if p == "openrouter":
             if "routing" in body:
                 preview["routing"] = body["routing"]
-            if preference and "max_price" in preference:
-                preview["max_price"] = preference["max_price"]
+            for name in ("max_price", "provider"):
+                if preference and name in preference:
+                    preview[name] = preference[name]
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "test")
         chat(
             p,

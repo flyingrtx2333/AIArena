@@ -5,7 +5,7 @@ import { confirmAction, confirmRemoveProvider } from '../../shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { roster, speakerText, standIn, family } from '../../shared/model-names.js'
 import { portraitFor } from '../../shared/portraits.js'
-import { routingControls, limitButton, editLimits } from '../../shared/router-settings.js'
+import { routingControls, limitButton, editLimits, providerButton, editProviders } from '../../shared/router-settings.js'
 import { localPath, english } from '../../shared/locale.js'
 import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from '../../shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '../../shared/speed-menu.js'
@@ -2519,7 +2519,7 @@ function renderProviderRows() {
       return (
         `<div class="pm-row ${on ? 'is-on' : 'is-off'}" data-model="${esc(id)}">` +
         `<button type="button" class="pm-status ${on ? 'on' : 'off'}" data-act="toggleModel" data-key="${esc(id)}" title="${on ? '点击禁用' : '点击启用'}"><i></i>${on ? '启用' : '禁用'}</button>` +
-        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}</div>` +
+        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}${v === 'openrouter' ? providerButton(esc(id), opts.provider) : ''}</div>` +
         `<div class="pm-opt-wrap">${optSelect('budget', budgets.map((x) => [x, x]), opts.budget)}</div>` +
         `<div class="pm-opt-wrap">${optSelect('mode', [['on', '开启'], ['off', '关闭']], opts.mode)}</div>` +
         `<div class="pm-opt-wrap">${showEffort ? optSelect('effort', levels, opts.effort) : '<span class="pm-na">—</span>'}</div>` +
@@ -3279,6 +3279,14 @@ document.addEventListener('change', (e) => {
   if (e.target.dataset.layer) galaxy.params[e.target.dataset.layer] = e.target.checked
 })
 document.addEventListener('click', async (e) => {
+  const routed = e.target.closest('#providers-modal [data-router-provider]')?.dataset.routerProvider
+  if (routed && providerVendor === 'openrouter') {
+    return editProviders(routed, modelOpts(routed, false).provider, provider => {
+      modelOpts(routed).provider = provider
+      renderProviderRows()
+      saveProvider()
+    })
+  }
   const cappedModel = e.target.closest('#providers-modal [data-router-limit]')?.dataset.routerLimit
   if (cappedModel && providerVendor === 'openrouter') {
     return editLimits(cappedModel, modelOpts(cappedModel).max_price, limits => {
