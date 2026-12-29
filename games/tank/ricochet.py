@@ -83,13 +83,21 @@ def action_warning(state, seat, action, *, check_stall=True, arena=None):
     preview, events = _step(state, orders, arena)
     hit = next((e for e in events if e["seat"] == seat), None)
     prefix = f"{action['plan']}尚未执行。按其他车辆静止且不开火估算，"
+    risk = preview
+    if events and not hit:
+        # A stationary target may absorb a shell or end the duel. Only
+        # replay when that actually happened. Keep hulls as drive obstacles.
+        risk, contacts = _step(state, orders, arena, only=seat)
+        if contacts:
+            hit = contacts[0]
+            prefix = f"{action['plan']}尚未执行。若对局继续、炮弹未被拦截，按其他车体位置不变估算，"
     if hit:
         own = hit["owner"] == seat
         if not own and radar.forced_enemy_hit(state, seat, shell_id=hit["shell_id"], arena=arena):
             return ""
         fresh = hit["shell_id"] > state["serial"]
         source = "本次新发射的炮弹" if fresh else f"{hit['owner']}此前发射的{hit['shell_id']}号炮弹"
-        bounce = next((p for p in reversed(preview["impacts"]) if p["id"] == hit["shell_id"]), None)
+        bounce = next((p for p in reversed(risk["impacts"]) if p["id"] == hit["shell_id"]), None)
         where = f"在({bounce['x']:.2f},{bounce['y']:.2f})反弹后" if bounce else ""
         move = -1 if action["move"] is None else action["move"]
         if fresh:
@@ -210,7 +218,7 @@ def step(state, actions):
     return _step(state, actions, arena_obstacles(state))
 
 
-def _step(state, actions, arena):
+def _step(state, actions, arena, *, only=None):
     st = deepcopy({k: v for k, v in state.items() if k not in ("motion", "impacts")})
     tanks = st["tanks"]
     tank_blocked, shell_blocked = arena.tank_blocked, arena.shell_blocked
@@ -300,6 +308,8 @@ def _step(state, actions, arena):
                 if not live:
                     continue
                 for s, t in tanks.items():
+                    if only is not None and s != only:
+                        continue
                     if not t["alive"] or (b["owner"] == s and not b["bounces"]):
                         continue
                     distance = math.hypot(b["x"] - t["x"], b["y"] - t["y"])
