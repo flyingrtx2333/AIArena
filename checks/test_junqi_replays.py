@@ -93,7 +93,7 @@ class JunqiReplays(unittest.TestCase):
         self.assertEqual(move, [30, 36])
         self.assertIsNone(hook)
 
-    def test_room_move_thought_only_reaches_the_seated_owner_after_finish(self):
+    def test_move_reason_is_private_to_owner_receipt_and_finished_replay(self):
         from aiarena.models import connections
         from aiarena.rooms.state import _settle, _tasks
 
@@ -123,7 +123,11 @@ class JunqiReplays(unittest.TestCase):
         query = dict(action="junqi_usage", id=self.rid, match=rooms._hash(desk["matchTag"]))
         seq = self.api.request(self.req, "owner", query)[0]["calls"][0]["seq"]
         live = self.api.request(self.req, "owner", dict(query, seq=seq))[0]
-        self.assertNotIn("师长>旅长", str(live))
+        self.assertEqual(live["response"]["choices"][0]["message"]["content"], command)
+        player = {"id": "friend"}
+        self.assertNotIn("师长>旅长", str(self.api.request(self.req, "player", query, player)[0]))
+        with self.assertRaises(PermissionError):
+            self.api.request(self.req, "player", dict(query, seq=seq), player)
         src, paths = next(iter(engine.moves(desk["state"]).items()))
         desk["answers"]["C"] = [src, next(iter(paths))]
         _settle(desk, performance=(None, None))

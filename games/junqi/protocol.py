@@ -46,7 +46,7 @@ def _replay_reason(value):
 
 
 def live_response(text):
-    """Hide the replay field even in the owner's live call inspector."""
+    """Separate the private replay reason from the live arena response."""
     if not isinstance(text, str) or not text:
         return text, ""
     try:

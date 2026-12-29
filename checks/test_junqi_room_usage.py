@@ -22,8 +22,10 @@ class RoomUsage(unittest.TestCase):
             return self.api.request(self.req, role, dict(query, **extra), member)[0]
 
         thought = "思考" * 5000
+        command = json.dumps({"move": 1, "reason": "我先回防，把旗前的路堵住。"}, ensure_ascii=False)
         reply = {"choices": [{"finish_reason": "stop", "message": {
-            "content": "决策", "reasoning_content": thought, "thought_signature": "opaque"}}],
+            "content": None, "reasoning_content": thought, "thought_signature": "opaque",
+            "tool_calls": [{"function": {"name": "move", "arguments": command}}]}}],
             "usage": {"prompt_tokens": 50, "completion_tokens": 12,
                       "prompt_tokens_details": ["bad"], "cached_tokens": 0,
                       "completion_tokens_details": "bad"}}
@@ -43,7 +45,9 @@ class RoomUsage(unittest.TestCase):
         self.assertGreater(ok["created"], 0)
         self.assertNotIn("战局", json.dumps(result, ensure_ascii=False))
         detail = fetch(seq=ok["seq"])
-        self.assertEqual(detail["response"]["choices"][0]["message"]["reasoning_content"], thought)
+        message = detail["response"]["choices"][0]["message"]
+        self.assertEqual(message["reasoning_content"], thought)
+        self.assertEqual(message["tool_calls"][0]["function"]["arguments"], command)
         self.assertIn("战局", detail["request"]["messages"][0]["content"])
         self.assertNotIn("test-secret", json.dumps(detail))
         self.assertNotIn("opaque", json.dumps(detail))
