@@ -112,7 +112,9 @@ class Facts(unittest.TestCase):
         self.assertEqual(seats, set(g.SEATS))
         self.assertGreater(len(sizes), 1)
         self.assertEqual(prefixes, {facts.SYSTEM.encode()})
-        self.assertIn("reason为本步简短私密理由≤80字", facts.SYSTEM)
+        self.assertIn("reason只给赛后回放看", facts.SYSTEM)
+        self.assertIn("第一人称中文", facts.SYSTEM)
+        self.assertIn("最多80字", facts.SYSTEM)
         self.assertNotIn("记 左路空虚", facts.SYSTEM)
         self.assertIn("区序南西北东", facts.SYSTEM)
         self.assertNotIn("区序", data)
@@ -185,7 +187,7 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             data["敌方当前一步可攻"],
             [
-                {"敌": "南", "起": 112, "目标": 113, "目标子": "东工"},
+                {"敌": "南", "起": 112, "目标": 113, "目标子": "东工", "仍可攻": [114, 115]},
                 {"敌": "南", "起": 112, "目标": 117, "目标子": "东旗"},
             ],
         )
@@ -239,7 +241,8 @@ class Facts(unittest.TestCase):
         before = briefing(state)
         self.assertEqual(
             before["敌方当前一步可攻"],
-            [{"敌": "东", "起": 91, "目标": 10, "目标子": "南军"}],
+            [{"敌": "东", "起": 91, "目标": 10, "目标子": "南军",
+              "路径": "91→5→10", "仍可攻": [5, 15, 20, 25, 129]}],
         )
         state["board"][90] = "D旅长"
         self.assertEqual(briefing(state), before)
@@ -253,8 +256,11 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             data["敌方当前一步可攻"],
             [
-                {"敌": "东", "起": 91, "目标": 6, "目标子": "南师"},
-                {"敌": "东", "起": 91, "目标": 10, "目标子": "南军"},
+                {"敌": "东", "起": 91, "目标": 6, "目标子": "南师",
+                 "路径": "91→129→128→127→1→6",
+                 "仍可攻": [1, 11, 16, 21, 35, 40, 45, 50, 55, 65, 70, 75, 80, 85, 121, 124, 127]},
+                {"敌": "东", "起": 91, "目标": 10, "目标子": "南军",
+                 "路径": "91→5→10", "仍可攻": [5, 15, 20, 25, 61, 66, 71, 76, 81, 123, 126, 129]},
             ],
         )
 
@@ -284,10 +290,25 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             data["敌方当前一步可攻"],
             [
-                {"敌": "西", "起": 11, "目标": 6, "目标子": "南旅"},
-                {"敌": "西", "起": 11, "目标": 16, "目标子": "南工"},
+                {"敌": "西", "起": 11, "目标": 6, "目标子": "南旅", "仍可攻": [1, 35, 40, 45, 50, 65, 70, 75, 80, 85, 121, 124, 127]},
+                {"敌": "西", "起": 11, "目标": 16, "目标子": "南工", "仍可攻": []},
             ],
         )
+
+    def test_shield_can_expose_a_second_piece_and_remain_attackable(self):
+        st = scenario({
+            0: "", 30: "", 60: "", 90: "", 10: "A军长", 74: "C旅长",
+            35: "B工兵", 39: "B司令", 40: "B炸弹", 49: "B营长",
+        })
+        st.update(active="B", turn=17)
+        data = briefing(st)
+        self.assertIn(
+            "36→1（落点可被南11、北75攻，挡住南11→西司40，新通北75→西炸41）",
+            data["合法行动"]["工兵36"].values(),
+        )
+        self.assertIn("40→11胜或同灭", data["合法行动"]["司令40"].values())
+        st["board"][10] = "A排长"
+        self.assertEqual(briefing(st), data)
 
     def test_static_topology_matches_referee(self):
         for key in ("rails", "curves"):
@@ -471,24 +492,24 @@ class Facts(unittest.TestCase):
         )
         pos = Board(memory.project(st, "A", GLM))
         pos.enemy[52] = ("地雷",)
-        groups = facts.actions(pos, pos.menu())
+        groups = facts.actions(pos, pos.menu(), {})
         for group, dst, tag in (
             ("炸弹1", 35, "同灭"),
             ("工兵52", 53, "必胜"),
             ("排长54", 53, "必败"),
-            ("工兵52", 31, "攻"),
-            ("工兵52", 57, "攻"),
-            ("旅长24", 19, "营"),
-            ("旅长24", 29, "本"),
+            ("工兵52", 31, "同灭或败"),
+            ("工兵52", 57, "公路夺旗或胜或同灭或败"),
+            ("旅长24", 19, "行营"),
+            ("旅长24", 29, "公路入本部"),
         ):
-            self.assertIn((dst, tag), [(m["到"], m.get("注")) for m in groups[group]])
+            src = int(group[2:])
+            self.assertEqual(groups[group][str(number(pos, src, dst))], f"{src}→{dst}{tag}")
         st["players"]["B"]["revealed"] = True
         _, params = self.request(st)
         data = json.loads(params["messages"][1]["content"])
         self.assertIn({"军": "西", "位置": 57, "相邻格": [52, 56, 58]}, data["军旗"])
-        self.assertIn(
-            {"号": number(pos, 52, 57), "到": 57, "注": "夺旗"},
-            data["合法行动"]["工兵52"],
+        self.assertEqual(
+            data["合法行动"]["工兵52"][str(number(pos, 52, 57))], "52→57公路夺旗"
         )
         self.assertIn("57西旗", data["棋盘"])
 

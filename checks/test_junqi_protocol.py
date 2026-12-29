@@ -74,7 +74,7 @@ class Menu(TestCase):
             groups = data["合法行动"]
             for n, (a, b, _) in enumerate(menu.values(), 1):
                 group = groups[p.board[a][1:] + str(a + 1)]
-                self.assertIn((n, b + 1), [(m["号"], m["到"]) for m in group])
+                self.assertRegex(group[str(n)], rf"^{a + 1}→{b + 1}(?![0-9])")
             self.assertNotIn("核对", data)
 
     def test_rejected_arguments_are_useful_but_do_not_save_raw_provider_data(self):

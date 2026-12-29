@@ -223,13 +223,13 @@ class Strategy(unittest.TestCase):
             manager = JunqiManager()
         self.addCleanup(manager.db.close)
         mid = manager.create(0, MODELS)
-        reason = "工兵113→112守旗"
+        reason = "他工兵已经摸到我旗边了，我只能拿工兵跟他换。"
         wire = json.dumps(dict(move=1, reason=reason, tactic="先稳住。"), ensure_ascii=False)
         done, live = {}, []
 
         def reply(*args, **kwargs):
             args[6]("提交 " + wire)
-            return wire, {}
+            return wire, {"_thought": "诊断详情"}
 
         with patch.object(connections, "chat", side_effect=reply):
             row = manager.decide_turn(
@@ -242,7 +242,9 @@ class Strategy(unittest.TestCase):
             manager._record_call(mid, 1, "A", row)
             self.assertNotIn(reason, str(manager.calls(mid)))
             manager.db.execute("UPDATE matches SET result='和棋' WHERE id=?", (mid,))
-        self.assertEqual(manager.calls(mid)[0]["thought"], reason)
+        archived = manager.calls(mid)[0]
+        self.assertEqual(archived["thought"], "诊断详情")
+        self.assertEqual(archived["reason"], reason)
 
     def test_masked_information_invariance(self):
         state = g.create(4)
@@ -262,7 +264,7 @@ class Strategy(unittest.TestCase):
         self.assertEqual(ai.best_move(defense), (22, 21))
         data = briefing(defense)
         actions = data["合法行动"]["炸弹23"]
-        self.assertIn((22, "同灭"), [(m["到"], m.get("注")) for m in actions])
+        self.assertIn("23→22同灭", actions.values())
         partner = scenario({81: "D军长", 82: "A炸弹", 15: "A师长"})
         partner["players"]["C"]["revealed"] = True
         self.assertEqual(ai.best_move(partner), (82, 81))
@@ -294,7 +296,7 @@ class Strategy(unittest.TestCase):
         self.assertIn((12, 16), pos.guards)
         self.assertNotIn((12, 6), pos.guards)
         data = briefing(state)
-        self.assertIn(17, [m["到"] for m in data["合法行动"]["师长13"]])
+        self.assertIn("13→17行营", data["合法行动"]["师长13"].values())
         defended, _ = g.step(state, {"A": [12, 16]})
         defended["active"] = "D"
         breached, _ = g.step(defended, {"D": [90, 21]})
@@ -572,7 +574,7 @@ class Strategy(unittest.TestCase):
         pos = Position(view)
         self.assertEqual(pos.best(), (51, 56))
         self.assertIn((51, 50), pos.loops)
-        self.assertIn(51, [m["到"] for m in briefing(state)["合法行动"]["旅长52"]])
+        self.assertIn("52→51（落点可被西31攻）", briefing(state)["合法行动"]["旅长52"].values())
 
     def test_correction_numbers_use_the_menu_the_model_saw(self):
         for number, (code, _) in enumerate(OPENINGS.values(), 1):

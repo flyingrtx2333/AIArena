@@ -39,7 +39,7 @@ _METER = (
     "model,input_tokens,output_tokens,cached_tokens,reasoning_tokens,seconds,created"
 )
 _GAME = f"{_BASE},'',{_METER},{_TAIL}"
-_EXTRA = "kind,seq,NULL,NULL,'','',model,input,output,cached,reasoning,seconds,created,failed,total,0"
+_EXTRA = "kind,seq,NULL,{context},model,input,output,cached,reasoning,seconds,created,failed,total,0"
 # Bare "local" in the arcade games is a rule-based move. StarOrbit can run a real local model.
 _MODEL_CALL = (
     "(model IS NOT 'local' OR input_tokens IS NOT NULL OR output_tokens IS NOT NULL)"
@@ -93,7 +93,12 @@ def batch(sources, cursor=""):
             if extra:
                 if not _has_table(db, "usage_extra"):
                     continue
-                stmt = f"SELECT {_EXTRA} FROM usage_extra{bound}"
+                context, table = "NULL,'',''", "usage_extra"
+                if _has_table(db, "usage_debug"):
+                    context = "turn,'',coalesce(phase,'')"
+                    table += " LEFT JOIN usage_debug USING(seq)"
+                fields = _EXTRA.format(context=context)
+                stmt = f"SELECT {fields} FROM {table}{bound}"
             elif name == "starorbit":
                 columns = {r[1] for r in db.execute("PRAGMA table_info(calls)")}
                 fields = _ORBIT.format(reasoning="reasoning_tokens" if "reasoning_tokens" in columns else "NULL")
@@ -163,28 +168,39 @@ def token_counts(usage):
 
 def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None):
     """Store metering only for operations without a match ledger."""
-    model = route_key(model)
-    counts = token_counts(usage)
     with lock, db:
         initialize_usage_extra(db)
-        cursor = db.execute(
-            """INSERT INTO usage_extra(kind,model,created,seconds,failed,input,output,cached,reasoning,total)
-                      VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (
-                kind,
-                model,
-                int(time.time()),
-                seconds,
-                int(failed),
-                counts["input"],
-                counts["output"],
-                counts["cached"],
-                counts["reasoning"],
-                _tokens(usage, "total_tokens"),
-            ),
-        )
-        fields = {"billing": billing} if billing else router_pricing.metering(usage)
-        router_pricing.save(db, cursor.lastrowid, model, fields, extra=True)
+        insert_extra(db, kind, model, usage, seconds, failed, int(time.time()), billing=billing)
+
+
+def insert_extra(db, kind, model, usage, seconds, failed, created, *, billing=None):
+    """Insert counters and cost in the caller's transaction."""
+    model = route_key(model)
+    counts = token_counts(usage)
+    cursor = db.execute(
+        """INSERT INTO usage_extra(kind,model,created,seconds,failed,input,output,cached,reasoning,total)
+                  VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (
+            kind,
+            model,
+            created,
+            seconds,
+            int(failed),
+            counts["input"],
+            counts["output"],
+            counts["cached"],
+            counts["reasoning"],
+            _tokens(usage, "total_tokens"),
+        ),
+    )
+    fields = {"billing": billing} if billing else router_pricing.metering(usage)
+    router_pricing.save(db, cursor.lastrowid, model, fields, extra=True)
+    return cursor.lastrowid
+
+
+def initialize_debug(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS usage_debug (
+        seq INTEGER PRIMARY KEY, event TEXT UNIQUE NOT NULL, phase TEXT NOT NULL, turn INTEGER)""")
 
 
 def metered(chat, db, lock, kind):

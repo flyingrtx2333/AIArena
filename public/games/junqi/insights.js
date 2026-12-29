@@ -109,7 +109,7 @@ export function createInsights(changeModel) {
     const failed = deployment
       ? retry
       : !thinking && !!((latest?.turn && latest.failed) || (report?.model === model && report?.source === 'fallback'))
-    let text = latest?.thought || report?.text || (event ? route(event) : '')
+    let text = latest?.reason || latest?.thought || report?.text || (event ? route(event) : '')
     if (failed && report?.text) text = report.text
     if (deployment) {
       if (retry) text = deploymentError(stream?.failed ? stream : latest)
@@ -224,7 +224,7 @@ export function createInsights(changeModel) {
     const records = rows
       .slice()
       .reverse()
-      .map((r) => [r.turn, r.thought || '未返回文字', r.model])
+      .map((r) => [r.turn, r.reason || r.thought || '未返回文字', r.model])
     if (report && !rows.some((r) => r.turn === report.turn)) records.unshift([report.turn, report.text, report.model])
     for (const move of data.st.log) {
       if (move.seat === s && !records.some(([turn]) => turn === move.turn)) {

@@ -81,6 +81,18 @@ class JunqiReplays(unittest.TestCase):
             )
             self.api._save(room)
 
+    def test_missing_replay_reason_never_copies_raw_diagnostics(self):
+        from games.junqi import multiplayer
+
+        row = {"thought": "通道原始记录", "reason": ""}
+        self.room["state"] = engine.create(1)
+        with patch.object(self.api, "_bot", return_value=([30, 36], row)):
+            move, hook = multiplayer._decide_turn(
+                self.api, self.room, ("B", "move", {}), {"B": "fixture"}
+            )
+        self.assertEqual(move, [30, 36])
+        self.assertIsNone(hook)
+
     def test_room_move_thought_only_reaches_the_seated_owner_after_finish(self):
         from aiarena.models import connections
         from aiarena.rooms.state import _settle, _tasks
@@ -94,7 +106,7 @@ class JunqiReplays(unittest.TestCase):
         desk["models"]["B"] = model
         private = "师长>旅长 71→95"
         command = json.dumps(dict(move=1, reason="师长>旅长\n71>95"), ensure_ascii=False)
-        reply = {"choices": [{"message": {"content": command}, "finish_reason": "stop"}]}
+        reply = {"choices": [{"message": {"content": command, "reasoning_content": "通道原始记录"}, "finish_reason": "stop"}]}
         with (
             patch.object(self.api, "_spawn"),
             patch.object(rooms, "_models", return_value=[model]),
@@ -120,6 +132,7 @@ class JunqiReplays(unittest.TestCase):
         frame = self.history("owner", mid, 2)
         self.assertEqual(frame.pop("thought"), private)
         self.assertNotIn(private, str(frame))
+        self.assertNotIn("通道原始记录", str(frame))
         self.assertNotIn("thought", self.history("owner", mid, 3))
         for actor in ("friend", "other"):
             self.assertNotIn("thought", self.history(actor, mid, 2))

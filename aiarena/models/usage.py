@@ -32,8 +32,11 @@ def copy_usage(source, target):
                 return
             usage_audit.initialize_usage_extra(target)
             router_pricing.initialize_router_billing(target)
+            if "usage_debug" in tables:
+                usage_audit.initialize_debug(target)
             for table, fields, where in (
                 ("usage_extra", _FIELDS, ""),
+                ("usage_debug", "seq,event,phase,turn", ""),
                 ("router_billing", "extra,seq,data", " WHERE extra=1"),
             ):
                 if table not in tables:

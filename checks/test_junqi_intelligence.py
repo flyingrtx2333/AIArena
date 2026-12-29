@@ -202,28 +202,30 @@ class Intelligence(unittest.TestCase):
                 for group, moves in data["合法行动"].items():
                     src = int(re.search(r"\d+$", group)[0]) - 1
                     self.assertEqual(group, state["board"][src][1:] + str(src + 1))
-                    for item in moves:
-                        self.assertFalse(item.keys() - {"号", "到", "注"})
-                        n, dst = item["号"], item["到"] - 1
+                    for key, item in moves.items():
+                        match = re.fullmatch(r"(\d+)→(\d+)(.*)", item)
+                        self.assertIsNotNone(match)
+                        self.assertEqual(int(match[1]), src + 1)
+                        n, dst = int(key), int(match[2]) - 1
                         self.assertNotIn(n, menu)
                         menu[n] = (src, dst)
-                        outcome = item.get("注")
+                        outcome = match[3].partition("（")[0]
+                        self.assertEqual(outcome.startswith("公路"), dst in g.HQ)
+                        outcome = outcome.removeprefix("公路")
                         if dst in g.CAMPS:
-                            self.assertEqual(outcome, "营")
+                            self.assertEqual(outcome, "行营")
                         elif not state["board"][dst]:
-                            self.assertEqual(outcome, "本" if dst in g.HQ else None)
-                        elif outcome == "攻":
-                            self.assertGreater(len(pos.enemy[dst]), 1)
+                            self.assertEqual(outcome, "入本部" if dst in g.HQ else "")
                         else:
-                            actual = state["board"][dst][1:]
-                            self.assertEqual(
-                                outcome,
-                                "夺旗"
-                                if actual == "旗"
-                                else {-1: "必败", 0: "同灭", 1: "必胜"}[
-                                    g.duel(state["board"][src][1:], actual)
-                                ],
-                            )
+                            def result(rank, attacker=state["board"][src][1:]):
+                                if rank == "旗":
+                                    return "夺旗"
+                                duel = g.duel(attacker, rank)
+                                return {-1: "败", 0: "同灭", 1: "胜"}[duel]
+
+                            labels = set(outcome.removeprefix("必").split("或"))
+                            self.assertIn(result(state["board"][dst][1:]), labels)
+                            self.assertEqual(labels, {result(r) for r in pos.enemy[dst]})
                 legal = sorted(
                     (a, b) for a, paths in g.moves(state).items() for b in paths
                 )

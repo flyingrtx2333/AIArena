@@ -145,7 +145,7 @@ function eventLine(e) {
     ${info.length ? '<small>' + info.join(' · ') + '</small>' : ''}
     ${human || replayPlayers ? tableLine(e.report) : ''}
     ${replayPlayers && replayThought && e.turn === st.turn
-      ? `<span class="table-line replay-thought"><em>${english ? 'Decision' : '走棋思考'}</em>${esc(replayThought)}</span>` : ''}
+      ? `<span class="table-line replay-thought"><em>${english ? 'Move rationale' : '这手怎么想的'}</em>${esc(replayThought)}</span>` : ''}
     </button>`
 }
 let roomChat = true

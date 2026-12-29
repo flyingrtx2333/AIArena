@@ -379,10 +379,14 @@ class JunqiManager(ArcadeManager):
             if row := by_seq.get(seq):
                 if row["thought"] == social.CALL:
                     row["purpose"] = "reaction"
-                elif row["turn"] and not match["result"]:
-                    row["response"], reason = protocol.live_response(row["response"])
-                    if reason and row["thought"] == reason:
-                        row["thought"] = ""
+                elif row["turn"]:
+                    public, reason = protocol.live_response(row["response"])
+                    if not match["result"]:
+                        row["response"] = public
+                        if reason and row["thought"] == reason:
+                            row["thought"] = ""
+                    elif reason and not row["failed"]:
+                        row["reason"] = speak(reason)
                 row["thought"] = speak(row["thought"])
         return rows
 
