@@ -51,7 +51,7 @@ export function articulation(words, span, duration) {
       const amount = jaw * (index % 3 === 0 ? 1 : .87)
       const phase = index % group
       if (phase === 0) {
-        beats.push({ start, length, jaw: amount, round, wide, seal })
+        beats.push({ start, length, jaw: amount, round, wide, seal, vowel })
       } else {
         const prev = beats.at(-1)
         prev.length += length
@@ -68,6 +68,45 @@ export function articulation(words, span, duration) {
 
 const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 const mix = (a, b, t) => a + (b - a) * t
+
+const drawings = {a:2, e:3, i:4, o:5, u:6}
+const drawing = beat => drawings[beat?.vowel] ?? 1
+const spreads = slot => slot === 3 || slot === 4 ? 1 : 0
+
+// Shape is scheduled on the same clock as say(). A beat's neighbours
+// share a boundary drawing, even on a direct seek or a fast replay.
+// Slot 0 is a lip press, 1 a relaxed opening. The last channel blends
+// a painted smile into spread vowels without crossing a hard threshold.
+export function speechPose(line, seconds, smile = 0) {
+  if (seconds < 0 || seconds >= line.duration) return [1,1,0,0]
+  const pos = seconds * line.span / line.duration
+  const beats = line.beats
+  const i = beats?.findIndex(b => pos < b.start + b.length)
+  const beat = beats?.[i]
+  if (!beat) return [1,1,0,0]
+  const u = (pos - beat.start) / beat.length
+  const early = u < .47
+  const previous = early ? beats[i-1] : beat
+  const next = early ? beat : beats[i+1]
+  const distance = early ? u : 1-u
+  const current = drawing(beat)
+  // A bilabial closes just before the syllable begins. Keep this brief
+  // when timestamps are estimated from text over a real voice recording.
+  let neighbour, share
+  if (next?.seal) {
+    const span = beat.length * line.duration / line.span
+    neighbour = 0
+    share = 1 - ease((distance*span - .006) / Math.min(.046,span*.33))
+  } else if (beat.rest) {
+    return [1,1,0,0]
+  } else {
+    const adjacent = early ? previous : next
+    neighbour = drawing(adjacent)
+    share = (adjacent && !adjacent.rest ? .5 : 1) * (1 - ease(distance / .40))
+  }
+  const smileWeight = mix(spreads(current), spreads(neighbour), share) * ease((smile - .24) / .44)
+  return [current,neighbour,share,smileWeight]
+}
 
 // Sample directly from the speech clock. Adjacent vowels share the same
 // boundary pose. Only a pause or a bilabial consonant fully seals the lips.

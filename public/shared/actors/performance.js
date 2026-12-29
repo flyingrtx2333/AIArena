@@ -3,7 +3,7 @@ import { delivery, express, stageExpression } from './expressions.js'
 import { exchange, interlocutor, phrasing, temperament } from './conversation.js'
 import { gaze } from './gaze.js'
 import { createMotion } from './dynamics.js'
-import { articulation, say } from './articulation.js'
+import { articulation, say, speechPose } from './articulation.js'
 
 export { say }
 
@@ -91,6 +91,45 @@ const product = (a, b) =>
   })
 const joint = (base, matrix, length) => base.map((v, i) => v - length * matrix[3 + i])
 
+// Time to settle, yaw, pitch, tilt, shoulder lift, brow and return overshoot.
+// Positive pitch looks down. Glances lead the chin and the shoulder trails it.
+const manners = {
+  xiaoyu:    [1.54,  4, -2,  6.2,  2, .23, .21], // inquisitive tilt
+  xiaobai:   [2.12, -3,  5, -1.8,  0, .08, .06], // read over the rims
+  tangli:    [1.23,  5,  2, -4.1,  7, .16, .32], // quick shoulder bounce
+  qingshan:  [1.84,  2, -5, -2.7, -2, .09, .09], // chin up
+  aliya:     [1.42, -7, -2,  3.7,  4, .18, .29],
+  wutong:    [2.16, -8,  1,  1.6,  1, .34, .04], // sidelong, then lift the brow
+  nanxing:   [1.18,  6, -3,  3.8,  6, .14, .36],
+  moli:      [1.94, -4,  4,  4.1,  3, .06, .07],
+  shian:     [1.51, -6,  2, -2.6,  1,-.13, .13],
+  zhixia:    [1.36,  3, -4, -5.2,  5, .25, .28],
+  mingchuan: [2.04,  7,  1,  1.2, -1,-.09, .05],
+  yuelan:    [2.20,  2,  3, -3.8, -3, .05, .03],
+}
+
+function manner(cue, motion, t, id, busy) {
+  const profile = manners[motion.name]
+  if (!profile) return
+  const [duration, yaw, pitch, tilt, lift, brow, rebound] = profile
+  const preview = cue.preview && Number.isFinite(cue.mannerAt)
+  const cycle = 8.7 + id % 7 * .69
+  const age = preview ? cue.mannerAt : (t + id * .83) % cycle - 2
+  const u = age / duration
+  // Don't compete with the director's gaze, a speech accent or an impact.
+  const weight = preview ? 1 : motion.follow('unoccupied', 1 - clamp(busy), .12)
+  const eyes = weight * pulse(u, 0, .12, .59)
+  const turn = weight * (pulse(u, .035, .35, .81) - rebound * pulse(u, .67, .83, 1))
+  const finish = weight * pulse(u, .22, .53, .96)
+  return {
+    x: yaw * eyes * .076, y: pitch * eyes * .091,
+    yaw: yaw * turn, pitch: pitch * turn, tilt: tilt * turn,
+    lift: lift * weight * pulse(u, .13, .42, .87), brow: brow * finish,
+    glint: motion.name === 'xiaobai' ? finish : 0,
+    blink: motion.name === 'yuelan' ? weight * pulse(u, .24, .31, .43) : 0,
+  }
+}
+
 // Sample relative to lock time so slow motion, manual steps and repeated polls
 // share a single clock. Direct seeks have no outstanding gesture or speech.
 // A player can change gaze, gesture and face independently within one line.
@@ -152,6 +191,14 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const contact = Math.max(exchangeAt?.contact ?? voice, win, attack, pose?.sight ? 1 : 0)
   const look = motion.follow('look', contact, 0.112)
   const aim = gaze(t, id, Math.max(focus, exchangeAt?.weight ?? 0), contact, loss, shock, dangerLevel, cue.sight)
+  const angles = cue.preview && cue.headAim
+  const directed = (!cue.preview && (pose || cue.sight)) || cue.greeting || angles
+  const habit = manner(cue, motion, t, id,
+    directed ? 1 : Math.max(contact, focus, shock, loss, voice, dangerLevel, exchangeAt?.weight ?? 0))
+  if (habit) {
+    aim.x += habit.x
+    aim.y += habit.y
+  }
   // An explicit look_at fixes the destination and start time. The eyes
   // traverse the distance at the character's own speed, ahead of the head.
   const travel = pose?.sight ? .016 + .08 * style.delay : .027
@@ -251,7 +298,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
       2.73 * worry -
       2.26 * teased +
       0.95 * shake +
-      (greeting?.tilt || 0),
+      (greeting?.tilt || 0) + (habit?.tilt ?? 0),
     0.078,
   )
   const lift = motion.follow(
@@ -275,7 +322,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const neckFrame = product(chest, rotation(0.7 * look, bow * 0.22, tilt * 0.29 + sway * 0.44))
   const root = joint(waist, chest, 308)
   const pivot = joint(root, neckFrame, 74)
-  const headRest = product(
+  const headBase = product(
     neckFrame,
     rotation(
       2.2 * look - 1.6 * focus + 2.9 * tracking + 3.78 * shake + Math.sin(phase),
@@ -283,16 +330,24 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
       tilt + 0.58 * sway,
     ),
   )
+  // The gaze leads by about a quarter second. The extra rotation rides on
+  // the ear pivot, with a fixed camera depth even at the ends of a glance.
+  const turn = habit && rotation(
+    clamp(angles?.[0] ?? 5.2 * tracking + habit.yaw, -10, 10),
+    clamp(angles?.[1] ?? 3.8 * pitch + habit.pitch, -6, 6), 0,
+  )
+  const headRest = turn ? product(headBase, turn) : headBase
   // The public portraits face slightly to the side. The chin tucks back
-  // along the line of sight as the forehead comes forward.
-  const skull = scene.portrait && nod
-    ? product(headRest, rotation(0, nod * .92, nod * .31))
+  // along the line of sight as the forehead comes forward. Keep the nod
+  // on its original axis even when the actor glances to the far side.
+  const skull = turn && nod
+    ? product(product(headBase, rotation(0, nod * .92, nod * .31)), turn)
     : headRest
   const raise =
     12 * flinch + 4.4 * cheer + 3 * giggle + breath - 4.4 * loss + 3.4 * stretch + 2.2 * accent + 4.8 * hop
   const shoulders = [
-    raise + bold * 3 + shrug * (direction > 0 ? 10 : 3) + 3 * rest,
-    raise - tilt * 0.65 + shrug * (direction < 0 ? 10 : 3),
+    raise + bold * 3 + shrug * (direction > 0 ? 10 : 3) + 3 * rest + (habit?.lift ?? 0),
+    raise - tilt * 0.65 + shrug * (direction < 0 ? 10 : 3) + (habit?.lift ?? 0) * .48,
     Math.max(attack, shock, 0.58 * cheer, 0.63 * settle, 0.31 * rest, 0.85 * hop),
     giggle,
   ]
@@ -309,7 +364,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   )
   // A directed wink owns just one lid. The native sprite baker samples
   // several lid positions on exactly the same head, gaze and breath.
-  const blink = Number.isFinite(cue.blink) ? clamp(cue.blink) : Math.max(aim.blink, exchangeAt?.blink ?? 0)
+  const blink = Number.isFinite(cue.blink) ? clamp(cue.blink) : Math.max(aim.blink, exchangeAt?.blink ?? 0, habit?.blink ?? 0)
   clocks.blink = scene.reserveBlink ? 0 : blink
   const eyesClosed = Math.max(scene.portrait ? 0 : clocks.blink, salute * 1.16, automaticLaugh * 0.98, pulse(finish, 0.62, 0.775, 1.06) * loss)
   const eye = [
@@ -321,7 +376,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const lip = speaking ? [jaw, round, wide, smile]
     : [Math.max(jaw, 0.61 * shock, 0.42 * automaticLaugh), Math.max(round, shock * 0.88), wide, smile]
   const mood = [
-    query * 0.85 + 0.93 * shock + 0.3 * voice - 0.47 * bold - 0.21 * focus,
+    query * 0.85 + 0.93 * shock + 0.3 * voice - 0.47 * bold - 0.21 * focus + (habit?.brow ?? 0),
     clamp(laugh + 0.38 * cheer + 0.26 * win),
     loss,
     query + 0.73 * teased - 0.6 * smug,
@@ -348,7 +403,10 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     chest,
     neckFrame,
     skull,
-    ...(scene.portrait ? { headRest } : {}),
+    ...(scene.portrait ? {
+      headBase, headRest, glance: [skull[6], skull[7], habit.glint],
+      speech: speaking ? speechPose(line,spoken,lip[3]) : [0,0,0,0],
+    } : {}),
     shoulders,
     ...secondary,
     ...face,

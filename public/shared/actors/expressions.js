@@ -407,9 +407,8 @@ function paintedPose(scene, { speaking, blink = 0 }, motion, lip, restLid) {
     open = .78
   }
   if (speaking) {
-    // One painted, open vowel per person. Rounding, spreading and the
-    // corners follow the adjacent syllables continuously. The audio clock
-    // alone decides whether the lips meet, including inside a smile.
+    // Keep the single-vowel fallback for browsers missing the speech plate.
+    // The audio envelope controls aperture for both sets of drawings.
     const [jaw, round, wide, smile] = lip
     const vowel = expressionNames.indexOf('star')
     const width = 1 + .22 * wide - .39 * round + .13 * smile * (1 - round)

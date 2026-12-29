@@ -71,6 +71,16 @@ function chain(hz, damping, count) {
 
 const limit = (v, bound) => bound * Math.tanh(v / bound)
 
+// Each interval has a quiet end. Vary its peak and strength deterministically
+// so direct seeks in a replay meet the same gust as normal playback.
+function airPressure(phase) {
+  const block = Math.floor(phase / 4.8)
+  const x = phase / 4.8 - block
+  const peak = .48 + .12 * Math.sin(17.1 * block)
+  const ramp = Math.min(1, x / peak, (1 - x) / (1 - peak))
+  return .29 + (.93 + .15 * Math.cos(9.16 * block)) * ramp * ramp * (3 - 2 * ramp)
+}
+
 // A moving suspension point gives the bob an angular impulse opposite the
 // change in velocity. Gravity returns it to world vertical, independently
 // of the roll of the head or jacket. Lengths are in stage pixels.
@@ -147,20 +157,21 @@ export function createMotion(name) {
     },
     sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy, portrait = false) {
       const roll = skull[1]
-      const head = pivot[0] + 50 * skull[6] + 28 * roll
-      const breeze = energy * (3.8 * Math.sin(phase * 1.73) + 2.6 * Math.sin(phase * 3.12 + 1.8))
+      const head = pivot[0] + (portrait ? 68 : 50) * skull[6] + (portrait ? 142 : 28) * roll
+      const pressure = portrait ? airPressure(phase) : 1
+      const breeze = pressure * energy * (3.8 * Math.sin(phase * 1.73) + 2.6 * Math.sin(phase * 3.12 + 1.8))
       // Pressure builds along each hanging chain, while the scalp stays
       // attached to the head. Both sides share a gust, with different eddies.
-      const gust = portrait ? energy * (6.4 + 1.7 * Math.sin(phase * .79)) *
+      const gust = portrait ? pressure * energy * (7.2 + 1.7 * Math.sin(phase * .79)) *
         Math.sin(phase * 2.63 + .58 * Math.sin(phase * 1.47)) + breeze * .56 : 0
       const swing = [],
         locks = [],
         folds = []
       for (let i = 0; i < 2; i++) {
         const side = i ? 1 : -1
-        const air = breeze + 2.1 * Math.sin(phase * 2.59 + side * 1.23)
+        const air = breeze + pressure * 2.1 * Math.sin(phase * 2.59 + side * 1.23)
         const x = head + side * (0.21 * pivot[1] + roll * 18)
-        const wind = gust + 2.3 * Math.sin(phase * 4.21 + side * 1.07)
+        const wind = gust + pressure * 2.3 * Math.sin(phase * 4.21 + side * 1.07)
         const strand = portrait ? hair[i](x, dt, wind) : hair[i](x + air, dt)
         // Front curls turn with the cheek first, tips trail and then settle.
         const mid = limit((strand[0] - x) * (portrait ? 1.52 : .54) + 39 * roll, 14)
@@ -184,7 +195,7 @@ export function createMotion(name) {
           if (!hanging[i]) continue
           const mount=i<2 ? pivot[0]+156*roll+49*skull[6]
             : root[0]+(i===2?19:58)*chest[1]+.28*(bias[0]-x)
-          const eddy=energy*2.4*Math.sin(phase*3.7+1.35*i)
+          const eddy=pressure*energy*2.4*Math.sin(phase*3.7+1.35*i)
           pendants[i]=hanging[i](mount,dt,-(i<2 ? .014 : .01)*(gust+eddy))
         }
       }
@@ -197,6 +208,7 @@ export function createMotion(name) {
         pendants[3]=ties[3](collar,dt,-.005*gust)
       }
       return {
+        ...(portrait ? { wind: [pressure, gust, breeze] } : {}),
         pendants,
         swing,
         locks,

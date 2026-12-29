@@ -17,7 +17,7 @@ out vec4 color;
 #ifdef PORTRAIT
 in vec4 thread;
 uniform vec4 sizeFit,shouldersFit;
-uniform vec3 hairTone,hairEnds,smileFit;
+uniform vec3 hairTone,hairEnds,smileFit,glance;
 uniform vec4 expressionFit,nearLens,farLens;
 float detail;
 vec4 tex(vec2 a){return textureLod(base,a/(sizeFit.xy*sizeFit.w),detail);}
@@ -34,6 +34,36 @@ uniform vec3 paint; // aperture, leading cel, progress to the main cel
 uniform vec4 lipMotion; // spread, corner lift, minimum height, seam offset
 uniform vec4 lidArt; // near and far closure, closed lash cel, underlying squint
 uniform vec3 lashFit;
+#ifdef SPEECH
+uniform sampler2D mouths;
+uniform vec4 speech;
+// Half width relative to the resting lip seam, then opening in face units.
+// Keep the upper lip near the seam as the jaw descends.
+const vec2 mouthFit[8]=vec2[8](
+ vec2(.96,2.08),vec2(.78,3.0),vec2(.94,9.6),vec2(1.03,6.1),
+ vec2(1.12,4.4),vec2(.66,9.8),vec2(.43,5.7),vec2(1.16,6.3));
+vec4 syllable(float index,vec2 local,float level){
+ vec2 uv=vec2((index+.5+local.x*.8)/8.,.5+local.y*.75);
+ return textureLod(mouths,uv,level);
+}
+vec3 pronounce(vec3 clear,vec2 pos,float radius){
+ vec2 shape=mix(mouthFit[int(speech.x)],mouthFit[int(speech.y)],speech.z);
+ shape=mix(shape,mouthFit[7],speech.w);
+ float opening=smoothstep(.008,.76,lip.x);
+ float contact=speech.y==0.?speech.z:0.;
+ float halfWidth=radius*shape.x*mix(.69+.23*expressionFit.z+.054*opening+.046*lip.w,1.,contact);
+ float height=shape.y*mix(.4+(.39+.37*expressionFit.y)*opening,1.,contact);
+ float u=pos.x/halfWidth;
+ // Small follow-through at the corners while the two cels share one contour.
+ float y=pos.y+.85*lip.w*min(1.,u*u)-.24*(height-1.);
+ vec2 local=vec2(.5*u,y/height);
+ if(any(greaterThan(abs(local),vec2(.61,.65))))return clear;
+ float level=max(0.,detail+log2(max(64./halfWidth,23./height)/sizeFit.w)-.16);
+ vec4 art=mix(syllable(speech.x,local,level),syllable(speech.y,local,level),speech.z);
+ if(speech.w>0.)art=mix(art,syllable(7.,local,level),speech.w);
+ return clear*(1.-art.a)+art.rgb;
+}
+#endif
 // The 5x5 expression sheet has a fixed camera. Sample separate landmarks
 // on the animated head mesh so hair, earrings and silhouette stay untouched.
 vec3 cel(float id,vec2 point){
@@ -134,6 +164,12 @@ vec3 drawnMouth(vec3 rgb){
  vec3 below=tex(p+vec2(0.,(3.65-localY)*sizeFit.w)).rgb;
  vec3 skin=mix(above,below,smoothstep(-3.15,3.65,localY));
  vec3 clear=mix(rgb,skin,seam);
+#ifdef SPEECH
+ if(speech.x>0.){
+   vec3 talking=pronounce(clear,vec2(q.x,localY),radius);
+   return mix(rgb,talking,smoothstep(.01,.46,ink.w));
+ }
+#endif
  // Animate the aperture about the upper lip, preserving the painted
  // line and the width of both corners.
  float phase=smoothstep(.04,.71,paint.z);
@@ -333,13 +369,18 @@ vec3 eyes(vec3 rgb,bool far){
  delta*=expressionFit.w;
  #endif
  // Leave the brow anchored when the eyelid closes, even on narrow eyes.
- float browFade=fade(high-38.,high-19.,y);
  #ifdef PORTRAIT
  float clearance=clamp(high-by,14.,35.);
- browFade=fade(high-clearance,high-.36*clearance,y);
+ // Start easing at the displaced brow. On narrow eyes a strong question
+ // used to fold the sampling interval back across the same stroke twice.
+ float travel=clamp(delta*contour.w,-.57*clearance,.34*clearance);
+ float browFade=fade(high-clearance+travel,high-2.,y);
+ delta=travel;
+ #else
+ float browFade=fade(high-38.,high-19.,y);
  #endif
  float brow=fade(6.,35.,abs(y-by))*smoothstep(-.17,.18,u)*fade(.81,1.19,u)*browFade;
- #ifdef CAST
+ #if defined(CAST) && !defined(PORTRAIT)
  brow*=contour.w;
  #endif
  vec3 rest=tex(p-vec2(0.,delta*brow)).rgb;
@@ -783,6 +824,13 @@ vec3 face(vec3 rgb){
  rgb=mouth(rgb);
  #endif
  #ifdef PORTRAIT
+ if(shouldersFit.w>.5 && glance.z>.001){
+   vec4 lens=far?farLens:nearLens;
+   vec2 uv=(p/sizeFit.w-lens.xy)/lens.zw;
+   float streak=uv.x+.52*uv.y+4.2*glance.x-3.6*glance.y+.25;
+   float gleam=fade(.82,.98,length(uv))*exp(-38.*streak*streak);
+   rgb=mix(rgb,vec3(.91,.96,1.),.18*gleam*glance.z);
+ }
  // Use one wash of colour over the cheekbone, below the lower lid.
  vec2 localCheek=far?vec2(farIris.x+6.,farCurve.y+21.):cheek;
  vec2 offset=p-localCheek;

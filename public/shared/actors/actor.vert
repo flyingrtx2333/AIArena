@@ -11,7 +11,9 @@ out float light,opacity;
 float fade(float a,float b,float v){return 1.-smoothstep(a,b,v);}
 float bell(vec2 v){return exp(-dot(v,v));}
 #ifdef PORTRAIT
-uniform mat3 headRest;
+uniform mat3 headBase,headRest;
+uniform vec3 turnFit,wind;
+uniform vec4 lips;
 layout(location=1) in vec4 weights;
 layout(location=2) in vec4 strand;
 uniform vec4 sizeFit,jaw,shouldersFit;
@@ -38,9 +40,9 @@ vec3 hairCard(vec2 src,vec3 mount,mat3 head){
  float end=mix(locks.z,locks.w,side);
  float drag=mix(locks.x,locks.y,side);
  float weight=clamp(92./(length(hinge-pin)+48.),.64,1.13);
- float push=.012*drag+.007*mid+.095*sin(clock+seed);
- float flick=.014*end+.12*sin(clock+seed-1.25)+.055*sin(1.67*clock+seed);
- float twist=.48*sin(clock+seed-3.2*t)+.024*mid;
+ float push=.012*drag+.007*mid+.095*wind.x*sin(clock+seed);
+ float flick=.014*end+wind.x*(.12*sin(clock+seed-1.25)+.055*sin(1.67*clock+seed));
+ float twist=.48*wind.x*sin(clock+seed-3.2*t)+.024*mid;
  // Wind blowing into the face loses travel as a lock meets the temple.
  float direction=2.*side-1.;
  float resistance=.58+.42*smoothstep(-.14,.16,direction*push);
@@ -57,7 +59,7 @@ vec3 hairCard(vec2 src,vec3 mount,mat3 head){
  float gap=(at.x-mix(line,rim,shouldersFit.w))*direction-11.;
  float contact=fade(13.,39.,abs(at.y-jaw.y))*smoothstep(.0,.28,t);
  center.x+=direction*contact*.5*(sqrt(gap*gap+36.)-gap);
- float z=sin(twist)*length(strand.xy)*sign(strand.w)+t*13.*sin(clock+seed);
+ float z=sin(twist)*length(strand.xy)*sign(strand.w)+t*13.*wind.x*sin(clock+seed);
  thread=vec4(t,id,sign(strand.w),twist+skull[2].x);
  return mount+head*vec3(center*sizeFit.z,z);
 }
@@ -77,7 +79,7 @@ vec3 paintedPart(vec3 mount,mat3 frame){
    float wave=pins.z*2.83+id*.83;
    float side=step(jaw.x,weights.x);
    float angle=0.;
-   float twist=sin(wave-3.2*t);
+   float twist=wind.x*sin(wave-3.2*t);
    if(id<=12. || id==18.){
      float high=mix(locks.x,locks.y,side);
      float mid=mix(swing.z,swing.w,side)*164.;
@@ -85,8 +87,15 @@ vec3 paintedPart(vec3 mount,mat3 frame){
      float drag=mix(high,mid,smoothstep(0.,.63,t));
      drag=mix(drag,end,smoothstep(.51,1.,t));
      float gain=id==11. ? .083 : id==12. ? .105 : id==18. ? .24 : .155;
-     float swingOut=gain*(tanh(.079*drag)+.34*twist+.14*sin(wave*1.63-5.*t));
+     float swingOut=gain*(tanh(.079*drag)+.34*twist+.14*wind.x*sin(wave*1.63-5.*t));
      angle=(-.76*roll-swingOut)*smoothstep(.0,.48,t);
+     // Long locks brush the raised shoulder. Reduce inward travel and
+     // carry part of the lift into the tips without moving the roots.
+     float shoulder=mix(shoulders.x,shoulders.y,side)-mix(folds.x,folds.y,side);
+     float contact=smoothstep(shouldersFit.y-9.,shouldersFit.y+36.,weights.y+weights.w+.5*shoulder);
+     contact*=smoothstep(.22,.8,t);
+     angle*=1.-.46*contact*smoothstep(-.02,.09,angle*(2.*side-1.));
+     q.y-=contact*.38*shoulder;
      // A temple braid can lift away from the cheek, but the brow limits
      // inward travel. Hair ties below the ears have no such constraint.
      if(id==18. && weights.y<jaw.y){
@@ -98,8 +107,8 @@ vec3 paintedPart(vec3 mount,mat3 frame){
      // Paired ribbons separate at the ends. Stiffer woven cloth responds
      // to the shoulder lift as well as the air moving past it.
      float gain=id==14. ? .16 : id==13. ? .24 : id==24. ? .18 : .115;
-     float push=id<20. ? locks.z*.06 : fabric.y*.12-.063*folds.w;
-     angle=(-.46*roll+gain*(.67*twist-.52*tanh(push)+.24*sin(1.47*wave-4.*t)))*smoothstep(.0,.55,t);
+     float push=id<20. ? locks.z*.06 : fabric.y*.12-.063*folds.w+.035*wind.y;
+     angle=(-.46*roll+gain*(.67*twist-.52*tanh(push)+.24*wind.x*sin(1.47*wave-4.*t)))*smoothstep(.0,.55,t);
      z=t*(12.+7.*twist);
    }else if(id==19.){
      // Glasses chain. Both ends are supported, with slack at the bend.
@@ -122,9 +131,9 @@ vec3 paintedPart(vec3 mount,mat3 frame){
    // the long, heavier tail. Rotate the successive folds from tip to root.
    float longTail=id-4.;
    float wave=pins.z*3.35-.71*longTail;
-   float a=.12*sin(wave)+.09*tanh(swing.z*18.)-.44*roll;
-   float b=.19*sin(wave-1.53)+.09*tanh(locks.z*.08);
-   float c=.27*sin(wave-2.76)+.055*cos(1.65*wave);
+   float a=.12*wind.x*sin(wave)+.09*tanh(swing.z*18.)-.44*roll;
+   float b=.19*wind.x*sin(wave-1.53)+.09*tanh(locks.z*.08);
+   float c=wind.x*(.27*sin(wave-2.76)+.055*cos(1.65*wave));
    vec2 mid=mix(vec2(-37.,0.),vec2(-33.,33.),longTail);
    vec2 edge=mix(vec2(-71.,8.),vec2(-86.,60.),longTail);
    q=edge+turnLock(c*smoothstep(.46,.82,t))*(q-edge);
@@ -149,9 +158,9 @@ vec3 paintedPart(vec3 mount,mat3 frame){
    float high=mix(locks.x,locks.y,side);
    float middle=mix(swing.z,swing.w,side)*164.;
    float end=mix(locks.z,locks.w,side);
-   float a=-.69*roll-.099*tanh(high*.088)-.033*sin(wave);
-   float b=-.12*tanh((middle-.43*high)*.065)-.035*sin(wave-1.3);
-   float c=-.16*tanh((end-.43*middle)*.06)-.07*sin(wave-2.2);
+   float a=-.69*roll-.099*tanh(high*.088)-.033*wind.x*sin(wave);
+   float b=-.12*tanh((middle-.43*high)*.065)-.035*wind.x*sin(wave-1.3);
+   float c=-.16*tanh((end-.43*middle)*.06)-.07*wind.x*sin(wave-2.2);
    // Knots at the collar, shoulder and the curl. Apply the tip first.
    vec2 neck=mix(vec2(11.,67.),vec2(-7.,58.),side);
    vec2 curl=mix(vec2(-6.,144.),vec2(33.,122.),side);
@@ -206,10 +215,10 @@ vec3 portrait(){
  flow=mix(flow,tip,smoothstep(.51,1.,lengthwise));
  // A wave travels from root to tip. A sideways tail lifts across its
  // length instead of stretching straight out from the attachment.
- float phase=pins.z*2.87+face.x*2.15-face.y*1.48;
- float ripple=sin(phase)+.46*sin(phase*1.47+face.x);
+ float phase=pins.z*2.87+face.x*2.15-face.y*1.48+.045*wind.z;
+ float ripple=wind.x*(sin(phase)+.46*sin(phase*1.47+face.x));
  float bend=(travel-.32*horizontal)*29.*tanh((flow+3.75*ripple)/29.);
- float rise=horizontal*(.65*middle+2.6*ripple)+travel*2.6*cos(phase);
+ float rise=horizontal*(.65*middle+2.6*ripple)+travel*2.6*wind.x*cos(phase);
  float depth=travel*(5.*ripple-.24*flow);
  vec2 v=(src-vec2(shouldersFit.x,180.))*sizeFit.z;
  float bangs=bell((face-vec2(-.22,-.72))/vec2(.91,.47))*fade(-.4,-.17,face.y);
@@ -223,15 +232,23 @@ vec3 portrait(){
  float lower=smoothstep(.15,.42,face.y);
  vec2 muscle=lower*vec2(1.3*face.x*liftCheek,3.1*hinge-1.35*liftCheek);
  // Rotate around the ear line, not the portrait's origin in the chest.
- // Preserve pre-nod depth for projection. Otherwise the crown approaches
+ // Preserve pre-turn depth for projection. Otherwise the crown approaches
  // the camera much faster than the jaw and stretches the painted face.
  mat3 head=skull;
- head[0].z=headRest[0].z;
- head[1].z=headRest[1].z;
- head[2].z=headRest[2].z;
- float earY=(jaw.y+5.-180.)*sizeFit.z;
- vec3 origin=pivot+(headRest[1]-head[1])*earY;
+ head[0].z=headBase[0].z;
+ head[1].z=headBase[1].z;
+ head[2].z=headBase[2].z;
+ vec2 ear=(jaw.xy-vec2(shouldersFit.x,175.))*sizeFit.z;
+ vec3 origin=pivot+(headBase[1]-head[1])*ear.y+(headBase[0]-headRest[0])*ear.x;
+ origin.z=pivot.z;
  vec3 headPoint=origin+head*vec3(v+muscle,relief-1.8*lower*hinge);
+ // A shallow curved shell gives the nearer cheek more travel than the
+ // receding temple. Only apply the difference on turns, never on a nod.
+ float axis=(lips.x/sizeFit.w-jaw.x)/jaw.z;
+ float temple=smoothstep(.55,1.45,abs(face.x))*fade(.52,1.45,abs(face.y));
+ float ridge=bell((face-vec2(axis+.06,.35))/vec2(.25,.23));
+ float chin=bell((face-vec2(axis,.81))/vec2(.49,.27));
+ headPoint.xy+=(headRest[2].xy-headBase[2].xy)*dot(turnFit,vec3(-temple,ridge,chin));
  vec3 offset=vec3(bend,rise-.0038*bend*bend,depth);
  if(part!=0 && !coatPart)return paintedPart(headPoint+head*offset,head);
  float throat=bell((src-vec2(jaw.x,jaw.y+jaw.w))/vec2(45.,42.));

@@ -1,4 +1,5 @@
 import { loadParts } from './portrait-parts.js'
+import { speechArt } from './speech-art.js'
 import { createMotion } from './dynamics.js'
 import { perform } from './performance.js'
 import { hasRig, publicRig } from './public-rigs.js'
@@ -35,11 +36,13 @@ function program(gl, vertex, fragment, variant) {
   if (sheet) {
     gl.useProgram(p)
     gl.uniform1i(sheet, 1)
+    const mouths = gl.getUniformLocation(p, 'mouths')
+    if (mouths) gl.uniform1i(mouths, 2)
   }
   const uniforms = []
   for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
     const { name, type } = gl.getActiveUniform(p, i)
-    if (name === 'base' || name === 'sheet' || name === 'part') continue
+    if (name === 'base' || name === 'sheet' || name === 'mouths' || name === 'part') continue
     uniforms.push([name, type, gl.getUniformLocation(p, name)])
   }
   const part = gl.getUniformLocation(p, 'part')
@@ -233,8 +236,8 @@ export function createActorRenderer() {
 
   async function loadActor(name, version) {
     const portrait = actorTexture(name)
-    const [[entries, vertex, fragment], image, art, extra] = await Promise.all([
-      manifest, portrait, expressionSheet(name), loadParts(name, assets, portrait),
+    const [[entries, vertex, fragment], image, art, extra, speech] = await Promise.all([
+      manifest, portrait, expressionSheet(name), loadParts(name, assets, portrait), speechArt(name, assets),
     ])
     if (version !== revision || lost) return
     const rig = hasRig(name) && publicRig(name, image.naturalWidth, image.naturalHeight, subdivisions, !!extra)
@@ -242,14 +245,20 @@ export function createActorRenderer() {
     const meta = rig ? {energy:rig.energy, lift:93} : entries[index]
     if (!meta) throw new Error('Invalid atlas ' + name)
     const { gl, programs } = pipeline
-    const variant = rig ? 'CAST\n#define PORTRAIT' + (art ? '\n#define PAINTED' : '')
+    const variant = rig ? 'CAST\n#define PORTRAIT' + (art ? '\n#define PAINTED' : '') +
+        (art && speech ? '\n#define SPEECH' : '')
       : name === 'openai' ? 'GPT' : name === 'hunyuan' ? '' : 'CAST'
     if (!programs.has(variant)) programs.set(variant, program(gl, vertex, fragment, variant))
-    function upload(image) {
+    function upload(image, premultiply = false) {
       const texture = gl.createTexture()
       const target = gl.TEXTURE_2D
       gl.bindTexture(target, texture)
-      gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      if (premultiply) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+      try {
+        gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      } finally {
+        if (premultiply) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+      }
       if (rig) gl.generateMipmap(target)
       gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, rig ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
       gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
@@ -260,7 +269,8 @@ export function createActorRenderer() {
     const texture = upload(extra ? extra.body : image)
     const parts = extra && upload(extra.locks)
     const sheet = art ? upload(art) : null
-    textures.set(name, { meta, index, texture, sheet, uniforms: rig ? rig.uniforms : binding(meta, index), draw: programs.get(variant),
+    const mouths = art && speech ? upload(speech, true) : null
+    textures.set(name, { meta, index, texture, sheet, mouths, uniforms: rig ? rig.uniforms : binding(meta, index), draw: programs.get(variant),
       mesh: rig ? bindMesh(gl,rig,parts) : null, canPromote: !rig && image.naturalWidth === 960 })
   }
 
@@ -301,6 +311,7 @@ export function createActorRenderer() {
       if (!names.includes(name)) {
         if (entry.texture) pipeline.gl.deleteTexture(entry.texture)
         if (entry.sheet) pipeline.gl.deleteTexture(entry.sheet)
+        if (entry.mouths) pipeline.gl.deleteTexture(entry.mouths)
         if (entry.mesh) {
           pipeline.gl.deleteVertexArray(entry.mesh.vao)
           pipeline.gl.deleteBuffer(entry.mesh.buffer)
@@ -434,6 +445,10 @@ export function createActorRenderer() {
         pose.lidFx[0] = 0
         gl.activeTexture(gl.TEXTURE1)
         gl.bindTexture(gl.TEXTURE_2D, entry.sheet)
+        if (entry.mouths) {
+          gl.activeTexture(gl.TEXTURE2)
+          gl.bindTexture(gl.TEXTURE_2D, entry.mouths)
+        }
         gl.activeTexture(gl.TEXTURE0)
       }
       gl.bindTexture(gl.TEXTURE_2D, texture)
