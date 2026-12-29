@@ -75,6 +75,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (19)
+
+2026-12-29 从提交 `c58f05b` 构建。网页和 iOS 共用积分与 Pro 试用余额。狼人杀和四国军棋支持开局报价、冻结、结算和故障退款。站主在经营看板查看逐局模型费并调整每日预算，默认 50 元。未接入支付。
+
+72 项单元测试和 3 项模拟器界面测试通过。狼人杀夜间发言测试仍有与构建 18 相同的布局尺寸警告，真机体验待验证。
+
+Apple 交付编号 `c361f8e3-c887-48ae-b861-ebeb8544e832`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。中英文说明已核对，记录见 `build/TestFlight-1.0-19/testflight.json`。
+
 ## TestFlight 1.0 (18)
 
 2026-12-29 从提交 `685c302` 构建。四国军棋真人房间的聊天栏固定在底部，支持 @ 选人、引用暗子和私人标注，更新行军与交战特效。狼人杀支持夜间预写发言，三国、海湾和泡岛更新试玩动效。67 项单元测试与 4 项模拟器房间界面测试通过，真机体验待验证。
