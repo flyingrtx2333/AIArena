@@ -79,6 +79,7 @@
 !/checks/load-times.cjs
 !/checks/owner.cjs
 !/checks/members.cjs
+!/checks/credits.cjs
 !/checks/bubble.cjs
 !/checks/junqi.cjs
 !/checks/junqi_matchup.py
@@ -116,6 +117,7 @@
 !/ios/**/*.entitlements
 !/ios/**/*.xcprivacy
 !/ios/**/*.xcstrings
+!/ios/Store/posters/*.html
 !/ios/**/*.xcscheme
 !/ios/**/*.pbxproj
 !/ios/**/*.md
