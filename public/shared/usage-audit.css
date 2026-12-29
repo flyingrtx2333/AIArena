@@ -5,6 +5,7 @@
   --au-pad: clamp(14px, 1.5vw, 20px);
   --au-tabs: 36px;
   --au-accent: #72dec5;
+  --au-failure: #ff927e;
   color-scheme: dark;
   color: #f5f5f7;
   width: 100%;
@@ -103,10 +104,28 @@
   outline: 0;
 }
 #usage-audit label:focus-within { border-color: var(--au-accent); }
+#usage-audit .au-exclude {
+  flex: none;
+  min-width: 0;
+  margin: 0;
+  cursor: pointer;
+  color: #d7d8e0;
+  white-space: nowrap;
+}
+#usage-audit .au-exclude input {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--au-accent);
+  cursor: pointer;
+}
+#usage-audit .au-exclude:has(:checked) { color: var(--au-accent); border-color: #72dec566; }
 #usage-audit .au-metrics {
   margin: 9px var(--au-pad) 10px;
   display: grid;
-  grid-template-columns: 1.18fr 1fr 1fr 1fr;
+  grid-template-columns: 1.4fr .85fr .92fr 1.2fr 1fr;
 }
 #usage-audit .au-metrics:empty { display: none; }
 #usage-audit .au-metrics > div { min-width: 0; }
@@ -258,6 +277,9 @@
 #usage-audit [data-rank] i { display: block; height: 6px; border-radius: 3px; background: #ffffff0c; }
 #usage-audit [data-rank] i i { background: #83aef7; }
 #usage-audit [data-rank]:first-of-type i i { background: var(--au-accent); }
+#usage-audit .au-failures :is(.au-series,.au-rank,[data-measure=failureRate]) { --au-accent: var(--au-failure); }
+#usage-audit .au-failures [data-measure=failureRate] { background: #ff927e19; }
+#usage-audit .au-failures [data-rank] i i { background: var(--au-failure); }
 #usage-audit [data-rank] b { text-align: right; font-weight: 550; }
 #usage-audit .au-games {
   display: grid;
@@ -458,7 +480,8 @@
   flex: none;
 }
 #usage-audit .au-brand { height: 17px; width: 17px; flex: none; }
-#usage-audit .au-error { color: #ff927e !important; }
+#usage-audit .au-error { color: var(--au-failure) !important; }
+#usage-audit [data-col=failureRate] { font-weight: 600; }
 #usage-audit .au-warn { display: block; color: #f8c777; font-size: 11px; cursor: help; }
 #usage-audit [data-act=unbilled] { min-height: 0; cursor: pointer; font-size: inherit; }
 #usage-audit [data-act=unbilled]:enabled:hover { color: #ffda95; background: transparent; text-decoration: underline; }
@@ -485,6 +508,7 @@
   #usage-audit table { table-layout: fixed; white-space: normal; font-size: 11.5px; overflow-wrap: anywhere; }
   #usage-audit :is(th,td) { padding-inline: 4px; }
   #usage-audit :is(th,td):first-child { min-width: 0; width: 23%; }
+  #usage-audit th:has([data-sort=count]) { width: 10%; }
   #usage-audit :is(th,td):last-child { width: 12%; }
   #usage-audit th .au-sort { gap: 2px; }
   #usage-audit .au-group { gap: 5px; }
@@ -512,10 +536,14 @@
   #usage-audit .au-filters { display: grid; padding-top: 7px; gap: 5px; grid-template-columns: repeat(2,minmax(0,1fr)) 44px; }
   #usage-audit .au-filters :is(select, label) { min-width: 0; width: 100%; max-width: none; margin: 0; }
   #usage-audit .au-filters select:nth-child(2n) { grid-column: 2/4; }
-  #usage-audit .au-filters label { grid-column: 1/3; }
+  #usage-audit .au-filters label { grid-column: 2; }
+  #usage-audit .au-filters .au-exclude { grid-column: 1; }
   #usage-audit .au-dates { grid-column: 1/-1; }
   #usage-audit :is(select, label, input[type=date]) { padding-inline: 7px; }
-  #usage-audit .au-metrics { margin: 11px var(--au-pad) 8px; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+  #usage-audit .au-metrics { margin: 11px var(--au-pad) 8px; grid-template-columns: repeat(6, 1fr); gap: 8px 6px; }
+  #usage-audit .au-metrics > div { grid-column: span 2; }
+  #usage-audit .au-metrics > div:first-child { grid-column: 1/4; }
+  #usage-audit .au-metrics > div:last-child { grid-area: 1/4/2/7; }
   #usage-audit .au-metrics > div + div { padding-left: 0; border: none; }
   #usage-audit .au-metrics > div > :is(span, small) { font-size: 11px; }
   #usage-audit .au-metrics b { font-size: 19px; margin: 1px 0; }
@@ -562,6 +590,22 @@
     overflow-wrap: anywhere;
   }
   #usage-audit td:first-child { grid-column: 1/-1; font-size: 13px; }
+  #usage-audit table:has([data-sort=failureRate]) thead {
+    display: block;
+    position: sticky;
+    top: calc(var(--au-tabs) + 1px);
+    z-index: 1;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+  #usage-audit thead tr { display: flex; justify-content: space-between; padding-block: 0; background: #19191e; }
+  #usage-audit thead th { display: none; }
+  #usage-audit thead th:is(:first-child,:has([data-sort=failureRate])) { display: block; border: 0; padding: 0; }
+  #usage-audit thead th .au-sort { min-height: 32px; }
+  #usage-audit tbody tr:has([data-col=failureRate]) td:first-child { grid-column: 1/4; }
+  #usage-audit tr td[data-col=failureRate] { grid-area: 1/4; text-align: right; align-self: center; font-size: 14px; }
+  #usage-audit td[data-col=failureRate]:not(:first-child)::before { display: none; }
   #usage-audit td:not(:first-child)::before {
     content: attr(data-label);
     display: block;

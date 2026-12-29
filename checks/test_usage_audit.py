@@ -95,6 +95,17 @@ class Audit(unittest.TestCase):
         self.assertEqual(rows[2]["reasoning"], 7)
         self.assertEqual(rows[-1]["reported_total"], 17)
         self.assertIsNone(rows[-1]["match"])
+        self.assertEqual([r["debug"] for r in rows], [0, 0, 0, 0, 0, 1, 0, 1])
+
+    def test_debug_marker_uses_ledger_not_game_name_or_match_id(self):
+        audit.initialize_usage_extra(self.orbit)
+        audit.initialize_debug(self.orbit)
+        for kind in ("junqi", "junqi", "test"):
+            audit.record_extra(self.orbit, self.lock, kind, "vendor|model", {}, 1, False)
+        self.orbit.execute("INSERT INTO usage_debug(seq,event,phase) VALUES (2,'private-id','')")
+        rows = self.all_rows()
+        self.assertEqual([(r["seq"], r["debug"]) for r in rows], [(3, 1), (2, 1), (1, 0)])
+        self.assertNotIn("private-id", str(rows))
 
     def test_extra_calls_keep_usage_only_on_success_and_failure(self):
         class Failure(Exception):
