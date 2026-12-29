@@ -339,6 +339,13 @@ function matrix(c) {
     }).join('')}</tr>`), 'cup-matrix')
 }
 
+function skipButton(c, p) {
+  if (!c.owner || !c.preparation || c.preparation.stage === 'frozen' ||
+      p.phase === 'skipped' || entrants(c).length <= 2) return ''
+  const label = english ? 'Skip' : '跳过'
+  return `<button class="cup-row-skip" data-skip-player="${p.id}" aria-label="${label} ${esc(name(p))} #${p.id+1}">${label}</button>`
+}
+
 function trials(c, picks) {
   const select = c.owner && c.status === 'waiting' && c.preparation.stage === 'review'
   const labels = english
@@ -347,7 +354,7 @@ function trials(c, picks) {
   const outcomes = {'新弹自伤':'Own new shot','旧弹自伤':'Own old shot','执行失败':'Script error','被对手击毁':'Killed','胜':'Win','负':'Loss','平':'Draw','平局':'Draw'}
   return '<div class="cup-trials">' + c.players.map(p => {
     const trial = p.trial
-    if (!trial) return `<div>${player(p)}<small>${phases[p.phase]}</small></div>`
+    if (!trial) return `<div><div>${player(p)}<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.tokens.toLocaleString()} Token</small></div><small>${phases[p.phase]}</small></div>`
     const {reports,revision,elapsed} = trial
     const time = elapsed == null ? '' : ' · ' + elapsed + 's'
     const result = reports.map(r => `<span>${r.seat} · ${esc(english ? outcomes[r.outcome] || r.outcome : r.outcome)}
@@ -355,7 +362,7 @@ function trials(c, picks) {
     const state = labels[revision] || (reports.length < 2 ? `${reports.length} / 2` : english ? 'Draft' : '初稿')
     const canPick = select && !revision && reports.length === 2
     const info = `<div class="cup-trial-games">${result || (english ? 'Local trial' : '本地试跑')}</div>`
-    return `<div><div>${player(p)}<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.seconds}s · ${p.tokens.toLocaleString()} Token</small></div>
+    return `<div><div>${player(p)}${skipButton(c,p)}<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.seconds}s · ${p.tokens.toLocaleString()} Token</small></div>
       ${c.owner && reports.length === 2 ? `<details><summary>${info}</summary>${reports.map(r => `<p>${esc(r.report)}</p>`).join('')}</details>` : info}
       <div class="cup-trial-choice">${canPick ? `<label><input data-pick="${p.id}" type="checkbox" ${picks.has(p.id) ? 'checked' : ''}
         aria-label="${esc(name(p))} ${english ? 'Revise' : '修改策略'}">${english ? 'Revise' : '修改'}</label>` : state + time}
@@ -372,6 +379,7 @@ function programming(c, filter) {
     c.players.map(p => `<tr><td>${player(p)}</td>
       <td>${status(p.phase, phases[p.phase])}${retry && p.phase === 'failed' ?
         `<button class="cup-retry" data-retry="${p.id}" aria-label="重试 ${esc(name(p))}">重试</button>` : ''}
+        ${skipButton(c,p)}
         ${p.error ? `<small>${esc(p.error)}</small>` : ''}</td>
       <td>${p.elapsed != null ? p.elapsed+'s' : p.attempts ? p.seconds+'s' : '—'}</td>
       <td>${requests(p)}</td>
@@ -554,7 +562,7 @@ async function showCup(id, modal) {
     const revising = stage === 'revising'
     const phase = testing ? (english ? 'Local trials' : '本地试跑') : revising ? (english ? 'Revising' : '修改策略') : '编写策略'
     const failed = failures(c).length
-    const skip = (c.status === 'failed' || c.status === 'paused') && failed && ready >= 2 &&
+    const skip = (c.status === 'failed' || c.status === 'paused') && failed > (stage ? 1 : 0) && ready >= 2 &&
       ready + failed === size && !c.done && !c.games.some(g => g.turn)
     const finished = c.status === 'finished'
     const progress = status(c.status, c.status !== 'running' ? states[c.status] :
@@ -653,13 +661,24 @@ async function showCup(id, modal) {
   root.onclick = async event => {
     const b = event.target.closest('button')
     if (!b || busy || !c) return
-    if (['cup-trial','cup-revise','cup-start'].includes(b.id) || b.id === 'cup-control' || b.id === 'cup-usage' || b.id === 'cup-skip' || b.hasAttribute('data-retry')) {
+    if (['cup-trial','cup-revise','cup-start'].includes(b.id) || b.id === 'cup-control' || b.id === 'cup-usage' || b.id === 'cup-skip' || b.hasAttribute('data-retry') || b.hasAttribute('data-skip-player')) {
       busy = b.disabled = true
       try {
         if (b.id === 'cup-usage') await showUsage(c,modal)
         else {
           const body = {action:c.status === 'running' ? 'cup_pause' : 'cup_resume', cup:c.id}
-          if (c.status === 'waiting') {
+          if (b.hasAttribute('data-skip-player')) {
+            const p = c.players[Number(b.dataset.skipPlayer)]
+            const size = entrants(c).length - 1
+            const total = size * (size - 1) * c.seeds.length
+            const pending = ['writing','repairing'].includes(p.phase) || p.trial?.revision === 'sending'
+            const who = name(p) + ' #' + (p.id + 1)
+            const message = english ? `Skip ${who} for this tournament? ${size} entrants, ${total} games. This cannot be undone.` :
+              `本届跳过 ${who}？剩余 ${size} 人，将重排为 ${total} 局。本届无法撤销。`
+            const warning = english ? 'An existing request may still incur usage.' : '已发出的请求仍可能产生用量。'
+            if (!confirm(message + (pending ? '\n' + warning : ''))) return
+            Object.assign(body, {action:'cup_skip', player:p.id, version:c.preparation.version})
+          } else if (c.status === 'waiting') {
             body.version = c.preparation.version
             if (b.id === 'cup-trial') body.action = 'cup_trial'
             else if (b.id === 'cup-revise') {
