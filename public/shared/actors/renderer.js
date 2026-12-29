@@ -1,3 +1,4 @@
+import { loadParts } from './portrait-parts.js'
 import { createMotion } from './dynamics.js'
 import { perform } from './performance.js'
 import { hasRig, publicRig } from './public-rigs.js'
@@ -51,8 +52,22 @@ function program(gl, vertex, fragment, variant) {
     }
     if (mesh) {
       gl.bindVertexArray(mesh.vao)
+      gl.drawArrays(gl.TRIANGLE_STRIP, mesh.start, mesh.rear * mesh.length)
       gl.drawElements(gl.TRIANGLES, subdivisions ** 2 * 6, gl.UNSIGNED_SHORT, 0)
-      for (let i=0; i<mesh.count; i++) gl.drawArrays(gl.TRIANGLE_STRIP, mesh.start+i*mesh.length, mesh.length)
+      gl.drawArrays(gl.TRIANGLE_STRIP, mesh.start + mesh.rear * mesh.length, (mesh.count - mesh.rear) * mesh.length)
+      if (mesh.parts) {
+        const {vao,texture,count} = mesh.parts
+        gl.bindVertexArray(vao)
+        gl.bindTexture(gl.TEXTURE_2D,texture)
+        // The soft shadow can only darken existing cloth, never blank space.
+        gl.uniform1i(part,2)
+        gl.blendFuncSeparate(gl.DST_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)
+        gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0)
+        gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
+        gl.uniform1i(part,1)
+        gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0)
+        gl.uniform1i(part,0)
+      }
       gl.bindVertexArray(null)
       return
     }
@@ -99,11 +114,12 @@ function init(surface) {
   return { gl, programs: new Map() }
 }
 
-function bindMesh(gl, rig) {
-  const indices = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)
+function bindMesh(gl, rig, texture) {
+  const indices = rig.indices ? gl.createBuffer() : gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)
   const vao = gl.createVertexArray(), buffer = gl.createBuffer()
   gl.bindVertexArray(vao)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices)
+  if (rig.indices) gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,rig.indices,gl.STATIC_DRAW)
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
   gl.bufferData(gl.ARRAY_BUFFER, rig.vertices, gl.STATIC_DRAW)
   for (const [attribute, size, offset] of [[0,2,0],[1,4,8],[2,4,24]]) {
@@ -111,7 +127,9 @@ function bindMesh(gl, rig) {
     gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 40, offset)
   }
   gl.bindVertexArray(null)
-  return { vao, buffer, start:rig.start, count:rig.count, length:rig.length }
+  if (rig.indices) return {vao,buffer,indices,texture,count:rig.indices.length}
+  const parts = rig.pieces && bindMesh(gl,rig.pieces,texture)
+  return { vao, buffer, parts, start:rig.start, rear:rig.rear, count:rig.count, length:rig.length }
 }
 
 // Per-atlas anchors are in source pixels. Each eye has separate corners,
@@ -208,9 +226,12 @@ export function createActorRenderer() {
     refresh
 
   async function loadActor(name, version) {
-    const [[entries, vertex, fragment], image, art] = await Promise.all([manifest, actorTexture(name), expressionSheet(name)])
+    const portrait = actorTexture(name)
+    const [[entries, vertex, fragment], image, art, extra] = await Promise.all([
+      manifest, portrait, expressionSheet(name), loadParts(name, assets, portrait),
+    ])
     if (version !== revision || lost) return
-    const rig = hasRig(name) && publicRig(name, image.naturalWidth, image.naturalHeight, subdivisions)
+    const rig = hasRig(name) && publicRig(name, image.naturalWidth, image.naturalHeight, subdivisions, !!extra)
     const index = rig ? entries.length + rig.index : entries.findIndex(a => a.key === name)
     const meta = rig ? {energy:rig.energy, lift:93} : entries[index]
     if (!meta) throw new Error('Invalid atlas ' + name)
@@ -230,10 +251,11 @@ export function createActorRenderer() {
       gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
       return texture
     }
-    const texture = upload(image)
+    const texture = upload(extra ? extra.body : image)
+    const parts = extra && upload(extra.locks)
     const sheet = art ? upload(art) : null
     textures.set(name, { meta, index, texture, sheet, uniforms: rig ? rig.uniforms : binding(meta, index), draw: programs.get(variant),
-      mesh: rig ? bindMesh(gl,rig) : null, canPromote: !rig && image.naturalWidth === 960 })
+      mesh: rig ? bindMesh(gl,rig,parts) : null, canPromote: !rig && image.naturalWidth === 960 })
   }
 
   // Warm small portraits first. Promote just the actors used at large pixel sizes,
@@ -276,6 +298,13 @@ export function createActorRenderer() {
         if (entry.mesh) {
           pipeline.gl.deleteVertexArray(entry.mesh.vao)
           pipeline.gl.deleteBuffer(entry.mesh.buffer)
+          const parts = entry.mesh.parts
+          if (parts) {
+            pipeline.gl.deleteTexture(parts.texture)
+            pipeline.gl.deleteVertexArray(parts.vao)
+            pipeline.gl.deleteBuffer(parts.buffer)
+            pipeline.gl.deleteBuffer(parts.indices)
+          }
         }
         textures.delete(name)
       }

@@ -23,6 +23,147 @@ test('long hair moves separately from the sleeve beneath it', () => {
   }
 })
 
+test('each public portrait drives its painted hair ends independently of the face and collar', () => {
+  // Landmarks sampled on the original art, including the lock below Xiaoyu's hood
+  // and the end of Nanxing's headband, not just the extra flyaway geometry.
+  const tips = {
+    xiaoyu:[100,238], xiaobai:[90,43], tangli:[43,215], qingshan:[90,53],
+    aliya:[207,305], wutong:[106,273], nanxing:[29,110], moli:[101,247],
+    shian:[204,95], zhixia:[204,111], mingchuan:[118,90], yuelan:[138,243],
+  }
+  const n = 72
+  for (const key of publicCast) {
+    const {vertices, uniforms:u} = publicRig(key,1086,1448,n)
+    const [width,height] = u.sizeFit
+    const weight = (x,y) => vertices[10*(Math.round(y*n/height)*(n+1)+Math.round(x*n/width))+4]
+    assert.ok(weight(...tips[key]) > .3, key)
+    assert.ok(weight(...u.shouldersFit) < .1, key)
+    for (const [x,y] of [u.nearIris,u.farIris,u.lips]) assert.equal(weight(x/3,y/3),0,key)
+    if (key === 'xiaobai') {
+      for (const [x,y,r,h] of [u.nearLens,u.farLens]) {
+        for (let i=0; i<32; i++) {
+          const angle = i*Math.PI/16
+          assert.equal(weight(x+r*Math.cos(angle),y+h*Math.sin(angle)),0,key)
+        }
+      }
+    }
+  }
+})
+
+test('idle wind reaches the tips on a stationary head at both 15 and 60 Hz', () => {
+  const body = { pivot:[0,0], skull:[1,0,0,0,1,0,0], root:[0,0], chest:[1,0], waist:[0,360], shoulders:[0,0] }
+  const track = (key,fps) => {
+    const m = createMotion(key)
+    const samples = []
+    for (let i=0; i<=fps*6; i++) {
+      m.advance(1/fps)
+      const {locks} = m.sample(body,i*.76/fps,1,true)
+      if (i%(fps/15) === 0) samples.push(locks)
+    }
+    return samples
+  }
+  for (const key of publicCast) {
+    const slow = track(key,15), fast = track(key,60)
+    for (const side of [0,1]) {
+      const tips = slow.map(p => p[side+2])
+      assert.ok(Math.max(...tips)-Math.min(...tips) > 30,key)
+      assert.ok(tips.every((v,i) => Math.abs(v-fast[i][side+2]) < .2),key)
+      assert.ok(tips.some((v,i) => Math.abs(v-slow[i][side]) > 8),key)
+    }
+  }
+})
+
+test('free hair has front and rear layers with closed strip ends and independent hinges', () => {
+  for (const key of publicCast) {
+    const {rear,start,count,length,vertices:v,uniforms} = publicRig(key,1086,1448,4)
+    const roots = uniforms['hairRoots[0]']
+    assert.equal(roots.length, count*4, key)
+    assert.ok(count <= 16 && roots.every(Number.isFinite), key)
+    assert.ok(rear >= 1 && count > rear, key)
+    for (let k=0; k<count; k++) {
+      const i = (start+k*length)*10
+      assert.ok(Math.hypot(v[i+4]-v[i+2],v[i+5]-v[i+3]) > 1,key)
+      for (const j of [i,i+(length-2)*10]) {
+        // Each pair must collapse to one vertex so that joining adjacent
+        // locks in a single draw does not leave a triangle across the face.
+        assert.deepEqual(v.slice(j,j+6),v.slice(j+10,j+16),key)
+        assert.equal(Math.hypot(v[j+6],v[j+7],v[j+16],v[j+17]),0,key)
+        assert.equal(v[j+9],-v[j+19],key)
+      }
+      const middle = i+10*(length/2-1)
+      assert.ok(Math.hypot(v[middle+6],v[middle+7]) > 0,key)
+      assert.equal(v[middle+6],-v[middle+16],key)
+      assert.equal(v[middle+7],-v[middle+17],key)
+    }
+  }
+})
+
+test('painted layers have independent grids and a complete one-piece fallback', () => {
+  for (const [key,ids] of [['xiaoyu',[1,2,3]],['nanxing',[4,5,6,7,8,9]]]) {
+    const original = publicRig(key,1086,1448,4)
+    const rig = publicRig(key,1086,1448,4,true)
+    assert.equal(original.pieces, null)
+    assert.equal(rig.uniforms['hairRoots[0]'].length,rig.count*4)
+    for (const k of ['nearIris','farIris','lips','jaw']) assert.deepEqual(rig.uniforms[k],original.uniforms[k])
+    const {vertices:v,indices} = rig.pieces
+    assert.ok(v.every(Number.isFinite) && indices.length>0)
+    const mounts = new Map()
+    for(let i=0;i<v.length;i+=10) {
+      const id=v[i+9], pin=v.slice(i+2,i+4)
+      if (!mounts.has(id)) mounts.set(id,pin)
+      assert.deepEqual(pin,mounts.get(id))
+      for(const k of [0,1,8]) assert.ok(v[i+k]>=0 && v[i+k]<=1,key)
+    }
+    assert.deepEqual([...mounts.keys()].sort(),ids)
+    for(let i=0;i<indices.length;i+=3) {
+      const triangle=indices.slice(i,i+3)
+      assert.ok(triangle.every(k=>k*10<v.length && v[k*10+9]===v[triangle[0]*10+9]),key)
+    }
+  }
+})
+
+test('pendants follow their moving supports, overshoot and return to vertical', () => {
+  for (const [key,count] of [['xiaoyu',1],['nanxing',4]]) {
+    const track = fps => {
+      const m = createMotion(key)
+      const body = {pivot:[0,0],skull:[1,0,0,0,1,0,0],root:[0,0],chest:[1,0],waist:[0,360],shoulders:[0,0]}
+      const samples = []
+      for(let i=0;i<=4*fps;i++) {
+        body.pivot[0]=body.root[0]=14*(1-Math.cos(Math.PI*Math.min(1,2*i/fps)))
+        m.advance(1/fps)
+        samples.push(m.sample(body,0,0,true).pendants)
+      }
+      return samples
+    }
+    const slow=track(15), fast=track(60)
+    for(let k=0;k<count;k++) {
+      const angles=slow.map(p=>p[k])
+      assert.ok(Math.min(...angles)<-.06 && Math.max(...angles)>.05,key)
+      assert.ok(Math.abs(angles.at(-1))<.001,key)
+      assert.ok(angles.every((angle,i)=>Math.abs(angle-fast[4*i][k])<.025),key)
+    }
+  }
+})
+
+test('the public gallery previews the same breathing and head movement as the table', () => {
+  const idle = {line:dialogue(),reply:dialogue(),turn:0,start:null,rate:1,impact:0,power:.7}
+  for (const key of publicCast) {
+    const {index,energy} = publicRig(key,1086,1448,2)
+    const play = preview => {
+      const m = createMotion(key)
+      return Array.from({length:60},(_,i)=>{
+        m.advance(1/15)
+        const p = perform({...idle,preview},i*1000/15,0,cast.length+index,0,energy,m)
+        return [p.pivot,p.skull,p.locks]
+      })
+    }
+    const frames = play(true)
+    assert.deepEqual(frames,play(false),key)
+    const x = frames.map(([pivot]) => pivot[0])
+    assert.ok(Math.max(...x)-Math.min(...x) > 3,key)
+  }
+})
+
 test('public rigs have fitted eyes, fabric and separate hair geometry for every facial cue', () => {
   assert.equal(expressionNames.length, 26)
   assert.ok(cast.every(m => !hasRig(m.key)))
@@ -163,6 +304,28 @@ test('a natural blink changes only the eyelids, including during a painted expre
         assert.equal(shut.lidArt[3], open.lidArt[3])
         assert.equal(shut.eye[0], Math.max(open.eye[0],blink))
         assert.deepEqual({...shut,eye:[open.eye[0],...shut.eye.slice(1)],lidArt:open.lidArt},open,key + ' ' + expression)
+      }
+    }
+  }
+})
+
+test('a portrait nod turns the head without pushing the neck or the projection plane forward', () => {
+  const cue = {line:dialogue(),reply:dialogue(),start:0,duration:2.25,turn:0,rate:1,impact:0,power:.7}
+  for (const key of publicCast) {
+    const {index,energy} = publicRig(key,1086,1448,2)
+    const frame = (ms,gesture) => perform({...cue,poses:[{at:0,expression:'neutral',intensity:1,gesture}]},
+      ms,0,cast.length+index,0,energy,createMotion(key))
+    for (const ms of [0,120,240,450,840]) {
+      const base=frame(ms), nod=frame(ms,'nod')
+      for (const joint of ['waist','chest','root','neckFrame','pivot']) {
+        assert.deepEqual(nod[joint],base[joint],key+' '+joint)
+      }
+      assert.deepEqual(nod.headRest,base.skull,key)
+      if (ms===0 || ms===840) assert.deepEqual(nod.skull,base.skull,key)
+      if (ms===240) {
+        // The nose descends and the upper forehead advances in profile.
+        assert.ok(nod.skull[7]-base.skull[7]>.08,key)
+        assert.ok(nod.skull[3]<base.skull[3]-.02,key)
       }
     }
   }

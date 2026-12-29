@@ -11,30 +11,154 @@ out float light,opacity;
 float fade(float a,float b,float v){return 1.-smoothstep(a,b,v);}
 float bell(vec2 v){return exp(-dot(v,v));}
 #ifdef PORTRAIT
+uniform mat3 headRest;
 layout(location=1) in vec4 weights;
 layout(location=2) in vec4 strand;
 uniform vec4 sizeFit,jaw,shouldersFit;
-out vec2 thread;
+uniform vec4 pendants;
+uniform vec4 hairRoots[16];
+uniform vec4 nearEdge,farEdge,nearLens,farLens;
+out vec4 thread;
+
+mat2 turnLock(float a){
+ float c=cos(a),s=sin(a);
+ return mat2(c,s,-s,c);
+}
+
+// Free locks have two articulated segments in the skull's coordinate frame.
+// Rotate about the root and then the travelling joint. A gust can take a tip
+// across the silhouette without moving the cloth or skin behind it.
+vec3 hairCard(vec2 src,vec3 mount,mat3 head){
+ vec2 pin=weights.xy, hinge=weights.zw;
+ float t=strand.z, id=abs(strand.w);
+ float side=step(jaw.x,pin.x);
+ float seed=id*2.41+side*1.17;
+ float clock=pins.z*(2.21+.24*sin(seed));
+ float mid=mix(swing.z,swing.w,side)*164.;
+ float end=mix(locks.z,locks.w,side);
+ float drag=mix(locks.x,locks.y,side);
+ float weight=clamp(92./(length(hinge-pin)+48.),.64,1.13);
+ float push=.012*drag+.007*mid+.095*sin(clock+seed);
+ float flick=.014*end+.12*sin(clock+seed-1.25)+.055*sin(1.67*clock+seed);
+ float twist=.48*sin(clock+seed-3.2*t)+.024*mid;
+ // Wind blowing into the face loses travel as a lock meets the temple.
+ float direction=2.*side-1.;
+ float resistance=.58+.42*smoothstep(-.14,.16,direction*push);
+ float turn=-.25*resistance*tanh(weight*(push+.06*sin(seed-2.4*t))/.28);
+ float curl=-.36*resistance*tanh(weight*flick/.4)*smoothstep(.26,.65,t);
+ vec2 edge=strand.xy*cos(twist);
+ vec2 local=hinge-pin+turnLock(curl)*(src-hinge+edge);
+ vec2 center=turnLock(turn)*local;
+ // Keep the centre line outside the lashes and spectacle rims. Blend the
+ // contact along the strand so the tip can swing back under the cheek.
+ vec2 at=center+pin;
+ float line=mix(nearEdge.x,farEdge.y,side)/sizeFit.w;
+ float rim=mix(nearLens.x-nearLens.z,farLens.x+farLens.z,side);
+ float gap=(at.x-mix(line,rim,shouldersFit.w))*direction-11.;
+ float contact=fade(13.,39.,abs(at.y-jaw.y))*smoothstep(.0,.28,t);
+ center.x+=direction*contact*.5*(sqrt(gap*gap+36.)-gap);
+ float z=sin(twist)*length(strand.xy)*sign(strand.w)+t*13.*sin(clock+seed);
+ thread=vec4(t,id,sign(strand.w),twist+skull[2].x);
+ return mount+head*vec3(center*sizeFit.z,z);
+}
+
+// Bind in the local frame of the moving head or coat. The mounting point
+// receives the same displacement as the illustration, once.
+vec3 paintedPart(vec3 mount,mat3 frame){
+ float id=strand.w, t=strand.z;
+ float side=step(1.5,id);
+ vec2 q=weights.zw*sizeFit.z;
+ float roll=frame[0].y;
+ float z=0.;
+ float glint=0.;
+ if(id>3.5 && id<5.5){
+   // The knotted ends of the headband fly in the same wind. Drag delays
+   // the long, heavier tail. Rotate the successive folds from tip to root.
+   float longTail=id-4.;
+   float wave=pins.z*3.35-.71*longTail;
+   float a=.12*sin(wave)+.09*tanh(swing.z*18.)-.44*roll;
+   float b=.19*sin(wave-1.53)+.09*tanh(locks.z*.08);
+   float c=.27*sin(wave-2.76)+.055*cos(1.65*wave);
+   vec2 mid=mix(vec2(-37.,0.),vec2(-33.,33.),longTail);
+   vec2 edge=mix(vec2(-71.,8.),vec2(-86.,60.),longTail);
+   q=edge+turnLock(c*smoothstep(.46,.82,t))*(q-edge);
+   q=mid+turnLock(b*smoothstep(.15,.47,t))*(q-mid);
+   q=turnLock(a*smoothstep(0.,.27,t))*q;
+   z=16.*sin(wave-3.4*t)*t;
+   glint=.49*sin(wave-4.*t);
+ }else if(id>2.5){
+   // Rigid glass, a hinged earring and three pendants on the coat.
+   float angle=pendants.x-roll;
+   if(id>5.5){
+     angle=pendants[int(id)-6]-roll;
+     vec2 hinge=vec2(0.,id<6.5 ? 34. : id<7.5 ? 21. : 86.);
+     float flutter=.05*sin(pins.z*4.1+id-1.8*t)-.27*angle;
+     if(id<8.5)q=hinge+turnLock(flutter*smoothstep(.0,21.,q.y-hinge.y))*(q-hinge);
+     z=3.*t*cos(pins.z*3.4+id);
+   }
+   q=turnLock(angle)*q;
+   glint=angle;
+ }else{
+   float wave=pins.z*2.75+side*1.46;
+   float high=mix(locks.x,locks.y,side);
+   float middle=mix(swing.z,swing.w,side)*164.;
+   float end=mix(locks.z,locks.w,side);
+   float a=-.69*roll-.099*tanh(high*.088)-.033*sin(wave);
+   float b=-.12*tanh((middle-.43*high)*.065)-.035*sin(wave-1.3);
+   float c=-.16*tanh((end-.43*middle)*.06)-.07*sin(wave-2.2);
+   // Knots at the collar, shoulder and the curl. Apply the tip first.
+   vec2 neck=mix(vec2(11.,67.),vec2(-7.,58.),side);
+   vec2 curl=mix(vec2(-6.,144.),vec2(33.,122.),side);
+   q=curl+turnLock(c*smoothstep(.5,.82,t))*(q-curl);
+   q=neck+turnLock(b*smoothstep(.16,.48,t))*(q-neck);
+   q=turnLock(a)*q;
+   z=t*(11.+7.*cos(wave-3.*t))+.06*q.x*t;
+   glint=.31*sin(wave-3.4*t)+a;
+ }
+ p=coord;
+ thread=vec4(t,id,glint,z);
+ light=1.;
+ vec3 pos=mount+frame*vec3(q,z);
+ if(part==2)pos.xy+=vec2(2.2,3.2)+vec2(.08,.16)*z;
+ return pos;
+}
 
 vec3 portrait(){
- vec2 src=coord*sizeFit.xy;
+ bool card=part==0 && abs(strand.w)>.5;
+ vec2 src=part==0 && !card ? coord*sizeFit.xy : weights.xy;
  p=src*sizeFit.w;
- thread=strand.zw;
+ thread=vec4(0.);
  vec2 face=(src-jaw.xy)/jaw.zw;
  float skin=weights.x,lock=weights.y,sleeve=weights.w;
+ bool coatPart=part!=0 && strand.w>6.5;
+ if(coatPart){lock=strand.x;sleeve=strand.y;}
  float side=smoothstep(-.27,.27,face.x);
- float anchor=mix(locks.x,locks.y,side),tip=mix(locks.z,locks.w,side);
- float flow=mix(anchor,tip,smoothstep(.23,.96,lock));
- float phase=pins.z*2.3+face.x*4.7-face.y*2.3;
- float crown=weights.z;
- float bangs=bell((face-vec2(-.22,-.72))/vec2(.91,.47))*fade(-.4,-.17,face.y);
- float bend=lock*(flow+2.68*sin(phase))+fabric.z*(bangs+.74*crown);
- bend+=crown*(anchor*.39+1.41*sin(phase));
- float sway=mix(swing.x,swing.y,side);
- float extra=strand.z*strand.z;
- bend+=extra*(13.*sway+.48*tip+3.7*sin(phase+strand.w));
+ // The painted mesh carries travel and the transverse component of a lock.
+ float travel=part==0?weights.z:strand.x;
+ float horizontal=part==0?strand.x:strand.y;
+ if(card){
+   vec4 binding=hairRoots[int(abs(strand.w))-1];
+   skin=binding.x;
+   lock=binding.y;
+   sleeve=0.;
+   travel=binding.z;
+   horizontal=binding.w;
+ }
+ float rootBend=mix(locks.x,locks.y,side);
+ float middle=mix(swing.z,swing.w,side)*164.;
+ float tip=mix(locks.z,locks.w,side);
+ float lengthwise=clamp((src.y-jaw.y+43.)/155.,0.,1.);
+ float flow=mix(rootBend,middle,smoothstep(.0,.61,lengthwise));
+ flow=mix(flow,tip,smoothstep(.51,1.,lengthwise));
+ // A wave travels from root to tip. A sideways tail lifts across its
+ // length instead of stretching straight out from the attachment.
+ float phase=pins.z*2.87+face.x*2.15-face.y*1.48;
+ float ripple=sin(phase)+.46*sin(phase*1.47+face.x);
+ float bend=(travel-.32*horizontal)*29.*tanh((flow+3.75*ripple)/29.);
+ float rise=horizontal*(.65*middle+2.6*ripple)+travel*2.6*cos(phase);
+ float depth=travel*(5.*ripple-.24*flow);
  vec2 v=(src-vec2(shouldersFit.x,180.))*sizeFit.z;
- v+=strand.xy+vec2(bend,-.0031*bend*bend+lock*2.05*sin(phase+.86));
+ float bangs=bell((face-vec2(-.22,-.72))/vec2(.91,.47))*fade(-.4,-.17,face.y);
  // The portrait already contains perspective. Keep the eyes, temples
  // and glasses on one plane, rolling off gently towards the outer hair.
  float relief=67.-32.*smoothstep(.52,2.25,dot(face,face))+3.*bangs;
@@ -44,7 +168,18 @@ vec3 portrait(){
  float liftCheek=bell((vec2(abs(face.x),face.y)-vec2(.42,.34))/vec2(.26,.18))*max(0.,lip.w);
  float lower=smoothstep(.15,.42,face.y);
  vec2 muscle=lower*vec2(1.3*face.x*liftCheek,3.1*hinge-1.35*liftCheek);
- vec3 headPoint=pivot+skull*vec3(v+muscle,relief-1.8*lower*hinge);
+ // Rotate around the ear line, not the portrait's origin in the chest.
+ // Preserve pre-nod depth for projection. Otherwise the crown approaches
+ // the camera much faster than the jaw and stretches the painted face.
+ mat3 head=skull;
+ head[0].z=headRest[0].z;
+ head[1].z=headRest[1].z;
+ head[2].z=headRest[2].z;
+ float earY=(jaw.y+5.-180.)*sizeFit.z;
+ vec3 origin=pivot+(headRest[1]-head[1])*earY;
+ vec3 headPoint=origin+head*vec3(v+muscle,relief-1.8*lower*hinge);
+ vec3 offset=vec3(bend,rise-.0038*bend*bend,depth);
+ if(part!=0 && !coatPart)return paintedPart(headPoint+head*offset,head);
  float throat=bell((src-vec2(jaw.x,jaw.y+jaw.w))/vec2(45.,42.));
  vec3 neckPoint=root+neckFrame*vec3(v.x,v.y-74.,21.);
  // The neckline follows the clavicles. The sleeve lags a shoulder lift,
@@ -63,8 +198,14 @@ vec3 portrait(){
  float z=36.*bell(vec2(v.x/193.,(v.y-215.)/161.))+pleat*loose-29.*sleeve;
  vec3 outfit=waist+chest*vec3(v.x,v.y-382.,z);
  vec3 body=mix(outfit,neckPoint,throat*(1.-lock));
- light=1.+.014*loose*pleat-.023*throat*(1.-skin)+.016*lock*sin(phase);
- return mix(body,headPoint,skin);
+ if(coatPart)return paintedPart(body,chest);
+ // Bend in the local bone frame after skinning. The inverse pendulum
+ // arc shortens the vertical reach as the ends swing out.
+ vec3 hair=mix(chest*offset,head*offset,skin);
+ light=1.+.014*loose*pleat-.023*throat*(1.-skin)+.026*travel*ripple;
+ vec3 pos=mix(body,headPoint,skin)+hair;
+ if(card)return hairCard(coord*sizeFit.xy,pos,head);
+ return pos;
 }
 #else
 #ifdef GPT

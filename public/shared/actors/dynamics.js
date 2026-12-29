@@ -44,29 +44,60 @@ function chain(hz, damping, count) {
   const pos = new Float64Array(count)
   const vel = new Float64Array(count)
   const omega = 2 * Math.PI * hz
-  let anchor
-  return (target, dt) => {
+  let anchor, pressure
+  return (target, dt, wind = 0) => {
     if (anchor == null) {
       anchor = target
-      pos.fill(target)
+      pressure = wind
+      for (let i = 0; i < count; i++) pos[i] = target + (i + 1) * wind
     }
     const steps = Math.ceil(dt * 120)
     const h = dt / (steps || 1)
     for (let k = 1; k <= steps; k++) {
       let parent = anchor + ((target - anchor) * k) / steps
+      const push = pressure + ((wind - pressure) * k) / steps
       for (let i = 0; i < count; i++) {
         const w = omega * (1 - i * 0.09)
-        vel[i] += h * w * ((parent - pos[i]) * w - 2 * damping * vel[i])
+        vel[i] += h * w * ((parent + push - pos[i]) * w - 2 * damping * vel[i])
         pos[i] += h * vel[i]
         parent = pos[i]
       }
     }
     anchor = target
+    pressure = wind
     return pos
   }
 }
 
 const limit = (v, bound) => bound * Math.tanh(v / bound)
+
+// A moving suspension point gives the bob an angular impulse opposite the
+// change in velocity. Gravity returns it to world vertical, independently
+// of the roll of the head or jacket. Lengths are in stage pixels.
+function pendulum(length, damping, stop) {
+  let last, speed=0, angle=0, omega=0
+  return (x, dt, wind) => {
+    if (last == null || !dt) {
+      last=x
+      return angle
+    }
+    const next=limit((x-last)/dt,320)
+    omega+=(next-speed)*Math.cos(angle)/length
+    speed=next
+    last=x
+    const steps=Math.ceil(dt*120)
+    const h=dt/steps
+    for (let i=0;i<steps;i++) {
+      omega+=h*(5100/length*Math.sin(wind-angle)-damping*omega)
+      angle+=h*omega
+      if (Math.abs(angle)>stop) {
+        angle=Math.sign(angle)*stop
+        omega*=-.16
+      }
+    }
+    return angle
+  }
+}
 
 export function createMotion(name) {
   const [hz, damping, drape, cuffHz] = materials[name] ?? materials.openai
@@ -75,6 +106,9 @@ export function createMotion(name) {
   const cloth = [chain(cuffHz, 0.56, 2), chain(cuffHz * 1.07, 0.58, 2)]
   const hem = chain(cuffHz * 0.86, 0.61, 2)
   const fringe = chain(hz * 1.65, 0.54, 1)
+  const drop = name==='xiaoyu' ? pendulum(43,4.7,.36) : null
+  const ties = name==='nanxing' ? [pendulum(42,4.2,.37),pendulum(63,5.6,.30),
+    pendulum(86,5.4,.24),pendulum(44,6.2,.19)] : null
   const smooth = {}
   let dt = 0, dropAge = 0
   return {
@@ -100,10 +134,14 @@ export function createMotion(name) {
       const last = smooth[key] ?? value
       return (smooth[key] = value + (last - value) * Math.exp(-dt / tau))
     },
-    sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy) {
+    sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy, portrait = false) {
       const roll = skull[1]
       const head = pivot[0] + 50 * skull[6] + 28 * roll
       const breeze = energy * (3.8 * Math.sin(phase * 1.73) + 2.6 * Math.sin(phase * 3.12 + 1.8))
+      // Pressure builds along each hanging chain, while the scalp stays
+      // attached to the head. Both sides share a gust, with different eddies.
+      const gust = portrait ? energy * (6.4 + 1.7 * Math.sin(phase * .79)) *
+        Math.sin(phase * 2.63 + .58 * Math.sin(phase * 1.47)) + breeze * .56 : 0
       const swing = [],
         locks = [],
         folds = []
@@ -111,11 +149,12 @@ export function createMotion(name) {
         const side = i ? 1 : -1
         const air = breeze + 2.1 * Math.sin(phase * 2.59 + side * 1.23)
         const x = head + side * (0.21 * pivot[1] + roll * 18)
-        const strand = hair[i](x + air, dt)
+        const wind = gust + 2.3 * Math.sin(phase * 4.21 + side * 1.07)
+        const strand = portrait ? hair[i](x, dt, wind) : hair[i](x + air, dt)
         // Front curls turn with the cheek first, tips trail and then settle.
-        const mid = limit((strand[0] - x) * 0.54 + 39 * roll, 14)
-        const tip = limit((strand[1] - x) * 0.63 + 87 * roll, 30)
-        const back = limit((strand[2] - x) * 0.51 + 53 * roll + air, 29)
+        const mid = limit((strand[0] - x) * (portrait ? 1.52 : .54) + 39 * roll, 14)
+        const tip = limit((strand[1] - x) * (portrait ? 1.23 : .63) + 87 * roll, 30)
+        const back = limit((strand[2] - x) * (portrait ? 1.1 : .51) + 53 * roll + (portrait ? 0 : air), 29)
         swing[i] = limit((pins[i](x + air * 0.55, dt)[0] - x) / 94 + roll * 0.8, 0.212)
         swing[i + 2] = tip / 164
         locks[i] = mid
@@ -128,7 +167,17 @@ export function createMotion(name) {
       const x = root[0] * 0.46 + 0.28 * (waist[1] - 360)
       const bias = hem(x + breeze, dt)
       const bangs = limit((fringe(head + breeze * 0.53, dt)[0] - head) * 0.39 + 13 * roll, 5)
+      const pendants = [0,0,0,0]
+      if (drop) pendants[0]=drop(pivot[0]+198*roll+36*skull[6],dt,-.012*breeze)
+      if (ties) {
+        const collar=root[0]+30*chest[1]
+        pendants[0]=ties[0](pivot[0]+160*roll+60*skull[6],dt,-.014*breeze)
+        pendants[1]=ties[1](collar+.45*bias[0]-.2*x,dt,-.011*gust)
+        pendants[2]=ties[2](collar,dt,-.009*gust)
+        pendants[3]=ties[3](collar,dt,-.005*gust)
+      }
       return {
+        pendants,
         swing,
         locks,
         folds,

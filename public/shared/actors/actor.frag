@@ -15,9 +15,9 @@ uniform vec3 tint;
 #endif
 out vec4 color;
 #ifdef PORTRAIT
-in vec2 thread;
+in vec4 thread;
 uniform vec4 sizeFit,shouldersFit;
-uniform vec3 hairTone,smileFit;
+uniform vec3 hairTone,hairEnds,smileFit;
 uniform vec4 expressionFit,nearLens,farLens;
 float detail;
 vec4 tex(vec2 a){return textureLod(base,a/(sizeFit.xy*sizeFit.w),detail);}
@@ -815,12 +815,48 @@ void main(){
  #ifdef PORTRAIT
  // One continuous screen footprint for the hair, costume and displaced
  // facial samples, including across eyelid and lip branches.
- vec2 pixel=p*vec2(textureSize(base,0))/(sizeFit.xy*sizeFit.w);
+ vec2 pixel=(part==0?p/(sizeFit.xy*sizeFit.w):p)*vec2(textureSize(base,0));
  detail=max(0.,log2(max(length(dFdx(pixel)),length(dFdy(pixel))))-.29);
+ if(part!=0){
+   // The same mesh casts a soft contact shadow onto the layers below.
+   float t=thread.x, id=thread.y, tilt=thread.z;
+   vec4 art=texture(base,p);
+   if(part==2){
+     float level=clamp(max(detail,1.)+1.2+.026*thread.w,1.5,4.5);
+     float alpha=textureLod(base,p,level).a*.29;
+     color=vec4(vec3(.12,.074,.15)*alpha,alpha);
+   }else{
+     float spec=bell(vec2((t-.66-.29*tilt)*12.,0.));
+     if(id>2.5 && id<3.5){
+       vec2 center=vec2(.242+.026*tilt,.259-.011*tilt);
+       spec=bell((p-center)/vec2(.005,.003))*.75;
+     }else if(id>3.5){
+       spec*=.45;
+       art.rgb*=1.+.12*tilt;
+     }
+     art.rgb+=spec*.19*(1.-art.rgb);
+     color=vec4(art.rgb*art.a,art.a);
+   }
+   return;
+ }
  if(thread.y>.5){
-   float gleam=.11*sin(thread.x*8.+thread.y+pins.z*2.2);
-   float alpha=.74*opacity*fade(.51,1.,thread.x);
-   color=vec4((hairTone+gleam)*alpha,alpha);
+   // A darker rim, broken longitudinal fibres and a travelling specular
+   // band give a card volume as it turns. Split the ends into finer locks.
+   float t=thread.x, id=thread.y, twist=thread.w;
+   float u=thread.z+.095*sin(8.*t+id)*(1.-thread.z*thread.z);
+   float edge=abs(u);
+   float aa=clamp(fwidth(u),.035,.95);
+   float fibre=sin(16.*u+1.3*sin(5.*t+id))*fade(.12,.49,aa);
+   float gloss=bell(vec2((u+.24-.32*twist)*2.,0.));
+   float streak=bell(vec2((t-.32-.12*sin(id)-.052*u-.087*twist)*14.,0.));
+   float rim=smoothstep(.65,.95,edge);
+   vec3 tintLock=mix(hairTone,hairEnds,smoothstep(.36,.94,t)*.97);
+   vec3 tone=tintLock*(.77+.23*gloss+.05*fibre-.34*rim);
+   tone+=vec3(1.,.93,.88)*(.052*gloss+.21*streak)*(.69+.31*fibre)*(1.-rim);
+   float split=fade(.023,.11+.13*aa,abs(u-.28-.14*sin(6.*t+id)));
+   float alpha=opacity*smoothstep(0.,.31,t)*fade(.85,1.,t)*fade(1.-aa,1.,edge);
+   alpha*=1.-split*smoothstep(.34,.59,t);
+   color=vec4(tone*alpha,alpha);
    return;
  }
  vec4 b=tex(p);

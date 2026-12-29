@@ -130,8 +130,6 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const phase = t * (0.67 + (id % 9) * 0.021) + index * 1.2 + seat * 2.1
   const cycle = phase * 2 + index * 0.74 + 0.18 * Math.sin(phase * 0.47)
   const breath = Math.sin(cycle) + 0.13 * Math.sin(2 * cycle)
-  const idleMotion = cue.preview ? .23 : 1
-  const sway = idleMotion * energy * (1.05 * Math.sin(phase) + 0.63 * Math.cos(cycle))
   const shock = effect === 'hit' ? pulse(impact, 0, 0.109, 0.54) : 0
   const win = outcome === 'win' ? ease((impact - 0.13) / 0.34) : 0
   const loss = outcome === 'loss' ? ease((impact - 0.15) / 0.48) : 0
@@ -198,6 +196,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const speaking = line.text && spoken >= 0 && spoken < line.duration + .2
   const clocks = { now, impact, time, spoken, variant, playful, lively, serene, accent: faceAccent, pose, speaking, exchangeAt, style }
   const scene = stageExpression(cue, clocks, motion.name)
+  const idleMotion = cue.preview && !scene.portrait ? .23 : 1
+  const sway = idleMotion * energy * (1.05 * Math.sin(phase) + 0.63 * Math.cos(cycle))
   // A staged laugh already sets the aperture and lid timing. Keep the
   // generic win reaction from forcing them open or shut a second time.
   const automaticLaugh = scene.laughter ? 0 : laugh
@@ -269,18 +269,25 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     0.04,
   )
   const waist = [0, 360 + lift - 2.7 * breath + 2.6 * thump, 0]
-  const chest = rotation(1.45 * look + tracking * 0.92, bow * 0.76 + breath + nod * 0.46, sway + lean)
+  // A painted portrait nods about the ears. Pitching the chest as well
+  // moves the entire neck towards the camera and magnifies the gesture.
+  const chest = rotation(1.45 * look + tracking * 0.92, bow * 0.76 + breath + (scene.portrait ? 0 : nod * 0.46), sway + lean)
   const neckFrame = product(chest, rotation(0.7 * look, bow * 0.22, tilt * 0.29 + sway * 0.44))
   const root = joint(waist, chest, 308)
   const pivot = joint(root, neckFrame, 74)
-  const skull = product(
+  const headRest = product(
     neckFrame,
     rotation(
       2.2 * look - 1.6 * focus + 2.9 * tracking + 3.78 * shake + Math.sin(phase),
-      bow * 0.58 + nod + pitch,
+      bow * 0.58 + (scene.portrait ? 0 : nod) + pitch,
       tilt + 0.58 * sway,
     ),
   )
+  // The public portraits face slightly to the side. The chin tucks back
+  // along the line of sight as the forehead comes forward.
+  const skull = scene.portrait && nod
+    ? product(headRest, rotation(0, nod * .92, nod * .31))
+    : headRest
   const raise =
     12 * flinch + 4.4 * cheer + 3 * giggle + breath - 4.4 * loss + 3.4 * stretch + 2.2 * accent + 4.8 * hop
   const shoulders = [
@@ -332,7 +339,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     shoulders[0] += 12 * hello
     mood[1] = 0.58 * hello
   }
-  const secondary = motion.sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy)
+  const secondary = motion.sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy, scene.portrait)
   const face = express(cue, clocks, motion, { eye, lip, mood, nuance }, scene)
   return {
     waist,
@@ -341,6 +348,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     chest,
     neckFrame,
     skull,
+    ...(scene.portrait ? { headRest } : {}),
     shoulders,
     ...secondary,
     ...face,
