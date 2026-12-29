@@ -90,7 +90,17 @@ final class ReplayTests: XCTestCase {
         URL(string: "https://arena.flyingrtx.com/games/tank?match=13&replay&turn=2&paused=1")))
     XCTAssertTrue(app.buttons["play"].waitForExistence(timeout: 6))
     XCTAssertTrue(app.buttons["kill-4"].waitForExistence(timeout: 6))
+    let deadline = Date().addingTimeInterval(6)
+    while app.frame.width < app.frame.height && Date() < deadline {
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+    XCTAssertGreaterThan(app.frame.width, app.frame.height)
+    for seat in ["A", "B", "C", "D"] {
+      XCTAssertTrue(app.buttons["tank-focus-" + seat].isHittable)
+      XCTAssertTrue(app.buttons["tank-log-" + seat].isHittable)
+    }
     capture("Four")
+    try verifyBoardRendered()
     defer { XCUIDevice.shared.orientation = .portrait }
     XCUIDevice.shared.orientation = .landscapeLeft
     XCTAssertTrue(app.buttons["expand"].waitForExistence(timeout: 5))
@@ -123,13 +133,23 @@ final class ReplayTests: XCTestCase {
     let pixels = try XCTUnwrap(buffer.data).assumingMemoryBound(to: UInt8.self)
     var red = 0
     var cyan = 0
+    var board = 0
+    var walls = 0
     for y in 28..<132 {
       for x in 24..<296 {
         let i = (320 * y + x) * 4
+        // A colored pilot on either side can satisfy the red/blue checks even
+        // when SpriteKit has detached. Inspect the center of the map as well.
+        if (120..<200).contains(x) {
+          if pixels[i] > 220 && pixels[i + 1] > 220 && pixels[i + 2] > 220 { board += 1 }
+          if pixels[i] < 125 && pixels[i + 1] < 125 && pixels[i + 2] < 155 { walls += 1 }
+        }
         if pixels[i] > 178 && pixels[i + 1] < 150 { red += 1 }
         if pixels[i + 2] > 175 && pixels[i] < 122 { cyan += 1 }
       }
     }
+    XCTAssertGreaterThan(board, 3000)
+    XCTAssertGreaterThan(walls, 40)
     XCTAssertGreaterThan(red, 3)
     XCTAssertGreaterThan(cyan, 3)
   }

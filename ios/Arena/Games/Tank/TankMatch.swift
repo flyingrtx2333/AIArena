@@ -41,6 +41,8 @@ struct Match: Decodable, Identifiable, Hashable {
 }
 
 struct Snapshot: Decodable {
+  struct Stream: Decodable { let done: Bool? }
+  var streams: [String: Stream]? = nil
   let running, busy: Bool
   let id: Int
   let matches: [Match]
@@ -100,7 +102,13 @@ struct Pose: Decodable {
   }
 }
 
-struct Tank: Decodable {
+struct Tank: Codable {
+  struct Miss: Codable { let owner: String?, bounces: Int?, tick: Double? }
+  struct Beat: Codable { let at: Double?, expression: String?, intensity: Double? }
+  let expression: String?
+  let intensity: Double?
+  let near_miss: Miss?
+  let beats: [Beat]?
   let x, y, angle: Double
   let alive: Bool
   let kills: Int
@@ -108,7 +116,7 @@ struct Tank: Decodable {
   let fired: Bool?
 }
 
-struct Event: Decodable {
+struct Event: Codable {
   let type: String
   let seat, owner: String?
   let tick, x, y: Double?
@@ -143,6 +151,17 @@ struct Ricochet: Decodable {
 
 struct Frame: Decodable {
   struct Board: Decodable {
+    struct Shell: Decodable {
+      let owner: String?
+      let bounces: Int?
+      let x, y: Double?
+      var payload: [String: Any]? {
+        guard let x, let y else { return nil }
+        return ["owner": owner ?? "", "bounces": bounces ?? 0, "x": x, "y": y]
+      }
+    }
+    let shells: [Shell]?
+    let result: String?
     let walls: [[Double]]
     let tanks: [String: Tank]
     let motion: [Pose]?

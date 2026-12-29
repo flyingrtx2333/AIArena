@@ -72,7 +72,7 @@ enum TankArt {
   }
   static func map(_ lines: [[Double]]) -> SKTexture {
     let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
+    format.scale = 2
     let image = UIGraphicsImageRenderer(size: CGSize(width: 1300, height: 900), format: format)
       .image { renderer in
         UIImage(named: "tank-table.webp")?.draw(in: CGRect(x: 0, y: 0, width: 1300, height: 900))
@@ -101,6 +101,40 @@ enum TankArt {
       }
     return SKTexture(image: image)
   }
+  // Overview and 2× camera use the same sprites, with the brand kept upright.
+  static func enamel(_ paint: UIColor, diameter: CGFloat) -> SKSpriteNode {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 4
+    let size = CGSize(width: diameter, height: diameter)
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+      let c = renderer.cgContext
+      let rect = CGRect(origin: .zero, size: size)
+      UIColor(red: 0.05, green: 0.08, blue: 0.18, alpha: 1).setFill()
+      c.fillEllipse(in: rect)
+      let face = rect.insetBy(dx: 2, dy: 2)
+      paint.setFill()
+      c.fillEllipse(in: face)
+      c.addEllipse(in: face)
+      c.clip()
+      let colors = [
+        UIColor.white.withAlphaComponent(0.52).cgColor, UIColor.white.withAlphaComponent(0).cgColor,
+        UIColor.black.withAlphaComponent(0.06).cgColor, UIColor.black.withAlphaComponent(0.47).cgColor,
+      ]
+      if let sheen = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
+        locations: [0, 0.38, 0.76, 1]) {
+        c.drawRadialGradient(sheen, startCenter: CGPoint(x: diameter * 0.36, y: diameter * 0.14),
+          startRadius: 0, endCenter: CGPoint(x: diameter * 0.5, y: diameter * 0.5),
+          endRadius: diameter * 0.5, options: .drawsAfterEndLocation)
+      }
+      c.setLineWidth(1.5)
+      c.setLineCap(.round)
+      c.setStrokeColor(UIColor.white.withAlphaComponent(0.82).cgColor)
+      c.addArc(center: CGPoint(x: diameter / 2, y: diameter / 2), radius: diameter / 2 - 4,
+        startAngle: -.pi * 0.67, endAngle: -.pi * 0.48, clockwise: false)
+      c.strokePath()
+    }
+    return SKSpriteNode(texture: SKTexture(image: image), size: size)
+  }
 }
 
 final class BattleTank: SKNode {
@@ -127,6 +161,11 @@ final class BattleTank: SKNode {
     let dark = UIColor(red: 0.06, green: 0.08, blue: 0.16, alpha: 1)
     box(hull, 0, 0, 55, 40, dark)
     box(hull, 0, 0, 53, 36, paint)
+    box(hull, 0, 12, 51, 6, .white.withAlphaComponent(0.31))
+    box(hull, 0, -12, 51, 6, .black.withAlphaComponent(0.25))
+    for y in [-10.0, 10.0] {
+      box(hull, 23, y, 4, 4, UIColor(red: 1, green: 0.99, blue: 0.79, alpha: 1))
+    }
     for y in [-19.0, 19.0] {
       box(hull, 0, y, 60, 13, dark)
       for _ in 0..<8 {
@@ -139,12 +178,11 @@ final class BattleTank: SKNode {
     }
     box(cannon, 31, 0, 39, 15, dark)
     box(cannon, 30, 0, 35, 10, paint)
+    box(cannon, 30, 2.2, 33, 2.6, .white.withAlphaComponent(0.56))
     box(cannon, 44, 0, 11, 16, dark)
     box(cannon, 44, 0, 6, 14, paint)
-    let turret = SKShapeNode(circleOfRadius: 20)
-    turret.fillColor = paint
-    turret.strokeColor = dark
-    turret.lineWidth = 3
+    box(cannon, 44, 3.8, 5, 2, .white.withAlphaComponent(0.7))
+    let turret = TankArt.enamel(paint, diameter: 44)
     turret.zPosition = 2
     addChild(turret)
     if let brand = Cast.brand(model), let logo = UIImage(named: "mark-" + brand + ".png") {

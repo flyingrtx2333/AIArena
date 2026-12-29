@@ -1,0 +1,50 @@
+// An instance belongs to a seat. Repeated models share their texture, not their motion.
+// All times here are relative to the player's running clock, in milliseconds.
+function makePilot(key, index) {
+  const id = cast.findIndex(c => c.key === key)
+  const meta = cast[id]
+  const uniforms = binding(meta, id)
+  uniforms.camera = [270, 318 + (meta.lift || 0), meta.zoom || 1, index % 2 ? -1 : 1]
+  let motion = createMotion(key)
+  let cue, last, attention = 0, impacts
+  const data = new Float32Array(fields.reduce((n,[,t])=>n+(t==='mat3'?12:4),0))
+  return {
+    noBack: !!meta.noBack,
+    begin(state, names, start, duration, replay) {
+      if (!cue || !duration || state.turn !== cue.turn + 1) {
+        motion = createMotion(key)
+        last = undefined
+      }
+      impacts = new Map()
+      const action = duration ? {duration,start,replay,destructionTimes:impacts} : null
+      cue = tankCue(state,state.seats[index],action ? start : null,action,names)
+    },
+    hit(seat, now) { impacts.set(seat, now) },
+    sample(now, thinking) {
+      const dt = Math.min(.1, Math.max(0, (now - (last ?? now)) / 1000))
+      last = now
+      attention += (Number(thinking) - attention) * (1 - Math.exp(-10 * dt))
+      motion.advance(dt)
+      const pose = perform(cue, now, attention, id, index, meta.energy, motion)
+      if (uniforms.accessory) {
+        uniforms.accessory[2] = .116 * pose.eye[3] - .084 * pose.mood[1] + .076 * pose.nuance[0] - .07 * pose.mood[2]
+      }
+      let i = 0
+      for (const [name,type] of fields) {
+        const a = pose[name] || uniforms[name]
+        if (a) {
+          if (type === 'mat3') {
+            for (let col=0; col<3; col++) {
+              const j = col*3
+              data[i++]=a[j]; data[i++]=a[j+1]; data[i++]=a[j+2]; data[i++]=0
+            }
+            continue
+          }
+          data.set(a,i)
+        }
+        i+=4
+      }
+      return data
+    }
+  }
+}

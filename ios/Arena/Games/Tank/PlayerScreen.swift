@@ -10,6 +10,7 @@ struct PlayerScreen: View {
   @State private var resume = false
   @State private var follow = false
   @AppStorage("tank.director") private var automaticCamera = false
+  @State private var rotation = 0
   @State private var expand = false
   @State private var selection: String?
   private var match: Match { player.match }
@@ -24,6 +25,7 @@ struct PlayerScreen: View {
   private struct LogSeat: Identifiable { let id: String }
   @State private var historySeat: LogSeat?
   @State private var resumeAfterFocus = false
+  @State private var followAfterFocus = false
   @State private var hitVisible = false
   private let ink = Color(rgb: 0x171c32)
   private let blue = Color(rgb: 0x1548ff)
@@ -31,40 +33,24 @@ struct PlayerScreen: View {
   var body: some View {
     GeometryReader { geo in
       let wide = geo.size.width > geo.size.height
-      let immersive = wide || expand
-      let available = max(1, geo.size.width - (expand ? 0 : 16))
-      let boardHeight = max(
-        1,
-        immersive
-          ? max(90, geo.size.height - (expand ? 0 : 102))
-          : min(available * 9 / 13, geo.size.height * 0.4))
-      let room = max(220, geo.size.height - boardHeight - 157)
       VStack(spacing: 0) {
-        if !expand { bar.frame(height: 44) }
-        ScrollView {
-          VStack(spacing: 0) {
-            battlefield.frame(width: min(available, boardHeight * 13 / 9), height: boardHeight)
-              .shadow(color: .black.opacity(0.16), radius: 7, y: 6)
-              .overlay(alignment: .topTrailing) {
-                if expand {
-                  Button {
-                    expand = false
-                  } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                      .frame(width: 44, height: 44).background(.white.opacity(0.84), in: Circle())
-                  }.accessibilityIdentifier("shrink").accessibilityLabel(
-                    tr("退出全屏", "Exit full screen"))
-                }
-              }
-            if !immersive {
-              roster(room: room)
-              highlights
-            }
-          }.frame(maxWidth: .infinity)
-        }.scrollDisabled(immersive)
-        if !expand { controls }
+        if !expand { bar(wide: wide).frame(height: 44) }
+        stage(wide: wide)
+        if !expand { controls.frame(height: wide ? 46 : 56) }
+      }
+      .overlay(alignment: .topTrailing) {
+        if expand {
+          Button { expand = false } label: {
+            Image(systemName: "arrow.down.right.and.arrow.up.left")
+              .font(.system(size: 14, weight: .bold)).frame(width: 34, height: 34)
+              .background(.regularMaterial, in: Circle()).frame(width: 44, height: 44)
+          }.accessibilityIdentifier("shrink").accessibilityLabel(tr("退出全屏", "Exit full screen"))
+        }
       }
     }
+    .background { TankOrientation(toggle: rotation).frame(width: 0, height: 0) }
+    .statusBarHidden(true)
+    .persistentSystemOverlays(expand ? .hidden : .automatic)
     .foregroundStyle(ink)
     .background {
       ZStack {
@@ -76,8 +62,12 @@ struct PlayerScreen: View {
           startPoint: .leading, endPoint: .trailing)
       }.ignoresSafeArea()
     }
-    .task(id: match.key) {
-      calls = (try? await DuelCall.read(.tank, match: match.id)) ?? []
+    .task(id: match.latest) {
+      let after = calls.last?.id ?? 0
+      if let rows = try? await DuelCall.read(.tank, match: match.id, after: after),
+        !Task.isCancelled {
+        calls += rows.filter { $0.id > after }
+      }
     }
     .sheet(item: $historySeat, onDismiss: closePanel) { item in
       let logSeat = item.id
@@ -154,8 +144,8 @@ struct PlayerScreen: View {
 
   private func pauseForPanel() {
     resume = player.playing || resumeAfterFocus
+    follow = selection == nil ? player.following : followAfterFocus
     resetFocus()
-    follow = player.following
     if resume { player.pause() }
   }
   private func closePanel() {
@@ -174,7 +164,7 @@ struct PlayerScreen: View {
     if shouldPlay && phase == .active && !player.playing && !player.atEnd && !historyOpen
       && historySeat == nil
     {
-      player.toggle()
+      if followAfterFocus && player.live { player.follow() } else { player.toggle() }
     }
   }
   private func focus(_ seat: String) {
@@ -183,7 +173,10 @@ struct PlayerScreen: View {
       finishFocus()
       return
     }
-    if selection == nil { resumeAfterFocus = player.playing }
+    if selection == nil {
+      resumeAfterFocus = player.playing
+      followAfterFocus = player.following
+    }
     if player.playing { player.pause() }
     selection = seat
     player.scene.closeUp(seat)
@@ -195,7 +188,7 @@ struct PlayerScreen: View {
     player.scene.closeUp(nil)
   }
 
-  private var bar: some View {
+  private func bar(wide: Bool) -> some View {
     HStack(spacing: 1) {
       StageButton("chevron.left", tr("返回", "Back")) {
         player.close()
@@ -207,6 +200,9 @@ struct PlayerScreen: View {
       .lineLimit(1).minimumScaleFactor(0.7)
       .accessibilityLabel("\(player.turn) / \(match.latest)").accessibilityIdentifier("round")
       if player.following { Text("LIVE").mono(11).foregroundStyle(.red) }
+      if wide {
+        highlights.padding(.leading, 8)
+      }
       Spacer(minLength: 0)
       StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) {
         pauseForPanel()
@@ -219,6 +215,8 @@ struct PlayerScreen: View {
       ShareLink(item: match.link(turn: player.turn), subject: Text("钢铁防线 #\(match.id)")) {
         Image(systemName: "square.and.arrow.up").frame(width: 35, height: 42)
       }.accessibilityIdentifier("share").accessibilityLabel(tr("分享当前回合", "Share round"))
+      StageButton("rectangle.landscape.rotate", tr("旋转屏幕", "Rotate")) { rotation += 1 }
+        .accessibilityIdentifier("rotate-tank")
       StageButton("arrow.up.left.and.arrow.down.right", tr("全屏", "Full screen")) { expand = true }
         .accessibilityIdentifier("expand")
     }.padding(.horizontal, 8).font(.system(size: 16, weight: .semibold)).background(
@@ -227,7 +225,7 @@ struct PlayerScreen: View {
 
   private var battlefield: some View {
     ZStack {
-      SpriteView(
+      TankBattleView(
         scene: player.scene, isPaused: phase != .active,
         preferredFramesPerSecond: !player.playing && player.finishedTurn && selection == nil
           ? 15 : (reduce ? 30 : 60)
@@ -236,10 +234,9 @@ struct PlayerScreen: View {
       .accessibilityLabel(tr("坦克战场", "Battlefield"))
       if let seat = selection, let tank = player.frame?.state.tanks[seat] {
         HStack(spacing: 8) {
-          DuelPortrait(
-            model: match.model(seat), index: 0, mood: tank.alive ? .thinking : .loss,
-            talking: !(tank.radio ?? "").isEmpty
-          )
+          TankPortrait(pilots: player.pilots, seat: seat, model: match.model(seat),
+            index: match.seats.firstIndex(of: seat) ?? 0, mood: tank.alive ? .thinking : .loss,
+            thinking: player.isThinking(seat))
           .frame(width: 166, height: 224)
           .offset(y: -20)
           .frame(width: 98, height: 118, alignment: .top)
@@ -386,7 +383,7 @@ struct PlayerScreen: View {
       .font(.caption).overlay(
         RoundedRectangle(cornerRadius: 9).stroke(blue.opacity(0.32)).frame(height: 34)
           .allowsHitTesting(false))
-    }.font(.system(size: 14, weight: .semibold)).padding(.horizontal, 6).frame(height: 56)
+    }.font(.system(size: 14, weight: .semibold)).padding(.horizontal, 6).frame(maxHeight: .infinity)
       .background(.white.opacity(0.52))
   }
   private func mode(_ icon: String, _ title: String, _ on: Bool, _ action: @escaping () -> Void)
@@ -425,117 +422,132 @@ struct PlayerScreen: View {
     }
   }
 
-  private func roster(room: CGFloat) -> some View {
-    let h = match.seats.count > 2 ? max(190, (room - 8) / 2) : min(480, room)
-    return LazyVGrid(
-      columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 8
-    ) {
-      ForEach(Array(match.seats.enumerated()), id: \.element) { index, seat in
-        pilot(seat, index, h)
+  // Preserve the SKView and the two wings across rotation. Reparenting an
+  // SKScene during the transition can detach it from the newly presented view.
+  private func stage(wide: Bool) -> some View {
+    GeometryReader { geo in
+      let w = max(1, geo.size.width)
+      let h = max(1, geo.size.height)
+      let board = wide ? min(h * 13 / 9, w - 2 * min(126, w * 0.19))
+        : max(1, min(w - 12, h * 0.52 * 13 / 9))
+      let height = board * 9 / 13
+      let rail = wide ? (w - board) / 2 : w / 2
+      let room = wide ? h : max(1, h - height - (expand ? 0 : 40))
+      ZStack {
+        ForEach(0..<2, id: \.self) { i in
+          wing(i, w: rail, h: room)
+            .position(x: i == 0 ? rail / 2 : w - rail / 2, y: wide ? h / 2 : height + room / 2)
+        }
+        battlefield.frame(width: board, height: height)
+          .shadow(color: .black.opacity(0.16), radius: 6, y: 4)
+          .contentShape(Rectangle())
+          .onTapGesture { if selection == nil { expand.toggle() } }
+          .position(x: w / 2, y: wide ? h / 2 : height / 2)
+        if !wide && !expand {
+          highlights.frame(width: w, height: 40).position(x: w / 2, y: h - 20)
+        }
       }
-    }.padding(.horizontal, 10).padding(.top, 7)
+    }
   }
-  private func pilot(_ seat: String, _ index: Int, _ h: CGFloat) -> some View {
+
+  private func wing(_ side: Int, w: CGFloat, h: CGFloat) -> some View {
+    let indices = match.seats.indices.filter { $0 % 2 == side }
+    let height = h / CGFloat(max(1, indices.count))
+    return VStack(spacing: 0) {
+      ForEach(indices, id: \.self) { i in
+        pilot(match.seats[i], i, w, height)
+      }
+    }.frame(width: w, height: h)
+  }
+
+  private func pilot(_ seat: String, _ index: Int, _ w: CGFloat, _ h: CGFloat) -> some View {
     let model = match.model(seat)
     let tank = player.frame?.state.tanks[seat]
-    let eliminated =
-      tank?.alive == false
-      && (player.casualties.contains(seat)
-        || !(player.frame?.kills.contains { $0.seat == seat } ?? false))
-    let dead =
-      eliminated
-      && (player.finishedTurn || !(player.frame?.kills.contains { $0.seat == seat } ?? false))
+    let eliminated = tank?.alive == false && (player.casualties.contains(seat)
+      || !(player.frame?.kills.contains { $0.seat == seat } ?? false))
     let won = player.finalSeat == seat
-    let line = tank?.radio ?? ""
-    let action = tank?.plan ?? ""
-    let showAction = (player.atEnd && !action.isEmpty) || !line.isEmpty
+    let waiting = player.isThinking(seat)
+    let mood: DuelPortrait.Mood = eliminated ? .loss : won ? .win : waiting ? .thinking : .idle
+    let tint = Color(uiColor: TankArt.paint(seat))
+    let compact = h < 206
+    let titleH: CGFloat = compact ? 31 : 54
+    let footH: CGFloat = compact || expand ? 0 : 33
+    let artH = max(1, h - titleH - footH)
+    // Fill the side with the head and shoulders on short screens. Clip the
+    // costume below the waist instead of scaling the entire face to a thumbnail.
+    let artW = min(w * (compact ? 1.18 : 1.10), artH * (compact ? 1.18 : 1.0))
+    let line = eliminated || won ? "" : tank?.radio ?? ""
     let call = calls.last { $0.seat == seat && $0.turn == player.turn }
-    let color = Color(uiColor: TankArt.paint(seat))
-    let compact = h < 300
-    let mood: DuelPortrait.Mood =
-      eliminated
-      ? (dead ? .loss : .hit)
-      : won
-        ? .win
-        : player.hit?.owner == seat
-          ? .clear : !player.finishedTurn && tank?.fired == true ? .attack : .idle
+    let status = won ? tr("胜出", "Winner") : eliminated ? tr("已淘汰", "Out")
+      : waiting ? tr("思考中", "Thinking") : Hub.shortName(model)
     return VStack(spacing: 0) {
-      ZStack {
-        Text(seat).font(.system(size: compact ? 72 : 140, weight: .black).italic()).foregroundStyle(
-          color.opacity(0.09)
-        )
-        .frame(height: compact ? 60 : 96).allowsHitTesting(false)
-        VStack(spacing: 3) {
-          HStack(spacing: 7) {
-            DuelLogo(model: model).frame(width: compact ? 20 : 28, height: compact ? 20 : 28)
-            Text(short(seat)).font(.system(size: compact ? 17 : 22, weight: .bold).italic())
-          }
-          if dead || won {
-            Text(dead ? tr("已淘汰", "Out") : tr("胜出", "Winner")).foregroundStyle(
-              won ? blue : ink.opacity(0.72))
-          } else {
-            Text(Hub.shortName(model)).font(
-              .system(size: 11, weight: .semibold, design: .monospaced))
-          }
-          if let n = call?.tokens {
-            Text(tr("思考 · \(n) tok", "Thinking · \(n) tok")).font(
-              .system(size: 10, weight: .semibold, design: .monospaced)
-            )
-            .foregroundStyle(n > 0 ? blue : ink.opacity(0.62)).padding(.horizontal, 8).padding(
-              .vertical, 2
-            )
-            .background(.white.opacity(0.56), in: Capsule()).overlay(
-              Capsule().stroke(blue.opacity(0.18)))
-          }
-        }.lineLimit(1).minimumScaleFactor(0.56).font(.caption)
-      }.frame(height: compact ? 68 : 102)
       Button {
-        focus(seat)
+        pauseForPanel()
+        historySeat = LogSeat(id: seat)
       } label: {
-        DuelPortrait(
-          model: model, index: index, mood: mood, talking: !line.isEmpty,
-          active: player.playing || player.finishedTurn
-        )
-        .saturation(dead ? 0.33 : 1)
-        .mask(
-          LinearGradient(
-            colors: [.white, .white, .clear], startPoint: UnitPoint(x: 0.5, y: 0.78),
-            endPoint: .bottom)
-        )
-        .shadow(color: color.opacity(0.17), radius: 8, y: 3).contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityLabel(short(seat)).accessibilityIdentifier("pilot-" + seat)
-      if showAction {
-        VStack(alignment: .leading, spacing: 3) {
-          if player.atEnd {
-            Text(tr("终局动作", "Final action") + (call.map { " · " + $0.duration } ?? ""))
-              .foregroundStyle(ink.opacity(0.68)).font(.system(size: 10, weight: .semibold))
+        VStack(spacing: 2) {
+          HStack(spacing: 5) {
+            DuelLogo(model: model).frame(width: compact ? 16 : 20, height: compact ? 16 : 20)
+            Text(short(seat)).font(.system(size: compact ? 14 : 19, weight: .heavy).italic())
+            if compact && (eliminated || won || waiting) {
+              Text(won ? "★" : eliminated ? "OUT" : "…").font(.caption2.bold())
+                .foregroundStyle(won ? .orange : tint)
+            }
           }
-          Text(player.atEnd && !action.isEmpty ? action : line).font(
-            .system(size: 12, weight: .semibold)
-          )
-          .lineLimit(compact ? 1 : 2).minimumScaleFactor(0.68)
-        }.padding(7).frame(maxWidth: .infinity, alignment: .leading).frame(
-          height: compact ? (player.atEnd ? 42 : 28) : (player.atEnd ? 54 : 40)
-        )
-        .background(.white.opacity(0.83), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(.black.opacity(0.09)))
-      }
-      HStack(spacing: 12) {
-        Button {
-          focus(seat)
-        } label: {
-          Text(tr("特写", "Focus")).frame(minWidth: 42, minHeight: 32).contentShape(Rectangle())
-        }.accessibilityIdentifier("tank-focus-" + seat)
+          if !compact {
+            Text(status).font(.system(size: 11, weight: .semibold, design: .monospaced))
+              .foregroundStyle(waiting || won ? tint : ink.opacity(0.7))
+          }
+        }.lineLimit(1).minimumScaleFactor(0.6)
+          .padding(.horizontal, 5).frame(width: w, height: titleH).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("tank-log-" + seat)
+        .accessibilityLabel(short(seat) + " " + tr("思考记录", "History"))
+        .accessibilityValue(status)
+      Button { focus(seat) } label: {
+        ZStack(alignment: .bottom) {
+          Text(seat).font(.system(size: min(w, artH) * 0.88, weight: .black).italic())
+            .foregroundStyle(tint.opacity(0.10)).frame(height: artH)
+          TankPortrait(pilots: player.pilots, seat: seat, model: model, index: index, mood: mood,
+            thinking: waiting)
+            .frame(width: artW, height: artW * 732 / 540)
+            .offset(y: compact ? -artW * 0.09 : 0)
+            .frame(width: w, height: artH, alignment: .top)
+            .saturation(eliminated ? 0.42 : 1)
+            .mask(LinearGradient(colors: [.white, .clear], startPoint: .init(x: 0.5, y: 0.83),
+              endPoint: .bottom))
+          if !line.isEmpty && artH > 84 {
+            Text(line).font(.system(size: compact ? 11 : 12, weight: .semibold))
+              .lineLimit(compact ? 1 : 2).minimumScaleFactor(0.8)
+              .padding(.horizontal, 8).padding(.vertical, 4)
+              .background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+              .padding(.horizontal, 4).padding(.bottom, 3)
+          }
+        }.frame(width: w, height: artH).clipped().contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("tank-focus-" + seat)
+        .accessibilityLabel(short(seat) + " " + tr("特写", "Focus"))
+        .disabled(player.frame == nil)
+      if footH > 0 {
         Button {
           pauseForPanel()
           historySeat = LogSeat(id: seat)
         } label: {
-          Text(tr("思考记录", "History")).frame(minWidth: 62, minHeight: 32).contentShape(Rectangle())
-        }.accessibilityIdentifier("tank-log-" + seat)
-      }.font(.system(size: compact ? 11 : 12, weight: .medium)).foregroundStyle(ink.opacity(0.78))
-        .frame(height: compact ? 31 : 40)
-    }.frame(height: h)
+          HStack(spacing: 4) {
+            Image(systemName: "text.bubble")
+            Text(call?.tokens.flatMap { $0 > 0 ? "\($0) tok" : nil } ?? tr("思考记录", "History"))
+          }.font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(ink.opacity(0.72)).frame(width: w, height: footH)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }
+    }
+    .frame(width: w, height: h).clipped()
+    .background(RadialGradient(colors: [tint.opacity(0.18), .clear], center: .center,
+      startRadius: 0, endRadius: max(w, h * 0.62)))
+    .overlay(alignment: .top) {
+      Capsule().fill(tint).frame(width: w * 0.38, height: 3)
+    }
   }
+
 }
 
 private struct CutInBand: Shape {
@@ -548,5 +560,28 @@ private struct CutInBand: Shape {
       path.addLine(to: CGPoint(x: rect.minX - dx / 2, y: rect.maxY))
       path.closeSubpath()
     }
+  }
+}
+
+
+// SwiftUI can resize the presentation several times while the phone rotates.
+// Keep SpriteKit attached even when a paused replay hasn't advanced a tick yet.
+private struct TankBattleView: UIViewRepresentable {
+  let scene: Battlefield
+  let isPaused: Bool
+  let preferredFramesPerSecond: Int
+  func makeUIView(context: Context) -> SKView {
+    let view = SKView()
+    view.isUserInteractionEnabled = false
+    view.backgroundColor = scene.backgroundColor
+    return view
+  }
+  func updateUIView(_ view: SKView, context: Context) {
+    if view.scene !== scene { view.presentScene(scene) }
+    view.preferredFramesPerSecond = preferredFramesPerSecond
+    view.isPaused = isPaused
+  }
+  static func dismantleUIView(_ view: SKView, coordinator: ()) {
+    view.presentScene(nil)
   }
 }

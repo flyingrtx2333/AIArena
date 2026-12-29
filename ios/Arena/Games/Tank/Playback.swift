@@ -4,6 +4,12 @@ import SwiftUI
 @MainActor @Observable final class Playback {
   let scene = Battlefield()
   let library: Library
+  let pilots: TankPilots
+  private(set) var thinking = Set<String>()
+  func isThinking(_ seat: String) -> Bool {
+    following && finishedTurn && turn == match.latest && thinking.contains(seat)
+      && frame?.state.tanks[seat]?.alive == true
+  }
   private(set) var match: Match
   private(set) var frame: Frame?
   private(set) var hit: Event?
@@ -32,6 +38,7 @@ import SwiftUI
   init(route: Route, library: Library) {
     self.start = route
     self.library = library
+    pilots = TankPilots(route.match)
     match = route.match
     live = route.live || library.liveID == route.match.id
     following = route.live
@@ -41,7 +48,10 @@ import SwiftUI
     scene.models = match.config.models
     scene.onHit = { [weak self] event in
       self?.hit = event
-      if let seat = event.seat { self?.casualties.insert(seat) }
+      if let seat = event.seat {
+        self?.pilots.hit(seat)
+        self?.casualties.insert(seat)
+      }
     }
     load(start.turn, play: !start.paused && (start.turn < match.latest || following), moving: false)
   }
@@ -60,7 +70,13 @@ import SwiftUI
     failedTurn = nil
     loadTask = Task { [weak self] in
       do {
-        let value = try await ArenaAPI.shared.frame(m, n)
+        let value: Frame
+        do {
+          value = try await ArenaAPI.shared.frame(m, n)
+        } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
+          try await Task.sleep(for: .milliseconds(300))
+          value = try await ArenaAPI.shared.frame(m, n)
+        }
         guard let self, !Task.isCancelled, current == self.generation else { return }
         self.loading = false
         self.frame = value
@@ -69,6 +85,8 @@ import SwiftUI
         if !value.kills.isEmpty { self.killTurns.insert(n) }
         self.library.save(m, turn: n)
         self.finishedTurn = !moving
+        self.pilots.begin(value, duration: moving ? (once ? 0.94 : 0.68) / self.rate : 0,
+          live: self.following)
         self.scene.show(
           value, animate: moving, rate: self.rate, sound: self.library.sound, reduce: self.reduced,
           step: once, spotlight: spotlight)
@@ -129,27 +147,36 @@ import SwiftUI
     }
   }
 
+  // A status update may arrive during a shot. Let the animation finish before
+  // consuming the next turn, and never restart the current one on an idle poll.
+  @discardableResult
+  func receive(_ status: Snapshot) -> Bool {
+    guard let m = status.matches.first(where: { $0.key == match.key }) else {
+      pause()
+      readError = tr("本局已不可用", "Match no longer available")
+      return false
+    }
+    library.apply(status)
+    let waiting = playing && following && finishedTurn && !loading && turn == match.latest
+    live = status.live == m.id
+    thinking = live ? Set((status.streams ?? [:]).compactMap { $0.value.done == true ? nil : $0.key }) : []
+    match = m
+    if waiting && (turn < m.latest || m.done) { advance(after: 0) }
+    if !live && !m.done {
+      following = false
+      if turn == m.latest && finishedTurn { playing = false }
+    }
+    if m.done { following = false }
+    return true
+  }
+
   func watch() async {
     guard !match.done else { return }
     while !Task.isCancelled && !match.done {
       do {
         let status = try await ArenaAPI.shared.status()
         guard !Task.isCancelled else { return }
-        guard let m = status.matches.first(where: { $0.key == match.key }) else {
-          pause()
-          readError = tr("本局已不可用", "Match no longer available")
-          return
-        }
-        library.apply(status)
-        let waiting = playing && following && finishedTurn && !loading && turn == match.latest
-        live = status.live == m.id
-        match = m
-        if waiting { advance(after: 0) }
-        if !live && !m.done {
-          following = false
-          if turn == m.latest && finishedTurn { playing = false }
-        }
-        if m.done { following = false }
+        guard receive(status) else { return }
       } catch {
         if !Task.isCancelled { library.offline = true }
       }
@@ -190,6 +217,7 @@ import SwiftUI
   func pause() {
     playing = false
     following = false
+    pilots.freeze(!finishedTurn)
     scene.stop()
     generation += 1
     loadTask?.cancel()
@@ -214,6 +242,7 @@ import SwiftUI
     }
     if !finishedTurn {
       playing = true
+      pilots.freeze(false)
       scene.resume(rate: rate, sound: library.sound)
       awaitAnimation()
     } else if turn == match.latest {
