@@ -54,6 +54,24 @@ def portrait_models(seats, models):
     }
 
 
+def program_cast(models):
+    """Public portrait IDs. Keep shared scripts grouped without exposing a route."""
+    groups, seats = {}, {}
+    for seat, key in models.items():
+        if key == "local":
+            seats[seat] = key
+            continue
+        actor = character(key) or "玩家"
+        alias = groups.setdefault(route_key(key), f"cast-{seat}|{actor}")
+        seats[seat] = f"{actor}@{alias}" if stand_in(key) else alias
+    return seats, groups
+
+
+def public_models(config):
+    models = config["models"]
+    return program_cast(models)[0] if config.get("decision_mode") == "program" else models
+
+
 def roster(models, *, reserved=()):
     names = {}
     taken = {name.casefold() for name in reserved}

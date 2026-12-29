@@ -765,6 +765,7 @@ def chat(
     tool_fallback=None,
     parallel_tool_calls=None,
     single_attempt=False,
+    lan_limit=4096,
 ):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
@@ -798,7 +799,7 @@ def chat(
             body["grammar"] = preference["grammar"]
         if not use_default:
             body["chat_template_kwargs"] = {"enable_thinking": enabled}
-        body["max_tokens"] = min(limit, 4096)
+        body["max_tokens"] = min(limit, lan_limit)
     elif p == "openrouter":
         body["provider"] = _router_policy(model, router_preview)
         if not use_default:

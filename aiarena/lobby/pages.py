@@ -72,7 +72,8 @@ def public_matches(game, db, *, mid=None, limit=12):
     """Only read public match headers. Don't load gameplay, usage or model calls."""
     if game not in PUBLIC_GAMES:
         return []
-    sql = f"SELECT id, created, latest, json_extract(config, '$.models') FROM matches WHERE {PUBLIC_MATCH}"
+    sql = (f"SELECT id, created, latest, json_extract(config, '$.models'), "
+           f"json_extract(config, '$.decision_mode') FROM matches WHERE {PUBLIC_MATCH}")
     if mid is not None:
         sql += " AND id = ?"
     sql += " ORDER BY id DESC"
@@ -86,10 +87,10 @@ def public_matches(game, db, *, mid=None, limit=12):
             "id": i,
             "created": created,
             "latest": turn,
-            "config": {"models": json.loads(models)},
+            "config": {"models": json.loads(models), "decision_mode": mode},
             "result": True,
         }
-        for i, created, turn, models in rows
+        for i, created, turn, models, mode in rows
         if models
     ]
     return gallery.recent_matches({game: matches}, limit=limit)

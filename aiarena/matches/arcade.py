@@ -15,6 +15,10 @@ from aiarena.supervisor import Supervisor
 class TurnPaused(Exception):
     """A recoverable interruption with an operator-facing message."""
 
+    def __init__(self, message, *, public_error=""):
+        super().__init__(message)
+        self.public_error = public_error
+
 
 class ArcadeManager(Supervisor):
     default_turns = 80
@@ -163,6 +167,8 @@ class ArcadeManager(Supervisor):
                 "id": active,
                 "matches": matches,
             }
+            if data["error"] and self.status.get("public_error"):
+                data["public_error"] = self.status["public_error"]
             if include_models:
                 data["models"] = MODELS.copy()
             return data
@@ -384,5 +390,6 @@ class ArcadeManager(Supervisor):
                         running=False,
                         busy=False,
                         streams={},
+                        public_error=exc.public_error if isinstance(exc, TurnPaused) else "",
                         error=str(exc) if isinstance(exc, TurnPaused) else f"{self.title}推理暂停 · {type(exc).__name__}: {str(exc)[:100]}",
                     )

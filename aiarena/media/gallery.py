@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from aiarena.lobby.leaderboard import sqlite_token_totals
-from aiarena.models.model_names import model_id
+from aiarena.models.model_names import model_id, public_models
 from aiarena.paths import ROOT
 from aiarena.registry import schema
 
@@ -127,12 +127,12 @@ class LobbyStats:
         winner = "NULL" if orbit else "winner"
         rows = db.execute(
             f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
-            "json_extract(config, '$.demo') FROM matches ORDER BY id DESC"
+            "json_extract(config, '$.demo'), json_extract(config, '$.decision_mode') FROM matches ORDER BY id DESC"
         )
         matches = [
             dict(id=mid, created=created, latest=latest, result=json.loads(result) if orbit else result,
-                 winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo))
-            for mid, created, latest, result, won, models, demo in rows
+                 winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo, decision_mode=mode))
+            for mid, created, latest, result, won, models, demo, mode in rows
         ]
         totals = sqlite_token_totals(db, schema(game).prompt, schema(game).completion)
         if not db.in_transaction:
@@ -152,7 +152,7 @@ def recent_matches(archives, limit=12):
         for m in sorted(
             played, key=lambda row: (row["created"], row["id"]), reverse=True
         )[:limit]:
-            models = m["config"]["models"]
+            models = public_models(m["config"])
             rows.append(
                 {
                     "game": game,

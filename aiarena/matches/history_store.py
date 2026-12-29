@@ -3,7 +3,7 @@
 import json
 
 from aiarena.media import gallery
-from aiarena.models.model_names import model_id
+from aiarena.models.model_names import model_id, public_models
 from aiarena.registry import schema
 
 
@@ -46,6 +46,7 @@ def headers(game, db):
     active_sql, stamp = schema(game).active, schema(game).stamp
     rows = db.execute(f"""
         SELECT m.id, m.created, m.latest, json_extract(m.config, '$.models'),
+               json_extract(m.config, '$.decision_mode'),
                m.id = ({active_sql}), m.result NOT IN ('', 'null'), f.ended,
                CASE WHEN f.ended IS NULL AND m.result NOT IN ('', 'null') THEN
                    (SELECT MAX(c.{stamp}) FROM calls c
@@ -57,10 +58,10 @@ def headers(game, db):
     """)
     return [
         dict(game=game, id=mid, created=created, turns=turns,
-             players=[model_id(v) for v in json.loads(models).values()],
+             players=[model_id(v) for v in public_models(dict(models=json.loads(models), decision_mode=mode)).values()],
              selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
              estimated=estimate is not None)
-        for mid, created, turns, models, selected, finished, ended, estimate in rows
+        for mid, created, turns, models, mode, selected, finished, ended, estimate in rows
         if models
     ]
 
@@ -96,6 +97,8 @@ def _scorecard(row):
     match = {key: row[key] for key in fields if key in row}
     config = row["config"]
     match["config"] = {k: config[k] for k in ("models", "seats") if k in config}
+    if config.get("decision_mode") == "program":
+        match["config"]["models"] = public_models(config)
     return match
 
 
