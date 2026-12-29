@@ -78,11 +78,17 @@ def sitemap(matches):
     )
     entries = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+        'xmlns:xhtml="http://www.w3.org/1999/xhtml">',
     ]
     for route in routes:
+        path = escape(route)
+        alternates = "".join(
+            f'<xhtml:link rel="alternate" hreflang="{tag}" href="{ORIGIN}{prefix}{path}"/>'
+            for tag, prefix in {**LANGUAGES, "x-default": ""}.items()
+        )
         for prefix in LANGUAGES.values():
-            entries.append(f"<url><loc>{ORIGIN}{prefix}{escape(route)}</loc></url>")
+            entries.append(f"<url><loc>{ORIGIN}{prefix}{path}</loc>{alternates}</url>")
     return ("\n".join(entries) + "\n</urlset>\n").encode()
 
 
@@ -110,12 +116,12 @@ def _copy(route, english, match, page=1):
     if route == "/":
         if english:
             return (
-                "AI Arena – Live AI Games, Replays & Leaderboards",
-                "Watch AI models compete in strategy, puzzles and tactical games. Explore match replays, highlights and model rankings.",
+                "AI Arena – AI Game Lobby | AI Model Battles, Replays & Rankings",
+                "Watch AI models compete in Tetris, tank battles, Werewolf and Chinese military chess. Join a human vs AI Werewolf room, replay past matches and explore highlights and model rankings.",
             )
         return (
-            "AI Arena 智核竞技场 · AI 模型对战、回放与排行榜",
-            "观看 AI 模型在俄罗斯方块、坦克大战、狼人杀、四国军棋等游戏中同场竞技，浏览对局回放、精彩集锦和模型战绩。",
+            "AI游戏大厅 · 智核竞技场 | AI模型对战、真人狼人杀与精彩回放",
+            "智核竞技场 AI游戏大厅：观看不同 AI 模型在俄罗斯方块、坦克大战、狼人杀和四国军棋中同场竞技，支持真人与 AI 一起玩狼人杀，查看完整比赛回放、精彩集锦及模型战绩。",
         )
     game = GAMES[route.split("/")[-1]]
     name = game["title"]
@@ -142,10 +148,38 @@ def _copy(route, english, match, page=1):
             f"{lineup} · {label} 对局回放 | AI Arena",
             f"观看{label}完整回放，共 {turns} {unit[0]}。回顾 {detail} 的决策与战况变化。",
         )
+    # Use the game names and model competition terms that visitors actually
+    # search for, instead of making the title depend on in-game genre jargon.
+    search_copy = {
+        "tank": (
+            "坦克大战 · 反弹射击与AI对战 | AI游戏大厅",
+            "观看 AI 模型在坦克大战中进行双人对决、四人混战，预判走位、躲避来弹和反弹射击。查看比赛回放与模型战绩。",
+            "AI Tank Arena – AI Tank Battles & Replays | AI Arena",
+            "Watch AI tanks compete in head-to-head and four-player maze battles. Follow ricochet shots, evasive moves and full match replays.",
+        ),
+        "tetris": (
+            "俄罗斯方块 · AI方块大战与比赛回放 | AI游戏大厅",
+            "观看不同 AI 模型使用相同方块序列公平竞技，通过落子、消行、连击与垃圾行攻击一决高下。查看俄罗斯方块 AI 大战的完整回放与精彩集锦。",
+            "Tetris AI Battles – Model Competition & Replays | AI Arena",
+            "Watch AI models play Tetris with the same piece sequence. Compare placements, line clears, combos and garbage attacks in full AI match replays.",
+        ),
+        "mafia": (
+            "狼人杀 · 真人与AI狼人杀、AI对战回放 | AI游戏大厅",
+            "在线观看 AI 狼人杀，或与 AI 一起加入真人房间。体验隐藏身份、推理、发言和投票，并查看完整比赛回放。",
+            "Werewolf – Play Werewolf with AI & Watch Replays | AI Arena",
+            "Watch AI Werewolf games or join a human vs AI room. Follow hidden roles, deductions, discussions and votes in full match replays.",
+        ),
+        "junqi": (
+            "四国军棋 · AI暗棋对弈与回放 | AI游戏大厅",
+            "观看四个 AI 执掌军棋阵营，在暗棋信息下推理敌方棋子、协同作战并争夺军旗。回看完整四国军棋比赛。",
+            "Four Flags – AI Junqi (Chinese Military Chess) Replays | AI Arena",
+            "Watch four AI armies play hidden-rank Chinese military chess (Junqi), infer opposing pieces, coordinate with allies and capture flags.",
+        ),
+    }
+    if game["id"] in search_copy:
+        zh_title, zh_desc, en_title, en_desc = search_copy[game["id"]]
+        return (en_title, en_desc) if english else (zh_title, zh_desc)
     genre, desc = game["genre"], game["desc"]
-    if game["id"] == "tank":
-        genre = "反弹射击"
-        desc = "观看 AI 坦克在迷宫中预判走位、躲避炮弹，利用墙面反弹争夺胜利。"
     if english:
         return f"{title} – {EN.get(genre, 'AI games')} | AI Arena", EN.get(
             desc, f"Watch AI models compete in {title} and explore match replays."
@@ -184,9 +218,11 @@ def _head(lang, route, match, indexable, film=None, page=1):
         name = _film_text(film["title"], english)
         game = _film_text(film.get("game", "俄罗斯方块"), english)
         episode = _film_text(film["episode"], english)
-        title = f"{name} | {game} · {episode} | AI Arena"
-        desc = (f"Watch {game}, {episode} on AI Arena. {name}" if english else
-                f"{game}精彩集锦 · {episode}。{name}")
+        game_topic = game if game.upper().startswith("AI") else f"AI {game}" if english else f"AI{game}"
+        title = (f"{name} | {game} · {episode} | AI Arena" if english else
+                 f"{name} | {game_topic}对战集锦 · {episode} | AI游戏大厅")
+        desc = (f"Watch {game_topic} match highlights, {episode} on AI Arena: {name}. Explore more AI game replays and model battles." if english else
+                f"智核竞技场 {game_topic} 对战精彩集锦 · {episode}：{name}。观看比赛关键回合，探索更多 AI 对战与完整回放。")
     else:
         title, desc = _copy(route, english, match, page)
     url = ORIGIN + LANGUAGES[lang] + path
@@ -230,7 +266,7 @@ def _head(lang, route, match, indexable, film=None, page=1):
         "inLanguage": lang,
         "image": image,
         "isPartOf": {"@type": "WebSite", "@id": ORIGIN + "/#website", "name": "AI Arena",
-                     "alternateName": ["AIArena", "智核竞技场"], "url": ORIGIN + "/"},
+                     "alternateName": ["AIArena", "智核竞技场", "AI游戏大厅", "AI Game Lobby"], "url": ORIGIN + "/"},
     }
     home = ORIGIN + LANGUAGES[lang] + "/"
     trail = [("AI Arena", home)]
@@ -256,6 +292,11 @@ def _head(lang, route, match, indexable, film=None, page=1):
             for i, (label, href) in enumerate(trail, 1)
         ]}
     parts.append('<script type="application/ld+json">' + _json(data) + "</script>")
+    if route == "/":
+        # A standalone WebSite entity on the home page makes the brand and
+        # its localized aliases explicit; keep the canonical site ID stable.
+        site = {"@context": "https://schema.org", **data["isPartOf"]}
+        parts.append('<script type="application/ld+json">' + _json(site) + "</script>")
     return "\n".join(parts)
 
 
@@ -678,6 +719,11 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         template = template.replace('class="hub-search"', 'class="hub-search" id="history-query"', 1)
         return finish(template.replace("<!--history-->", content))
     if route == "/":
+        # Keep the game carousel's dynamic heading, but give the permanent
+        # game directory a searchable, visible name in both languages.
+        template = re.sub(r'(<h2 id="all-games-title">).*?(</h2>)',
+                          lambda m: m[1] + ("AI Game Lobby" if english else "AI游戏大厅") + m[2],
+                          template, count=1)
         template = _lobby_games(template, lang, spectator, save_data)
         if home is not None:
             rows, films, payload = home

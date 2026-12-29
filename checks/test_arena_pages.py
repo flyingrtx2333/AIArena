@@ -87,6 +87,17 @@ class ArenaPages(unittest.TestCase):
         self.assertIn(b"/games/tetris", xml)
         self.assertIn(b"match=6&amp;replay", xml)
         self.assertIn((pages.ORIGIN + "/sitemap.xml").encode(), pages.ROBOTS)
+        for entry in ElementTree.fromstring(xml).iterfind(".//{*}url"):
+            loc = entry.find("{*}loc").text
+            path = loc.removeprefix(pages.ORIGIN)
+            if path.startswith("/en/"):
+                path = path.removeprefix("/en")
+            links = {link.get("hreflang"): link.get("href")
+                     for link in entry.findall("{http://www.w3.org/1999/xhtml}link")
+                     if link.get("rel") == "alternate"}
+            self.assertEqual(links, {tag: pages.ORIGIN + prefix + path
+                                     for tag, prefix in {**pages.LANGUAGES, "x-default": ""}.items()})
+            self.assertTrue(set(links.values()).issubset(urls))
         for url in urls:
             with self.subTest(url=url):
                 path = url.removeprefix(pages.ORIGIN)
@@ -138,6 +149,28 @@ class ArenaPages(unittest.TestCase):
                     )
                 else:
                     self.assertNotIn(pages.EN_URL, html)
+
+    def test_search_lobby_and_game_titles(self):
+        for prefix, keyword, heading in (
+            ("", "AI游戏大厅", "AI游戏大厅"),
+            ("/en", "AI Game Lobby", "AI Game Lobby"),
+        ):
+            home = self.page(prefix + "/")
+            title = re.search(r"<title>(.*?)</title>", home)[1]
+            self.assertIn(keyword, title)
+            self.assertIn(f'<h2 id="all-games-title">{heading}</h2>', home)
+            data = [json.loads(raw) for raw in re.findall(
+                r'<script type="application/ld\+json">(.*?)</script>', home
+            )]
+            site = next(item for item in data if item["@type"] == "WebSite")
+            self.assertIn(keyword, site["alternateName"])
+            self.assertEqual(site["url"], pages.ORIGIN + "/")
+            for game in pages.PLAYER_GAMES:
+                html = self.page(prefix + "/games/" + game)
+                title = re.search(r"<title>(.*?)</title>", html)[1]
+                self.assertIn("AI", title)
+                if not prefix:
+                    self.assertIn(keyword, title)
 
     def test_shareable_film(self):
         films = gallery.lobby_films()
