@@ -223,6 +223,19 @@ class ProgramTests(unittest.TestCase):
         self.assertNotIn("private-version", json.dumps(rows))
         self.assertNotIn("swapped", json.dumps(rows))
         self.assertEqual(self.m.calls(self.mid)[0]["reasoning_tokens"], 16384)
+        self.m.close()
+        self.m = TankManager()
+        self.addCleanup(self.m.close)
+        with self.m.db:
+            self.m.db.execute("UPDATE calls SET failed='private-version' WHERE match_id=?", (self.mid,))
+        restored = viewer_status(self.m.status_payload(), "spectator")
+        self.assertEqual(restored["error"], error)
+        self.assertNotIn("private-version", json.dumps(restored))
+        from aiarena.lobby.summaries import PublicArchive
+        reader = PublicArchive("tank", self.m.db, self.m.lock)
+        self.addCleanup(reader.db.close)
+        self.assertEqual(viewer_status(reader.status(self.m), "spectator")["error"], error)
+        self.assertEqual(self.chat.call_count, 1)
         self.chat.side_effect = None
         self.assertEqual(self.step(), 1)
         self.assertEqual(viewer_status(self.m.status_payload(), "spectator")["error"], "")

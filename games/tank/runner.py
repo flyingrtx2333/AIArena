@@ -95,7 +95,14 @@ class TankManager(ArcadeManager):
         data["new_match_rules"] = ricochet.NEW_RULES.copy()
         streams = data["streams"]
         match = next((m for m in data["matches"] if m["id"] == data["id"]), None)
-        if streams and match and match["config"].get("decision_mode") == "program":
+        if not match or match["config"].get("decision_mode") != "program":
+            return data
+        if (not data["running"] and not data["busy"] and not data["error"]
+                and not match["result"] and match["usage"]["failed"]):
+            from games.tank import program
+            if failure := program.pending_failure(self, match):
+                data.update(error=str(failure), public_error=failure.public_error)
+        if streams:
             # Spectators may see progress, never the private streams or code.
             now = time.monotonic()
             progress = {}

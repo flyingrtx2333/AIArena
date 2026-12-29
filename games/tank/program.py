@@ -205,6 +205,49 @@ def _saved(manager, mid):
     return {model: (seq, code, seconds) for seq, model, code, seconds in rows}
 
 
+def _failure(turn, seats, models, errors):
+    portraits = portrait_models(seats, models)
+    names = roster(portraits)
+    # roster's fallback for an unknown family can contain part of a model ID.
+    labels = {s: f"{s} {names[s]}" if character(key) else f"{s} 号坦克"
+              for s, key in portraits.items()}
+    details = "；".join(
+        f"{'、'.join(labels[s] for s in group)} · {reason}"
+        for group, reason in sorted(errors)
+    )
+    message = f"第 {turn} 回合未结算 · {details}"
+    return TurnPaused(message + " · 点播放重试失败席位", public_error=message)
+
+
+def pending_failure(manager, match):
+    """Rebuild a paused match's notice from counters, never archived error text."""
+    turn = match["latest"] + 1
+    with manager.lock:
+        rows = manager.db.execute(
+            "SELECT model, failed != '', output_tokens, reasoning_tokens FROM calls "
+            "WHERE match_id=? AND turn=? ORDER BY seq", (match["id"], turn)
+        ).fetchall()
+        if not rows:
+            return None
+        # The spectator listing already has portrait aliases. Match saved routes
+        # against the private configuration, then return only the portrait notice.
+        config = manager.match_info(match["id"])["config"]
+    # A successful retry supersedes all earlier failures on this route.
+    latest = {key: (failed, output, reasoning) for key, failed, output, reasoning in rows}
+    errors = []
+    for key, (failed, output, reasoning) in latest.items():
+        if not failed:
+            continue
+        members = [s for s, model in config["models"].items() if route_key(model) == key]
+        if members:
+            reason = "策略生成失败"
+            if type(output) is int and output > 0 and output == reasoning:
+                reason = f"推理用完全部 {output} Token，未返回策略"
+            errors.append((members, reason))
+    if errors:
+        return _failure(turn, config["seats"], config["models"], errors)
+
+
 def collect(manager, mid, state, models, save):
     seats = manager.acting_seats(state)
     saved = _saved(manager, mid)
@@ -274,15 +317,5 @@ def collect(manager, mid, state, models, save):
                 for seat in members:
                     manager._on_done(seat, {"thought": "策略就绪", "seconds": seconds})
     if errors:
-        portraits = portrait_models(state["seats"], models)
-        names = roster(portraits)
-        # roster's fallback for an unknown family can contain part of a model ID.
-        labels = {s: f"{s} {names[s]}" if character(key) else f"{s} 号坦克"
-                  for s, key in portraits.items()}
-        details = "；".join(
-            f"{'、'.join(labels[s] for s in group)} · {reason}"
-            for group, reason in sorted(errors)
-        )
-        message = f"第 {state['turn'] + 1} 回合未结算 · {details}"
-        raise TurnPaused(message + " · 点播放重试失败席位", public_error=message)
+        raise _failure(state["turn"] + 1, state["seats"], models, errors)
     return {s: actions[s] for s in seats}, {}
