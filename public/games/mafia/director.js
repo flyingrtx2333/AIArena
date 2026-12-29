@@ -1,4 +1,4 @@
-import { portraitSlots } from './cast.js'
+import { castModels, portraitSlots } from './cast.js'
 import { modelLogoSvg } from '/shared/providers-modal.js'
 import { portraitFor, reduced } from '/shared/portraits.js'
 import { chooseShot, decisionsFor } from './highlights.js'
@@ -122,8 +122,9 @@ export function createDirector({getView,render,readSeat}) {
     const name = v.match.names[seat]
     const player = state.players[seat]
     const model = v.match.config.models[seat]
-    const slots = portraitSlots(v.match.config.models)
-    const art = s => v.people?.[s].art || portraitFor(v.match.config.models[s],v.match.names[s],slots[s] ?? state.seats.indexOf(s))
+    const characters = castModels(v.match)
+    const slots = portraitSlots(characters)
+    const art = s => v.people?.[s].art || portraitFor(characters[s],v.match.names[s],slots[s] ?? state.seats.indexOf(s))
     const portrait = art(seat)
     const photo = v.people?.[seat].photo
     const known = v.reveal || (v.people && player.role) || player.revealed || (!state.dark && !player.alive) || shot.kind === 'fool' || shot.kind === 'hunter'
@@ -148,7 +149,7 @@ export function createDirector({getView,render,readSeat}) {
     canvas.hidden = !!photo || !portrait
     logo.hidden = !!photo || !!portrait
     if (!logo.hidden) {
-      logo.innerHTML = modelLogoSvg(model)
+      logo.innerHTML = modelLogoSvg(characters[seat])
       if (!logo.children.length) logo.textContent = name.slice(0,1)
     }
     el('focus-when').innerHTML = icon(night ? 'moon':'sun') + '第 ' + (shot.day || state.day) + (night ? ' 夜' : ' 天')

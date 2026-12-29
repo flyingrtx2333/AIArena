@@ -139,7 +139,7 @@ struct CouncilBeat {
         case "whisper":
           add(.proposal, "狼队密议", focus: i == sameTurn.first, night: true)
         case "wolf_chat":
-          let proposal =
+          let proposal = row["final"].exists ? !row["final"].flag :
             text.hasPrefix("提议")
             || (!text.hasPrefix("决定")
               && sameTurn.contains { $0 > i && log[$0]["type"].text == "wolf_chat" })
@@ -148,7 +148,7 @@ struct CouncilBeat {
             // Early matches logged only the proposals. Use the resolved
             // wolf victim or save, never a guess based on proposal order.
             let wolves = sameTurn.filter { log[$0]["type"].text == "wolf_chat" }
-            if wolves.last == i && wolves.allSatisfy({ log[$0]["text"].text.hasPrefix("提议") }) {
+            if !row["final"].exists && wolves.last == i && wolves.allSatisfy({ log[$0]["text"].text.hasPrefix("提议") }) {
               let victim =
                 events.first { $0["type"].text == "death" && $0["cause"].text == "狼刀" }?["seat"]
                 .text
@@ -163,7 +163,7 @@ struct CouncilBeat {
               }
             }
           } else {
-            let empty = targets.isEmpty && text.contains("空刀")
+            let empty = targets.isEmpty && (row["final"].flag || text.contains("空刀"))
             add(.wolf, empty ? "狼人空刀" : "狼人袭击", empty ? "空刀" : "锁定目标", focus: true, night: true)
           }
         case "seer":
@@ -180,7 +180,7 @@ struct CouncilBeat {
           }
           if targets.isEmpty {
             add(.hold, "女巫留药", "未用药", night: true)
-          } else if action?["type"].text == "witch_poison" || (action == nil && text.contains("毒杀"))
+          } else if action?["type"].text == "witch_poison" || (action == nil && CouncilNode.usedPoison(row))
           {
             add(.poison, "女巫毒药", "已下毒", focus: true, night: true)
           } else {

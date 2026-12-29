@@ -6,7 +6,7 @@ from games.mafia import engine as e
 
 def enable(state, models, members=None):
     e.require_dark(state)
-    if members is None or "_cast" not in state:
+    if "_cast" not in state:
         humans = {s: p["name"] for s, p in (members or {}).items()}
         state["_cast"] = identity.cast(state["seats"], models, humans)
     brain = state.setdefault("_agency", {"memos": {}, "history": {}})
@@ -122,7 +122,7 @@ def handle(state, answers):
     # Chats in a wave are simultaneous. If nobody requested another full
     # round, a named wolf ally can still answer privately or choose to pass.
     replies = [s for s in pack if s in called and s not in brain.get("humans", ())]
-    if current < 3 and any(a.get("more") for a in answers.values()):
+    if current < 3 and any(answers.get(s, {}).get("more") for s in pack):
         brain["round"] = current + 1
     elif current < 3 and replies:
         brain.update(round=current + 1, private_replies=replies)

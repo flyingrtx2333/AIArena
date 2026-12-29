@@ -358,9 +358,9 @@ extension CouncilShot {
     size: Double
   ) {
     let tile = [0, 4, 12, 8, 10, 13][pose]
-    let key = "council-\(m.model)-\(tile)" as NSString
+    let key = "council-\(m.actor)-\(tile)" as NSString
     var image = Cast.cache.object(forKey: key)
-    if image == nil, let brand = Cast.brand(m.model),
+    if image == nil, let brand = Cast.brand(m.actor),
       let sheet = UIImage(named: "duel-\(brand).webp")?.cgImage
     {
       let w = sheet.width / 4
@@ -373,7 +373,7 @@ extension CouncilShot {
         image = art
       }
     }
-    if let img = image ?? Cast.portrait(m.model, pose) {
+    if let img = image ?? Cast.portrait(m.actor, pose) {
       let w = size * 1.12 * img.size.width / img.size.height
       ctx.draw(
         Image(uiImage: img),

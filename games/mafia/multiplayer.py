@@ -193,7 +193,7 @@ def _night_stage(state, tasks):
     # The seer can act alongside the wolves. A single wolf submitting a ballot
     # or a seer finishing early must not advance the public cursor.
     roles = {state["players"][s]["role"] for s, kind, _ in tasks.values() if kind == "night"}
-    if any(kind == "whisper" for _, kind, _ in tasks.values()):
+    if council.forum.pending(state, {}) is not None:
         return "whisper" if state["day"] == 1 else "wolf"
     if "wolf" in roles:
         return "wolf"

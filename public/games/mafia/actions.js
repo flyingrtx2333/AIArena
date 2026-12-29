@@ -1,3 +1,8 @@
+// Text fallback is for journals recorded before these fields were saved.
+export const usedPoison = row => row.potion != null ? row.potion === '毒药'
+  : !!row.text?.split('（')[0].includes('毒杀') || !!row.text?.startsWith('使用毒药')
+export const finalKnife = row => row.final ?? (row.seat === '' || !!row.text?.startsWith('决定'))
+
 // The saved frame is committed only after the last animation, while the hall
 // and audio should already change at the midpoint of the sunrise or sunset.
 export function stagePhase(state, speech, action) {
@@ -41,7 +46,7 @@ export function sequence(before, after, reveal, opening = false) {
       const result = events.find(e => e.type === 'wolf_result')
       const victim = after.review ? night.wolf_target
         : result ? result.target : after.dark ? wolves.at(-1)?.target : night.saved || dead[0] || wolves.at(-1)?.target
-      const empty = result ? result.target === '' : log.some(r=>r.type === 'wolf_chat' && !r.target && r.text?.startsWith('选择空刀'))
+      const empty = result ? result.target === '' : log.some(r=>r.type === 'wolf_chat' && !r.target && (r.final ?? r.text?.startsWith('选择空刀')))
       if (victim || empty) add('wolf', after.review ? 3300 : 2160, ['wolf_chat'], {
         sources:[...new Set(wolves.map(e => e.seat).filter(Boolean))], targets:victim ? [victim] : [],
       })

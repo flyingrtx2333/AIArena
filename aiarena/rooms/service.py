@@ -135,10 +135,11 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
     game = GAMES[room["game"]]
     models = _desk(room)
     site_owner = _is_site_owner(room, seat)
-    names = {s: m["name"] for s, m in room["members"].items()}
-    if room.get("state") and "_cast" in room["state"]:
-        names = room["state"]["_cast"]["names"]
+    cast = (room.get("state") or {}).get("_cast")
+    if cast:
+        names = cast["names"]
     else:
+        names = {s: m["name"] for s, m in room["members"].items()}
         names.update(model_names.roster(models, reserved=names.values()))
     # A room host is not necessarily the site owner. Keep guest capabilities
     # out of account lookup and resolve the badges before comparing poll stamps.
@@ -149,7 +150,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
     for s in room["models"]:
         m = room["members"].get(s)
         if m:
-            seats[s] = {"name": m["name"], "human": True, "ready": m["ready"]}
+            seats[s] = {"name": names[s], "human": True, "ready": m["ready"]}
             avatar = avatars.get(accounts.get(s), m.get("avatar"))
             if avatar:
                 seats[s]["avatar"] = avatar
@@ -167,7 +168,10 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 "human": False,
                 "model": model_names.model_id(models[s]) if site_owner else _public_model(models[s]),
             }
-            if actor := model_names.stand_in(models[s]):
+            actor = cast.get("actors", {}).get(s) if cast else None
+            if actor is None:
+                actor = model_names.stand_in(models[s])
+            if actor:
                 seats[s]["avatar"] = actor
         seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
         if m and m["id"] == _host(room):
@@ -803,7 +807,8 @@ class Rooms:
             # Older tables were created before the host had a game profile.
             # Upgrade the placeholder once, without changing a chosen room name,
             # a seat, a pending action ticket or any archived game.
-            if identity == "owner" and seat and member and room["phase"] != "finished":
+            if (identity == "owner" and seat and member and room["phase"] != "finished"
+                    and "_cast" not in (room.get("state") or {})):
                 host = room["members"][seat]
                 if (host["name"] == "房主" and not host.get("alias") and member["name"] != "房主"
                         and not prompt_guard.suspicious(member["name"], nickname=True)

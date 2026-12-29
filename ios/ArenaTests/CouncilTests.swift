@@ -35,6 +35,33 @@ import XCTest
     return s
   }
 
+  func testSeatKeepsActorAndNameAfterReplacement() throws {
+    let s = stage([])
+    s.match = Replay(game: "mafia", id: 1, created: 123, turns: 2, players: ["gemini", "gemini"])
+    s.frame = Field([
+      "state": ["seats": ["A", "B"]], "names": ["A": "GPT", "B": "Gemini"],
+      "actors": ["A": "openai", "B": "gemini"],
+    ] as [String: Any])
+    let first = try XCTUnwrap(CouncilScene(s).people.first)
+    XCTAssertEqual(first.name, "GPT")
+    XCTAssertEqual(first.actor, "openai")
+    XCTAssertEqual(first.model, "gemini")
+    let seats = Field(["A": ["model": "gemini", "avatar": "openai"]])
+    XCTAssertEqual(RoomFaces(seats).portraits["A"], "openai")
+  }
+
+  func testStructuredNightChoicesOverrideProse() {
+    let rows: [[String: Any]] = [
+      ["type": "wolf_chat", "seat": "A", "target": "C", "text": "决定刀 C", "final": false],
+      ["type": "wolf_chat", "seat": "H", "target": "D", "text": "提议刀 D", "final": true],
+      ["type": "witch", "seat": "F", "target": "C", "text": "救人", "potion": "毒药"],
+    ]
+    XCTAssertEqual(stage(rows).director.beat.kind, .proposal)
+    XCTAssertEqual(stage(rows, index: 2).director.beat.kind, .wolf)
+    XCTAssertEqual(stage(rows, index: 3).director.beat.kind, .poison)
+    XCTAssertTrue(CouncilNode.usedPoison(Field(rows[2])))
+  }
+
   func testNightSequenceAndRedaction() {
     let rows: [[String: Any]] = [
       ["type": "wolf_chat", "seat": "A", "target": "C", "text": "提议刀 C"],

@@ -485,11 +485,13 @@ def prepare_night(state, actions):
             nxt["wolf_history"].append({"day": nxt["day"], "seat": w, "target": "", "note": note})
             events.append({"type": "wolf_chat", "seat": w, "target": "", "note": note})
             _append_log(nxt, "wolf_chat", "选择空刀" + (f"：{note}" if note else ""), seat=w, secret=True)
+            nxt["log"][-1]["final"] = len(wolves) == 1
             continue
         if target in targets:
             nxt["wolf_history"].append({"day": nxt["day"], "seat": w, "target": target, "note": note})
             msg = ("决定刀" if len(wolves) == 1 else "提议刀") + f" {target} 号" + (f"：{note}" if note else "")
             _append_log(nxt, "wolf_chat", msg, seat=w, target=target, secret=True)
+            nxt["log"][-1]["final"] = len(wolves) == 1
             events.append({"type": "wolf_chat", "seat": w, "target": target, "note": note})
 
     wolf_target = choose_wolf_target(nxt, actions)
@@ -498,6 +500,7 @@ def prepare_night(state, actions):
         events.append({"type": "wolf_result", "target": wolf_target or ""})
         _append_log(nxt, "wolf_chat", f"决定刀 {wolf_target} 号" if wolf_target else "狼队决定空刀",
                     target=wolf_target or "", secret=True)
+        nxt["log"][-1]["final"] = True
 
     # Seer check
     seers = alive_seats(nxt, role="seer")
@@ -506,11 +509,10 @@ def prepare_night(state, actions):
         candidates = seer_targets(nxt, seer)
         target = act.get("target")
         if target in candidates:
-            note = str(act.get("note") or "").strip()[:60]
             team = nxt["players"][target]["team"]
             team_cn = "狼人" if team == "wolf" else "好人"
             nxt["seer_checks"].append({"day": nxt["day"], "target": target, "team": team})
-            msg = f"查验 {target} 号 → {team_cn}" + (f"（{note}）" if note else "")
+            msg = f"查验 {target} 号 → {team_cn}"
             _append_log(nxt, "seer", msg, seat=seer, target=target, secret=True)
             nxt["log"][-1]["inspection"] = team_cn
             events.append({"type": "seer", "seat": seer, "target": target, "team": team})
@@ -527,7 +529,6 @@ def prepare_night(state, actions):
             continue
         wact = str(act.get("action") or "pass").lower()
         target = act.get("target")
-        note = str(act.get("note") or "").strip()[:60]
         if wact == "save" and can_heal(nxt, witch, wolf_target):
             nxt["witch_potions"]["heal"] = False
             saved = wolf_target
@@ -536,7 +537,6 @@ def prepare_night(state, actions):
                 msg = "首夜自救，耗尽解药和毒药"
             else:
                 msg = f"使用解药救活 {wolf_target} 号"
-            msg += f"（{note}）" if note else ""
             nxt["witch_saved"] = saved
             _append_log(nxt, "witch", msg, seat=witch, target=wolf_target, secret=True)
             events.append({"type": "witch_save", "seat": witch, "target": wolf_target,
@@ -549,12 +549,11 @@ def prepare_night(state, actions):
         ):
             nxt["witch_potions"]["poison"] = False
             poisoned = target
-            msg = f"使用毒药毒杀 {target} 号" + (f"（{note}）" if note else "")
+            msg = f"使用毒药毒杀 {target} 号"
             _append_log(nxt, "witch", msg, seat=witch, target=target, secret=True)
             events.append({"type": "witch_poison", "seat": witch, "target": target})
         else:
-            msg = "未使用药水" + (f"（{note}）" if note else "")
-            _append_log(nxt, "witch", msg, seat=witch, target="", secret=True)
+            _append_log(nxt, "witch", "未使用药水", seat=witch, target="", secret=True)
         nxt["log"][-1]["potion"] = "解药" if saved else "毒药" if poisoned else "未使用"
 
     # All twelve seats may run, speak and vote before the first casualties
@@ -566,6 +565,14 @@ def prepare_night(state, actions):
         return nxt, events
     _announce_night(nxt, events, wolf_target, saved, poisoned)
     return nxt, events
+
+
+def used_poison(row):
+    """Only journals predating structured potion records need text interpretation."""
+    if "potion" in row:
+        return row["potion"] == "毒药"
+    text = row.get("text", "").partition("（")[0]
+    return text.startswith("使用毒药") or "毒杀" in text
 
 
 def step_night(state, actions):

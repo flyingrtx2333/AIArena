@@ -12,7 +12,7 @@ from aiarena.models.router_pricing import metering
 
 destination = ContextVar("mafia_trace_destination", default=None)
 ISSUES = {
-    "limit": "输出未完成", "empty": "空回复", "guard": "安全校验拦截",
+    "limit": "输出未完成", "empty": "空回复", "guard": "安全校验拦截", "rule_echo": "发言照抄规则",
     "speech_length": "发言超长", "target": "目标无效", "json": "回复格式异常",
     "missing_speech": "未发言或过麦", "ambiguous_speech": "发言与其他行动冲突",
     "tool_count": "工具调用数量异常", "tool_name": "工具名称不匹配",

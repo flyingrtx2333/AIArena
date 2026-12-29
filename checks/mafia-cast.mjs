@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { family, randomLineup, roster } from '../public/games/mafia/cast.js'
+import { castModels, family, randomLineup, roster } from '../public/games/mafia/cast.js'
 import { reactionStyles } from '../public/games/mafia/reactions.js'
+
+test('model replacements never take another seat’s nickname or reactions', () => {
+  const original = {A:'openai|gpt-5', B:'gemini|gemini-2.5-flash'}
+  const config = {models:original}
+  assert.equal(castModels({config}),original)
+  config.cast_models = original
+  config.models = {...original, A:original.B}
+  assert.deepEqual(roster(castModels({config})), {A:'GPT', B:'Gemini'})
+  assert.deepEqual(reactionStyles(castModels({config})),reactionStyles(original))
+  assert.equal(config.models.A,original.B)
+})
 
 test('Inkling keeps its own identity, including OpenRouter endpoint tags', async () => {
   const { matchModelBrand, brandSvg } = await import('../public/logos.js')

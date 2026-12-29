@@ -135,6 +135,8 @@ class Spec:
         return move, ""
 
     def correction(self, code):
+        if code == "rule_echo":
+            return "请用自己的话说明当前判断，不要照抄规则。"
         if code == "limit":
             return "上次输出被截断，请精简到只提交本次行动。"
         if code == "ambiguous_speech":

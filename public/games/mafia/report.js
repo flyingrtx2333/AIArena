@@ -1,4 +1,4 @@
-import { portraitSlots } from './cast.js'
+import { castModels, portraitSlots } from './cast.js'
 import { routeKey } from '../../shared/model-names.js'
 import { archivedDiscussion } from './room-play.js'
 import { notebooks } from './notebooks.js'
@@ -51,9 +51,10 @@ function history(state) {
 }
 
 function reportFaces({ state, match, people }) {
-  const slots = portraitSlots(match.config.models)
+  const characters = castModels(match)
+  const slots = portraitSlots(characters)
   return Object.fromEntries(state.seats.map((s,i) => {
-    const art = people?.[s].avatar || people?.[s].art || portraitFor(match.config.models[s],match.names[s],slots[s] ?? i)
+    const art = people?.[s].avatar || people?.[s].art || portraitFor(characters[s],match.names[s],slots[s] ?? i)
     return [s, `<span class="report-face" aria-hidden="true" ${art ? 'style="' + avatarStyle(art) + '"' : ''}>${art ? '' : icon('people')}</span>`]
   }))
 }
@@ -102,7 +103,7 @@ function timeline({ state, match, people, recorded }, rounds) {
       const witch = r.witch
       if (witch?.target) {
         if (witch.seat === witch.target) details.push('女巫双药自救')
-        else if (state.witch_saved === witch.target && !r.deaths.includes(witch.target)) details.push('女巫救下 ' + name(witch.target))
+        else if (witch.potion === '解药' || (witch.potion == null && state.witch_saved === witch.target && !r.deaths.includes(witch.target))) details.push('女巫救下 ' + name(witch.target))
         else if (pending) details.push('女巫毒杀 ' + name(witch.target))
       }
     } else if (state.players[r.deaths[0]]?.death_cause === '自爆') {

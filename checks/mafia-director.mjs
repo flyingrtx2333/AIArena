@@ -92,6 +92,21 @@ test('a campaign explosion does not announce a second death or a false peaceful 
   assert.deepEqual(caption({...steps[0],hit:true,noOthers:false},names),['平安夜','无人出局'])
 })
 
+test('night choices follow structured fields when the narration changes',()=>{
+  const state = tableState({A:'wolf', B:'witch', C:'seer'})
+  const proposal = {turn:1, day:1, type:'wolf_chat', seat:'A', target:'B', text:'决定刀 B', final:false}
+  const final = {...proposal, seat:'', target:'C', text:'提议刀 C', final:true}
+  const witch = {turn:1, day:1, type:'witch', seat:'B', target:'A', text:'救人', potion:'毒药'}
+  assert.equal(position(state,[proposal]).attack,-1)
+  const result = position(state,[proposal, final, witch])
+  assert.equal(result.roles[result.attack],'seer')
+  assert.equal(result.poisoned,true)
+  assert.equal(position(state,[{...witch, text:'毒杀', potion:'解药'}]).poisoned,false)
+  const [first,last] = replaySteps([{kind:'wolf',rows:[proposal,final]}],{log:[]})
+  assert.equal(first.proposal,true)
+  assert.equal(last.proposal,false)
+})
+
 test('empty wolf votes keep their own notes, without an invented attack or target',()=>{
   const choice = {turn:1,day:1,phase:'night',secret:true,type:'wolf_chat',seat:'A',target:'',text:'选择空刀：我要留他一晚'}
   const pack = {...choice,seat:'',text:'狼队决定空刀'}

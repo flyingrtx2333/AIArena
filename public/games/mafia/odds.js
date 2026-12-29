@@ -1,3 +1,5 @@
+import { finalKnife, usedPoison } from './actions.js'
+
 // A spectator estimate, never an input to the players or to game resolution.
 // Only the displayed frame and journal prefix are available to the estimator.
 export function position(state,rows) {
@@ -28,9 +30,9 @@ export function position(state,rows) {
     checked:rows.filter(r=>r.type==='seer').map(r=>index(r.target)).filter(i=>i>=0),
     // In 12-seat games the announced decisions precede the sheriff election.
     // Do not take a pending casualty or the eventual winner from a later frame.
-    attack:index(today.findLast(r=>r.type==='wolf_chat' && r.text.startsWith('决定'))?.target),
+    attack:index(today.findLast(r=>r.type==='wolf_chat' && finalKnife(r))?.target),
     inspected:!!latest('seer'), potion:potion ? index(potion.target) : null,
-    poisoned:potion?.text.split('（')[0].includes('毒杀') || false,
+    poisoned:!!potion && usedPoison(potion),
     shot:index(today.findLast(r=>r.type==='hunter' && r.turn>state.turn)?.target),
   }
 }

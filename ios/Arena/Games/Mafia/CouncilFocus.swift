@@ -197,7 +197,7 @@ struct CouncilFocus: View {
     -> some View
   {
     DuelPortrait(
-      model: p.model, index: main ? 0 : 1, mood: main ? item.mood : .idle,
+      model: p.actor, index: main ? 0 : 1, mood: main ? item.mood : .idle,
       talking: main && item.speaking, active: playing
     )
     .mask(

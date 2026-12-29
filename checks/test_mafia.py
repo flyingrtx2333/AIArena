@@ -279,7 +279,7 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
 
                 mgr = MafiaManager()
                 seats = mafia_engine.default_seats(6)
-                mid = mgr.create(999, {s: "openai|test" for s in seats}, max_days=6)
+                mid = mgr.create(999, {s: "openai|test" for s in seats})
                 f0 = mgr.frame(mid, 0)
                 self.assertEqual(f0["state"]["phase"], "night")
                 self.assertEqual(f0["state"]["win_rule"], "edge")

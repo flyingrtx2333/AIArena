@@ -17,7 +17,7 @@ struct RoomFaces {
       let p = seats[key]
       if p["human"].flag {
         if !p["avatar"].text.isEmpty { portraits[key] = p["avatar"].text }
-      } else if let brand = Cast.brand(p["model"].text) {
+      } else if let brand = Cast.brand(p["avatar"].text) ?? Cast.brand(p["model"].text) {
         portraits[key] = brand
       }
     }
@@ -39,7 +39,7 @@ struct RoomFaces {
   @ViewBuilder func face(_ key: String, size: CGFloat = 28) -> some View {
     let player = seats[key]
     if !player["human"].flag, Cast.brand(player["model"].text) != nil {
-      ParticipantFace(model: player["model"].text, size: size)
+      ParticipantFace(model: portraits[key] ?? player["model"].text, size: size)
     } else if let art = portraits[key] {
       PlayerFace(avatar: art, size: size).accessibilityHidden(true)
     } else {

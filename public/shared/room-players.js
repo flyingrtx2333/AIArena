@@ -8,7 +8,7 @@ import { escHtml as esc, providerIconSvg } from './providers-modal.js'
 // accidentally mirror a selected model. Everyone sees the same lineup.
 export function roomPlayers(seats) {
   const players = Object.values(seats)
-  const brands = players.map((p) => !p.human && p.model !== 'local' && portraitFor(p.model))
+  const brands = players.map((p) => !p.human && p.model !== 'local' && portraitFor(p.avatar || p.model))
   const humanCast = ['baichuan', 'yi', 'stepfun', 'cohere', 'mistral', 'meta']
   const taken = new Set([...brands, ...players.map(p => p.avatar)])
   const free = new Set([...humanCast, ...localCast].filter((art) => !taken.has(art)))

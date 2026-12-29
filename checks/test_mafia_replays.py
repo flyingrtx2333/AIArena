@@ -81,6 +81,28 @@ class CouncilReplays(unittest.TestCase):
         self.assertEqual(self.history("host", mid, 2)["state"]["last_speeches"][0]["seat"], self.victim)
         self.assertEqual(self.history("host", mid, 3)["state"]["last_votes"], self.states[-1]["last_votes"])
 
+    def test_night_review_follows_recorded_choices_after_copy_changes(self):
+        # All decisions are by AI. Only a participant may request the review.
+        st = self.states[-1]
+        for key in list(self.room["members"]):
+            if key != "A":
+                self.room["members"].pop(key)
+        for row in st["log"]:
+            if row["type"] == "witch":
+                self.assertEqual(row["potion"], "解药")
+                row["text"] = "使用毒药，毒杀"
+            if row["type"] == "wolf_chat":
+                row["text"] = "与文案无关"
+        self.api._save(self.room)
+        mid = self.room["replay_id"]
+        replay = self.api.room_history("mafia", self.req, "host", mid, 1, review=True)
+        self.assertTrue(any(e["type"] == "witch_save" for e in replay["events"]))
+        self.assertEqual(replay["state"]["last_night"]["wolf_target"], self.victim)
+        self.assertEqual(replay["state"]["witch_saved"], self.victim)
+        self.assertEqual(replay["state"]["witch_potions"], {"heal": False, "poison": True})
+        self.assertTrue(engine.used_poison({"text": "使用毒药，毒杀 D 号"}))
+        self.assertFalse(engine.used_poison({"text": "使用解药（不毒杀）"}))
+
     def test_review_reveals_only_finished_ai_records_to_participants(self):
         # One AI wolf; the other wolf is a human whose private note must
         # remain private from a participating non-wolf even after the game.

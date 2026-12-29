@@ -561,7 +561,10 @@ async function run() {
       // Only the draft sees these aliases. Use the isolated test provider for the match.
       json.models = Object.fromEntries(["flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1017","flyingrtx|dashscope:kimi-k3","flyingrtx|tencent_tokenhub:hy4-flash","flyingrtx|zhipu:glm-4.7-flash","openai|gpt-5","gemini|gemini-2.5-flash","xai|grok-4","flyingrtx|dashscope:qwen3.5-plus","fly|dashscope:deepseek-chat","fly|dashscope:glm-5"]
         .map(key => [key, key.split('|')[1]]))
-      json.matches.find(m => m.id === 1).config.models.C = 'disabled|old-model'
+      const initial = json.matches.find(m => m.id === 1)
+      initial.config.cast_models = {...initial.config.models}
+      initial.config.models.C = 'disabled|old-model'
+      if (!serverRepair) initial.config.models.A = 'gemini|gemini-2.5-flash'
       if (serverRepair) Object.assign(json,{running:true,busy:true,recovering:true,
         recovery:{seat:'A',cause:'timeout',ticket:'public-turn'}})
       await route.fulfill({json})
@@ -581,8 +584,11 @@ async function run() {
     assert.match(await p.innerText('#shared-model-picker h3'),/更换/)
     assert.match(await p.innerText('#state-label'),/响应超时/)
     await p.click('[data-mp=close]')
+    const identities = await p.locator('.seat-node .seat-model').allTextContents()
     serverRepair = false
     await p.waitForSelector('[data-replace]',{state:'detached'})
+    assert.deepEqual(await p.locator('.seat-node .seat-model').allTextContents(), identities)
+    assert.match(await p.getAttribute('.seat-node[data-seat=A]', 'aria-label'), /gemini/i)
     await p.click('#btn-new')
     assert.match(await p.innerText('#setup-error'),/选择可用大模型/)
     assert.equal(await p.locator('[data-rule],[data-interruption]').count(), 0)

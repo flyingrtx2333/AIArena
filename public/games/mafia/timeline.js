@@ -1,3 +1,5 @@
+import { finalKnife, usedPoison } from './actions.js'
+
 // The last saved frame contains the cumulative journal. Index it once instead
 // of fetching every frame just to find the individual speakers.
 const labels = {
@@ -16,7 +18,7 @@ export function timeline(log, latest, reveal, live = []) {
     if (row.type==='witch') {
       if (!row.target && !heal && !poison) continue
       if (row.target === row.seat) heal = poison = false
-      else if (row.target && row.text?.includes('毒杀')) poison = false
+      else if (row.target && usedPoison(row)) poison = false
       else if (row.target) heal = false
     }
     turns[row.turn]?.push(row)
@@ -75,7 +77,7 @@ export function replaySteps(steps, after) {
     if (step.kind === 'dusk') extra.splice(0).forEach(card)
     if (step.kind === 'wolf' && step.rows.length) {
       for (const row of step.rows) {
-        const proposal = !!row.seat && step.rows.length>1 && !row.text.startsWith('决定')
+        const proposal = !!row.seat && step.rows.length>1 && !finalKnife(row)
         single(row,{...step,ms:proposal ? 1580 : step.ms,sources:row.seat ? [row.seat] : [],targets:row.target ? [row.target] : [],proposal})
       }
     } else if (step.kind === 'vote') {

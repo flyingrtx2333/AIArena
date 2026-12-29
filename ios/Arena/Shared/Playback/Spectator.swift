@@ -236,6 +236,7 @@ import Observation
     return seat
   }
   func name(_ seat: String) -> String {
+    if game == .mafia, !frame["names"][seat].text.isEmpty { return frame["names"][seat].text }
     let raw = model(seat)
     if Hub.isMiMo(Hub.shortName(raw)) { return "MiMo" }
     let labels = [
