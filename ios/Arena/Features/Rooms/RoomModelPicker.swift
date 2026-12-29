@@ -6,6 +6,8 @@ struct RoomModelPickerSheet: View {
   let seatLabel: String
   let currentModel: String
   let options: Field
+  var offers = Field()
+  var pro = false
   let canSwap: Bool
   let canApplyAll: Bool
   let onPick: (String, Bool) -> Void
@@ -81,6 +83,8 @@ struct RoomModelPickerSheet: View {
               ForEach(sortedKeys, id: \.self) { key in
                 let label = options[key].text.isEmpty ? Hub.label(key) : options[key].text
                 let selected = currentModel == key
+                let offer = offers[key]
+                let locked = offer["pro"].flag && !pro
                 HStack(spacing: 10) {
                   Button {
                     dismiss()
@@ -98,10 +102,16 @@ struct RoomModelPickerSheet: View {
                           .frame(width: 24, height: 24)
                           .background(.white.opacity(0.08), in: Circle())
                       }
-                      Text(label)
+                      VStack(alignment: .leading, spacing: 3) {
+                        if offer.exists {
+                          Text((offer["pro"].flag ? (locked ? "🔒 Pro · " : "Pro · ") : "") + ArenaCredits.amount(offer["points"].int))
+                            .font(.caption).foregroundStyle(Color.sand)
+                        }
+                        Text(label)
                         .font(.system(size: 14, weight: selected ? .bold : .medium))
                         .foregroundStyle(selected ? Color.sand : .white)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                      }
                       Spacer(minLength: 4)
                       if selected {
                         Image(systemName: "checkmark")
@@ -114,7 +124,7 @@ struct RoomModelPickerSheet: View {
                   }
                   .buttonStyle(.plain)
 
-                  if canApplyAll {
+                  if canApplyAll && !locked {
                     Button {
                       dismiss()
                       onPick(key, true)
@@ -130,6 +140,7 @@ struct RoomModelPickerSheet: View {
                     .buttonStyle(.plain)
                   }
                 }
+                .disabled(locked)
                 .padding(.horizontal, 12)
                 .background(selected ? Color.sand.opacity(0.08) : .clear)
                 .overlay(alignment: .bottom) {

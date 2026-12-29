@@ -167,3 +167,7 @@ dialog.room-members > header {
   #room-panel .room-top h2 { font-size:15px }
   #room-panel .room-top button { font-size:12px }
 }
+#room-panel .room-credit { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; padding-top:8px; flex:none; font-size:13px; font-variant-numeric:tabular-nums }
+#room-panel .room-credit > :last-child { margin-left:auto }
+#room-panel .room-credit strong { color:#ffb084; font-weight:550 }
+#room-panel .room-credit button { background:#ffd791; color:#30210c; font-weight:650; font-size:13px; border-radius:8px; padding:9px 12px }

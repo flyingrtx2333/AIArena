@@ -11,6 +11,7 @@ import threading
 import time
 from http.cookies import CookieError, SimpleCookie
 
+from aiarena.billing import budget, metering, pricing, wallet
 from aiarena.matches.replay_cache import revision
 from aiarena.models import model_names, prompt_guard
 from aiarena.models.catalog import MODELS as MODELS
@@ -106,7 +107,7 @@ def _pending_work(room):
 def _lobby(room):
     if "finished_at" in room:
         room["last_ended_at"] = room.pop("finished_at")
-    for key in ("matchTag", "model_changes", "again", "pause_reason", "capture", "replay_id",
+    for key in ("charge", "creditFailure", "creditRetries", "matchTag", "model_changes", "again", "pause_reason", "capture", "replay_id",
                 *getattr(hooks(room), "match_fields", ())):
         room.pop(key, None)
     room.update(
@@ -121,7 +122,7 @@ def _lobby(room):
     _unready(room)
 
 
-def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=None):
+def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=None, db=None):
     game = GAMES[room["game"]]
     models = _desk(room)
     site_owner = _is_site_owner(room, seat)
@@ -232,6 +233,22 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                     }
         if hasattr(adapter, "seat_controls"):
             adapter.seat_controls(room, data, seat, tasks, models, thinking)
+    if data["owner"] and db is not None and (payer := pricing.payer(room)):
+        if room["phase"] == "lobby":
+            info = wallet.balance(db, payer)
+            offers = pricing.menu(room)
+            keys = [*models.values(), *(room["models"][s] for s in room.get("code_seats", {}))]
+            quote = wallet.quote(db, room, keys, info, int(time.time()))
+            data.update(
+                offers=offers, credit=dict(info, **quote),
+                models={s: pricing.public_key(k) for s, k in models.items()},
+                options={**data["options"], **{k: k for k in offers}},
+            )
+        elif room.get("charge") and room["phase"] == "playing":
+            data.update(wallet.hold_view(db, payer, room["id"], room["charge"], room.get("creditFailure")))
+            # The signed-off roster is fixed, even during provider recovery.
+            for field in ("options", "models", "canManageModels"):
+                data.pop(field, None)
     # Public phase transitions can wake a poll. Individual sealed choices
     # within a phase must not change another seat's identifier.
     stamp = _hash(json.dumps(data, ensure_ascii=False))
@@ -290,11 +307,12 @@ class Rooms:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, updated INTEGER, data TEXT)"
         )
+        wallet.initialize(self.db)
         with self.db:
             self.db.execute("""CREATE TABLE IF NOT EXISTS room_preferences (
                 account TEXT, game TEXT, setup TEXT, PRIMARY KEY(account, game))""")
             import_finished(self.db)
-            self.db.execute("DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,))
+            self.expire(time.time())
             prune(self.db)
             existing = self._all()
             # Legacy rooms did not record creation or completion. Only archived
@@ -325,6 +343,8 @@ class Rooms:
                 # Council workers resume only when a seated player returns, never on startup.
                 if room["phase"] == "playing" and not hasattr(hooks(room), "on_return"):
                     room["paused"] = True
+                    if room.get("charge"):
+                        room["creditFailure"] = True
                     changed = True
                 if changed:
                     self.db.execute(
@@ -334,6 +354,14 @@ class Rooms:
             self.db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS room_codes ON rooms(json_extract(data, '$.code'))"
             )
+
+    def expire(self, now):
+        for (raw,) in self.db.execute(
+            "SELECT data FROM rooms WHERE updated < ? AND json_extract(data,'$.charge') IS NOT NULL",
+            (now - TTL,),
+        ).fetchall():
+            wallet.settle(self.db, json.loads(raw), int(now))
+        return self.db.execute("DELETE FROM rooms WHERE updated < ?", (now - TTL,)).rowcount
 
     def _all(self):
         return [
@@ -355,6 +383,11 @@ class Rooms:
             room["phase"] == "lobby" or room["paused"] or getattr(hooks(room), "live_models", False)
         ):
             options = _models(room), os.environ.get("ORBIT_PUBLIC_HOST")
+        if room["phase"] == "lobby" and room["members"][seat]["id"] == _host(room) and pricing.payer(room):
+            options = (_models(room), wallet.balance(self.db, pricing.payer(room)),
+                       budget.blocked(self.db, int(time.time())))
+        if room.get("charge") and room["paused"] and room["members"][seat]["id"] == _host(room):
+            options = wallet.hold_view(self.db, pricing.payer(room), room["id"], room["charge"], True)
         return (member and (member["name"], member["avatar"]), avatars, options,
                 self.speakers.get(room["id"]), room["id"] in self.workers)
 
@@ -388,7 +421,7 @@ class Rooms:
         if room["game"] not in GAMES:
             return None
         if polling and rid not in self._polls and len(self._polls) < MAX_ROOMS:
-            meta = {k: room[k] for k in ("id", "phase", "paused", "creator", "game") if k in room}
+            meta = {k: room[k] for k in ("id", "phase", "paused", "creator", "manager", "game", "charge") if k in room}
             meta["members"] = {s: {"id": m["id"]} for s, m in room["members"].items()}
             self._polls[rid] = meta, row[1] + TTL, {}
         if room["phase"] == "playing" and hasattr(hooks(room), "on_load"):
@@ -401,12 +434,17 @@ class Rooms:
         effect = room.pop("_after_commit", None)
         with self.db:
             now = time.time()
+            expired = self.expire(now)
+            if ending := room.pop("_ending", None):
+                wallet.settle(self.db, ending, int(now))
+            if "_reserve" in room:
+                wallet.reserve(self.db, room, _desk(room).values(), room.pop("_reserve"), int(now))
+            if room.get("charge") and room["phase"] == "playing" and room["paused"]:
+                room["creditFailure"] = True
             if room["phase"] == "finished":
+                wallet.settle(self.db, room, int(now))
                 room.setdefault("finished_at", int(now))
             _record(self.db, room, now)
-            expired = self.db.execute(
-                "DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,)
-            ).rowcount
             self.db.execute(
                 "INSERT INTO rooms VALUES (?,?,?) ON CONFLICT(id) DO UPDATE "
                 "SET updated=excluded.updated, data=excluded.data",
@@ -450,6 +488,13 @@ class Rooms:
             self.workers.add(rid)
             self._spawn(self._run, rid)
 
+    def meter_credit(self, room, model, row):
+        if room.get("charge") and model != "local":
+            with self.lock, self.db:
+                for entry in (*row.get("attempts", ()), row):
+                    if not entry.get("forced") and entry.get("failed") != "展示结束，保留未读":
+                        wallet.meter(self.db, room, model, entry)
+
     def _bot(self, room, task, models, **options):
         model = models[task[0]]
         adapter = hooks(room)
@@ -457,10 +502,13 @@ class Rooms:
             if hasattr(adapter, "disabled"):
                 return adapter.disabled(room, task)
             raise ValueError("模型已停用")
-        if hasattr(adapter, "bot"):
-            answer, row = adapter.bot(self, room, task, models, **options)
-        else:
-            answer, row = GAMES[room["game"]].bot(room["state"], task, models, **options)
+        with metering.capture(self, room) as record:
+            if hasattr(adapter, "bot"):
+                answer, row = adapter.bot(self, room, task, models, **options)
+            else:
+                answer, row = GAMES[room["game"]].bot(room["state"], task, models, **options)
+            if row and record:
+                record(model, row)
         if row and model != "local" and self.meter:
             for entry in (*row.get("attempts", ()), row):
                 try:
@@ -630,6 +678,8 @@ class Rooms:
             record = dict(r["row"], host=identity == _host(r))
             if record["host"]:
                 record["closeVersion"] = r["version"]
+                if r.get("heldPoints") and actor == pricing.payer(r):
+                    record.update(wallet.hold_view(self.db, actor, r["id"], r["heldPoints"], r["refundable"]))
             records.append(record)
         if avatars_for and hosts:
             avatars = avatars_for({account for account in hosts if account})
@@ -746,7 +796,7 @@ class Rooms:
                     defaults = {"game": game, "size": GAMES[game].sizes[0], "name": "房主"}
                     room = self._create(defaults, actor, member, existing)
                     self._save(room)
-                    return _view(room, "A"), None
+                    return _view(room, "A", db=self.db), None
                 action, body = "read", {"id": rid}
             if action in ("create", "quick"):
                 if not actor:
@@ -762,9 +812,10 @@ class Rooms:
                     host = setup.pop("host", "A")
                     room.update(setup)
                     room["members"][host] = room["members"].pop("A")
-                    self._edit(room, host, "start", {})
+                    if not pricing.payer(room) or not any("|" in m for m in _desk(room).values()):
+                        self._edit(room, host, "start", {})
                 self._save(room)
-                return _view(room, _seat(room, "owner")), None
+                return _view(room, _seat(room, "owner"), db=self.db), None
             rid = body.get("id")
             if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16}", rid):
                 raise PermissionError
@@ -901,7 +952,7 @@ class Rooms:
                     adapter.on_return(self, room, identity)
                 avatars = avatars_for(_accounts(room).values()) if avatars_for else {}
                 seen = body.get("seen") if action == "read" else None
-                view = _view(room, seat, seen, avatars=avatars, thinking=self.speakers.get(rid))
+                view = _view(room, seat, seen, db=self.db, avatars=avatars, thinking=self.speakers.get(rid))
                 if action == "read" and rid in self._polls:
                     stamp = view.get("stamp", seen)
                     self._polls[rid][2][seat] = stamp, self._poll_key(room, seat, member, avatars)
@@ -909,6 +960,7 @@ class Rooms:
             elif action == "close":
                 self.visitors.clear(rid)
                 with self.db:
+                    wallet.settle(self.db, room, int(time.time()))
                     self.db.execute("DELETE FROM rooms WHERE id=?", (rid,))
                     if room.get("capture") and room["phase"] != "finished":
                         prune(self.db)
@@ -924,21 +976,31 @@ class Rooms:
                 if action == "rematch" and (room["phase"] != "finished"
                         or set(room["members"]) - {seat} - set(again)):
                     raise ValueError("请等好友确认再来一局")
+                if room.get("charge"):
+                    room["_ending"] = {k: room.get(k) for k in ("charge", "matchTag", "game", "phase", "creditFailure")}
                 _lobby(room)
                 room["ticket"] = _new_ticket()
                 if action == "rematch":
                     for s in again:
                         room["members"][s]["ready"] = True
-                    self._edit(room, seat, "start", {})
+                    if not pricing.payer(room) or not any("|" in m for m in _desk(room).values()):
+                        self._edit(room, seat, "start", {})
                 self.visitors.clear(rid)
             elif action == "resume" and room["paused"]:
+                if room.get("charge"):
+                    if room.get("creditRetries", 0) >= 3:
+                        raise ValueError("本局已恢复三次，请返回选人退回积分")
+                    room["creditRetries"] = room.get("creditRetries", 0) + 1
                 if hasattr(hooks(room), "validate_resume"):
                     hooks(room).validate_resume(room)
                 room["paused"] = False
+                room.pop("creditFailure", None)
                 room.pop("pause_reason", None)
             elif room["phase"] == "lobby":
                 if body.get("ticket") != room["ticket"]:
                     raise ValueError("座位已变化，请确认最新房间")
+                if action == "model" and (payer := pricing.payer(room)):
+                    body = dict(body, model=pricing.selected(room, body.get("model"), wallet.balance(self.db, payer)["pro"]))
                 self._edit(room, seat, action, body)
                 seat = _seat(room, identity)
                 room["ticket"] = _new_ticket()
@@ -946,6 +1008,8 @@ class Rooms:
                     self._save(room)
                     return {"left": True}, None
             elif room["phase"] == "playing" and action in getattr(hooks(room), "play_actions", {}):
+                if action == "model" and room.get("charge"):
+                    raise ValueError("本局已锁定阵容")
                 hooks(room).play_actions[action](room, seat, body)
             elif action == "act" and not room["paused"]:
                 self._act(room, seat, body)
@@ -959,7 +1023,7 @@ class Rooms:
                 self.db.execute("INSERT OR REPLACE INTO room_preferences VALUES (?,?,?)",
                                 (actor, room["game"], json.dumps(setup)))
             self._save(room, discard=action == "reset" and room["game"] in ARCHIVES)
-            return _view(room, seat, avatars_for=avatars_for), cookie
+            return _view(room, seat, avatars_for=avatars_for, db=self.db), cookie
 
     def _edit(self, room, seat, action, body):
         members = room["members"]
@@ -1063,6 +1127,11 @@ class Rooms:
                 raise ValueError("请为每个 AI 席位选择大模型，或邀请真人入座")
             if not set(_desk(room).values()) <= _models(room).keys():
                 raise ValueError("有模型已停用，请重新选择")
+            if pricing.payer(room) and any("|" in k for k in _desk(room).values()):
+                points = body.get("points")
+                if type(points) is not int or points <= 0:
+                    raise ValueError("请先确认本局积分")
+                room.update(charge=points, _reserve=points)
             game = GAMES[room["game"]]
             adapter = hooks(room)
             settings = adapter.settings(room) if hasattr(adapter, "settings") else {}

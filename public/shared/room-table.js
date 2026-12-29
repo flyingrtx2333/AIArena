@@ -1,4 +1,5 @@
 import { roomRequest as request } from './room-api.js'
+import { claimText } from './credits.js'
 import { confirmAction, confirmReset } from './dialog.js'
 import { roomSocial } from './room-social.js'
 import { gameReady } from './game-loading.js'
@@ -89,6 +90,7 @@ export function createRoomTable({
         <button class="primary-action" id="room-go">确认加入</button></form>`
       return
     }
+    const { credit } = data
     const players = Object.values(people)
     const disabled = data.owner && Object.values(data.models).some((k) => !Object.hasOwn(data.options, k))
     const waiting = players.some((p) => p.human && !p.ready)
@@ -111,8 +113,13 @@ export function createRoomTable({
           `<option value="${i}" ${i === open ? 'selected' : ''}>${i} 人</option>`).join('')}</select></label>
         ${open ? '<button data-room="copy-code">复制房号</button>' : ''}</div>` : ''}
       <div class="chairs">${sides.map(seatRow).join('')}</div>
+      ${credit ? `<div class="room-credit" aria-live="polite">
+        <span>${credit.pro ? 'Pro · ' : ''}${english?'Balance ':'余额 '}${credit.balance}</span>
+        ${credit.reward ? `<button type="button" data-room="claim">${claimText(credit)}</button>` : ''}
+        ${credit.error ? '<strong>' + esc(credit.error) + '</strong>' : credit.points ? '<span>' + (english?'After start ':'开局后剩余 ') + (credit.balance-credit.points) + '</span>' : ''}
+      </div>` : ''}
       <input hidden readonly aria-label="邀请链接" id="room-link">
-      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}</button>`
+      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled || credit?.error) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}${credit?.points && !disabled ? ' · ' + credit.points + (english?' credits':' 积分') : ''}</button>`
   }
   async function apply(next) {
     if (next.unchanged) return
@@ -141,6 +148,9 @@ export function createRoomTable({
     if (next.invited) data.me = next.seat
     else if (!old || old.invited) window.history.replaceState(null, '', path(id))
     people = roomPlayers(next.seats)
+    if (next.offers) for (const [s, model] of Object.entries(next.models)) {
+      if (next.offers[model]) people[s].detail = model + ' · ' + next.offers[model].points + (english?' credits':' 分')
+    }
     if (old?.ticket !== next.ticket) picker.close()
     panel.hidden = !!next.state
     if (!panel.hidden) {
@@ -241,6 +251,7 @@ export function createRoomTable({
       ],
       current: data.models[s],
       models: data.options,
+      offers: data.offers, pro: data.credit?.pro,
       localName: game === 'mafia' ? '' : undefined,
       assignments: game === 'mafia' ? Object.entries(data.models).map(([seat, key]) => ({
         key, position: wing(seat), name: people[seat].name, current: seat === s,
@@ -271,7 +282,12 @@ export function createRoomTable({
   panel.onchange = e => {
     if (e.target.id !== 'room-count') return
     const ticket = data.ticket, count = Number(e.target.value)
-    guard(() => send('openSeats', { count, ticket }))
+    guard(async () => {
+      // A pending seat count can change the quote and invalidate a transfer.
+      panel.inert = true
+      try { await send('openSeats', { count, ticket }) }
+      finally { panel.inert = false }
+    })
   }
   panel.onclick = async (e) => {
     const btn = e.target.closest('button')
@@ -285,6 +301,13 @@ export function createRoomTable({
     const action = btn.dataset.room
     if (!action) return
     const seat = btn.closest('[data-side]')?.dataset.side
+    if (action === 'claim') return withButton(btn, () => guard(async () => {
+      const response = await fetch('/api/member/credits', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({operation:'claim'}),
+      })
+      if (!response.ok) throw Error((await response.json()).error || '领取失败，请重试')
+      await send('read')
+    }))
     if (action === 'members') return social.show()
     if (action === 'copy-code') return copy(Object.keys(people).find(s => people[s].byCode))
     if (action === 'copy') return copy(seat)
@@ -308,6 +331,7 @@ export function createRoomTable({
       return
     }
     const { ticket, closeVersion } = data
+    const points = data.credit?.points
     if (action === 'transfer' && !await confirmAction({
       title: t('转让房主') + ' · ' + people[seat].name,
       message: game === 'mafia' ? '对方将可以管理座位、开局和解散房间。已选模型将清空。' : '对方将可以管理座位、开局和解散房间。云端模型将改为本地策略。', action: '转让房主',
@@ -323,8 +347,8 @@ export function createRoomTable({
       message: '该座位将由 AI 接替。', action: '移出玩家',
     })) return
     if (ticket !== data.ticket) return notice(t('座位已变化，请确认最新房间'))
-    if (action === 'fill') return withButton(btn, () => guard(() => send('start', { ticket, fill: true })))
-    withButton(btn, () => guard(() => send(action, { seat, ticket, closeVersion, ready: !people[data.me].ready })))
+    if (action === 'fill') return withButton(btn, () => guard(() => send('start', { ticket, fill: true, points })))
+    withButton(btn, () => guard(() => send(action, { seat, ticket, closeVersion, points: action === 'start' ? points : undefined, ready: !people[data.me].ready })))
   }
   panel.onsubmit = (e) => {
     e.preventDefault()
@@ -389,7 +413,7 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
   $('room-reset').onclick = () => {
     const { phase, closeVersion } = table.data
     return withButton($('room-reset'), () => guard(async () => {
-      if (phase === 'finished' || await confirmReset()) await table.send('reset', { closeVersion })
+      if (phase === 'finished' || await confirmReset(table.data)) await table.send('reset', { closeVersion })
     }))
   }
   $('room-resume').onclick = () => withButton($('room-resume'), () => guard(() => table.send('resume')))

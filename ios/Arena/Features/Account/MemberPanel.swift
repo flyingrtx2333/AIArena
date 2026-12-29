@@ -99,6 +99,9 @@ struct MemberPanel: View {
   private var account: PlayerAccount { library.account }
   @State private var busy = false
   @State private var identifier = ""
+  @State private var loginCode = ""
+  @State private var useCode = false
+  @State private var resend = Date.distantPast
   @State private var password = ""
   @State private var name = ""
   @State private var avatar = ""
@@ -202,29 +205,60 @@ struct MemberPanel: View {
       appleButton("login")
       HStack {
         Rectangle().frame(height: 1)
-        Text(tr("已有网页账号", "Existing web account")).fixedSize()
+        Text(useCode ? tr("邮箱登录 / 注册", "Email sign in / Join") : tr("账号登录", "Sign in")).fixedSize()
         Rectangle().frame(height: 1)
       }
       .foregroundStyle(Color.dim).font(.footnote)
       VStack(spacing: 0) {
-        TextField(tr("邮箱或站主账号", "Email or owner username"), text: $identifier)
+        TextField(useCode ? tr("邮箱", "Email") : tr("邮箱或站主账号", "Email or owner username"), text: $identifier)
           .textContentType(.username).keyboardType(.emailAddress)
           .textInputAutocapitalization(.never).autocorrectionDisabled().padding()
         Divider()
-        SecureField(tr("密码", "Password"), text: $password).textContentType(.password).padding()
+        if useCode {
+          HStack {
+            TextField(tr("邮箱验证码", "Email code"), text: $loginCode)
+              .keyboardType(.numberPad).textContentType(.oneTimeCode)
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+              let seconds = max(0, Int(ceil(resend.timeIntervalSince(clock.date))))
+              Button(seconds > 0 ? "\(seconds)s" : tr("发送验证码", "Send code")) {
+                work {
+                  let data = try await account.post("member/code", [
+                    "email": identifier.trimmingCharacters(in: .whitespacesAndNewlines), "purpose": "login",
+                  ])
+                  resend = Date().addingTimeInterval(max(60, data["retry"].double))
+                }
+              }.disabled(seconds > 0 || !identifier.contains("@"))
+            }
+          }.padding()
+        } else {
+          SecureField(tr("密码", "Password"), text: $password).textContentType(.password).padding()
+        }
       }.plate(14)
       Button {
         work {
-          let login = PlayerAccount.passwordLogin(identifier, password: password)
-          _ = try await account.post(login.path, login.body, login: true)
+          if useCode {
+            _ = try await account.post("member/login", [
+              "email": identifier.trimmingCharacters(in: .whitespacesAndNewlines), "code": loginCode,
+            ], login: true)
+          } else {
+            let login = PlayerAccount.passwordLogin(identifier, password: password)
+            _ = try await account.post(login.path, login.body, login: true)
+          }
+          loginCode = ""
           password = ""
           try await refresh()
         }
       } label: {
-        Text(tr("登录", "Sign in")).frame(maxWidth: .infinity, minHeight: 36)
+        Text(useCode ? tr("登录 / 注册", "Sign in / Join") : tr("登录", "Sign in"))
+          .frame(maxWidth: .infinity, minHeight: 36)
       }
       .buttonStyle(.borderedProminent).disabled(
-        identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+        identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (useCode ? loginCode.count != 6 : password.isEmpty))
+      Button(useCode ? tr("密码 / 站主登录", "Password / Site owner") : tr("验证码登录 / 注册", "Email code / Join")) {
+        useCode.toggle()
+        loginCode = ""
+        password = ""
+      }
       Text(
         tr(
           "已有账号请先用邮箱登录，再绑定 Apple，以保留原有记录。",
@@ -246,6 +280,16 @@ struct MemberPanel: View {
             Text(account.profile["email"].text).font(.subheadline).foregroundStyle(Color.dim)
           }
         }
+      }
+      if account.isOwner {
+        NavigationLink { CreditReport(account: account) } label: {
+          Label(tr("经营看板", "Business dashboard"), systemImage: "chart.bar")
+        }.accessibilityIdentifier("credit-report")
+        NavigationLink { CreditAdmin(account: account) } label: {
+          Label(tr("积分与 Pro 试用管理", "Credits and Pro trials"), systemImage: "person.2")
+        }
+      } else {
+        CreditWallet(account: account)
       }
       VStack(spacing: 14) {
         TextField(tr("昵称", "Nickname"), text: $name).textInputAutocapitalization(.never)

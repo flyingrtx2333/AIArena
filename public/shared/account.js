@@ -1,3 +1,4 @@
+import { creditBadge, memberCredits } from './credits.js'
 import { finishApple, mountCloud } from './member-cloud.js'
 import { escHtml as esc } from './model-text.js'
 import { avatars, avatarStyle } from './avatars.js'
@@ -13,6 +14,7 @@ const titles = {
   'password-login': '密码登录',
   reset: '找回密码',
   home: '个人中心',
+  credits: english ? 'Credits' : '我的积分',
   profile: '编辑资料',
   security: '登录与安全',
   password: '修改密码',
@@ -46,6 +48,7 @@ function memberHome(profile, hasRooms) {
       <small translate="no" title="${esc(profile.email)}">${esc(profile.email)}</small>
       <small><span>加入于 ${new Date(profile.created * 1000).toLocaleDateString(english ? 'en' : 'zh-CN')}</span><span class="apple-linked" hidden></span></small>
     </div></div>
+    <div class="member-credits" aria-live="polite"></div>
     <div class="library-nav" role="group" aria-label="个人中心">
       ${hasRooms ? tab('rooms', '我的房间', true) : ''}
       ${tab('saved', english ? 'Saved' : '收藏', !hasRooms)}
@@ -201,7 +204,10 @@ export function account(summary, loadNavigation) {
     }
   }
   updateIdentity()
-  if (profile?.member) dialog.classList.add('member-center')
+  if (profile?.member) {
+    dialog.classList.add('member-center')
+    api('member/credits', {}).then(w => { if (!dialog.open) creditBadge(button, w) }).catch(() => {})
+  }
   if (ownerView) {
     dialog.classList.add('owner-center')
     const warm = () => loadCenter().catch(() => {}) // Opening the dialog handles errors.
@@ -284,6 +290,7 @@ export function account(summary, loadNavigation) {
     if (page === 'setup')
       return `<form>${input('login-name', '站主账号名', 'required autocomplete="username" maxlength="32"', profile?.username || 'arena')}
       ${initial ? '' : current()}${pair()}${primary('保存并进入大厅')}</form>`
+    if (page === 'credits') return '<div class="member-credits" aria-live="polite"></div>'
     if (page === 'home') return memberHome(profile, !!summary.roomGames?.length)
     if (page === 'security')
       return `<div class="account-menu">
@@ -348,6 +355,8 @@ export function account(summary, loadNavigation) {
       }
     } else if (page === 'reset') back = go('password-login', '‹ 返回登录')
     content.innerHTML = back + forms()
+    const credits = content.querySelector('.member-credits')
+    if (credits) memberCredits(credits, api, button, page === 'credits')
     mountCloud({ page, content, api, reload, run }).catch(e => {
       if (token === version) message(e.message)
     })

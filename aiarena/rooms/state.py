@@ -3,6 +3,7 @@
 import hashlib
 import secrets
 
+from aiarena.billing import pricing
 from aiarena.contracts import RoomGame
 from aiarena.models import model_names
 from aiarena.models.catalog import MODELS
@@ -46,6 +47,7 @@ def _public_options(options):
 def _models(room):
     options = {"local": "本地策略"} if _default_model(room["game"]) == "local" else {}
     if _host(room) != "owner" or room.get("creator", "owner") != "owner":
+        options.update(pricing.routes(room))
         return options
     options.update({k: v for k, v in MODELS.copy().items() if "|" in k})
     return options

@@ -312,6 +312,7 @@ struct CouncilRoom: View {
         seatLabel: seatLabel(key),
         currentModel: room["models"][key].text,
         options: room["options"],
+        offers: room["offers"], pro: room["credit"]["pro"].flag,
         canSwap: canEditLobby,
         canApplyAll: canEditLobby && room["models"].keys.count > 1,
         onPick: { modelKey, applyAll in
@@ -326,7 +327,7 @@ struct CouncilRoom: View {
       )
     }
     .confirmationDialog(
-      tr("结束当前对局并返回选人？", "End this match and return to the lobby?"),
+      ArenaCredits.ending(room, fallback: tr("结束当前对局并返回选人？", "End this match and return to the lobby?")),
       isPresented: $confirmingReset, titleVisibility: .visible
     ) {
       Button(tr("返回选人", "Back to lobby"), role: .destructive) {
@@ -701,6 +702,7 @@ struct CouncilRoom: View {
               if p["host"].flag { return tr("房主", "Host") }
               return p["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready")
             }
+            if room["offers"][room["models"][key].text].exists { return room["models"][key].text }
             return p["detail"].text.isEmpty ? (invalid ? tr("请先选择模型", "Select a model") : "AI") : p["detail"].text
           }()
 
@@ -749,6 +751,7 @@ struct CouncilRoom: View {
             }
             .buttonStyle(.plain)
             .disabled(!(host && isAI))
+            .accessibilityIdentifier("room-seat-" + key)
 
             if host {
               if p["host"].flag {
@@ -814,6 +817,7 @@ struct CouncilRoom: View {
       .padding(.top, 2)
 
       if host {
+        RoomCreditLine(credit: room["credit"]) { onAction("claimCredits", [:]) }
         let label = hasInvalidModel
           ? tr("请选择大模型或邀请真人", "Select models or invite friends")
           : canFill
@@ -824,10 +828,10 @@ struct CouncilRoom: View {
                 ? tr("等待好友准备", "Waiting for ready")
                 : tr("开始游戏", "Start game")
         FlagGoldButton(
-          title: label,
+          title: ArenaCredits.start(label, room),
           minHeight: 48,
           fontSize: 16,
-          disabled: hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
+          disabled: !room["credit"]["error"].text.isEmpty || hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
         ) {
           onAction("start", canFill ? ["fill": true] : [:])
         }

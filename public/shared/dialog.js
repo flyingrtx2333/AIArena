@@ -119,11 +119,15 @@ export function confirmRemoveProvider(name) {
   })
 }
 
-export function confirmReset() {
+export function confirmReset(room) {
+  const refund = room?.refundPoints ?? room?.heldPoints
   return confirmAction({
     symbol: 'stop',
     title: '中止本局？',
-    message: '本局进度将清除，所有人返回选人界面。',
+    message: room?.heldPoints ? (room.refundable
+      ? (english ? 'Refund ' + refund + ' credits and return to the lobby.' : '故障中止将退回 ' + refund + ' 积分，全员返回选人。')
+      : (english ? 'Ending now costs ' + room.heldPoints + ' credits.' : '主动中止将扣除 ' + room.heldPoints + ' 积分，全员返回选人。'))
+      : '本局进度将清除，所有人返回选人界面。',
     action: '中止并返回',
   })
 }

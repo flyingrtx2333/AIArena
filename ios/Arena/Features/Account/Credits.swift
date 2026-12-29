@@ -1,0 +1,224 @@
+import SwiftUI
+
+enum ArenaCredits {
+  static func amount(_ value: Int) -> String {
+    tr("\(value) 积分", "\(value) credits")
+  }
+
+  static func start(_ title: String, _ room: Field) -> String {
+    let points = room["credit"]["points"].int
+    return points > 0 ? title + " · " + amount(points) : title
+  }
+
+  static func ending(_ room: Field, fallback: String) -> String {
+    guard room["phase"].text == "playing", room["heldPoints"].int > 0 else { return fallback }
+    let key = room["refundable"].flag && room["refundPoints"].exists ? "refundPoints" : "heldPoints"
+    let amount = amount(room[key].int)
+    return room["refundable"].flag
+      ? tr("结束故障对局并退回 \(amount)？", "End this interrupted match and refund \(amount)?")
+      : tr("主动结束将扣除 \(amount)，继续？", "Ending now costs \(amount). Continue?")
+  }
+
+  static func entry(_ row: Field) -> String {
+    let title: String
+    switch row["kind"].text {
+    case "welcome": title = tr("新人领取", "Welcome")
+    case "weekly": title = tr("每周补充", "Weekly refill")
+    case "hold": title = tr("开局冻结", "Reserved")
+    case "settle": title = tr("已结算", "Settled")
+    case "refund": title = tr("故障退回", "Refund")
+    case "grant": title = tr("Pro 试用", "Pro trial")
+    case "revoke": title = tr("取消试用", "Trial cancelled")
+    default: title = tr("试用到期", "Trial expired")
+    }
+    switch row["game"].text {
+    case "mafia": return tr("狼人杀", "Mafia") + " · " + title
+    case "junqi": return tr("四国军棋", "Junqi") + " · " + title
+    default: return title
+    }
+  }
+}
+
+struct RoomCreditLine: View {
+  let credit: Field
+  let claim: () -> Void
+  var body: some View {
+    if credit.exists {
+      VStack(alignment: .leading, spacing: 4) {
+        HStack {
+          Label((credit["pro"].flag ? "Pro · " : "") + tr("余额 ", "Balance ") + String(credit["balance"].int),
+                systemImage: "circle.hexagongrid.fill")
+          Spacer()
+          if credit["reward"].int > 0 {
+            Button(tr("领取", "Claim") + " +\(credit["reward"].int)", action: claim)
+              .buttonStyle(.bordered).tint(Color.sand).accessibilityIdentifier("room-claim")
+          } else if credit["error"].text.isEmpty, credit["points"].int > 0 {
+            Text(tr("开局后 ", "After start ") + String(credit["balance"].int - credit["points"].int))
+          }
+        }
+        if !credit["error"].text.isEmpty {
+          Text(credit["error"].text).foregroundStyle(.orange)
+        }
+      }.font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(Color.sand)
+    }
+  }
+}
+
+struct CreditWallet: View {
+  let account: PlayerAccount
+  @State private var wallet = Field()
+  @State private var entries: [Field] = []
+  @State private var more = false
+  @State private var busy = false
+  @State private var error = ""
+  @State private var expanded = false
+
+  private func load(_ operation: String = "read", before: Int = 0) async {
+    guard !busy else { return }
+    busy = true
+    defer { busy = false }
+    error = ""
+    do {
+      let data = try await account.post("member/credits", ["operation": operation, "before": before])
+      wallet = data
+      entries = (before == 0 ? [] : entries) + data["entries"].rows
+      more = data["more"].flag
+      if operation == "claim" { expanded = true }
+    } catch { self.error = error.localizedDescription }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Label(tr("我的积分", "Credits"), systemImage: "circle.hexagongrid.fill")
+        if wallet["pro"].flag { Text("Pro").foregroundStyle(Color.sand) }
+        Spacer()
+        if wallet.exists { Text(String(wallet["balance"].int)).font(.title2.bold()).foregroundStyle(Color.sand) }
+        if busy { ProgressView() }
+        else {
+          Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+            .accessibilityLabel(tr("刷新", "Refresh"))
+        }
+      }
+      if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+      if wallet.exists {
+        let gift = wallet["gift"].int, trial = wallet["trial"].int, frozen = wallet["frozen"].int
+        Text(tr("赠分 \(gift)   ·   Pro \(trial)   ·   冻结 \(frozen)", "Free \(gift)   ·   Pro \(trial)   ·   Held \(frozen)"))
+          .font(.subheadline).foregroundStyle(Color.dim)
+        if wallet["pro"].flag {
+          Text(tr("试用至 ", "Trial ends ") + Date(timeIntervalSince1970: wallet["until"].double).formatted(date: .numeric, time: .shortened))
+            .font(.caption)
+        }
+        if wallet["reward"].int > 0 {
+          let label = wallet["welcome"].flag ? tr("领取新人积分", "Claim welcome credits") : tr("领取每周补充", "Claim weekly refill")
+          Button { Task { await load("claim") } } label: {
+            Text(label + " +\(wallet["reward"].int)").frame(maxWidth: .infinity, minHeight: 34)
+          }.buttonStyle(.borderedProminent).accessibilityIdentifier("wallet-claim")
+        }
+        Text(tr("赠分仅限基础模型，每周一可补至 150 分", "Free credits cover basic models. Refill to 150 on Mondays."))
+          .font(.caption).foregroundStyle(Color.dim)
+        DisclosureGroup(tr("积分明细", "Activity"), isExpanded: $expanded) {
+          ForEach(entries, id: \.sequence) { row in
+            let delta = row["amount"].int
+            HStack {
+              VStack(alignment: .leading) {
+                Text(ArenaCredits.entry(row))
+                Text(Date(timeIntervalSince1970: row["stamp"].double), format: .dateTime.month().day().hour().minute())
+                  .font(.caption).foregroundStyle(Color.dim)
+              }
+              Spacer()
+              Text(delta == 0 ? "—" : String(format: "%+d", delta))
+                .foregroundStyle(delta > 0 ? Color.mint : Color.white)
+            }.font(.subheadline).padding(.vertical, 5)
+          }
+          if entries.isEmpty { Text(tr("暂无记录", "No activity")).foregroundStyle(Color.dim) }
+          if more {
+            Button(tr("更早记录", "Older activity")) { Task { await load(before: entries.last?.sequence ?? 0) } }
+          }
+        }
+      }
+    }.monospacedDigit().padding(14).plate(14).disabled(busy).task(id: account.ref) { await load() }
+  }
+}
+
+private extension Field {
+  var sequence: Int { self["seq"].int }
+}
+
+struct CreditAdmin: View {
+  let account: PlayerAccount
+  @State private var list = Field()
+  @State private var query = ""
+  @State private var pending = Field()
+  @State private var confirming = false
+  @State private var busy = false
+  @State private var error = ""
+
+  private func load(_ page: Int, update: Field = Field()) async {
+    guard !busy else { return }
+    busy = true
+    defer { busy = false }
+    error = ""
+    do {
+      if update.exists {
+        _ = try await account.post("member/credits", [
+          "operation": update["credit"]["pro"].flag ? "revoke" : "grant", "id": update["id"].text,
+        ])
+      }
+      list = try await account.post("member/users", ["query": query, "page": page])
+    } catch { self.error = error.localizedDescription }
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        NavigationLink {
+          CreditReport(account: account)
+        } label: {
+          Label(tr("经营看板", "Business dashboard"), systemImage: "chart.bar")
+          Spacer()
+          Image(systemName: "chevron.right")
+        }.accessibilityIdentifier("credit-report")
+        Divider()
+        if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+        HStack {
+          TextField(tr("昵称或邮箱", "Name or email"), text: $query)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .onSubmit { Task { await load(1) } }
+          Button(tr("搜索", "Search")) { Task { await load(1) } }
+        }.padding(12).plate(12)
+        ForEach(list["users"].rows.indices, id: \.self) { i in
+          let user = list["users"][i]
+          let pro = user["credit"]["pro"].flag
+          HStack {
+            VStack(alignment: .leading) {
+              Text(user["name"].text)
+              Text(user["email"].text).lineLimit(1).font(.caption).foregroundStyle(Color.dim)
+              Text(ArenaCredits.amount(user["credit"]["balance"].int)).font(.caption)
+            }
+            Spacer()
+            Button(pro ? tr("取消试用", "Revoke") : tr("赠送 Pro", "Grant Pro")) {
+              pending = user
+              confirming = true
+            }.buttonStyle(.bordered)
+          }
+        }
+        let page = list["page"].int
+        HStack {
+          Button(tr("上一页", "Previous")) { Task { await load(page - 1) } }.disabled(page < 2)
+          Spacer()
+          Button(tr("下一页", "Next")) { Task { await load(page + 1) } }.disabled(page * list["size"].int >= list["found"].int)
+        }
+      }.padding().disabled(busy)
+    }
+    .navigationTitle(tr("积分管理", "Credit management"))
+    .overlay { if busy { ProgressView() } }
+    .task { await load(1) }
+    .confirmationDialog(pending["name"].text + " · " + pending["email"].text, isPresented: $confirming, titleVisibility: .visible) {
+      Button(pending["credit"]["pro"].flag ? tr("取消试用并收回剩余试用积分", "Revoke trial and unused credits")
+        : tr("赠送 30 天 Pro 和 3000 试用积分", "Grant 30 days of Pro and 3,000 credits")) {
+        Task { await load(list["page"].int, update: pending) }
+      }
+    }
+  }
+}

@@ -698,3 +698,17 @@
   color: #82eaff;
   background: #ffffff0e;
 }
+
+.credit-badge { color: #ffd38b; font: 600 12px/1.4 var(--font); white-space: nowrap; }
+@media (max-width: 680px) { #account .credit-badge { display:none } }
+.member-credits { font-variant-numeric: tabular-nums; font-size:14px; padding-block:8px; }
+.member-home .member-credits { min-height: 54px; } /* Reserve one action row while the balance loads. */
+.wallet-line, .wallet-split, .wallet-items > div { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap }
+#login .member-credits button { padding:8px 0; color:var(--link); font-size:13px; min-height:38px }
+#login .member-credits [data-claim] { padding-inline:12px; border-radius:9px; background:#f6ce89; color:#201905; font-weight:650 }
+#login .member-credits [data-page]:first-child, .wallet-line strong { font-size:17px; color:#ffd38b; font-weight:650 }
+.wallet-line strong { font-size:24px }
+.wallet-split { padding-top:14px }
+.member-credits p, .wallet-items time { display:block; color:var(--muted); font-size:12px; line-height:1.6 }
+.wallet-items > div { border-top:1px solid var(--stroke); padding:10px 0 }
+.wallet-items b { color:var(--link) }

@@ -310,7 +310,7 @@ const editor = createMarkEditor(data => guard(async () => {
   sound.cue('pick', 0.45, 1.2)
 }))
 async function returnToLineup(closeVersion = table.data.closeVersion) {
-  if (st.result || await confirmReset()) return table.send('reset', { closeVersion })
+  if (st.result || await confirmReset(table.data)) return table.send('reset', { closeVersion })
 }
 $('room-reset').onclick = () => {
   const { paused, closeVersion } = table.data

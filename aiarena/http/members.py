@@ -1,7 +1,9 @@
 """Profile pictures, sign-in and member sessions."""
 
+import time
 from urllib.parse import parse_qs
 
+from aiarena.billing import budget, report, wallet
 from aiarena.identity import members, player_identity
 
 
@@ -39,6 +41,8 @@ def apple_return(request):
 
 def post(request, body):
     access = request.server.access
+    if request.path == "/api/member/credits":
+        return credits(request, body)
     if request.path.startswith("/api/member/"):
         try:
             code, result, cookie = request.server.players.request(
@@ -46,6 +50,11 @@ def post(request, body):
             )
         except members.Limit as exc:
             return request.send({"error": str(exc), "retry": exc.retry}, 429)
+        if request.path == "/api/member/users" and code == 200 and result.get("users"):
+            rooms = request.app.private_rooms
+            with rooms.lock:
+                for row in result["users"]:
+                    row["credit"] = wallet.balance(rooms.db, row["id"])
         return request.send(result, code, cookie=cookie)
     if request.path in ("/api/login", "/api/account"):
         code, result, cookie = access.authenticate(request, body, change=request.path == "/api/account")
@@ -54,3 +63,52 @@ def post(request, body):
         request.server.players.logout(access, request)
         return request.send({"ok": True}, cookie=access.logout(request))
     return request.send({}, 404)
+
+
+def credits(request, body):
+    """Resolve the payer from the authenticated session on every request."""
+    players = request.server.players
+    access = request.server.access
+    rooms = request.app.private_rooms
+    operation = body.get("operation", "read")
+    identity = network = None
+    if access.role(request) == "owner":
+        if operation not in ("summary", "samples", "setBudget", "read", "grant", "revoke"):
+            return request.send({}, 403)
+        player = body.get("id")
+        if operation not in ("summary", "samples", "setBudget"):
+            with players.lock:
+                if not isinstance(player, str) or not players.db.execute(
+                    "SELECT 1 FROM players WHERE id=?", (player,)
+                ).fetchone():
+                    raise ValueError("用户不存在")
+    else:
+        me = players.profile(access, request)
+        if not me or operation not in ("read", "claim") or "id" in body:
+            return request.send({}, 403)
+        player = me["id"]
+        ip = request.client_address[0]
+        if access.edge_key:
+            ip = request.headers.get("X-Real-IP", ip)
+        identity = players.tag("welcome", me["email"])
+        network = players.tag("credit-limit", ip)
+    with rooms.lock, rooms.db:
+        rooms.expire(time.time())
+        if operation == "summary":
+            result = wallet.summary(rooms.db, days=body.get("days", 7), game=body.get("game", ""),
+                                    code=body.get("code", ""), page=body.get("page", 1))
+        elif operation == "setBudget":
+            now = int(time.time())
+            budget.update(rooms.db, body.get("limitFen"), body.get("version"), now)
+            result = budget.overview(rooms.db, now)
+        elif operation == "samples":
+            result = report.samples(rooms.db)
+        else:
+            result = wallet.read(rooms.db, player, operation, identity=identity, network=network,
+                                 before=body.get("before", 0))
+    if operation == "summary":
+        with players.lock:
+            for item in result["matches"]:
+                row = players.db.execute("SELECT name FROM players WHERE id=?", (item.pop("player"),)).fetchone()
+                item["name"] = row[0] if row else ""
+    return request.send(result)

@@ -10,7 +10,8 @@ def close_version(room):
     # A stale confirmation must not end a different match. Turns in the same
     # match, however, should not invalidate the host's confirmation.
     tag = room.get("matchTag", room["id"]) if room["phase"] == "playing" else room["ticket"]
-    return _hash(room["phase"] + ":" + tag)
+    # A refund confirmation cannot also authorize a charge after a resume.
+    return _hash(room["phase"] + ":" + tag + (":refund" if room.get("creditFailure") else ""))
 
 
 def accounts(room):
@@ -27,12 +28,12 @@ def _headers(db, cutoff):
     rows = db.execute("""
         SELECT id, updated, json_extract(data, '$.game', '$.code', '$.phase', '$.paused',
             '$.creator', '$.manager', '$.members', '$.models', '$.ticket', '$.matchTag',
-            '$.created_at', '$.finished_at', '$.last_ended_at')
+            '$.created_at', '$.finished_at', '$.last_ended_at', '$.charge', '$.creditFailure')
         FROM rooms WHERE updated >= ? ORDER BY updated DESC
     """, (cutoff,))
     for rid, updated, raw in rows:
         (game, code, phase, paused, creator, manager, members, models, ticket, tag,
-         created, finished, previous) = json.loads(raw)
+         created, finished, previous, charge, refundable) = json.loads(raw)
         if game not in GAMES:
             continue
         header = dict(id=rid, game=game, creator=creator or "owner", manager=manager or "owner",
@@ -40,7 +41,10 @@ def _headers(db, cutoff):
         seat = _seat(header, _host(header))
         host = members[seat]
         header["account"] = accounts(header).get(seat)
-        header["version"] = close_version(dict(id=rid, phase=phase, ticket=ticket, matchTag=tag or rid))
+        header["version"] = close_version(dict(id=rid, phase=phase, ticket=ticket, matchTag=tag or rid,
+                                               creditFailure=refundable))
+        if charge and phase == "playing":
+            header.update(heldPoints=charge, refundable=bool(refundable))
         header["row"] = dict(id=rid, code=code, game=game, title=GAMES[game].title,
                              phase=phase, paused=bool(paused), hostName=host["name"],
                              hostAvatar=host.get("avatar"), createdAt=created,

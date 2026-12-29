@@ -95,6 +95,11 @@ struct RoomPanel: View {
     defer { if !poll { busy = false } }
     do {
       var body: [String: Any] = ["action": action, "id": id, "ticket": room["ticket"].text]
+      if action == "claimCredits" {
+        _ = try await account.post("member/credits", ["operation": "claim"])
+        body["action"] = "read"
+      }
+      if action == "start", room["credit"].exists { body["points"] = room["credit"]["points"].int }
       if poll && action == "read" && !room["prompt"]["listenMs"].exists {
         body["seen"] = room["stamp"].text
       }
@@ -192,11 +197,11 @@ struct RoomPanel: View {
         activeRoomView
           .toolbar(.hidden, for: .navigationBar)
           .confirmationDialog(
-            closePrompt,
+            ArenaCredits.ending(room, fallback: closePrompt),
             isPresented: closeDialog(inRoom: true), titleVisibility: .visible
           ) { closeButton(id) }
           // The hall disappears when this destination is pushed. Keep the
-          // match poll on the visible screen so new actions arrive.
+          // match poll on the visible screen so AI turns and refunds arrive.
           .task(id: account.ref + id + String(phase == .active)) {
             guard phase == .active, account.signedIn, !id.isEmpty else { return }
             while !Task.isCancelled && !id.isEmpty {
@@ -220,7 +225,7 @@ struct RoomPanel: View {
         )
       }
       .confirmationDialog(
-        closePrompt,
+        ArenaCredits.ending(closingRoom, fallback: closePrompt),
         isPresented: closeDialog(inRoom: false), titleVisibility: .visible
       ) { closeButton(closingRoom["id"].text) }
       .onChange(of: account.ref) { _, _ in
@@ -563,7 +568,7 @@ struct RoomPanel: View {
       .clipShape(RoundedRectangle(cornerRadius: 11))
       .overlay(RoundedRectangle(cornerRadius: 11).stroke(.white.opacity(0.14)))
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.plain).accessibilityIdentifier("create-" + option.id)
   }
 
   @ViewBuilder private var activeRoomView: some View {

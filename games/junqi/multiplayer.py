@@ -5,6 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
+from aiarena.billing import metering
 from aiarena.rooms.state import (
     _desk,
     _hash,
@@ -296,10 +297,13 @@ def _perform(service, room, state, answers, current):
     models = _desk(room)
     allowed = _models(room)
     active = {s: m for s, m in models.items() if m in allowed}
-    with room_usage.scope(service, room, None, "互动", state["turn"] + 1):
+    with room_usage.scope(service, room, None, "互动", state["turn"] + 1), metering.capture(service, room) as record:
         performance, calls = junqi.reactions(state, answers, active, current)
-    if service.meter:
-        for s, entry in calls:
+        if record:
+            for s, entry in calls:
+                record(models[s], entry)
+    for s, entry in calls:
+        if service.meter:
             service.meter("junqi", models[s], entry)
     return performance
 

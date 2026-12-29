@@ -1,0 +1,45 @@
+import XCTest
+
+@testable import AIArena
+
+final class CreditTests: XCTestCase {
+  func testBudgetUsesWholeFen() {
+    XCTAssertEqual(ArenaCredits.budgetFen("0"), 0)
+    XCTAssertEqual(ArenaCredits.budgetFen("50"), 5000)
+    XCTAssertEqual(ArenaCredits.budgetFen(" 19.9 "), 1990)
+    XCTAssertEqual(ArenaCredits.budgetFen("8,01"), 801)
+    for amount in ["", "0.001", "-1", "1e2", "1000000", "1."] {
+      XCTAssertNil(ArenaCredits.budgetFen(amount))
+    }
+  }
+
+  func testStartOnlyShowsConfirmedCloudPrice() {
+    XCTAssertEqual(ArenaCredits.start("Start", Field()), "Start")
+    XCTAssertEqual(ArenaCredits.start("Start", Field(["credit": ["points": 0]])), "Start")
+    let premium = Field(["credit": ["points": 750, "balance": 3000]])
+    XCTAssertEqual(ArenaCredits.start("Start", premium), "Start · " + ArenaCredits.amount(750))
+  }
+
+  func testEndConfirmationMatchesServerHold() {
+    let normal = Field(["phase": "playing", "heldPoints": 100])
+    let failed = Field(["phase": "playing", "heldPoints": 100, "refundable": true])
+    let finished = Field(["phase": "finished", "heldPoints": 100])
+    let text = ArenaCredits.ending(normal, fallback: "Close")
+    let refund = ArenaCredits.ending(failed, fallback: "Close")
+    XCTAssertTrue(text.contains(ArenaCredits.amount(100)))
+    XCTAssertTrue(refund.contains(ArenaCredits.amount(100)))
+    XCTAssertNotEqual(text, refund)
+    let expired = Field(["phase": "playing", "heldPoints": 380, "refundable": true, "refundPoints": 80])
+    XCTAssertEqual(ArenaCredits.ending(expired, fallback: "Close"),
+                   tr("结束故障对局并退回 80 积分？", "End this interrupted match and refund 80 credits?"))
+    XCTAssertEqual(ArenaCredits.ending(finished, fallback: "Close"), "Close")
+    XCTAssertEqual(ArenaCredits.ending(Field(), fallback: "Close"), "Close")
+  }
+
+  func testLedgerLabels() {
+    let kinds = ["welcome", "weekly", "grant", "hold", "refund", "settle", "revoke", "expire"]
+    XCTAssertEqual(Set(kinds.map { ArenaCredits.entry(Field(["kind": $0])) }).count, kinds.count)
+    let row = Field(["kind": "refund", "game": "mafia"])
+    XCTAssertEqual(ArenaCredits.entry(row), tr("狼人杀 · 故障退回", "Mafia · Refund"))
+  }
+}

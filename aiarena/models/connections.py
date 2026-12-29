@@ -604,6 +604,7 @@ def read_stream(response, token, publish):
 # change the process-wide socket timeout or the settings of other games.
 request_deadline = ContextVar("request_deadline", default=None)
 request_observer = ContextVar("request_observer", default=None)
+usage_observer = ContextVar("usage_observer", default=None)
 
 
 def call(p, token, body=None, publish=None):
@@ -905,9 +906,19 @@ def chat(
         body["reasoning_effort"] = level
 
     def perform(payload):
-        if publish:
-            return call(p, token, payload, publish)
-        return call(p, token, payload)
+        # Account for every transport attempt, including a fallback inside
+        # one chat() call. No credentials or exchange bodies enter billing.
+        observe = usage_observer.get()
+        try:
+            reply = call(p, token, payload, publish) if publish else call(p, token, payload)
+        except Exception as exc:
+            if observe:
+                observe(p, model, getattr(exc, "usage", None), True)
+            raise
+        if observe:
+            result = reply if isinstance(reply, dict) else {}
+            observe(p, model, result.get("usage"), not result or bool(result.get("error")))
+        return reply
 
     def send(payload):
         if publish:

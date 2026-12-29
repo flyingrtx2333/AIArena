@@ -1,3 +1,4 @@
+import { creditReport } from './credit-report.js'
 import { cloudModelCount } from './model-text.js'
 import { mountVoiceProvider } from './owner-voice.js'
 import { confirmAction } from './dialog.js'
@@ -9,6 +10,7 @@ import { roomCode, roomPath } from './room-links.js'
 const pages = {
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
+  costs: [english ? 'Business dashboard' : '经营看板', 'M3 20h18M5 16v-4m6 4V5m6 11V9'],
   models: ['模型中心', 'M2 6h5m4 0h11M2 17h11m4 0h5M7 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
   gameOptions: [english ? 'Game AI' : '游戏 AI 设置', 'M7 6h10q3 0 4 5l1 6q0 4-4 2l-4-4h-4l-4 4q-4 2-4-2l1-6q1-5 4-5zM6 11h4m-2-2v4m7-1h.5m2-2h.5'],
   cast: ['模型形象', 'M3 8V4h4M17 4h4v4M3 16v4h4M17 20h4v-4M8 18a4 4 0 0 1 8 0M9 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
@@ -22,10 +24,11 @@ const pages = {
 const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`
 const format = n => n.toLocaleString('zh-CN')
 const stat = (name, value) => `<div><small>${name}</small><strong>${format(value)}</strong></div>`
-const actions = { suspend: '停用', enable: '恢复', revoke: '退出所有会话' }
+const actions = { grant: '赠送 Pro', cancelTrial: '取消试用', suspend: '停用', enable: '恢复', revoke: '退出所有会话' }
 
 function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
   panel.innerHTML = `<div class="oc-stats">${stats}</div>
+    <button class="cr-link" data-page="costs">${english ? 'Business dashboard' : '经营看板'} ↗</button>
     <div class="oc-filters">
       <input type="search" placeholder="搜索昵称或邮箱" aria-label="搜索昵称或邮箱" maxlength="254" autocomplete="off">
       <select aria-label="用户状态"><option value="all">全部用户</option><option value="enabled">正常</option>
@@ -61,11 +64,11 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
       if (!data.found) return
       list.innerHTML = `<div class="oc-user oc-columns"><span>用户</span><span>注册日期</span><span>会话</span><span>状态</span><span>操作</span></div>`
         + data.users.map((u, i) => `<div class="oc-user" data-row="${i}">
-          <div translate="no">${face(u.avatar)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div></div>
+          <div translate="no">${face(u.avatar)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small><small>${u.credit?.pro ? "Pro · " : ""}${u.credit?.balance ?? 0} 积分</small></div></div>
           <time>${new Date(u.created*1000).toLocaleDateString(english ? 'en-US' : 'zh-CN')}</time>
           <span>${u.devices}<span class="oc-mobile">${english ? (u.devices === 1 ? ' session' : ' sessions') : ' 个会话'}</span></span>
           <span class="${u.suspended?'oc-red':'oc-green'}">${u.suspended?'已停用':'正常'}</span>
-          <div>${u.devices ? '<button data-operation="revoke">退出会话</button>' : ''}
+          <div>${u.credit ? '<button data-operation="' + (u.credit.pro?'cancelTrial':'grant') + '">' + (u.credit.pro?'取消试用':'赠送 Pro') + '</button>' : ''}${u.devices ? '<button data-operation="revoke">退出会话</button>' : ''}
             ${u.suspended?'<button data-operation="enable">恢复</button>':'<button class="oc-red" data-operation="suspend">停用</button>'}
           </div></div>`).join('')
       const last = Math.ceil(data.found / data.size)
@@ -100,9 +103,11 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
     const operation = e.target.dataset.operation
     if (!operation || saving) return
     const user = results.users[e.target.closest('[data-row]').dataset.row]
-    const consequence = operation === 'suspend' ? '该用户将退出所有登录会话，恢复前不能登录。'
+    const trial = operation === 'grant' || operation === 'cancelTrial'
+    const consequence = trial ? (operation === 'grant' ? '发放 30 天 Pro 试用和 3000 试用积分。' : '收回剩余试用积分，已开局的阵容不受影响。')
+      : operation === 'suspend' ? '该用户将退出所有登录会话，恢复前不能登录。'
       : operation === 'revoke' ? '用户需要重新登录。' : '该用户可以重新登录。'
-    const question = english
+    const question = trial ? actions[operation] + ' · ' + user.name + ' · ' + user.email + '？' : english
       ? `${t(actions[operation])} · ${user.name}?`
       : operation === 'revoke' ? `让「${user.name}」退出所有登录会话？` : `确定${actions[operation]}「${user.name}」的账号？`
     if (!await confirmAction({
@@ -112,7 +117,8 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
     panel.inert = true
     e.target.setAttribute('aria-busy', 'true')
     try {
-      await api('member/users', {operation, id:user.id})
+      if (trial) await api('member/credits', {operation:operation === 'grant' ? 'grant' : 'revoke', id:user.id})
+      else await api('member/users', {operation, id:user.id})
       if (panel.isConnected) await load(results.page)
     } catch (e) { status.textContent = e.message }
     finally { saving = false; panel.inert = false; e.target.removeAttribute('aria-busy') }
@@ -184,7 +190,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
   async function show(page, state, home) {
     clear()
     const [title] = pages[page]
-    const refresh = ['home','rooms','users','films','gameOptions'].includes(page)
+    const refresh = ['home','rooms','users','costs','films','gameOptions'].includes(page)
     content.innerHTML = `<aside class="oc-side">
       <div class="oc-identity">${face(summary.account.avatar)}
         <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
@@ -248,6 +254,8 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       const [vendor, model] = state?.split('|') || []
       providers.open(summary.profiles, vendor, panel, model)
       dispose = providers.close
+    } else if (page === 'costs') {
+      await creditReport(panel, api)
     } else if (page === 'users') {
       dispose = userManager(panel, api, face, loading, state)
     } else if (page === 'owner') {

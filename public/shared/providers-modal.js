@@ -870,13 +870,23 @@ export function providerIconSvg(id) {
 const namespaces = /^(?:models|openai|anthropic|deepseek|google|xiaomi|tencent|qwen|nvidia|z-ai|moonshotai|minimax|bytedance-seed)\/(?=[^/]+$)/
 const searchKey = value => value.toLowerCase().replace(/[\s._:/-]/g, '')
 
-function pickerChoices(models, profiles, current, localName, assignments, owner = false) {
+function pickerChoices(models, profiles, current, localName, assignments, owner = false, offers, pro) {
   const choices = new Map()
   const counts = new Map()
   const keys = Object.keys(models).filter(key => key !== 'local')
   if (localName) keys.unshift('local')
   for (const key of keys) {
     const local = key === 'local'
+    if (!owner && !local && offers?.[key]) {
+      const offer = offers[key]
+      const brand = offer.brand
+      const label = BRAND_META[brand]?.label || (english ? 'AI players' : 'AI 选手')
+      const locked = offer.pro && !pro
+      const caption = key + (offer.pro ? ' · Pro' : '') + ' · ' + offer.points + (english ? ' credits' : ' 积分')
+      choices.set(key, { key, locked, provider:'other', name:key, caption, brand, label, keys:[key],
+        search:[key, label, ...assignments.filter(s => s.key === key).map(s => s.position)] })
+      continue
+    }
     if (!owner) {
       const { model } = describeModel(key, models, {})
       const brand = local ? '' : standIn(key) || (Object.hasOwn(characters, key) ? key : '') || matchModelBrand(model.replace(namespaces, ''))
@@ -962,7 +972,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
         ${modelCaption(x.provider, standIn(x.key) ? (english ? 'Via ' : '代演 · ') + x.caption : x.caption, 'mp-m-name', routeKey(x.key), priceId)}`
       : `<span class="mp-m-name">${escHtml(x.caption)}</span>`
     return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
-        data-mp="pick" data-key="${escHtml(x.key)}" aria-pressed="${active}">
+        data-mp="pick" ${x.locked ? 'disabled' : ''} data-key="${escHtml(x.key)}" aria-pressed="${active}">
       <span class="mp-m-main">
         ${main}
         ${active && !seats.some(s => s.current) ? check : ''}
@@ -1006,7 +1016,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     if (applyAll) {
       // Never apply an invisible seat's old choice after a search.
       const target = visible.length === 1 ? visible[0] : visible.find(item => item.key === selectedKey)
-      applyAll.disabled = !target
+      applyAll.disabled = !target || Boolean(target.locked)
       applyAll.dataset.choice = target?.key || ''
       applyAll.textContent = target ? applyAll.dataset.label + ' · ' + target.caption : applyAll.dataset.label
     }
@@ -1022,6 +1032,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     profiles = {},
     current = '',
     localName = '本地启发式引擎',
+    offers = null, pro = false,
     assignments: nextAssignments = [],
     pick,
     pickAll = null,
@@ -1040,7 +1051,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     onManage = isOwner ? nextManage : null
     assignments = nextAssignments
     routerQuotes = isOwner ? profiles?.openrouter?.prices : null
-    items = pickerChoices(models, isOwner ? profiles : {}, current, localName, assignments, isOwner)
+    items = pickerChoices(models, isOwner ? profiles : {}, current, localName, assignments, isOwner, offers, pro)
     const searchLabel = escHtml(t(isOwner ? '搜索形象或模型' : '搜索形象'))
     selectedKey = items.find(x => x.key === current)?.key || (!current ? items[0]?.key : '')
     root.setAttribute('aria-label', title)

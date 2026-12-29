@@ -214,9 +214,11 @@ struct ArmyRoom: View {
         GeometryReader { geo in
           let wide = vertical == .compact
           let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+          let panelHeight: CGFloat = waiting && room["credit"].exists
+            ? min(430, geo.size.height * 0.62) : (playing ? 222 : 246)
           let d = wide
             ? min(geo.size.height, geo.size.width * 0.51)
-            : min(geo.size.width - 6, 500, max(0, geo.size.height - (playing ? 222 : 246)))
+            : min(geo.size.width - 6, 500, max(0, geo.size.height - panelHeight))
           layout {
             if d >= 145 {
               boardView(d, faces: faces)
@@ -295,6 +297,7 @@ struct ArmyRoom: View {
         seatLabel: label,
         currentModel: room["models"][sKey].text,
         options: room["options"],
+        offers: room["offers"], pro: room["credit"]["pro"].flag,
         canSwap: waiting && !room["paused"].flag,
         canApplyAll: waiting && !room["paused"].flag && room["models"].keys.count > 1,
         onPick: { modelKey, applyAll in
@@ -320,7 +323,7 @@ struct ArmyRoom: View {
       }
     }
     .confirmationDialog(
-      tr("结束当前对局并返回选人？", "End this match and return to the lobby?"),
+      ArenaCredits.ending(room, fallback: tr("结束当前对局并返回选人？", "End this match and return to the lobby?")),
       isPresented: $confirmingReset, titleVisibility: .visible
     ) {
       Button(tr("返回选人", "Back to lobby"), role: .destructive) {
@@ -574,6 +577,7 @@ struct ArmyRoom: View {
               if p["host"].flag { return tr("房主", "Host") }
               return p["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready")
             }
+            if room["offers"][room["models"][key].text].exists { return room["models"][key].text }
             return p["detail"].text.isEmpty ? "AI" : p["detail"].text
           }()
 
@@ -627,6 +631,7 @@ struct ArmyRoom: View {
             }
             .buttonStyle(.plain)
             .disabled(!canPick)
+            .accessibilityIdentifier("room-seat-" + key)
 
             if host {
               if p["host"].flag {
@@ -656,7 +661,7 @@ struct ArmyRoom: View {
               }
             }
           }
-          .padding(.vertical, 10)
+          .padding(.vertical, room["credit"].exists ? 7 : 10)
           .overlay(alignment: .top) {
             Rectangle().fill(Color(rgb: 0xaacdff).opacity(0.22)).frame(height: 1)
           }
@@ -664,6 +669,7 @@ struct ArmyRoom: View {
       }
 
       if host {
+        RoomCreditLine(credit: room["credit"]) { onAction("claimCredits", [:]) }
         let label = hasInvalidModel
           ? tr("请更换已停用模型", "Replace disabled model")
           : canFill
@@ -674,11 +680,11 @@ struct ArmyRoom: View {
                 ? tr("等待好友准备", "Waiting for ready")
                 : tr("开始布阵", "Start deployment")
         FlagGoldButton(
-          title: label,
+          title: ArenaCredits.start(label, room),
           icon: "flag.fill",
           minHeight: 48,
           fontSize: 16,
-          disabled: hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
+          disabled: !room["credit"]["error"].text.isEmpty || hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
         ) {
           onAction("start", canFill ? ["fill": true] : [:])
         }
