@@ -183,7 +183,7 @@ class Intelligence(unittest.TestCase):
         pos = Board(masked(self.frames[21]))
         data = json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
         # 3 -> 7 on ply 5 is gone from the log. 18 -> 13 could still be a bomb.
-        self.assertFalse(any(7 in (row["起"], row["终"]) for row in data["战报"]))
+        self.assertFalse(any(7 in (row["起"], row["终"]) for row in data["时间线"]))
         self.assertIn("7无炸", data["已动敌子"])
         self.assertIn(13, data["已动敌子"])
 
@@ -196,7 +196,7 @@ class Intelligence(unittest.TestCase):
                 pos = Board(masked(state))
                 messages = facts.factual_messages(pos, pos.menu())
                 data = json.loads(messages[1]["content"])
-                self.assertEqual(len(data.get("战报", [])), min(10, state["turn"]))
+                self.assertEqual(len(data["时间线"]), min(10, state["turn"]))
                 self.assertEqual(messages[0]["content"], facts.SYSTEM)
                 menu = {}
                 for group, moves in data["合法行动"].items():

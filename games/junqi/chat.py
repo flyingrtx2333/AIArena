@@ -114,7 +114,8 @@ def send(room, seat, body):
         s for s, model in desk.items()
         if model in allowed and now - limits.get("ai" + s, 0) >= COOLDOWN
     ]
-    seats = social.listeners(st, models, line, eligible)
+    deciding = social.deciding(st, models)
+    seats = [s for s in social.listeners(st, models, line, eligible) if s != deciding]
     jobs = [(s, models[s]) for s in seats[: MAX_CALLS - limits.get("calls", 0)]]
     if jobs:
         for s, _ in jobs:
@@ -165,6 +166,7 @@ def _reply(target, model, message_id, when, service, room):
             and model in _models(live)
             and live["state"]["_talk_limits"]["ai" + target] == when
             and live["state"]["players"][target]["alive"]
+            and target != social.deciding(live["state"], _desk(live))
         ):
             return live
 

@@ -606,6 +606,7 @@ class Privacy(unittest.TestCase):
                 tuple(row["action"]), ai.menu_for(g.view(st, "A"))["B"][:2]
             )
 
+    @patch.object(ai.connections, "game_options", lambda: {})
     def test_no_comment_or_failed_reply_uses_board_text(self):
         st = g.create(0)
         for reply in ('{"move":1}', '{"move":1,"tactic":"<b>markup</b>"}', json.dumps({"move":1,"tactic":"第一行\n第二行"}), "Z|无效"):

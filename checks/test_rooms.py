@@ -997,69 +997,87 @@ class Table(unittest.TestCase):
             self.assertEqual(second["state"]["turn"], 0)
 
     def test_junqi_human_contact_response_is_metered_and_replayed(self):
+        import zlib
         from checks.test_junqi_strategy import scenario
 
         self.create("junqi", 4)
         model = "openai|gpt-6-luna"
-        billed = []
+        billed, prompts = [], []
         self.api.meter = lambda game, key, row: billed.append((game, key, row["output_tokens"]))
         with self.api.lock:
             table = self.api._load(self.rid)
-            st = scenario({0:"A旅长", 34:"B排长"})
+            st = scenario({114: "A工兵", 113: "D地雷", 116: "D排长", 118: "D旗"})
             st.update(phase="play")
-            table["models"]["B"] = model
+            st["players"]["D"]["revealed"] = True
+            table["models"].update(B=model, D=model)
             table.update(phase="playing", state=st)
             self.api._save(table)
+        speaking, respond = threading.Event(), threading.Event()
+        deciding, release = threading.Event(), threading.Event()
+        bot = self.api._bot
+
+        def until_next(room, task, models, **options):
+            if task[0] != "B":
+                raise ValueError("stop after the joint decision")
+            return bot(room, task, models, **options)
+
+        def speak(*args, **kwargs):
+            prompts.append(json.loads(kwargs["messages"][1]["content"]))
+            if len(prompts) == 1:
+                speaking.set()
+                respond.wait(4)
+                return '{"speech":"快来帮我","to":"B"}', {"completion_tokens": 41}
+            deciding.set()
+            release.wait(4)
+            return ('{"move":1,"reason":"私下判断","say":{"to":"东","text":"我够不到啊"}}',
+                    {"completion_tokens": 53})
+
         with (
             patch.dict(rooms.MODELS, {model: "GPT"}),
             patch("aiarena.models.connections.token_for", return_value=""),
-            patch("aiarena.models.connections.chat", return_value=(
-                '{"speech":"我刚放那儿的啊","expression":"cry","to":"A"}',
-                {"completion_tokens": 41},
-            )) as chat,
+            patch("aiarena.models.connections.chat", side_effect=speak) as chat,
+            patch.object(self.api, "_bot", side_effect=until_next),
         ):
             view = self.send(self.host)
-            # Hold chat until the next decision has begun. Both must see a
-            # committed move, while the client can already annotate a piece.
-            deciding, release = threading.Event(), threading.Event()
-            speaking, respond = threading.Event(), threading.Event()
-
-            def think(*args):
-                deciding.set()
-                release.wait(4)
-                raise ValueError
-
-            def speak(*args, **kwargs):
-                speaking.set()
-                respond.wait(4)
-                return chat.return_value
-
-            chat.side_effect = speak
-            with patch.object(self.api, "_bot", side_effect=think):
-                try:
-                    moved = self.send(self.host, "act", ticket=view["prompt"]["ticket"], choice="0-34")
-                    self.assertEqual(moved["state"]["turn"], 1)
-                    self.assertEqual(moved["state"]["active"], "B")
-                    self.assertTrue(speaking.wait(1) and deciding.wait(1))
-                    self.assertFalse(moved["state"]["chat"])
-                    self.send(self.host, "mark", markGame=moved["markGame"], piece="B30", ranks=["团长"])
-                    respond.set()
-                    for _ in range(100):
-                        latest = self.send(self.host)
-                        if latest["state"]["chat"]:
-                            break
-                        time.sleep(.01)
-                    self.assertEqual(latest["state"]["marks"][30]["ranks"], ["团长"])
-                finally:
-                    respond.set()
-                    release.set()
-                    self._junqi_wait()
-            chat.assert_called_once()
-            self.assertIn("你", chat.call_args.kwargs["messages"][-1]["content"])
-            self.assertEqual(billed, [("junqi", model, 41)])
-            self.assertEqual(latest["state"]["chat"][-1]["quip"], "我刚放那儿的啊")
-            self.assertEqual(latest["state"]["log"][0]["replies"][0]["seat"], "B")
-            self.assertNotIn("_books",latest["state"])
+            try:
+                moved = self.send(self.host, "act", ticket=view["prompt"]["ticket"], choice="114-113")
+                self.assertEqual((moved["state"]["turn"], moved["state"]["active"]), (1, "B"))
+                self.assertTrue(speaking.wait(2))
+                self.assertFalse(deciding.is_set())
+                self.assertFalse(moved["state"]["chat"])
+                self.send(self.host, "mark", markGame=moved["markGame"], piece="B30", ranks=["团长"])
+                respond.set()
+                self.assertTrue(deciding.wait(2))
+                latest = self.send(self.host)
+                self.assertEqual(latest["state"]["marks"][30]["ranks"], ["团长"])
+                self.assertEqual(latest["state"]["chat"][-1]["quip"], "快来帮我")
+                self.assertEqual(prompts[1]["时间线"][-1]["发言"], [
+                    {"谁": "队友东", "对谁": "我西", "原话": "快来帮我"}
+                ])
+            finally:
+                respond.set()
+                release.set()
+                latest = self._junqi_wait()
+            self.assertEqual(chat.call_count, 2)
+            self.assertEqual(billed, [("junqi", model, 41), ("junqi", model, 53)])
+            self.assertEqual([(m["seat"], m["to"], m["quip"]) for m in latest["state"]["chat"]],
+                             [("D", "B", "快来帮我"), ("B", "D", "我够不到啊")])
+            self.assertNotIn("私下判断", str(latest["state"]))
+            self.assertNotIn("_books", latest["state"])
+            with self.api.lock:
+                capture = self.api._load(self.rid)["capture"]
+                records = self.api.db.execute(
+                    "SELECT frame FROM junqi_frames WHERE capture=? AND turn IN (1,2) ORDER BY turn",
+                    (capture,),
+                ).fetchall()
+                first, second = [json.loads(zlib.decompress(row[0])) for row in records]
+                self.assertEqual(first["log"][0]["replies"][0]["quip"], "快来帮我")
+                self.assertEqual(second["log"][0]["report"]["quip"], "我够不到啊")
+                self.assertNotIn("私下判断", str([first, second]))
+                reason = self.api.db.execute(
+                    "SELECT thought FROM junqi_thoughts WHERE capture=? AND turn=2", (capture,)
+                ).fetchone()
+                self.assertEqual(reason[0], "私下判断")
 
     def test_junqi_correct_once_and_meter_both_calls(self):
         from games.junqi import ai

@@ -114,6 +114,8 @@ def bot(state, task, models, *, correction=False, allow_assist=True):
     if row["failed"] and not allow_assist:
         return None, row
     answer = {"move": row["action"], "order": memory.order(row)}
+    if row.get("reaction"):
+        answer["reaction"] = row["reaction"]
     if row["failed"]:
         # Only written if the room actually settles an assisted move. Do
         # not keep the old model plan or claim it chose the substitute.
@@ -156,16 +158,26 @@ def pause_reason(state, seat, failure):
 
 
 def reactions(state, answers, models, current):
-    """Resolve on an isolated copy. No lock is held during model I/O."""
-    seat = state["active"]
-    answer = answers[seat]
-    move = answer["move"] if isinstance(answer, dict) else answer
-    settled, _ = g.step(state, {seat: move})
+    """Use the committed ply when available. A sealed final move needs a preview."""
+    if answers is None:
+        settled = state
+        line = state["log"][0].get("report", {})
+        if line.get("quip"):
+            # The actor's words enter this scene once, as its opening line.
+            journal = state["_journal"]
+            settled = dict(
+                state,
+                _journal=[*journal[:-1], journal[-1][:6]],
+                _quips=state.get("_quips", [])[:-1],
+            )
+    else:
+        seat = state["active"]
+        answer = answers[seat]
+        move = answer["move"] if isinstance(answer, dict) else answer
+        settled, _ = g.step(state, {seat: move})
+        line = answer.get("reaction", {}) if isinstance(answer, dict) else {}
     lineup = {s: models.get(s, "玩家") for s in g.SEATS}
-    human = None
-    if seat not in models and isinstance(answer, dict) and answer.get("reaction"):
-        human = dict(answer["reaction"], seat=seat, turn=settled["turn"])
-    scene, calls = social.perform(settled, lineup, current, human=human)
+    scene, calls = social.after_move(settled, lineup, current, line)
     return (lineup, scene), calls
 
 

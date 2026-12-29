@@ -11,15 +11,23 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "move": {"type": "integer", "minimum": 1},
+        "say": {
+            "type": ["object", "null"],
+            "properties": {
+                "to": {"type": "string", "enum": ["南", "西", "北", "东", "全桌"]},
+                "text": {"type": "string", "maxLength": 18},
+            },
+            "required": ["to", "text"],
+            "additionalProperties": False,
+        },
         "reason": {"type": "string", "maxLength": 80},
         "mind": {
             "type": "array",
             "items": {"type": "string", "maxLength": 32},
             "maxItems": 3,
         },
-        "tactic": {"type": "string", "maxLength": 24},
     },
-    "required": ["move", "reason"],
+    "required": ["move", "say", "reason"],
     "additionalProperties": False,
 }
 
@@ -46,7 +54,7 @@ def _replay_reason(value):
 
 
 def live_response(text):
-    """Separate the private replay reason from the live arena response."""
+    """Only the settled journal can publish a line. A raw draft may have failed validation."""
     if not isinstance(text, str) or not text:
         return text, ""
     try:
@@ -54,10 +62,11 @@ def live_response(text):
     except ValueError:
         command = None
     if command is None:
-        return ("" if "reason" in text else text), ""
-    if "reason" not in command:
+        return ("" if "reason" in text or "say" in text else text), ""
+    if "reason" not in command and "say" not in command:
         return text, ""
-    reason = _replay_reason(command.pop("reason"))
+    command.pop("say", None)
+    reason = _replay_reason(command.pop("reason", ""))
     return json.dumps(command, ensure_ascii=False), reason
 
 
@@ -85,7 +94,7 @@ def unpack(text, calls, count):
     if command is None:
         raise ValueError("决策格式无效")
     fields = SCHEMA["properties"]
-    if command.keys() - fields.keys():
+    if command.keys() - fields.keys() - {"tactic"}:
         raise ValueError("未知决策字段")
     if type(command.get("move")) is not int:
         raise ValueError("move必须为整数")
@@ -97,8 +106,9 @@ def unpack(text, calls, count):
             command["reason"] = _replay_reason(command["reason"])
         except Exception:
             command["reason"] = ""
+    # Still accept older clients' spectator captions, never publish them as chat.
     if "tactic" in command:
-        command["tactic"] = orders.clean(command["tactic"], fields["tactic"]["maxLength"])
+        command["tactic"] = orders.clean(command["tactic"], 24)
     if "mind" in command:
         mind = command["mind"]
         if isinstance(mind, str):

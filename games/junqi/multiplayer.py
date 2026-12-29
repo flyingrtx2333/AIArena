@@ -3,7 +3,6 @@
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from functools import partial
 
 from aiarena.billing import metering
 from aiarena.rooms.state import (
@@ -19,7 +18,7 @@ from games.junqi import chat, deployment, engine, marks, memory, room_usage, soc
 from games.junqi import room as junqi
 
 wave_fields = ("deployments",)
-match_fields = (*wave_fields, "junqi_reaction")
+match_fields = (*wave_fields, "junqi_reaction", "junqi_listen")
 public_event_field = "outcome"
 
 
@@ -43,6 +42,18 @@ def disabled(room, task):
 
 
 def decide_turn(service, room, task, models):
+    # The single room worker finishes the last conversation before taking
+    # the next decision snapshot. The board was committed before any I/O.
+    if room.get("junqi_listen"):
+        _react(service, room)
+        with service.lock:
+            latest = service._load(room["id"])
+            if (not latest or latest["ticket"] != room["ticket"]
+                    or latest["paused"] or _desk(latest) != models):
+                return None
+            if latest.pop("junqi_listen", None):
+                service._save(latest)
+            room = latest
     # Publish one start per turn, including any retries. Never expose the ticket.
     rid = room["id"]
     marker = (room["ticket"], task[0], time.time())
@@ -90,6 +101,7 @@ def _decide_turn(service, room, task, models):
     def mark_assisted(latest):
         # This seat already selected a legal move using its own masked board.
         latest.pop("_after_commit", None)
+        latest.pop("junqi_listen", None)
         if pending_work(latest):
             _settle(latest, performance=(models, {"lines": [], "updates": {}}))
         latest["state"]["log"][0]["assisted"] = True
@@ -134,6 +146,7 @@ def surrender(room, seat, body):
     # This event is final as-is, with no AI reaction wave.
     state = engine.surrender(room["state"], seat, solo=mode == "team")
     room.update(state=state, answers={}, ticket=_new_ticket())
+    room.pop("junqi_listen", None)
     if state["result"]:
         room.update(phase="finished", paused=False)
         room.pop("pause_reason", None)
@@ -190,19 +203,21 @@ def resolve_wave(room, performance):
         room.pop("junqi_reaction", None)
         return junqi.resolve(before, answers, performance=performance)
 
-    # Adjudication, notes, the human's line and the next action ticket are
-    # committed together. An optional reaction never gates the next decision.
+    # Adjudication, notes and the actor's line are committed together.
     state = junqi.resolve(before, answers, performance=_silent(models))
     event = state["log"][0]
     if state["result"]:
         room["junqi_reaction"] = "finish"
         return None
     if event["enemy"] or event.get("report", {}).get("quip") or social.candidates(state, models)[0]:
-        room["_after_commit"] = partial(_react, before, answers)
+        if social.deciding(state, models):
+            room["junqi_listen"] = True
+        else:
+            room["_after_commit"] = _react
     return state
 
 
-def _react(before, answers, service, room):
+def _react(service, room):
     """Only merge public speech and social memory into the original live game."""
     models = _desk(room)
     turn = room["state"]["turn"]
@@ -216,7 +231,7 @@ def _react(before, answers, service, room):
     try:
         if not current():
             return
-        lineup, scene = _perform(service, room, before, answers, current)
+        lineup, scene = _perform(service, room, room["state"], None, current)
         if not scene["lines"] and not scene["updates"]:
             return
         with service.lock:
@@ -224,6 +239,10 @@ def _react(before, answers, service, room):
             if (not latest or latest.get("capture") != room["capture"]
                     or latest["phase"] != "playing" or _desk(latest) != models):
                 return
+            if room.get("junqi_listen"):
+                if latest["ticket"] != room["ticket"] or latest["paused"]:
+                    return
+                latest.pop("junqi_listen", None)
             state = latest["state"]
             event = next((e for e in state["log"] if e["turn"] == turn), None)
             if not event:
@@ -304,7 +323,8 @@ def _perform(service, room, state, answers, current):
     models = _desk(room)
     allowed = _models(room)
     active = {s: m for s, m in models.items() if m in allowed}
-    with room_usage.scope(service, room, None, "互动", state["turn"] + 1), metering.capture(service, room) as record:
+    turn = state["turn"] if answers is None else state["turn"] + 1
+    with room_usage.scope(service, room, None, "互动", turn), metering.capture(service, room) as record:
         performance, calls = junqi.reactions(state, answers, active, current)
         if record:
             for s, entry in calls:

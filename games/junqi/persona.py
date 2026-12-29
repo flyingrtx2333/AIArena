@@ -15,8 +15,11 @@ def owner(event):
 
 
 def threat(now, seat):
-    """Opponent who just beat our side or threatened our headquarters."""
+    """Opponent who beat our side, exposed our flag or threatened our HQ."""
     team = g.team(seat)
+    if any(s in team for s in now.get("reveal") or ()):
+        # A mutual kill can still cost us our commander and flag secrecy.
+        return now["enemy"] if now["seat"] in team else now["seat"]
     if now.get("hq") in ("gate", "miss") and owner(now) in team:
         return now["seat"]
     if now["outcome"] in ("攻克", "夺旗") and now["enemy"] in team:
@@ -155,13 +158,10 @@ def focus(data, now, seat, names, models, memory, parent, journal=()):
 
 
 def update(memory, now, seat, names, models, journal=()):
-    # Forget contradicted cues even for a silent observer, so the next quiet
-    # move cannot bring back the same stale impression.
+    # Older saves have ungrounded model-written labels. Keep factual encounters.
+    memory.pop("people", None)
     if now["enemy"] or now.get("hq") or now["out"] or now["reveal"]:
         memory.pop("mood", None)
-    if (opponent := threat(now, seat)) and opponent in memory.get("people", {}):
-        memory["people"] = memory["people"].copy()
-        del memory["people"][opponent]
     if not now["enemy"] or seat not in (now["seat"], now["enemy"]):
         return
     other = now["enemy"] if now["seat"] == seat else now["seat"]

@@ -14,7 +14,6 @@ INTEL = re.compile(
     r"消息|信息|情报|线索|发现|有啥|知道|局势|形势|战况|注意|危险|威胁|小心|看法|看出来|怎么看|谁强|大子|标记"
 )
 PIECE = re.compile(r"这[个颗枚子]|那[个颗枚子]|多大|什么子|是啥|是雷|是炸|39|40")
-PROMISE = re.compile(r"我来|我帮|我去|交给我|我会|我替|我给你|等我|答应|说好")
 FOLLOW = re.compile(
     r"然后呢|还有呢|后来呢|所以呢|哪[个颗枚]|你说的|真的吗|怎么说|接着说|凭啥|为啥|为什么|刚才|之前|上次|还记得|说好"
 )
@@ -22,28 +21,6 @@ FOLLOW = re.compile(
 
 def key(line):
     return line.get("id") or f"{line['turn']}:{line['seat']}"
-
-
-def coordination(state, seat):
-    """Recent public topics for the post-move conversation."""
-    ally = next(s for s in g.team(seat) if s != seat)
-    if not state["players"][ally]["alive"]:
-        return []
-    result = {}
-    for r in reversed(table.timeline(state)):
-        if state["turn"] - r["turn"] > 8:
-            break
-        speaker, text = r["seat"], r["quip"]
-        if speaker not in (seat, ally) or r.get("to") not in (None, seat, ally):
-            continue
-        if speaker == seat and PROMISE.search(text) and HELP.search(text):
-            result.setdefault("我曾谈到接应", r["turn"])
-        elif speaker == ally:
-            if HELP.search(text):
-                result.setdefault("队友谈到支援配合", r["turn"])
-            elif INTEL.search(text):
-                result.setdefault("队友关注敌情", r["turn"])
-    return [[turn, label] for label, turn in result.items()][:2]
 
 
 def _speech(line):
@@ -284,11 +261,6 @@ def direct(state, seat, models, names, question, history):
         social.get("mood") and state["turn"] - social.get("turn", 0) <= 12
     ):
         data["心情"] = social["mood"]
-    impression = social.get("people", {}).get(sender, {})
-    if impression.get("model") == models[sender] and (
-        not now or persona.threat(now, seat) != sender
-    ):
-        data["对他的旧印象，非事实"] = impression["note"]
     if not (intel or link or PIECE.search(topic) or FOLLOW.search(topic)):
         e = recent_encounter(state, seat, sender, models)
         if e and e["turn"] < state["turn"]:

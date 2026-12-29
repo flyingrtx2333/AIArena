@@ -7,11 +7,11 @@ import time
 import traceback
 import unicodedata
 
-from aiarena.models import connections, usage_audit
+from aiarena.models import connections, prompt_guard, usage_audit
 from aiarena.models.model_names import route_key
 from aiarena.models.router_pricing import metering
 from games.junqi import engine as g
-from games.junqi import facts, memory, orders, protocol, room_usage
+from games.junqi import facts, memory, orders, protocol, room_usage, table
 from games.junqi.banter import numbered_square, public_quip  # noqa: F401 - public API
 from games.junqi.dialogue import dialogue
 from games.junqi.tactics import Board, Position, home
@@ -146,10 +146,29 @@ def board_caption(src, dst, pos):
     return "沿铁路调动。" if len(pos.legal[src][dst]) > 2 else "调整阵位。"
 
 
-def _submit(row, position, menu, *, native, correction, publish, on_effort):
+def move_speech(say, state, dst, models):
+    """Validate a voluntary public line separately from the private move and reason."""
+    if not isinstance(say, dict) or not isinstance(say.get("text"), str):
+        return {}
+    text = say["text"]
+    if len(text) > 18 or prompt_guard.suspicious(text):
+        return {}
+    text = public_tactic(text, dst, speak=dialogue(models))
+    text = public_quip(text, str, state["log"], earlier=state.get("_quips", ()))
+    if not text:
+        return {}
+    if say.get("to") == "全桌":
+        return {"quip": text}
+    for side, name in g.NAMES.items():
+        if name == say.get("to") and side != state["active"] and state["players"][side]["alive"]:
+            return {"quip": text, "to": side}
+    return {}
+
+
+def _submit(row, position, menu, *, conversation, native, correction, publish, on_effort):
     seat = position.seat
     model = route_key(row["model"])
-    messages = facts.factual_messages(position, menu, correction=correction)
+    messages = facts.factual_messages(position, menu, correction=correction, conversation=conversation)
     platform, name = model.split("|", 1)
     opts = settings_for(model)
     effort = effort_for(model, opts)
@@ -257,7 +276,7 @@ def decide_turn(
     native=False,
     allow_assist=True,
 ):
-    """Banter is settled separately. Only the caller may retry a failed request."""
+    """One seat chooses its action, replay reason and optional words together."""
     start = time.monotonic()
     seat = state["active"]
     assignment = config["models"][seat]
@@ -292,6 +311,7 @@ def decide_turn(
                 row,
                 position,
                 menu,
+                conversation=table.at_turn(state),
                 native=native,
                 correction=correction,
                 publish=publish,
@@ -318,7 +338,13 @@ def decide_turn(
                 row["mind"] = memory.notes(command.get("mind"))
             except Exception as exc:
                 _log_error("mind", state, exc)
-            if tactic := command.get("tactic"):
+            if say := command.get("say"):
+                try:
+                    if line := move_speech(say, state, moves[chosen - 1][1], config["models"]):
+                        row["reaction"] = line
+                except Exception as exc:
+                    _log_error("say", state, exc)
+            elif tactic := command.get("tactic"):
                 try:
                     comment = public_tactic(
                         tactic, moves[chosen - 1][1], speak=dialogue(config["models"])

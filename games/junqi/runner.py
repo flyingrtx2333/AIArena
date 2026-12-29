@@ -134,7 +134,8 @@ class JunqiManager(ArcadeManager):
             done(seat, ai.public_decision(row))
         order = memory.order(row)
         order["lineup"] = config["models"]
-        row["action"] = (row["action"], row.pop("broadcast"), order)
+        report = {**row.pop("broadcast"), **row.get("reaction", {})}
+        row["action"] = (row["action"], report, order)
         return decisions
 
     def _on_effort(self, seat, effort):
@@ -160,10 +161,11 @@ class JunqiManager(ArcadeManager):
             if any("|" in m for m in lineup.values()):
                 move, _, plan = actions[seat]
                 settled, _ = engine.step(state, {seat: move})
-                plan["scene"], costs = social.perform(
+                plan["scene"], costs = social.after_move(
                     settled,
                     lineup,
                     lambda: self.status["running"] and mid == self.active_id(),
+                    row.get("reaction"),
                 )
                 if costs:
                     row["social_calls"] = costs

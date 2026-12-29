@@ -1,7 +1,8 @@
 """Read settled public conversation in live games and archived frames."""
 
 from aiarena.cast import expressions
-from aiarena.models import characters, model_names
+from aiarena.models import characters, model_names, prompt_guard
+from games.junqi import engine as g
 
 PUBLIC = ("quip", "to", "reply_to", "expression", "intensity")
 
@@ -9,14 +10,14 @@ PUBLIC = ("quip", "to", "reply_to", "expression", "intensity")
 _VOICES = {
     "openai": "表面淡定，爱给对手上压力",
     "deepseek": "嘴上说着摸鱼，爱替队友解围",
-    "qwen": "嘴硬到底，输了也说差一点",
+    "qwen": "好胜，输了也说差一点",
     "zhipu": "装无辜，专挑对手说漏嘴的地方怼",
     "hunyuan": "爱喊队友跟上，遇险就喊支援",
     "nvidia": "惜字如金，两个字就能噎住对手",
     "claude": "笑眯眯地损对手，护着队友",
     "gemini": "嘴快爱抢话，护短爱给对手上压力",
     "kimi": "慢半拍，专抓对手失误冷嘲",
-    "minimax": "戏精爱嘴硬，输了也替队友找补",
+    "minimax": "反应夸张，输了也替队友找补",
     "grok": "爱逗对手，队友急了就帮腔",
     "inkling": "眼尖嘴快，揪住对手口误不放",
     "solar": "憋着笑，等对手吹完再拆台",
@@ -24,7 +25,7 @@ _VOICES = {
     "mistral": "输了秒认，扭头就要再来",
     "doubao": "嘴甜会哄人，队友急了就安慰",
     "stepfun": "爱当教练，自己翻车就装没看见",
-    "baichuan": "护短，队友闯祸也帮着嘴硬",
+    "baichuan": "护短，队友闯祸也帮着找补",
     "yi": "能发个问号就懒得多打字",
     "cohere": "爱拿对手刚说过的话反呛",
     "mimo": "藏不住事，得意全写在嘴上",
@@ -86,6 +87,32 @@ def timeline(state):
     )
 
 
+def labels_for(seat):
+    return {
+        s: ("我" if s == seat else "队友" if s in g.team(seat) else "对手") + g.NAMES[s]
+        for s in g.SEATS
+    }
+
+
+def at_turn(state):
+    """Only words this seat spoke, received or heard at the table. No chat metadata."""
+    seat = state["active"]
+    labels = labels_for(seat)
+    lines = []
+    for msg in timeline(state):
+        sender, target = msg["seat"], msg.get("to")
+        # Include a message sent during the previous decision, after its
+        # snapshot was taken. A full rotation may since have elapsed.
+        if not 0 <= state["turn"] - msg["turn"] <= len(g.SEATS):
+            continue
+        if target and seat not in (sender, target):
+            continue
+        text = msg.get("quip")
+        if isinstance(text, str) and text.strip() and not prompt_guard.suspicious(text):
+            lines.append([msg["turn"], labels[sender], labels.get(target, "全桌"), text[:18]])
+    return lines[-6:]
+
+
 def merge_chat(moves, messages):
     # A late reaction can arrive between two messages on the same turn.
     # Preserve the number of voices already visible when each was sent.
@@ -100,7 +127,7 @@ def merge_chat(moves, messages):
         while (
             cursor < len(moves)
             and moves[cursor]["turn"] == msg["turn"]
-            and moves[cursor]["seat"] in msg["after"]
+            and moves[cursor]["seat"] in msg.get("after", "")
         ):
             result.append(moves[cursor])
             cursor += 1

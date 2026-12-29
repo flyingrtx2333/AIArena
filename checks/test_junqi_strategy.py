@@ -530,7 +530,7 @@ class Strategy(unittest.TestCase):
         self.assertEqual(possible(view, 34), ("军长", "司令"))
         self.assertIn("排长", possible(g.command_view(state, "C"), 34))
         seen = briefing(state)
-        self.assertEqual([r["步"] for r in seen["战报"]], list(range(12, 22)))
+        self.assertEqual([r["步"] for r in seen["时间线"]], list(range(12, 22)))
         self.assertEqual(
             seen["暗子"]["35"], {"候选": "军司", "原格": 35, "胜数": 1, "吃我": "师"}
         )
