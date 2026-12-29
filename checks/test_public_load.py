@@ -57,6 +57,17 @@ class NativeHistory(unittest.TestCase):
         body = self.cache.compressed(self.app, ("mafia",), details, self.encode)
         return json.loads(gzip.decompress(body))
 
+    def test_public_model_names_are_resolved_once_per_batch(self):
+        match = dict(id=-1, created=1, latest=2, result="won",
+                     config={"models": {"A": "private|org/gpt", "B": "local"}})
+        with patch.object(history_store, "model_id", wraps=history_store.model_id) as lookup:
+            records = [match, dict(match, id=-2)]
+            first = history_store.private_matches("mafia", records)
+            self.assertEqual(lookup.call_count, 2)
+            self.assertEqual(first[0]["players"], ["gpt", "local"])
+            self.assertEqual(history_store.private_matches("mafia", records), first)
+            self.assertEqual(lookup.call_count, 4)
+
     def test_public_headers_revalidate_even_inside_the_web_check_interval(self):
         self.archive.CHECK_INTERVAL = 300
         self.assertEqual(self.read()["matches"][0]["status"], "paused")
@@ -116,15 +127,16 @@ class NativeHistory(unittest.TestCase):
 
 class GuestPages(unittest.TestCase):
     def setUp(self):
-        self.packed = {path: (pages.shell(path), "") for path in ("/history", "/rooms")}
+        self.packed = {path: (pages.shell(path), "") for path in ("/", "/history", "/rooms")}
         self.delivery = SimpleNamespace(prepare=self.packed.get, guest_pages={})
         self.indexes = {game: history.Index([]) for game in pages.PUBLIC_GAMES}
         self.guest = dict(can_login=True, mailReady=False)
 
     def page(self, route="/history", query="", **opts):
         opts.setdefault("guest", self.guest)
-        return pages.render("zh-CN", route, query, lambda g, **kw: self.indexes[g],
-                            delivery=self.delivery, **opts)
+        def fetch(game, **kw):
+            return self.indexes[game] if route == "/history" else []
+        return pages.render("zh-CN", route, query, fetch, delivery=self.delivery, **opts)
 
     def test_guest_page_tracks_indexes_and_excludes_private_and_filtered_pages(self):
         first = self.page()
@@ -139,6 +151,28 @@ class GuestPages(unittest.TestCase):
         self.assertNotIn(b'id="guest-navigation"', self.page(guest=None, public_history=False))
         self.assertIsNot(self.page(public_history=False), second)
         self.assertIs(self.page(), second)
+
+    def test_guest_home_follows_public_snapshot_build_and_language(self):
+        def packet(running=False):
+            shared = dict(self.guest, films=[], live={"tank": {"running": running}}, roomGames=[])
+            return pages.guest_home(shared, [], [])
+
+        home = packet()
+        first = self.page("/", home=home)
+        self.assertIs(self.page("/", home=home), first)
+        self.assertNotIn(b'/api/hub/summary', first)
+        self.assertIn(b'/api/hub/summary', self.page("/", guest=None))
+        self.assertIn(b'/api/hub/summary', self.page("/", guest=None, spectator=False))
+        self.assertNotIn(b'imagesrcset=', self.page("/", home=home, save_data=True))
+        english = pages.render("en", "/", "", None, delivery=self.delivery, home=home)
+        self.assertIn(b'href="/en/games/tank"', english)
+        self.assertIn(b'noindex', self.page("/", "login=rooms", home=home))
+        self.assertIs(self.page("/", home=home), first)
+        self.assertIn(b'"running":true', self.page("/", home=packet(True)))
+        self.assertIn(b'"running":false', self.page("/", home=home))
+        self.packed["/"] = (pages.shell("/"), "<!--updated-->")
+        self.assertIn(b"<!--updated-->", self.page("/", home=home))
+        self.assertEqual(len(self.delivery.guest_pages), 3)
 
     def test_hall_tracks_login_state_build_and_save_data(self):
         self.guest["games"] = {"mafia": dict(title="狼人杀", sizes=[6, 8])}

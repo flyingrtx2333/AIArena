@@ -1,5 +1,6 @@
 """Public match headers and standings, independent of the simulation writers."""
 
+import json
 import sqlite3
 import threading
 import time
@@ -8,11 +9,10 @@ from contextlib import contextmanager
 from copy import copy
 from pathlib import Path
 
-from aiarena.lobby import pages
+from aiarena.lobby.leaderboard import sqlite_token_totals
 from aiarena.matches import history, history_store
 from aiarena.matches.match_listing import MatchListing
 from aiarena.matches.replay_cache import revision
-from aiarena.media import gallery
 from aiarena.registry import schema
 
 
@@ -39,7 +39,6 @@ class PublicArchive:
             self.db, self.lock = writer, guard
         self.listing = MatchListing(read_only=bool(path))
         self.game = game
-        self.stats = gallery.LobbyStats()
         self.entries = {}
         self._history_index = None
 
@@ -101,9 +100,21 @@ class PublicArchive:
             self.lock.release()
 
     def _summary(self):
-        matches, totals = self.stats.read(self.game, self.db)
-        active = schema(self.game).active
-        row = self.db.execute(active).fetchone()
+        # _read already checks the committed revision under the archive lock.
+        # Project only public standings fields, never frames or transcripts.
+        game = schema(self.game)
+        winner = "NULL" if game.json_result else "winner"
+        rows = self.db.execute(
+            f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
+            "json_extract(config, '$.demo') FROM matches ORDER BY id DESC"
+        )
+        matches = [
+            dict(id=mid, created=created, latest=latest, result=json.loads(result) if game.json_result else result,
+                 winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo))
+            for mid, created, latest, result, won, models, demo in rows
+        ]
+        totals = sqlite_token_totals(self.db, game.prompt, game.completion)
+        row = self.db.execute(game.active).fetchone()
         mid = int(row[0]) if row else None
         latest = next((m["latest"] for m in matches if m["id"] == mid), 0)
         return matches, totals, latest
@@ -135,8 +146,8 @@ class PublicArchive:
         if mid is not None:
             # A direct replay link must see deletions and unpublishing immediately.
             with self.lock:
-                return pages.public_matches(self.game, self.db, mid=mid)
-        rows, _ = self._read(limit, lambda: pages.public_matches(self.game, self.db, limit=limit))
+                return history_store.public_matches(self.game, self.db, mid=mid)
+        rows, _ = self._read(limit, lambda: history_store.public_matches(self.game, self.db, limit=limit))
         return rows
 
 

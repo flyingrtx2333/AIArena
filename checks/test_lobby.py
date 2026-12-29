@@ -54,6 +54,34 @@ class PublicLobby(unittest.TestCase):
         self.reader = PublicArchive("tank", self.writer, self.guard)
         self.addCleanup(self.reader.db.close)
 
+    def test_summary_checks_revision_once_and_keeps_only_public_fields(self):
+        self.reader.CHECK_INTERVAL = 0
+        with self.writer:
+            self.writer.execute("UPDATE matches SET config=json_set(config, '$.private', 'hidden')")
+        queries = []
+        self.reader.db.set_trace_callback(queries.append)
+        first = self.reader.summary()[0]
+        self.assertEqual(sum("data_version" in q for q in queries), 1)
+        self.assertNotIn("private", first[0][0]["config"])
+        self.assertIs(self.reader.summary()[0], first)
+        with self.writer:
+            self.writer.execute("INSERT INTO calls VALUES('local', 3, NULL)")
+        self.assertEqual(self.reader.summary()[0][1], {"local": 13})
+
+    def test_memory_summary_does_not_cache_uncommitted_rows(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.writer.backup(db)
+            reader = PublicArchive("tank", db, self.guard)
+            reader.CHECK_INTERVAL = 0
+            reader.summary()
+            with db:
+                db.execute("UPDATE matches SET latest=4")
+            self.assertEqual(reader.summary()[0][2], 4)
+            db.execute("DELETE FROM matches")
+            self.assertFalse(reader.summary()[0][0])
+            db.rollback()
+            self.assertEqual(reader.summary()[0][2], 4)
+
     def test_cold_and_expired_lists_during_write(self):
         with self.assertRaises(sqlite3.OperationalError), self.reader.db:
             self.reader.db.execute("DELETE FROM matches")

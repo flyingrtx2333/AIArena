@@ -31,7 +31,7 @@ class GuestLobby:
     def __init__(self, archives, board, shared):
         self.board = board
         self.shared = shared
-        self.recent = gallery.recent_matches(player_games(archives))
+        self.recent = history_store.recent_matches(player_games(archives))
 
     @cached_property
     def home(self):
@@ -203,7 +203,7 @@ def summary(request, role, name):
         {
             "catalog": catalog,
             "ranked": RANKED if role == "owner" else PLAYER_RANKED,
-            "recent": gallery.recent_matches(archives),
+            "recent": history_store.recent_matches(archives),
             **shared,
             "joinedRooms": {} if can_host else player_games(request.app.private_rooms.joined_rooms(request)),
             "canCreateRooms": can_host,

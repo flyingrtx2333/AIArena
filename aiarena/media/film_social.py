@@ -141,7 +141,7 @@ def guest_preview(req, slug):
 
 
 def discussion(req, slug, *, before=None, body=None):
-    if not any(f["id"] == slug for f in gallery.published_films()):
+    if not gallery.is_published(slug):
         return req.send({"error": "视频已下架或不存在"}, 404)
     if before is not None and not re.fullmatch("[1-9][0-9]{0,17}", before):
         return req.send({"error": "无效分页参数"}, 400)

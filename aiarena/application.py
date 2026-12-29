@@ -258,7 +258,7 @@ class Application:
         if overview:
             return live
         loaded = time.monotonic()
-        # LobbyStats replaces the entire per-game snapshot after a DB change.
+        # PublicArchive replaces the entire per-game snapshot after a DB change.
         # Retain references rather than numeric ids, which Python could reuse.
         snapshots = tuple(archives.values())
         cached = self._leaders

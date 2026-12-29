@@ -1,50 +1,11 @@
 """Request scope, cache isolation and relative URL preservation for public assets."""
 import json
 import re
-import sqlite3
-import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
 from aiarena.lobby import assets, delivery, pages
-from aiarena.media import gallery
-
-
-class Summary(unittest.TestCase):
-    def test_refresh_only_changed_games(self):
-        stats = gallery.LobbyStats()
-        with tempfile.TemporaryDirectory() as tmp:
-            path = tmp + "/game.db"
-            first, other = sqlite3.connect(path), sqlite3.connect(path)
-            try:
-                first.executescript("""
-                    CREATE TABLE matches(id, created, latest, result, winner, config);
-                    CREATE TABLE calls(model, input_tokens, output_tokens);
-                    INSERT INTO matches VALUES(1, 42, 3, 'won', 'A',
-                        '{"models":{"A":"model"},"private":"hidden"}');
-                    INSERT INTO calls VALUES('model', 6, 2);
-                """)
-                def read():
-                    return stats.read("tetris", first)
-
-                rows, totals = read()
-                self.assertEqual(totals, {"model": 8})
-                self.assertNotIn("private", rows[0]["config"])
-                self.assertIs(read()[0], rows)
-                first.execute("UPDATE matches SET latest=4")
-                first.commit()
-                self.assertEqual(read()[0][0]["latest"], 4)
-                other.execute("INSERT INTO calls VALUES('model', 3, NULL)")
-                other.commit()
-                self.assertEqual(read()[1], {"model": 11})
-                first.execute("DELETE FROM matches")
-                self.assertFalse(read()[0])
-                first.rollback()
-                self.assertEqual(len(read()[0]), 1)
-            finally:
-                first.close()
-                other.close()
 
 
 class BrowserDialogs(unittest.TestCase):

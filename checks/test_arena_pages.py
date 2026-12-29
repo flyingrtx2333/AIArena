@@ -9,8 +9,9 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-from aiarena.media import gallery
 from aiarena.lobby import pages
+from aiarena.matches import history_store
+from aiarena.media import gallery
 
 
 class EnglishCopy(HTMLParser):
@@ -59,11 +60,20 @@ class ArenaPages(unittest.TestCase):
         )
 
     def fetch(self, game, **options):
-        return pages.public_matches(game, self.db, **options) if game == "tank" else []
+        return history_store.public_matches(game, self.db, **options) if game == "tank" else []
 
     def page(self, path, *, owner=False):
         url = urlsplit(path)
         return pages.render(*pages.page_for(url.path), url.query, self.fetch, spectator=not owner).decode()
+
+    def test_public_list_limits_ids_before_sorting_by_creation_time(self):
+        self.db.executemany(
+            "INSERT INTO matches SELECT ?, ?, latest, result, config FROM matches WHERE id=6",
+            [(7, 71), (8, 70), (9, 70), (10, 63)],
+        )
+        self.assertEqual([m["id"] for m in self.fetch("tank", limit=3)], [9, 8, 10])
+        self.assertEqual([m["id"] for m in self.fetch("tank", limit=None)], [7, 9, 8, 10, 6])
+        self.assertEqual(self.fetch("tank", mid=5), [])
 
     def test_sitemap_and_language_pairs(self):
         rows = self.fetch("tank")

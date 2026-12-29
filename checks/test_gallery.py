@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from aiarena.identity import owner
 from aiarena.lobby import pages
+from aiarena.lobby.leaderboard import sqlite_token_totals
 from aiarena.media import gallery
 from aiarena.matches import history_store, live
 from aiarena.models import usage_audit
@@ -144,6 +145,33 @@ class Gallery(unittest.TestCase):
                 self.assertIsNone(gallery.asset_path(path))
                 self.assertEqual(gallery.lobby_films(), [])
 
+    def test_media_index_follows_catalog_and_local_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / "films.json"
+            movie = root / "preview.mp4"
+            path = "/media/test.mp4"
+            film = dict(id="test", src="a"*20 + ".mp4", cover="b"*20 + ".webp")
+            catalog.write_text(json.dumps([film]))
+            with patch.multiple(gallery, CATALOG=catalog, ASSETS=root, LOCAL=False):
+                self.assertTrue(gallery.is_published("test"))
+                self.assertFalse(gallery.is_published(None))
+                gallery.published_films()[0]["src"] = "mutated"
+                gallery.lobby_films()[0]["src"] = "mutated"
+                self.assertEqual(gallery.asset_path(path), root / film["src"])
+                self.assertEqual(gallery.lobby_films()[0]["src"], path)
+                replacement = root / "new.json"
+                replacement.write_text(json.dumps([dict(film, src="c"*20 + ".mp4")]))
+                replacement.replace(catalog)
+                self.assertEqual(gallery.asset_path(path), root / ("c"*20 + ".mp4"))
+                with patch.multiple(gallery, LOCAL=True, MOVIES={path: movie}):
+                    self.assertFalse(gallery.is_published("test"))
+                    movie.touch()
+                    self.assertTrue(gallery.is_published("test"))
+                    self.assertEqual(gallery.lobby_films()[0]["cover"], "/highlights/test.webp")
+                    movie.unlink()
+                    self.assertFalse(gallery.lobby_films())
+
     def test_recent(self):
         def match(i, done=True, demo=False):
             return {
@@ -154,7 +182,7 @@ class Gallery(unittest.TestCase):
                 "config": {"models": {"A": "test|models/gpt-6-luna"}, "demo": demo},
             }
 
-        recent = gallery.recent_matches(
+        recent = history_store.recent_matches(
             {
                 "tetris": [match(9, False), match(8, demo=True), match(1), match(6)],
                 "tank": [match(2)],
@@ -355,7 +383,7 @@ class ViewerHTTP(unittest.TestCase):
                 cols = ("input", "output") if name == "test.sqlite" else ("input_tokens", "output_tokens")
                 queries = []
                 db.set_trace_callback(queries.append)
-                gallery.sqlite_token_totals(db, *cols)
+                sqlite_token_totals(db, *cols)
                 plan = db.execute("EXPLAIN QUERY PLAN " + queries[0]).fetchall()
                 self.assertTrue(any("COVERING INDEX calls_model_tokens" in row[3] for row in plan), plan)
 

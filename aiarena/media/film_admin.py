@@ -25,7 +25,7 @@ def record(body):
     slug, opening = body.get("id"), body.get("opening")
     if not isinstance(opening, str) or not re.fullmatch("[a-f0-9]{32}", opening):
         raise ValueError("无效播放记录")
-    if not any(f["id"] == slug for f in gallery.published_films()):
+    if not gallery.is_published(slug):
         raise ValueError("集锦未上架")
     with closing(metrics()) as db, db:
         db.execute("INSERT OR IGNORE INTO plays VALUES (?,?,?)", (slug, opening, int(time.time())))

@@ -1,4 +1,4 @@
-"""Read-only lobby data and explicitly published movies."""
+"""Catalog and delivery of explicitly published movies."""
 
 import json
 import os
@@ -6,10 +6,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from aiarena.lobby.leaderboard import sqlite_token_totals
-from aiarena.models.model_names import model_id
 from aiarena.paths import ROOT
-from aiarena.registry import schema
 
 HIGHLIGHTS = ROOT / "runs/highlights"
 CATALOG = ROOT / "public/highlights/catalog.json"
@@ -24,64 +21,76 @@ MOVIES = {
 }
 
 
+def _version(path):
+    # Recheck even on range requests. An atomic unlist must take effect immediately.
+    stat = path.stat()
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
 @lru_cache(maxsize=2)
-def _read_catalog(path, version):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def published_films():
-    # Recheck on every request, including video ranges. A publish or unlist
-    # atomically replaces the catalog and must invalidate all derived URLs.
-    stat = CATALOG.stat()
-    entries = _read_catalog(CATALOG, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
-    films = []
-    for entry in entries:
-        film = entry.copy()
-        film.pop("thumbnail", None)
+def _read_catalog(path, version, local):
+    films, routes = [], {}
+    for film in json.loads(path.read_text(encoding="utf-8")):
         if film.get("hidden"):
             continue
         slug = film["id"]
         if not re.fullmatch(r"[a-z0-9-]+", slug):
             continue
-        if LOCAL:
-            src = f"/media/{slug}.mp4"
-            if src not in MOVIES or not MOVIES[src].is_file():
+        film.pop("thumbnail", None)
+        movie = f"/media/{slug}.mp4"
+        cover = f"/highlights/{slug}.webp"
+        if local:
+            film.update(src=movie, cover=cover)
+        else:
+            if not (re.fullmatch(r"[a-f0-9]{20}\.mp4", film["src"])
+                    and re.fullmatch(r"[a-f0-9]{20}\.webp", film["cover"])):
                 continue
-            film.update(src=src, cover=f"/highlights/{slug}.webp")
-        elif not (
-            re.fullmatch(r"[a-f0-9]{20}\.mp4", film["src"])
-            and re.fullmatch(r"[a-f0-9]{20}\.webp", film["cover"])
-        ):
-            continue
+            # Only index validated releases. Keep the first match for duplicate slugs.
+            routes.setdefault(movie, film["src"])
+            routes.setdefault(cover, film["cover"])
+            routes.setdefault(f"/highlights/{slug}.thumb.webp", film["cover"])
         films.append(film)
-    return films
+    return films, routes
+
+
+def published_films():
+    films, _ = _read_catalog(CATALOG, _version(CATALOG), LOCAL)
+    # Offline preview files can appear or disappear independently of the catalog.
+    return [film.copy() for film in films if not LOCAL or
+            (film["src"] in MOVIES and MOVIES[film["src"]].is_file())]
+
+
+def is_published(slug):
+    if not isinstance(slug, str):
+        return False
+    if LOCAL:
+        return any(f["id"] == slug for f in published_films())
+    _, routes = _read_catalog(CATALOG, _version(CATALOG), False)
+    return f"/media/{slug}.mp4" in routes
 
 
 @lru_cache(maxsize=2)
-def _thumbnails(folder, version, covers):
-    # Only the presence of a thumbnail matters here. Its bytes and publication
-    # are checked separately for each media request.
-    return frozenset(name for name in covers if (folder / name).with_suffix(".thumb.webp").is_file())
+def _lobby_films(path, version, folder, folder_version):
+    films, _ = _read_catalog(path, version, False)
+    listings = []
+    for film in films:
+        slug = film["id"]
+        revision = film["cover"].removesuffix(".webp")
+        item = dict(film, src=f"/media/{slug}.mp4", cover=f"/highlights/{slug}.webp?v={revision}")
+        if folder_version and (folder / film["cover"]).with_suffix(".thumb.webp").is_file():
+            item["thumbnail"] = f"/highlights/{slug}.thumb.webp?v={revision}"
+        listings.append(item)
+    return listings
 
 
 def lobby_films():
-    films = published_films()
-    thumbnails = ()
-    if films and not LOCAL:
-        try:
-            stat = ASSETS.stat()
-        except FileNotFoundError:
-            pass
-        else:
-            thumbnails = _thumbnails(ASSETS, (stat.st_ino, stat.st_mtime_ns), tuple(f["cover"] for f in films))
-    for film in films:
-        slug = film["id"]
-        # A poster can be replaced independently of the video at the same slug.
-        version = "" if LOCAL else "?v=" + film["cover"].removesuffix(".webp")
-        if film["cover"] in thumbnails:
-            film["thumbnail"] = f"/highlights/{slug}.thumb.webp{version}"
-        film.update(src=f"/media/{slug}.mp4", cover=f"/highlights/{slug}.webp{version}")
-    return films
+    if LOCAL:
+        return published_films()
+    try:
+        folder_version = _version(ASSETS)
+    except FileNotFoundError:
+        folder_version = None
+    return [f.copy() for f in _lobby_films(CATALOG, _version(CATALOG), ASSETS, folder_version)]
 
 
 def from_lobby(headers, public):
@@ -98,71 +107,16 @@ def asset_path(path):
     """Resolve only allowlisted routes to validated local file names."""
     if LOCAL or not path.startswith(("/media/", "/highlights/")):
         return None
-    for film in published_films():
-        if path == f"/media/{film['id']}.mp4":
-            return ASSETS / film["src"]
-        if path == f"/highlights/{film['id']}.webp":
-            return ASSETS / film["cover"]
-        if path == f"/highlights/{film['id']}.thumb.webp":
-            cover = ASSETS / film["cover"]
-            thumb = cover.with_suffix(".thumb.webp")
-            return thumb if thumb.is_file() else cover
-    return None
-
-
-class LobbyStats:
-    """One snapshot per game. Call under its lock, before adding any viewer data."""
-
-    def __init__(self):
-        self.snapshots = {}
-
-    def read(self, game, db):
-        version = (id(db), db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
-        cached = self.snapshots.get(game)
-        if cached and cached[0] == version and not db.in_transaction:
-            return cached[1]
-
-        # No frames, transcripts, per-seat usage reports or account data on this path.
-        orbit = schema(game).json_result
-        winner = "NULL" if orbit else "winner"
-        rows = db.execute(
-            f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
-            "json_extract(config, '$.demo') FROM matches ORDER BY id DESC"
-        )
-        matches = [
-            dict(id=mid, created=created, latest=latest, result=json.loads(result) if orbit else result,
-                 winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo))
-            for mid, created, latest, result, won, models, demo in rows
-        ]
-        totals = sqlite_token_totals(db, schema(game).prompt, schema(game).completion)
-        if not db.in_transaction:
-            self.snapshots[game] = (version, (matches, totals))
-        return matches, totals
-
-
-def recent_matches(archives, limit=12):
-    """Keep a few finished matches per game, even when another game dominates."""
-    rows = []
-    for game, matches in archives.items():
-        played = [
-            m
-            for m in matches
-            if m["latest"] and m["result"] and not m["config"].get("demo")
-        ]
-        for m in sorted(
-            played, key=lambda row: (row["created"], row["id"]), reverse=True
-        )[:limit]:
-            models = m["config"]["models"]
-            rows.append(
-                {
-                    "game": game,
-                    "id": m["id"],
-                    "created": m["created"],
-                    "turns": m["latest"],
-                    "players": [model_id(model) for model in models.values()],
-                }
-            )
-    return sorted(rows, key=lambda row: row["created"], reverse=True)
+    _, routes = _read_catalog(CATALOG, _version(CATALOG), False)
+    name = routes.get(path)
+    if name is None:
+        return None
+    asset = ASSETS / name
+    if path.endswith(".thumb.webp"):
+        thumb = asset.with_suffix(".thumb.webp")
+        if thumb.is_file():
+            return thumb
+    return asset
 
 
 def byte_range(header, length):

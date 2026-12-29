@@ -3,10 +3,13 @@
 import json
 import threading
 from collections import OrderedDict
+from functools import lru_cache
+from heapq import nlargest
+from operator import itemgetter
 
-from aiarena.media import gallery
+from aiarena.matches.replay_cache import PUBLIC_MATCH
 from aiarena.models.model_names import model_id
-from aiarena.registry import schema
+from aiarena.registry import PUBLIC_GAMES, schema
 
 
 def track_finishes(game, db):
@@ -43,9 +46,60 @@ def _finish_schema(game, db):
     """)
 
 
+def _header_builder():
+    # Repeated seats often share the same model. Keep the original provider
+    # keys only for this batch, including when reading a private room.
+    public_id = lru_cache(maxsize=128)(model_id)
+
+    def header(game, mid, created, turns, models):
+        return {"game": game, "id": mid, "created": created, "turns": turns,
+                "players": [public_id(v) for v in models.values()]}
+
+    return header
+
+
+def public_matches(game, db, *, mid=None, limit=12):
+    """Only read public match headers. Don't load gameplay, usage or model calls."""
+    if game not in PUBLIC_GAMES:
+        return []
+    sql = f"SELECT id, created, latest, json_extract(config, '$.models') FROM matches WHERE {PUBLIC_MATCH}"
+    if mid is not None:
+        sql += " AND id = ?"
+    sql += " ORDER BY id DESC"
+    args = (mid,) if mid is not None else ()
+    if limit is not None:
+        sql += " LIMIT ?"
+        args += (limit,)
+    # SQL already excluded unfinished matches and demos. Preserve the ID
+    # limit before sorting by creation time, with decreasing IDs on ties.
+    header = _header_builder()
+    rows = [header(game, mid, created, turns, json.loads(models))
+            for mid, created, turns, models in db.execute(sql, args) if models]
+    rows.sort(key=itemgetter("created"), reverse=True)
+    return rows
+
+
+def _finished(matches, limit):
+    played = (m for m in matches if m["latest"] and m["result"] and not m["config"].get("demo"))
+    order = itemgetter("created", "id")
+    if limit is None:
+        return sorted(played, key=order, reverse=True)
+    return nlargest(limit, played, key=order)
+
+
+def recent_matches(archives, limit=12):
+    """Keep a few finished matches per game, even when another game dominates."""
+    header = _header_builder()
+    rows = [header(game, m["id"], m["created"], m["latest"], m["config"]["models"])
+            for game, matches in archives.items() for m in _finished(matches, limit)]
+    rows.sort(key=itemgetter("created"), reverse=True)
+    return rows
+
+
 def headers(game, db):
     """One statement per changed game. Never read calls' text or game frames."""
-    active_sql, stamp = schema(game).active, schema(game).stamp
+    spec = schema(game)
+    active_sql, stamp = spec.active, spec.stamp
     rows = db.execute(f"""
         SELECT m.id, m.created, m.latest, json_extract(m.config, '$.models'),
                m.id = ({active_sql}), m.result NOT IN ('', 'null'), f.ended,
@@ -57,14 +111,15 @@ def headers(game, db):
         WHERE NOT COALESCE(json_extract(m.config, '$.demo'), 0)
           AND (m.latest > 0 OR (m.id = ({active_sql}) AND COALESCE(m.result, '') IN ('', 'null')))
     """)
-    return [
-        dict(game=game, id=mid, created=created, turns=turns,
-             players=[model_id(v) for v in json.loads(models).values()],
-             selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
-             estimated=estimate is not None)
-        for mid, created, turns, models, selected, finished, ended, estimate in rows
-        if models
-    ]
+    header = _header_builder()
+    matches = []
+    for mid, created, turns, models, selected, finished, ended, estimate in rows:
+        if models:
+            row = header(game, mid, created, turns, json.loads(models))
+            row.update(selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
+                       estimated=estimate is not None)
+            matches.append(row)
+    return matches
 
 
 def current(headers, flags):
@@ -84,12 +139,14 @@ def current(headers, flags):
 def private_matches(game, records):
     # Private replay headers have always used created for the time of archival.
     # Older rooms cannot tell us when the game actually started.
-    starts = {m["id"]: m.get("started_at") for m in records}
-    rows = gallery.recent_matches({game: records}, limit=None)
-    for row in rows:
-        row["ended"] = row["created"]
-        row["started"] = starts[row["id"]]
-        row["created"] = row["started"] or row["ended"]
+    header = _header_builder()
+    rows = []
+    for m in _finished(records, None):
+        started, ended = m.get("started_at"), m["created"]
+        row = header(game, m["id"], started or ended, m["latest"], m["config"]["models"])
+        row["started"] = started
+        row["ended"] = ended
+        rows.append(row)
     return rows
 
 

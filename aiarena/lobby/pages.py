@@ -9,7 +9,6 @@ from weakref import ref
 
 from aiarena.lobby import assets
 from aiarena.matches import history
-from aiarena.matches.replay_cache import PUBLIC_MATCH
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC as ROOT
 from aiarena.registry import CATALOG, PLAYER_CATALOG, PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
@@ -67,33 +66,6 @@ def _page_path(route, match, page):
     if match:
         return game_path(match["game"], match["id"])
     return route + (f"?page={page}" if route == "/history" and page > 1 else "")
-
-
-def public_matches(game, db, *, mid=None, limit=12):
-    """Only read public match headers. Don't load gameplay, usage or model calls."""
-    if game not in PUBLIC_GAMES:
-        return []
-    sql = f"SELECT id, created, latest, json_extract(config, '$.models') FROM matches WHERE {PUBLIC_MATCH}"
-    if mid is not None:
-        sql += " AND id = ?"
-    sql += " ORDER BY id DESC"
-    args = (mid,) if mid is not None else ()
-    if limit is not None:
-        sql += " LIMIT ?"
-        args += (limit,)
-    rows = db.execute(sql, args)
-    matches = [
-        {
-            "id": i,
-            "created": created,
-            "latest": turn,
-            "config": {"models": json.loads(models)},
-            "result": True,
-        }
-        for i, created, turn, models in rows
-        if models
-    ]
-    return gallery.recent_matches({game: matches}, limit=limit)
 
 
 def sitemap(matches):
@@ -571,25 +543,31 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     else:
         template = shell(shell_route)
         hints = assets.preload_modules(template)
-    # Only the two plain, anonymous listings are shareable. Each variant
-    # keeps one body and weak references, never an old archive or an account.
-    slot = None
-    if packed and guest and spectator and not query and (
-        (route == "/rooms" and "games" in guest) or (route == "/history" and public_history)
-    ):
-        indexes = {game: fetch(game, limit=None) for game in PLAYER_GAMES} if route == "/history" else {}
-        if all(isinstance(index, history.Index) for index in indexes.values()):
-            slot = lang, route, save_data
-            revision = packed, _json(guest), tuple(ref(index) for index in indexes.values())
-            cached = delivery.guest_pages.get(slot)
-            if cached and cached[0] == revision:
-                return cached[1]
-        if indexes:
+    # Only plain public snapshots qualify. Each language and data-saving
+    # variant keeps at most one body, never an account or a private archive.
+    revision = None
+    if packed and spectator and not query:
+        if route == "/" and home is not None:
+            # GuestLobby replaces this public packet on changes to live flags,
+            # standings, films or sign-in options. Session previews have no packet.
+            revision = packed, home
+        elif guest and route == "/rooms" and "games" in guest:
+            revision = packed, _json(guest)
+        elif guest and route == "/history" and public_history:
+            indexes = {game: fetch(game, limit=None) for game in PLAYER_GAMES}
+            if all(isinstance(index, history.Index) for index in indexes.values()):
+                revision = packed, _json(guest), tuple(ref(index) for index in indexes.values())
             fetch = lambda game, **kw: indexes[game]
+
+    if revision is not None:
+        slot = lang, route, save_data
+        cached = delivery.guest_pages.get(slot)
+        if cached and cached[0] == revision:
+            return cached[1]
 
     def finish(markup):
         body = markup.encode("utf-8")
-        if slot and len(body) <= 128 * 1024:
+        if revision is not None and len(body) <= 128 * 1024:
             delivery.guest_pages[slot] = revision, body
         return body
 
