@@ -259,6 +259,9 @@ def post(request, control, body):
     if request.path == "/api/games/strike/plan" and "strike" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")
         return request.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))
+    if request.path == "/api/games/wilds/plan" and "wilds" in REGISTRY:
+        chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "wilds")
+        return request.send(REGISTRY["wilds"].module("guide").choose(body, chat=chat), cache="no-store")
     if control in request.app.controls:
         result = {"ok": True}
         with request.app.model_lock:

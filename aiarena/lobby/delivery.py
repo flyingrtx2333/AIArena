@@ -169,7 +169,7 @@ def build(previous=None):
     pending = {}
     for route in pages.PAGES:
         name = "games" if route.startswith("/games/") else "lobby"
-        if route != "/games/strike" and name not in groups:
+        if route not in pages.LOCAL_ROUTES and name not in groups:
             pending.setdefault(name, {})[route] = pages.shell(route, nav=nav)
     icon = "data:image/svg+xml;base64," + base64.b64encode((ROOT / "mark.svg").read_bytes()).decode()
     specs = [_entries(templates) for templates in pending.values()]

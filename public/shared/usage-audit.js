@@ -70,7 +70,7 @@ const gameColors = new Map(Object.entries({
   mafia: '#ff798d', junqi: '#eed371', tycoon: '#afd872', tiandao: '#e9a2dc',
   sanguo: '#ffae67',
   mystery: '#edc187',
-  strike: '#8898ff', test: '#abb1c0',
+  strike: '#8898ff', wilds: '#79e1bd', test: '#abb1c0',
 }))
 
 function gameShares(panel, groups, gameName) {
@@ -310,6 +310,7 @@ function compileShell() {
 export function mountUsageAudit(catalog, parent, loading, usage, initial, view = {}) {
   const sources = new Map(catalog.map((g) => [g.id, g.title]))
   sources.set('strike', tr('格斗教练', 'Fight coach'))
+  sources.set('wilds', tr('云岬原野', 'Cloudcape'))
   sources.set('test', tr('模型测试', 'Model test'))
   const gameName = (r) => sources.get(r.game) || r.game
   const root = document.createElement('section')

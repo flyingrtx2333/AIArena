@@ -7,6 +7,7 @@ import re
 from functools import lru_cache
 
 from aiarena.models import model_names
+from aiarena.registry import LOCAL_ROUTES
 
 
 CODE = {".js", ".css", ".vert", ".frag"}
@@ -44,7 +45,7 @@ def static_name(name):
 
 def lifetime(path):
     """Opt in only static files after the server has checked access and resolved the path."""
-    if path.is_relative_to(ROOT / "games/strike"):
+    if any(path.is_relative_to(ROOT / route[1:]) for route in LOCAL_ROUTES):
         return None
     if path.suffix in CODE or path in MANIFESTS:
         return 30

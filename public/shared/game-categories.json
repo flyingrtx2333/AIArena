@@ -1,6 +1,6 @@
 {
   "strategy": ["starorbit", "junqi", "tiandao", "sanguo", "chess"],
   "action": ["tank", "strike", "bubble"],
-  "casual": ["tetris", "bubble", "tycoon"],
+  "casual": ["tetris", "bubble", "tycoon", "wilds"],
   "deduction": ["mafia", "mystery", "sanguo"]
 }

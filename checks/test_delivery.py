@@ -181,7 +181,7 @@ class Packed(unittest.TestCase):
     def test_public_entries(self):
         for route in pages.PAGES:
             result = self.bundle.prepare(route)
-            if route == "/games/strike":
+            if route in ("/games/strike", "/games/wilds"):
                 self.assertIsNone(result)
                 continue
             html, hints = result
@@ -323,6 +323,7 @@ class Packed(unittest.TestCase):
         lobby = "".join(self.bundle.prepare("/"))
         scripts = b"".join(self.bundle.lookup(url) for url in re.findall(r'(/_assets/[^"]+\.js)"', lobby))
         self.assertNotIn(b"/games/strike/game.js", scripts)
+        self.assertNotIn(b"/games/wilds/game.js", scripts)
         self.assertNotIn(b"actor.frag", scripts)
         self.assertIn(b"/hub-boards.js", scripts)
         self.assertNotIn("three.module.min.js", lobby)

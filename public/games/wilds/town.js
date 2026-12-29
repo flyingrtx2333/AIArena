@@ -1,0 +1,437 @@
+import { lifeView, fruit, transfer, barter, finishLife } from './life.js'
+import { Y, Z, walkable, grid, localView, witness, startWitnesses, visible } from './perception.js'
+import { B, World, R, H, index } from './world.js'
+import { edit, overlaps } from './play.js'
+
+export const people = ['小栎', '阿澈', '南星']
+export const free = 'openrouter|nvidia/nemotron-3.5-super-vl:free'
+export const defaultModel = 'flyingrtx|workbuddy_4080:kimi-k3.2-flash'
+export const steps = 320
+export const rounds = 8
+const ids = { 石: B.brick, 木: B.wood, 灯: B.lamp }
+const goods = { ...ids, 果: fruit }
+const stock = { 石: [], 木: [] }
+for (let h = 3; h > 0; h--)
+  for (let z = -3; z <= 3; z++)
+    for (let x = 9; x <= 11; x++) {
+      stock.石.push([x, z, h])
+      stock.木.push([-x, z, h])
+    }
+
+export function meadow() {
+  const w = new World(906)
+  for (let x = -11; x <= 11; x++)
+    for (let z = -9; z <= 9; z++) {
+      const start = index(x, 0, z + Z)
+      w.cells.fill(B.dirt, start + 14, start + Y - 1)
+      w.cells[start + Y - 1] = B.grass
+      w.cells.fill(0, start + Y, start + H)
+      w.ground[start / H] = Y
+      w.scan(start / H)
+    }
+  for (const [mat, cells] of Object.entries(stock))
+    for (const [x, z, h] of cells) w.set(x, Y + h - 1, Z + z, ids[mat])
+  w.changes.clear()
+  w.owners = new Map()
+  return w
+}
+export function residents() {
+  return people.map((name, i) => {
+    const bag = Array(20).fill(0)
+    bag[B.brick] = 32
+    bag[B.wood] = 22
+    bag[B.lamp] = 3
+    return {
+      name,
+      x: [-2.5, 0.5, 3.5][i],
+      z: Z + [1.5, -0.5, 1.5][i],
+      y: Y,
+      yaw: [1.0, 0, -1.0][i],
+      walk: 0,
+      swing: 0,
+      bag,
+      built: 0,
+      taken: 0,
+      given: 0,
+      history: [],
+      say: '',
+      result: '',
+    }
+  })
+}
+const get = (w, x, z, h) => w.get(x, Y + h - 1, Z + z)
+function land(w) {
+  // Actual occupied columns, run-length encoded along x. Includes partial builds.
+  const rows = []
+  for (let z = -6; z <= 6; z++) {
+    const runs = []
+    for (let x = -6; x <= 6; x++) {
+      let col = ''
+      for (let h = 1; h <= 6; h++) {
+        const id = get(w, x, z, h)
+        col += id === B.wood ? '木' : id === B.brick ? '石' : id === B.lamp ? '灯' : '_'
+      }
+      col = col.replace(/_+$/, '')
+      if (!col) continue
+      const last = runs.at(-1)
+      if (last && last[1] === x - 1 && last[2] === col) last[1] = x
+      else runs.push([x, x, col])
+    }
+    if (runs.length)
+      rows.push('z=' + z + ' ' + runs.map(([a, b, c]) => (a === b ? a : a + '~' + b) + ':' + c).join(' '))
+  }
+  return rows.length ? ['各行x范围:从底到顶，_是空', ...rows] : ['空草地']
+}
+export function observe(w, actors, player) {
+  const [x, z] = grid(player)
+  const extra = w.life
+    ? lifeView(
+        w,
+        actors,
+        player,
+        Object.fromEntries(
+          faces.slice(0, 4).map(([dx, dz]) => {
+            const a = x + dx,
+              b = z + dz
+            return [[a, b].join(','), walkable(w, a, b) ? '通' : '不通']
+          }),
+        ),
+      )
+    : { memory: player.history.slice(-7) }
+  const bag = Object.fromEntries(Object.keys(w.life ? goods : ids).map((m) => [m, player.bag[goods[m]]]))
+  if (player.senses) return localView(w, actors, player, bag, extra)
+  return {
+    name: player.name,
+    bag,
+    players: actors.map((p) => ({ name: p.name, at: grid(p), say: p.say, result: p.result })),
+    land: land(w),
+    stock: Object.fromEntries(
+      Object.entries(stock).map(([m, cells]) => [m, cells.filter((c) => get(w, ...c)).length]),
+    ),
+    ...extra,
+  }
+}
+export async function decide(state, scenario, turn, send = fetch, retry = false, model = free) {
+  const response = await send('/api/games/wilds/plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, scenario, turn, state, ...(retry ? { retry: true } : {}) }),
+  })
+  const d = await response.json()
+  if (!response.ok || !Object.hasOwn(verbs, d?.act) || typeof d.say !== 'string')
+    throw new Error('NVIDIA 未返回有效决定')
+  return d
+}
+const range = (a, b) => Array.from({ length: Math.abs(b - a) + 1 }, (_, i) => Math.min(a, b) + i)
+function targets(d) {
+  const queue = []
+  if (d.boxes)
+    for (const [x, z, x2, z2, y, y2, m] of d.boxes) {
+      for (const h of range(y, y2))
+        for (const b of range(z, z2)) for (const a of range(x, x2)) queue.push([a, b, h, m])
+    }
+  if (d.act === 'remove') queue.reverse()
+  if (d.act === 'gather') for (const c of stock[d.mat]) queue.push([...c, d.mat])
+  if (d.act === 'go') queue.push(d.at)
+  if (['give', 'accept', 'forage'].includes(d.act)) queue.push([])
+  return queue
+}
+export function begin(actors, decisions) {
+  actors.forEach((p, i) => {
+    // A null record is an exhausted response, never a voluntary wait.
+    const d = decisions[i] ?? { act: 'missing', say: '' }
+    p.say = d.say
+    // Never silently clip a blueprint or replace a failed action with a new
+    // decision. Reject it as a whole, without spending or recovering blocks.
+    const outside = d.boxes?.some((box) => box.slice(0, 4).some((n) => Math.abs(n) > 6))
+    p.job = { d, queue: outside ? [] : targets(d), n: 0, miss: outside ? 1 : 0, move: null, cool: 0 }
+    if (outside) p.job.reason = '超出施工范围'
+  })
+  if (actors[0].senses) startWitnesses(actors)
+}
+const faces = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, -1],
+  [0, 0, 1],
+]
+function route(w, p, x, z, reach, avoid) {
+  const [a, b] = grid(p)
+  const queue = [[a, b, null]],
+    visited = new Set([a + ',' + b])
+  for (let i = 0; i < queue.length; i++) {
+    const [u, v, first] = queue[i]
+    if (Math.hypot(u - x, v - z) <= reach && (!avoid || x !== u || z !== v)) return first || true
+    for (const [dx, dz] of faces.slice(0, 4)) {
+      const c = u + dx,
+        e = v + dz,
+        key = c + ',' + e
+      if (!visited.has(key) && walkable(w, c, e)) {
+        visited.add(key)
+        queue.push([c, e, first || [c, e]])
+      }
+    }
+  }
+  return false
+}
+export const verbs = {
+  go: '散步',
+  give: '送材料',
+  build: '搭建',
+  remove: '拆除',
+  gather: '取材',
+  wait: '停留',
+  forage: '摘果',
+  offer: '提议交换',
+  accept: '交换',
+  rest: '休息',
+}
+export function report(p) {
+  const { d, n, miss, queue } = p.job
+  const fail = miss || queue.length ? ' · 未完成' : ''
+  if (d.act === 'missing') return '未返回动作'
+  if (d.act === 'wait') return p.life ? '停留' : '休息'
+  if (d.act === 'rest') return '休息'
+  if (d.act === 'forage') return '摘果 ' + n + ' 份' + fail
+  if (d.act === 'offer') return '向' + d.to + '提议用' + d.count + d.mat + '换' + d.price + d.want
+  if (d.act === 'accept') return n ? '与' + d.to + '完成交换' : '交换未成交'
+  if (d.act === 'go') return n ? '走到 ' + d.at.join(',') : '路被挡住'
+  if (d.act === 'give') return '送给' + d.to + ' ' + n + ' ' + d.mat + fail
+  return verbs[d.act] + ' ' + n + ' 块' + (d.mat || '') + fail
+}
+function work(w, actors, p, burst) {
+  const j = p.job,
+    { d, queue } = j
+  p.swing = Math.max(0, p.swing - 0.15)
+  p.moving = false
+  if (j.move) {
+    const [x, z] = j.move
+    const dx = x + 0.5 - p.x,
+      dz = z + Z + 0.5 - p.z
+    const dist = Math.hypot(dx, dz)
+    const step = Math.min(0.2, dist)
+    p.x += (step * dx) / dist
+    p.z += (step * dz) / dist
+    p.walk += step
+    p.moving = true
+    if (dist <= 0.201) {
+      j.move = null
+      if (p.trail) p.trail.push(grid(p))
+      if (p.senses) witness(w, actors, p, '移动')
+    }
+    return
+  }
+  if (j.cool > 0) {
+    j.cool--
+    return
+  }
+  const placing = d.act === 'build',
+    gathering = d.act === 'gather'
+  const weak = p.life && (!p.life.full || !p.life.energy)
+  // In this period a gather request visits the pile, even after it has run out.
+  // Never use the unseen inventory of a distant pile to cancel the trip.
+  if (gathering && w.life?.signs && !j.arrived) {
+    const dest = d.mat === '石' ? 9 : -9
+    const next = route(w, p, dest, 0, 1.5, false)
+    if (!next) {
+      j.reason = '无路可达'
+      j.miss++
+      queue.length = 0
+      j.arrived = true
+      return
+    }
+    if (next !== true) {
+      const [a, b] = grid(p)
+      p.yaw = Math.atan2(next[0] - a, next[1] - b)
+      j.move = next
+      return
+    }
+    j.arrived = true
+  }
+  while (queue.length) {
+    let [x, z, h, m] = queue[0]
+    const other = ['give', 'accept'].includes(d.act) ? actors.find((q) => q.name === d.to) : null
+    if (other && p.senses && !visible(w, grid(p), grid(other))) {
+      j.reason = '看不到对方'
+      j.miss++
+      queue.shift()
+      return
+    }
+    if (other) [x, z] = grid(other)
+    let bush
+    if (d.act === 'forage') {
+      const [a, b] = grid(p)
+      const dist = (o) => Math.hypot(o.x - a, o.z - b)
+      const options = w.life.orchards
+        .filter((o) => o.left && (!p.senses || visible(w, grid(p), [o.x, o.z])))
+        .sort((u, v) => dist(u) - dist(v))
+      bush = options.find((o) => route(w, p, o.x, o.z, 1.5, false))
+      if (!bush) {
+        j.reason = options.length ? '无路可达' : p.senses ? '视野内没有可摘的果子' : '果子已摘完'
+        j.miss++
+        queue.shift()
+        return
+      }
+      x = bush.x
+      z = bush.z
+    }
+    const block = ids[m]
+    if (h) {
+      const present = get(w, x, z, h)
+      if (placing ? present : present !== block) {
+        if (p.life && d.act === 'remove') {
+          j.skipped ||= present ? '材质不符' : '目标为空'
+        }
+        queue.shift()
+        continue
+      }
+      if (j.n >= (weak ? (gathering ? 6 : 8) : gathering ? 16 : 24)) {
+        if (gathering) queue.length = 0
+        return
+      }
+      if (placing && (!p.bag[block] || !faces.some(([a, b, c]) => get(w, x + a, z + b, h + c)))) {
+        j.reason ||= p.bag[block] ? '没有支撑' : '材料不足'
+        j.miss++
+        queue.shift()
+        continue
+      }
+    }
+    const next = route(w, p, x, z, other || bush ? 1.5 : h ? 3.25 : 0, placing && h <= 2)
+    if (!next) {
+      j.reason ||= '无路可达'
+      j.miss++
+      queue.shift()
+      continue
+    }
+    const [a, b] = grid(p)
+    if (next !== true) {
+      p.yaw = Math.atan2(next[0] - a, next[1] - b)
+      j.move = next
+      return
+    }
+    if (x !== a || z !== b) p.yaw = Math.atan2(x - a, z - b)
+    queue.shift()
+    if (bush) {
+      j.n = Math.min(weak ? 1 : 3, bush.left)
+      bush.left -= j.n
+      p.bag[fruit] += j.n
+      if (p.senses) witness(w, actors, p, '摘果 ' + j.n + ' 份', [x, z])
+    } else if (d.act === 'accept') {
+      j.reason = barter(w, p, other, goods)
+      if (j.reason) j.miss++
+      else if (p.senses) witness(w, actors, p, '与' + other.name + '交换', [x, z])
+    } else if (other) {
+      j.n = Math.min(d.count, p.bag[goods[d.mat]])
+      transfer(w, p, other, d.mat, j.n, goods, false)
+      if (j.n < d.count) j.miss++
+      if (p.senses && j.n) witness(w, actors, p, '给' + other.name + ' ' + j.n + d.mat, [x, z])
+    } else if (!h) j.n++
+    else {
+      const y = h + Y - 1,
+        zz = z + Z
+      if (
+        placing &&
+        actors.some((q) => overlaps(q, x, y, zz) || (q.job.move?.[0] === x && q.job.move[1] === z && h <= 2))
+      ) {
+        j.reason ||= '玩家占位'
+        j.miss++
+        continue
+      }
+      const change = edit(
+        w,
+        p,
+        p.bag,
+        { x, y, z: zz, id: block, face: [0, 0, 0] },
+        placing ? block : 0,
+        false,
+      )
+      if (typeof change === 'string') {
+        j.miss++
+        continue
+      }
+      if (placing) {
+        p.built++
+        w.owners.set(index(x, y, zz), p.name)
+      } else {
+        p.taken++
+        w.owners.delete(index(x, y, zz))
+      }
+      j.n++
+      if (p.senses) witness(w, actors, p, verbs[d.act] + m, [x, z])
+      burst?.(change, placing)
+    }
+    p.swing = 1
+    j.cool = 6
+    return
+  }
+}
+// 20 Hz. Rotate the first mover so simultaneous claims don't always favor seat 0.
+export function tick(w, actors, turn, step, burst) {
+  for (let i = 0; i < actors.length; i++) work(w, actors, actors[(turn + step + i) % actors.length], burst)
+  if (step !== steps - 1) return
+  for (const p of actors) {
+    p.result = report(p)
+    const { plan, note } = p.job.d
+    p.history.push({ turn, plan, note, result: p.result, say: p.say })
+  }
+  if (w.life) finishLife(w, actors, turn)
+}
+
+// Count only surviving edits joined by a shared face, not plans, diagonals or supply piles.
+export function structures(w) {
+  const seen = new Set(),
+    groups = []
+  for (const cell of w.owners.keys()) {
+    if (seen.has(cell)) continue
+    const pending = [cell],
+      by = new Map()
+    seen.add(cell)
+    for (let i = 0; i < pending.length; i++) {
+      const id = pending[i],
+        name = w.owners.get(id)
+      by.set(name, (by.get(name) || 0) + 1)
+      for (const delta of [1, -1, H, -H, 2 * R * H, -2 * R * H]) {
+        const next = id + delta
+        if (w.owners.has(next) && !seen.has(next)) {
+          pending.push(next)
+          seen.add(next)
+        }
+      }
+    }
+    groups.push({ size: pending.length, counts: Object.fromEntries(by) })
+  }
+  return groups.sort((a, b) => b.size - a.size)
+}
+
+// Project the as-built site. A clear cell is tall enough for a standing player.
+export function survey(w) {
+  const open = new Set(),
+    cells = []
+  let highest = 0,
+    covered = 0
+  const key = (x, z) => x + ',' + z
+  for (let z = -7; z <= 7; z++)
+    for (let x = -7; x <= 7; x++) {
+      const height = w.top(x, z + Z) - Y
+      const canStand = walkable(w, x, z)
+      if (canStand) {
+        open.add(key(x, z))
+        if (height > 0) covered++
+      }
+      if (!height) continue
+      highest = Math.max(highest, height)
+      cells.push({ x, z, height, canStand, name: w.owners.get(index(x, Y + height - 1, z + Z)) })
+    }
+  // The outside ring is always free. Flood it to find isolated walkable cells.
+  const pending = [[-7, -7]]
+  open.delete(key(-7, -7))
+  for (let i = 0; i < pending.length; i++) {
+    const [x, z] = pending[i]
+    for (const [dx, dz] of faces.slice(0, 4)) {
+      if (open.delete(key(x + dx, z + dz))) pending.push([x + dx, z + dz])
+    }
+  }
+  return { cells, highest, covered, enclosed: open.size }
+}

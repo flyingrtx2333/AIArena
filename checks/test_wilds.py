@@ -1,0 +1,324 @@
+"""Cloudcape boundary tests. No provider receives a request."""
+
+import json
+import sqlite3
+import threading
+import unittest
+from contextlib import closing
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from aiarena.http import auth, games
+from aiarena.lobby import pages
+from aiarena.models import connections, usage_audit
+from aiarena.registry import PLAYER_CATALOG, PUBLIC_GAMES
+from games.wilds import guide
+
+
+class Residents(unittest.TestCase):
+    def setUp(self):
+        self.body = {
+            "model": guide.FREE,
+            "scenario": "free",
+            "state": {
+                "name": guide.PLAYERS[0],
+                "bag": {"石": 32, "木": 22, "灯": 3},
+                "players": [],
+                "stock": {"石": 63, "木": 63},
+                "land": ["空草地"],
+                "memory": [],
+            },
+            "turn": 1,
+        }
+        self.enterContext(
+            patch.object(connections, "labels", return_value={guide.FREE: "Mock", guide.KIMI: "Kimi Mock"})
+        )
+        self.enterContext(patch.object(connections, "token_for", return_value=""))
+        self.enterContext(
+            patch.object(connections, "game_settings", return_value={"budget": 4096, "mode": "on"})
+        )
+
+    def test_page_and_player_catalog(self):
+        self.assertNotIn("wilds", PUBLIC_GAMES)
+        self.assertEqual(next(g for g in PLAYER_CATALOG if g["id"] == "wilds")["route"], "")
+        for lang in pages.LANGUAGES:
+            html = pages.render(lang, "/games/wilds", "replay&match=1", None, spectator=False)
+            self.assertIn(b"noindex,follow", html)
+            self.assertIn(b"/games/wilds/game.js", html)
+            self.assertNotIn(b"/wilds/status", html)
+
+    def test_locked_to_owner(self):
+        req = Mock(path="/api/games/wilds/plan")
+        req.headers.get_content_type.return_value = "application/json"
+        req.app.controls = {}
+        access = req.server.access
+        for audience in ["deny", "spectator", "owner"]:
+            access.role.return_value = audience
+            self.assertEqual(auth.authorize(req, req.path, False), audience == "owner")
+        access.same_origin.return_value = False
+        self.assertFalse(auth.authorize(req, req.path, False))
+
+    def test_invalid_state_never_calls(self):
+        chat = Mock()
+        for bad in [
+            {"model": "wrong"},
+            {"scenario": "unknown"},
+            {"turn": True},
+            {"turn": 9},
+            {"model": guide.FREE.removesuffix(":free")},
+            {"state": self.body["state"] | {"name": "陌生人"}},
+            {"state": self.body["state"] | {"memory": ["a" * 9000]}},
+            {"state": self.body["state"] | {"个人愿望": "建造"}},
+        ]:
+            with self.assertRaises(ValueError):
+                guide.choose(self.body | bad, chat=chat)
+        chat.assert_not_called()
+
+    def test_no_goal_leaks(self):
+        for mode in set(guide.SCENARIOS) - set(guide.RUNNABLE):
+            chat = Mock()
+            state = self.body["state"] | ({"life": {}} if mode in guide.LIFE else {})
+            with self.assertRaises(ValueError):
+                guide.choose(self.body | {"scenario": mode, "state": state}, chat=chat)
+            chat.assert_not_called()
+        for mode in guide.EXPERIMENTS:
+            for name in guide.PLAYERS:
+                scene = self.body["state"] | {"name": name}
+                if mode in guide.LIFE:
+                    scene["life"] = {}
+                chat = Mock(return_value=('{"act":"wait"}', {}))
+                guide.choose(self.body | {"scenario": mode, "state": scene}, chat=chat)
+                prompts = chat.call_args.kwargs["messages"]
+                for term in ("城堡", "共同愿望", "个人愿望", "庆祝搬到海湾"):
+                    self.assertNotIn(term, str(prompts))
+                self.assertEqual(chat.call_args.args[2], "nvidia/nemotron-3.5-super-vl:free")
+                self.assertTrue(chat.call_args.kwargs["single_attempt"])
+        chat = Mock(return_value=('{"act":"wait"}', {}))
+        joint_state = self.body["state"] | {"land": ["各行x范围:从底到顶，_是空", "z=-1 -2~0:石石木"]}
+        guide.choose(
+            self.body | {"model": guide.KIMI, "scenario": "joint", "state": joint_state},
+            chat=chat,
+        )
+        prompts = chat.call_args.kwargs["messages"]
+        self.assertIn("城堡", prompts[0]["content"])
+        self.assertEqual(chat.call_args.args[2], "workbuddy_4080:kimi-k3.2-flash")
+        self.assertEqual(chat.call_args.kwargs["response_format"], {"type": "json_object"})
+        payload = json.loads(prompts[1]["content"])
+        self.assertIn("map", payload)
+        self.assertIn("z=-1 ....333......", payload["map"])
+        self.assertEqual(chat.call_args.args[5]["mode"], "on")
+        guide.choose(
+            self.body | {"model": guide.KIMI, "scenario": "joint", "state": joint_state, "retry": True},
+            chat=chat,
+        )
+        self.assertEqual(chat.call_args.args[5]["mode"], "off")
+        self.assertEqual(chat.call_args.args[5]["budget"], 2048)
+
+    def test_validation(self):
+        for invalid in [
+            {"act": "build", "boxes": [[1, 2, 7, 1, 2, 1, "木"]]},
+            {"act": "remove", "boxes": [[1, 1, 1, 1, 0, 1, "石"]]},
+            {"act": "build", "boxes": [[1, 1, 1, 1, 1, 1, "灯"]] * 9},
+            {"act": "go", "at": [False, 0]},
+            {"act": "give", "mat": "石", "count": 2, "to": guide.PLAYERS[0]},
+            {"act": "give", "mat": "灯", "count": 0, "to": guide.PLAYERS[1]},
+            {"act": "gather", "mat": "灯"},
+            {"act": "castle"},
+            ["wait"],
+        ]:
+            with self.assertRaises(ValueError):
+                guide.choose(self.body, chat=Mock(return_value=(json.dumps(invalid), {})))
+        with self.assertRaises(ValueError):
+            guide.choose(self.body, chat=Mock(return_value=('{"act":"wait"}', {"_finish": "length"})))
+        self.assertEqual(
+            guide.decision({"act": "go", "at": [0, -8], "thought": "secret"}, guide.PLAYERS[1]),
+            {"act": "go", "at": [0, -8], "note": "", "plan": "", "say": ""},
+        )
+
+    def test_daily_choices(self):
+        offer = {
+            "act": "offer",
+            "to": "阿澈",
+            "mat": "果",
+            "count": 1,
+            "want": "木",
+            "price": 4,
+            "eat": False,
+        }
+        chat = Mock(return_value=(json.dumps(offer), {}))
+        daily = self.body | {"scenario": "days", "turn": 15, "state": self.body["state"] | {"life": {}}}
+        for invalid in [
+            daily | {"turn": 16},
+            daily | {"state": self.body["state"]},
+            daily | {"scenario": "free", "turn": 1},
+        ]:
+            with self.assertRaises(ValueError):
+                guide.choose(invalid, chat=chat)
+        chat.assert_not_called()
+        choice = guide.choose(daily, chat=chat)
+        self.assertEqual(choice, offer | {"plan": "", "note": "", "say": ""})
+        for action in [
+            offer,
+            {"act": "accept", "to": "阿澈"},
+            {"act": "forage"},
+            {"act": "rest"},
+            {"act": "give", "mat": "果", "to": "阿澈", "count": 2},
+        ]:
+            with self.assertRaises(ValueError):
+                guide.decision(action, "小栎")
+            self.assertEqual(guide.decision(action, "小栎", days=True)["act"], action["act"])
+        for action in [
+            offer | {"to": "小栎"},
+            offer | {"price": 0},
+            offer | {"price": True},
+            offer | {"want": "果"},
+            offer | {"eat": "true"},
+            {"act": "build", "boxes": [[0, 0, 1, 1, 1, 1, "果"]]},
+            {"act": "accept", "to": "别人"},
+        ]:
+            with self.assertRaises(ValueError):
+                guide.decision(action, "小栎", days=True)
+
+    def test_no_assigned_identity_or_goal(self):
+        action = {"act": "wait", "aim": "", "nature": "我的自述", "moment": 15, "eat": True}
+        chat = Mock(return_value=(json.dumps(action), {}))
+        for name in guide.PLAYERS:
+            state = self.body["state"] | {"name": name, "life": {}}
+            body = self.body | {"scenario": "lives", "state": state}
+            self.assertEqual(guide.choose(body, chat=chat), action | {"say": "", "plan": "", "note": ""})
+            prompts = chat.call_args.kwargs["messages"]
+            self.assertEqual(json.loads(prompts[1]["content"]), state | {"turn": 1})
+            for phrase in ["城堡", "合作", "小屋", "分工", "乔迁", "个人愿望", "共同愿望"]:
+                self.assertNotIn(phrase, prompts[0]["content"])
+            self.assertEqual(chat.call_args.args[5]["mode"], "on")
+        for turn, retry, mode in [(1, True, "off"), (6, False, "on"), (25, False, "off")]:
+            guide.choose(body | {"turn": turn, "retry": retry}, chat=chat)
+            self.assertEqual(chat.call_args.args[5]["mode"], mode)
+            self.assertEqual(
+                chat.call_args.kwargs["response_format"], {"type": "json_object"} if retry else None
+            )
+        chat.reset_mock()
+        with self.assertRaises(ValueError):
+            guide.choose(body | {"turn": 26}, chat=chat)
+        chat.assert_not_called()
+        for invalid in [{"nature": []}, {"moment": 16}, {"moment": True}, {"aim": 42}]:
+            with self.assertRaises(ValueError):
+                guide.decision(action | invalid, name, days=True, continuation_turn=1)
+        edge = {"act": "build", "boxes": [[6, 0, 8, 0, 1, 1, "石"]]}
+        self.assertEqual(guide.decision(edge, name, days=True, continuation_turn=1)["boxes"], edge["boxes"])
+        with self.assertRaises(ValueError):
+            guide.decision(edge, name, days=True)
+        edge["boxes"][0][2] = 9
+        with self.assertRaises(ValueError):
+            guide.decision(edge, name, days=True, continuation_turn=1)
+        blank = guide.decision({"act": "wait"}, name, days=True, continuation_turn=1)
+        self.assertNotIn("aim", blank)
+        self.assertNotIn("nature", blank)
+
+    def test_local_observation_and_optional_lesson(self):
+        chat = Mock(return_value=('{"act":"wait"}', {}))
+        state = self.body["state"] | {"life": {"听到": [], "受挫记录": [], "自己的经验": ""}}
+        body = self.body | {"scenario": "nearby", "state": state}
+        self.assertEqual(guide.choose(body, chat=chat), {"act": "wait", "say": "", "plan": "", "note": ""})
+        prompt, data = chat.call_args.kwargs["messages"]
+        self.assertEqual(json.loads(data["content"]), state | {"turn": 1})
+        for word in ["城堡", "小屋", "合作", "分工", "邀请", "主动交流", *guide.PLAYERS]:
+            self.assertNotIn(word, prompt["content"])
+        self.assertEqual(chat.call_args.kwargs["response_format"], {"type": "json_object"})
+        for lesson in ["", "留意脚下", "测" * 41]:
+            chat.return_value = (json.dumps({"act": "rest", "moment": 40, "lesson": lesson}), {})
+            self.assertEqual(guide.choose(body, chat=chat)["lesson"], lesson[:40])
+        for invalid in [{"moment": 41}, {"lesson": None}, {"lesson": ["内容"]}]:
+            chat.return_value = (json.dumps({"act": "rest", **invalid}), {})
+            with self.assertRaises(ValueError):
+                guide.choose(body, chat=chat)
+        chat.return_value = ('{"act":"rest","moment":64}', {})
+        self.assertEqual(guide.choose(body | {"turn": 25}, chat=chat)["moment"], 64)
+
+        older = guide.decision(
+            {"act": "rest", "moment": 40, "lesson": "ok"},
+            "小栎",
+            days=True,
+            continuation_turn=1,
+            nearby=True,
+        )
+        self.assertEqual(older["lesson"], "ok")
+
+    def test_traces_do_not_assign_a_story(self):
+        state = self.body["state"] | {"life": {"往来": [], "眼前留言": []}}
+        body = self.body | {"scenario": "traces", "state": state}
+        chat = Mock(return_value=('{"act":"wait"}', {}))
+        self.assertEqual(guide.choose(body, chat=chat), {"act": "wait", "say": "", "plan": "", "note": ""})
+        prompt, scene = chat.call_args.kwargs["messages"]
+        for word in ["城堡", "庭院", "合作", "约定", "邀请", "帮忙", *guide.PLAYERS]:
+            self.assertNotIn(word, prompt["content"])
+        self.assertEqual(json.loads(scene["content"]), state | {"turn": 1})
+        for sign in ["", "文字", "字" * 42]:
+            chat.return_value = (json.dumps({"act": "rest", "sign": sign, "moment": 65}), {})
+            self.assertEqual(guide.choose(body, chat=chat)["sign"], sign[:32])
+        for invalid in [{"sign": []}, {"sign": None}, {"moment": 66}]:
+            chat.return_value = (json.dumps({"act": "wait", **invalid}), {})
+            with self.assertRaises(ValueError):
+                guide.choose(body, chat=chat)
+
+    def test_each_replay_is_bounded(self):
+        from aiarena.paths import PUBLIC
+
+        raw = (PUBLIC / "games/wilds/replays.js").read_text()
+        data = json.loads(raw.partition("export const replays = ")[2])
+        self.assertEqual(set(data), set(guide.SCENARIOS))
+        for scenario, group in data.items():
+            self.assertEqual(
+                len(group),
+                guide.CONTINUATION
+                if scenario in guide.PREVIOUS_TURNS
+                else 15
+                if scenario in guide.LIFE
+                else 8,
+            )
+            for number, turn in enumerate(group, 1):
+                self.assertEqual(len(turn), 3)
+                for name, action in zip(guide.PLAYERS, turn):
+                    if scenario == "team" and number == 8 and name == guide.PLAYERS[0]:
+                        self.assertIsNone(action)
+                        continue
+                    self.assertEqual(
+                        guide.decision(
+                            action,
+                            name,
+                            days=scenario in guide.LIFE,
+                            scenario=scenario,
+                            continuation_turn=number if scenario in guide.PREVIOUS_TURNS else None,
+                        ),
+                        action | {"note": "", "plan": ""},
+                    )
+
+    def test_metered_route(self):
+        db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        usage = SimpleNamespace(db=db, lock=threading.Lock())
+        req = Mock(path="/api/games/wilds/plan")
+        req.app.usage = usage
+        result = {
+            "act": "build",
+            "boxes": [[-1, 2, 1, 2, 1, 3, "石"]],
+            "say": "放一排石头",
+            "plan": "加高",
+            "note": "材料充足",
+        }
+        with patch.object(
+            connections,
+            "chat",
+            return_value=(json.dumps(result), {"prompt_tokens": 12, "completion_tokens": 8}),
+        ) as chat:
+            games.post(req, req.path, self.body)
+            self.assertTrue(chat.call_args.kwargs["single_attempt"])
+            req.send.assert_called_once_with(result, cache="no-store")
+        with patch.object(connections, "chat", side_effect=OSError("offline")), self.assertRaises(OSError):
+            games.post(req, req.path, self.body)
+        data = usage_audit.batch({"extra": (db, usage.lock)})
+        self.assertEqual(len(data["rows"]), 2)
+        rows = [dict(zip(data["fields"], row)) for row in data["rows"]]
+        self.assertEqual([row["failed"] for row in rows], [1, 0])
+        self.assertEqual((rows[1]["game"], rows[1]["input"], rows[1]["output"]), ("wilds", 12, 8))
+        self.assertNotIn(self.body["state"]["land"][0], repr(rows))
+        self.assertNotIn(result["say"], repr(rows))

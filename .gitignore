@@ -57,6 +57,10 @@
 !/games/tycoon/*.py
 !/games/strike/
 !/games/strike/*.py
+!/games/wilds/
+!/games/wilds/*.py
+!/checks/wilds.cjs
+!/docs/wilds.md
 !/games/tank/
 !/games/tank/*.py
 !/games/tank/bots/

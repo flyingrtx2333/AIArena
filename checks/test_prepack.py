@@ -17,7 +17,7 @@ class PublishedWeb(unittest.TestCase):
         self.url = "/_assets/app-ABC123.js"
         self.templates = {
             route: (f'<script src="{self.url}"></script>', "hints")
-            for route in pages.PAGES if route != "/games/strike"
+            for route in pages.PAGES if route not in pages.LOCAL_ROUTES
         }
         self.build = delivery.Build({
             "lobby": delivery.Group({self.url: b"code"}, self.templates, {delivery.PACK}),

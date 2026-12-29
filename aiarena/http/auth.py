@@ -48,6 +48,7 @@ def authorize(request, control, session):
             "/api/films/manage",
             "/api/providers",
             "/api/games/strike/plan",
+            "/api/games/wilds/plan",
             *request.app.controls,
         )
         or access.role(request) != "owner"

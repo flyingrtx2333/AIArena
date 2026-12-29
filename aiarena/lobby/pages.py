@@ -11,7 +11,7 @@ from aiarena.lobby import assets, hant
 from aiarena.matches import history
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC as ROOT
-from aiarena.registry import CATALOG, PLAYER_CATALOG, PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
+from aiarena.registry import CATALOG, LOCAL_ROUTES, PLAYER_CATALOG, PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
 
 ORIGIN = "https://arena.flyingrtx.com"
 EN_BYTES = (ROOT / "shared/en.json").read_bytes()
@@ -388,7 +388,7 @@ def _lobby_games(template, lang, spectator, save_data):
             badge = ""
         else:
             action = 'aria-disabled="true"'
-            reason = "仅限站长" if not spectator and key == "strike" else "敬请期待"
+            reason = "仅限站长" if not spectator and REGISTRY[key].local else "敬请期待"
             badge = f'<small>{label(reason)}</small>'
         cards.append(
             f'<a data-game="{key}" {action}><span class="game-art">'
@@ -619,7 +619,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
 
     params = parse_qs(query, keep_blank_values=True)
     match = None
-    if route.startswith("/games/") and "replay" in params and route != "/games/strike":
+    if route.startswith("/games/") and "replay" in params and route not in LOCAL_ROUTES:
         ids = params.get("match", [])
         if len(ids) == 1 and re.fullmatch(r"[1-9][0-9]{0,17}", ids[0]):
             rows = fetch(route.split("/")[-1], mid=int(ids[0]))
@@ -638,7 +638,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         "missing-replay",
         "replays",
     }
-    indexable = route not in ("/games/strike", "/rooms") and not reserved.intersection(params)
+    indexable = route not in LOCAL_ROUTES and route != "/rooms" and not reserved.intersection(params)
     page = 1
     if route == "/history":
         content, page = _history_page(lang, params, fetch, spectator=spectator)

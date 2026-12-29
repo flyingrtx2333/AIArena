@@ -31,7 +31,7 @@ def _read(path):
             if Path(name).is_absolute() or ".." in Path(name).parts or _stamp(ROOT / name) != stamp:
                 raise ValueError("web bundle inputs changed")
         entries = manifest["templates"]
-        if entries.keys() != pages.PAGES.keys() - {"/games/strike"} or not all(
+        if entries.keys() != pages.PAGES.keys() - pages.LOCAL_ROUTES or not all(
             isinstance(pair, list) and len(pair) == 2 and all(isinstance(item, str) for item in pair)
             for pair in entries.values()
         ):

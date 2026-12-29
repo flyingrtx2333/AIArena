@@ -194,7 +194,9 @@ def serve(request, role, page, url, name):
             return request.send({}, 404)
         if role != "owner" and path.is_relative_to(root / "games"):
             game = path.relative_to(root / "games").parts[0]
-            if game not in PLAYER_GAMES and (path.suffix == ".html" or path == root / "games/strike/game.js"):
+            if game not in PLAYER_GAMES and (
+                path.suffix == ".html" or (game in REGISTRY and REGISTRY[game].local and path.suffix == ".js")
+            ):
                 return _coming_soon(request, page)
     if page:
         if page[1] == "/history":

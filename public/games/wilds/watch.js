@@ -1,0 +1,983 @@
+import { t } from '/shared/locale.js'
+import { B, clamp, mix } from './world.js'
+import {
+  steps,
+  begin,
+  tick,
+  observe,
+  decide,
+  report,
+  free,
+  defaultModel,
+  verbs,
+  structures,
+  survey,
+  people,
+} from './town.js'
+import { dayOf, phaseOf, phases, daylight, fruit, selfView } from './life.js'
+import { settlement, duration, isLife, extended, local } from './settlement.js'
+import { atlas } from './atlas.js'
+import { replays } from './replays.js'
+
+const $ = (id) => document.getElementById(id)
+const descriptions = {
+  traces: '第 14 至 18 天。三人记得彼此的往来，也可以在路上留下文字。',
+  nearby: '第 9 至 13 天。三人带着过去的记忆，依据各自的见闻自由行动。',
+  lives: '接续海湾三日，观察第 4 至 8 天。三人自己选择经历、描述性格、决定去向。',
+  days: '接着合建后的现场生活三天，三人都没有指定任务。',
+  feast: '同一个起点。只有小栎想在第三天黄昏请大家吃果子，另外两人事先不知情。',
+  free: '没有预设任务，各自决定想做什么。',
+  castle: '只有小栎想建城堡，另外两人事先不知情。',
+  joint: '三人已约好合建城堡，自行分工。',
+  team: '三人已约好合建城堡，自行分工。使用模型中心的推理设置。',
+  kimi: '三人已约好合建城堡，由 WorkBuddy Kimi 决策，附带俯视高度图。',
+}
+function control(container, html, fn) {
+  const el = document.createElement('button')
+  el.innerHTML = html
+  el.onclick = fn
+  $(container).append(el)
+  return el
+}
+function actionDescription(p) {
+  const { d, n, skipped, reason, ate } = p.job
+  const parts = [t(p.result)]
+  if (reason) parts.push(t(reason))
+  if (p.life) {
+    if (d.boxes?.length === 1) {
+      const [x, z, x2, z2, h, h2, mat] = d.boxes[0]
+      if (x === x2 && z === z2 && h === h2) parts.push(t(mat) + ' (' + [x, z, h].join(',') + ')')
+    }
+    if (!n && skipped) parts.push(t(skipped))
+    if (!n && d.act === 'gather' && !reason) parts.push(t('料堆已空'))
+    if (ate) parts.push(t(p.life.self ? '吃果' : '自动吃果') + ' 1')
+    if (d.eat && !ate) parts.push(t('没有果子可吃'))
+    if (d.act !== 'go') parts.push('[' + [Math.floor(p.x), Math.floor(p.z) - 16].join(',') + ']')
+  }
+  return parts.join(' · ')
+}
+function floorPlan({ cells, highest, covered, enclosed }) {
+  const canvas = $('site'),
+    ctx = canvas.getContext('2d')
+  const colors = [...$('people').children].map((row) => getComputedStyle(row).getPropertyValue('--mark'))
+  const size = canvas.width / 13
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  ctx.fillStyle = '#ffffff0e'
+  for (let x = 0; x < 13; x++)
+    for (let z = 0; z < 13; z++) ctx.fillRect(x * size, z * size, size - 3, size - 3)
+  ctx.font = 'bold 26px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  for (const { x, z, height, name, canStand } of cells) {
+    const left = (x + 6) * size,
+      top = (z + 6) * size
+    ctx.fillStyle = colors[people.indexOf(name)]
+    ctx.fillRect(left, top, size - 3, size - 3)
+    ctx.fillStyle = '#10252d'
+    ctx.fillText(String(height), left + size * 0.46, top + size * 0.5)
+    if (canStand) ctx.fillRect(left + 10, top + size - 9, size - 23, 6)
+  }
+  $('legend').replaceChildren(
+    ...people.map((name, i) => {
+      const text = document.createElement('b')
+      text.style.color = colors[i]
+      text.textContent = '■ ' + t(name)
+      return text
+    }),
+  )
+  $('dimensions').textContent = [
+    t('最高层数') + ' ' + highest,
+    t('围住的空格') + ' ' + enclosed,
+    t('可穿行的架空格') + ' ' + covered,
+  ].join(' · ')
+}
+function drawSight({ players, land, life, stock }, colors, actors) {
+  const ctx = $('area').getContext('2d')
+  const center = (v) => (v + 8) * 20 + 10
+  const dot = ([x, z], r, color) => {
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.arc(center(x), center(z), r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.fillStyle = '#10202a'
+  ctx.fillRect(0, 0, 340, 340)
+  land.forEach((line, z) =>
+    [...line].forEach((cell, x) => {
+      ctx.fillStyle = { '?': '#172934', '#': '#c6bfa6', '.': '#356960' }[cell]
+      ctx.fillRect(x * 20, z * 20, 18, 18)
+    }),
+  )
+  $('visible').replaceChildren()
+  for (const s of life.眼前留言 || []) {
+    ctx.fillStyle = '#ffda77'
+    ctx.fillRect(center(s.at[0]) - 10, center(s.at[1]) - 10, 9, 7)
+  }
+  for (const o of life.果丛) dot(o.at, 6, o.果 ? '#ff756c' : '#152a30')
+  for (const { name, at } of players) {
+    const color = colors[actors.findIndex((p) => p.name === name)]
+    dot(at, 10, '#10202a')
+    dot(at, 8, color)
+    const el = document.createElement('b')
+    el.style.color = color
+    el.textContent = t(name) + '  [' + at + ']'
+    $('visible').append(el)
+  }
+  const findings = $('findings')
+  findings.replaceChildren()
+  function detail(parent, label, lines) {
+    const el = document.createElement('div')
+    const key = document.createElement('span')
+    key.textContent = t(label)
+    el.append(key, lines.filter(Boolean).join('\n') || '—')
+    parent.append(el)
+  }
+  detail(
+    $('visible'),
+    '果丛',
+    life.果丛.map((o) => '[' + o.at + '] × ' + o.果),
+  )
+  detail(
+    $('visible'),
+    '料堆',
+    Object.entries(stock).map(([m, s]) => t(m) + ' × ' + s.看见),
+  )
+  detail(findings, '上轮看见', life.上轮见闻)
+  detail(findings, '上轮听到', life.听到)
+  const f = life.受挫记录.at(-1)
+  detail(findings, '最近受挫', [f && f.最近 + ' · ' + f.结果 + ' × ' + f.次数])
+  detail(findings, '自己的经验', [life.自己的经验])
+  if (life.往来) {
+    detail(
+      findings,
+      '眼前留言',
+      life.眼前留言.map((s) => t(s.name) + ' [' + s.at + '] ' + s.text),
+    )
+    for (const record of life.往来) {
+      const lines = []
+      for (const key of ['最近听到', '从前听到', '最近看见', '上次交付']) {
+        const item = record[key]
+        if (item) lines.push(t(key) + ' · ' + item.join(' '))
+      }
+      for (const line of record.交付时及随后听到 || []) lines.push(line[0] + ' “' + line[1] + '”')
+      detail(findings, t(record.人) + ' · ' + t('往来'), lines)
+    }
+  }
+}
+export function spectate(world, scene, game) {
+  const canvas = $('world'),
+    view = game.player
+  const query = new URLSearchParams(location.search)
+  let mode = Object.hasOwn(replays, query.get('experiment')) ? query.get('experiment') : 'traces'
+  let actors = settlement(mode, world).actors,
+    figures = actors.map((p) => ({ ...p })),
+    turn = 1,
+    step = 0,
+    time = -1.8,
+    speed = 1,
+    running = true
+  let focus = -1,
+    drag,
+    yaw = world.life ? 0.1 : 0,
+    angle = world.life ? 0.28 : 0.19,
+    zoom = 1,
+    ready = false,
+    ended = false,
+    requesting = false,
+    serial = 0,
+    live = false,
+    decisions = []
+  let turns = replays[mode]
+  // Keep each life experiment in its own tab. Save accepted decisions, even
+  // when a peer hasn't responded. Reloading never makes a model call.
+  const slot = (id) => 'arena.wilds.life.v1.' + id
+  function checkpoint() {
+    if (!isLife(mode)) return
+    try {
+      sessionStorage.setItem(slot(mode), JSON.stringify([...turns, decisions]))
+    } catch {
+      game.notify('无法保存，请检查浏览器存储空间')
+    }
+  }
+  function savedRun(id) {
+    if (!isLife(id)) return
+    try {
+      const rows = JSON.parse(sessionStorage.getItem(slot(id)))
+      if (!Array.isArray(rows) || !rows.length || rows.length > duration(id)) return
+      const last = rows.pop()
+      if (!Array.isArray(last) || last.length > actors.length) return
+      if (actors.every((_, i) => last[i])) rows.push(last)
+      if (
+        !rows.every((row) => Array.isArray(row) && row.length === actors.length && row.every((d) => d?.act))
+      )
+        return
+      return { rows, partial: rows.at(-1) === last ? [] : last }
+    } catch {
+      return
+    }
+  }
+  const modes = [...$('modes').children]
+  const rows = actors.map((p, i) => {
+    const row = control(
+      'people',
+      '<span><b></b><em></em><small></small></span><span class="needs"><label></label><meter min="0" max="5"></meter><label></label><meter min="0" max="5"></meter><strong></strong></span><span class="speech"></span>',
+      () => follow(i),
+    )
+    row.querySelector('b').textContent = t(p.name)
+    for (const [k, title] of ['饱食', '体力'].entries()) {
+      row.querySelectorAll('label')[k].textContent = t(title)
+      row.querySelectorAll('meter')[k].setAttribute('aria-label', t(title))
+    }
+    const tag = control('tags', '<i></i><b></b><span hidden></span>', () => follow(i))
+    tag.className = 'tag'
+    tag.querySelector('b').textContent = t(p.name)
+    return row
+  })
+  const track = []
+  const dayLabel = (n) =>
+    t(
+      [
+        '第一天',
+        '第二天',
+        '第三天',
+        '第四天',
+        '第五天',
+        '第六天',
+        '第七天',
+        '第八天',
+        '第九天',
+        '第十天',
+        '第十一天',
+        '第十二天',
+        '第十三天',
+        '第十四天',
+        '第十五天',
+        '第十六天',
+        '第十七天',
+        '第十八天',
+      ][n - 1 + (world.life?.offset || 0) / phases.length],
+    )
+  function stamp(n) {
+    return world.life ? dayLabel(dayOf(n)) + ' · ' + t(phaseOf(n)) : t('回合') + ' ' + n
+  }
+  const trails = atlas(game, rows, stamp, (n, selected) => {
+    seek(n)
+    if (selected !== focus) follow(selected)
+  })
+  $('trail').onclick = () => trails.open(live ? turns.slice(0, turn - 1) : turns, turn, live, focus)
+  function updateTrack() {
+    if ($('track').dataset.mode === mode) return
+    $('track').dataset.mode = mode
+    $('track').replaceChildren()
+    track.length = 0
+    for (let n = 1; n <= duration(mode); n++) {
+      const el = control('track', '<i></i>', () => seek(n))
+      el.title = stamp(n)
+      el.setAttribute('aria-label', el.title)
+      if (world.life && n > 1 && phaseOf(n) === phases[0]) el.className = 'dawn'
+      track.push(el)
+    }
+  }
+  function follow(index) {
+    focus = focus === index ? -1 : index
+    zoom = 1
+    yaw = isLife(mode) ? (focus < 0 ? 0.1 : Math.atan2(actors[focus].x, 10)) : 0
+    angle = focus < 0 ? (isLife(mode) ? 0.28 : 0.42) : 0.18
+    rows.forEach((el, i) => el.setAttribute('aria-pressed', focus === i))
+    $('wide').setAttribute('aria-pressed', focus < 0)
+  }
+  let selectedModel = defaultModel,
+    modelLabels = {}
+  function caption() {
+    $('play').textContent = ended ? '↻' : running ? 'Ⅱ' : '▶'
+    $('play').setAttribute('aria-label', t(ended ? '重播' : running ? '暂停' : '播放'))
+    updateTrack()
+    $('round').textContent = ended ? t('结果') : world.life ? stamp(turn) : turn + ' / ' + duration(mode)
+    $('sight').hidden = !local(mode)
+    $('profiles').hidden = !extended(mode)
+    $('source').textContent = live
+      ? (modelLabels[selectedModel] || selectedModel) + ' · ' + t('实时')
+      : (mode === 'kimi' ? 'Kimi K3.2 · ' : 'Nemotron 3.5 · ') + t('实录')
+    $('end').disabled = live && !ended
+    modes.forEach((el) => {
+      el.setAttribute('aria-pressed', el.dataset.id === mode)
+      el.title = t(descriptions[el.dataset.id])
+    })
+    track.forEach((el, i) => {
+      el.disabled = (live && !ended) || !turns[i]
+      el.firstChild.style.width = (i < turn - 1 ? 100 : i === turn - 1 ? (step / steps) * 100 : 0) + '%'
+    })
+  }
+  function refresh() {
+    trails.update(world, actors, turn, live)
+    $('evidence').hidden = !ended || $('people').hidden
+    if (ended && world.life) {
+      const exchanges = world.life.exchanges.filter((e) => e.turn > (world.life.offset || 0))
+      const sum = (fn) => actors.reduce((n, p) => n + fn(p), 0)
+      $('evidence').textContent = [
+        t('发言') +
+          ' ' +
+          sum((p) => p.history.filter((e) => e.turn > (world.life.offset || 0) && e.say).length),
+        t('赠送') + ' ' + exchanges.filter((e) => !e.trade).length,
+        t('成交') + ' ' + exchanges.filter((e) => e.trade).length / 2,
+        t('新建方块') + ' ' + sum((p) => p.built),
+      ].join(' · ')
+      const details = document.createElement('div')
+      details.textContent = [
+        t('现存方块') + ' ' + world.owners.size,
+        t('围住的空格') + ' ' + survey(world).enclosed,
+      ].join(' · ')
+      $('evidence').append(details)
+    } else if (ended) {
+      const groups = structures(world)
+      const joint = groups.filter((g) => Object.keys(g.counts).length > 1)
+      const largest = groups[0]
+      const lines = [
+        t('现存方块') + ' ' + world.owners.size,
+        t('独立结构') + ' ' + groups.length,
+        t('多人建造') + ' ' + joint.length,
+      ]
+      $('evidence').textContent = lines.join(' · ')
+      if (largest) {
+        const details = document.createElement('div')
+        details.textContent =
+          t('最大结构') +
+          ' ' +
+          largest.size +
+          '  ·  ' +
+          Object.entries(largest.counts)
+            .map(([name, n]) => t(name) + ' ' + n)
+            .join('  ')
+        $('evidence').append(details)
+      }
+    }
+    const receipts =
+      ready && world.life && !ended
+        ? world.life.exchanges.filter((e) => e.turn === (world.life.offset || 0) + turn)
+        : []
+    actors.forEach((p, i) => {
+      const badge = $('tags').children[i].querySelector('span')
+      const credit = receipts.filter((e) => e.to === p.name)
+      const label = credit.map((e) => t(e.from) + ' → +' + e.n + ' ' + t(e.mat)).join(' · ')
+      badge.hidden = !label
+      if (badge.textContent !== label) badge.textContent = label
+      const row = rows[i],
+        d = p.job?.d
+      const status = ready
+        ? ended
+          ? p.life
+            ? t('摘果') + ' ' + p.life.picked + ' · ' + t('休息') + ' ' + p.life.rests
+            : t('累计搭建') + ' ' + p.built
+          : d.act === 'missing'
+            ? t('未返回动作')
+            : t(verbs[d.act]) +
+              (d.mat ? t(d.mat) : '') +
+              (!['go', 'wait', 'rest', 'offer', 'accept'].includes(d.act) ? ' +' + p.job.n : '')
+        : decisions[i]
+          ? t('已决定')
+          : t('思考中')
+      const issue = ready && !ended && (p.job.reason || (!p.job.n && p.job.skipped))
+      row.querySelector('em').textContent = issue ? t(issue) : status
+      const needs = row.querySelector('.needs')
+      needs.hidden = !p.life
+      if (p.life) {
+        needs.querySelector('strong').textContent = t('果') + ' ' + p.bag[fruit]
+        const values = [p.life.full, p.life.energy]
+        needs.querySelectorAll('meter').forEach((meter, k) => {
+          meter.value = values[k]
+          meter.title = meter.getAttribute('aria-label') + ' ' + values[k] + ' / 5'
+        })
+      }
+      row.querySelector('small').textContent =
+        t('石') + p.bag[B.brick] + '  ' + t('木') + p.bag[B.wood] + '  ' + t('灯') + p.bag[B.lamp]
+      row.querySelector('.speech').textContent = ready
+        ? d.act === 'missing' && ended
+          ? t('本轮未返回动作')
+          : p.say || ''
+        : ''
+      row.title = ready ? report(p) : ''
+    })
+    caption()
+  }
+  // Keep the decision-time view frozen while this turn's moves play out.
+  let views
+  function snapshot() {
+    views = actors.map((p) => observe(world, actors, p))
+    return views
+  }
+  function setTurn() {
+    if (local(mode) && !live) snapshot()
+    ready = true
+    begin(actors, turns[turn - 1])
+    refresh()
+  }
+  async function request(retry = false) {
+    if (requesting || !live || ready) return
+    requesting = true
+    $('problem').hidden = true
+    const id = serial
+    const snapshots = snapshot()
+    refresh()
+    await Promise.allSettled(
+      snapshots.map(async (s, i) => {
+        if (decisions[i]) return
+        const d = await decide(s, mode, turn, fetch, retry, selectedModel)
+        if (id !== serial) return
+        decisions[i] = d
+        checkpoint()
+        refresh()
+      }),
+    )
+    if (id !== serial) return
+    requesting = false
+    const missing = actors.filter((p, i) => !decisions[i])
+    if (missing.length) {
+      running = false
+      $('problem').textContent =
+        missing.map((p) => t(p.name)).join(' · ') + ' · ' + t('决定无效或请求失败，点击重试')
+      $('problem').hidden = false
+      refresh()
+      return
+    }
+    turns.push(decisions)
+    setTurn()
+  }
+  $('sight').onclick = () => {
+    let selected = Math.max(0, focus)
+    function show() {
+      $('observedAt').textContent = stamp(turn) + ' · ' + t(ended ? '结果' : '行动前')
+      $('sightPrev').disabled = live || (turn === 1 && !ended)
+      $('sightNext').disabled = live || ended
+      buttons[selected].click()
+    }
+    $('sightPrev').onclick = () => {
+      seek(ended ? turn : turn - 1)
+      show()
+    }
+    $('sightNext').onclick = () => {
+      if (turn === turns.length) seek(turn, true)
+      else seek(turn + 1)
+      show()
+    }
+    $('observers').replaceChildren()
+    const colors = rows.map((row) => getComputedStyle(row).getPropertyValue('--mark').trim())
+    const buttons = views.map(({ name }, i) => {
+      const el = control('observers', '', () => {
+        selected = i
+        buttons.forEach((b, j) => b.setAttribute('aria-pressed', i === j))
+        drawSight(views[i], colors, actors)
+      })
+      el.style.setProperty('--mark', colors[i])
+      el.textContent = t(name)
+      return el
+    })
+    show()
+    game.open('perception')
+    $('sheet').scrollTop = 0
+  }
+  $('profiles').onclick = () => {
+    $('asOf').textContent = stamp(turn)
+    const list = $('profilesList')
+    list.replaceChildren()
+    for (const [i, p] of actors.entries()) {
+      const profile = selfView(p)
+      const card = control('profilesList', '', () => {
+        $('sheet').close()
+        if (focus !== i) follow(i)
+      })
+      const name = document.createElement('b')
+      name.textContent = t(p.name)
+      card.append(name)
+      for (const [label, value] of [
+        ['性格', profile.nature],
+        ['记住的经历', profile.experience],
+        ['愿望', profile.aim],
+      ]) {
+        const line = document.createElement('div')
+        const key = document.createElement('span')
+        key.textContent = t(label)
+        line.append(key, value || '—')
+        card.append(line)
+      }
+    }
+    game.open('portraits')
+    $('sheet').scrollTop = 0
+  }
+  $('history').onclick = () => {
+    const entries = $('entries')
+    entries.replaceChildren()
+    $('premise').textContent = t(descriptions[mode])
+    const { world: replay, actors: cast } = settlement(mode)
+    const dates = $('dates')
+    dates.replaceChildren()
+    dates.hidden = !world.life
+    const plans = []
+    const filters = $('filters')
+    $('gifts').hidden = !local(mode)
+    $('lessons').hidden = !local(mode)
+    filters.hidden = !extended(mode)
+    // Keep unspoken profiles out of the public transcript, even if the same
+    // player also updated their goal in that round.
+    let selectedDay = dayOf(Math.min(turn, turns.length || 1))
+    function filter(topic, day = selectedDay) {
+      selectedDay = day
+      const all = topic === 'allEvents'
+      entries.dataset.topic = topic
+      for (const button of filters.children) button.setAttribute('aria-pressed', button.id === topic)
+      for (const tab of dates.children)
+        tab.setAttribute('aria-pressed', all && tab.dataset.day === String(day))
+      let found = false
+      for (const line of entries.children) {
+        const n = Number(line.dataset.turn)
+        line.hidden = all ? line.dataset.day !== String(day) : !line.querySelector('.' + topic)
+        if (line.hidden) continue
+        found = true
+        line.querySelector('b').textContent = all ? t(phaseOf(n)) : stamp(n)
+      }
+      $('empty').hidden = found || !turns.length
+      $('plan').hidden = !all
+      if (all && plans[day]) floorPlan(plans[day])
+    }
+    for (const button of filters.children) button.onclick = () => filter(button.id)
+    $('empty').hidden = true
+    $('plan').hidden = false
+    entries.dataset.topic = 'allEvents'
+    turns.forEach((actions, i) => {
+      const previous = extended(mode) ? cast.map(selfView) : null
+      const lessons = cast.map((p) => p.senses?.lesson)
+      begin(cast, actions)
+      for (let k = 0; k < steps; k++) tick(replay, cast, i + 1, k)
+      const n = i + 1,
+        day = dayOf(n)
+      if (world.life && (phaseOf(n) === phases.at(-1) || n === turns.length)) {
+        plans[day] = survey(live && n === turn ? world : replay)
+      }
+      if (world.life && phaseOf(n) === phases[0]) {
+        const tab = control('dates', '', () => filter('allEvents', day))
+        tab.textContent = dayLabel(day)
+        tab.dataset.day = day
+      }
+      const line = control('entries', '', () => {
+        $('sheet').close()
+        seek(n)
+      })
+      line.disabled = live
+      line.dataset.day = day
+      line.dataset.turn = n
+      line.setAttribute('aria-current', n === turn)
+      const b = document.createElement('b')
+      b.textContent = world.life ? t(phaseOf(n)) : stamp(n)
+      line.append(b)
+      for (const [index, p] of cast.entries()) {
+        const group = document.createElement('div')
+        group.dataset.actor = index
+        line.append(group)
+        const text = document.createElement('span')
+        text.className = 'result'
+        if (['build', 'remove'].includes(p.job.d.act)) text.classList.add('edits')
+        const current = live && n === turn
+        text.textContent = t(p.name) + ' · ' + (current ? t('进行中') : actionDescription(p))
+        group.append(text)
+        if (p.say) {
+          const words = document.createElement('div')
+          words.className = 'talk'
+          const speaker = document.createElement('strong')
+          speaker.textContent = t(p.name)
+          words.append(speaker, p.say)
+          if (p.senses) {
+            const listeners = cast.filter((q) => q.senses.heard.includes(p.name + ' ' + p.say))
+            const audience = document.createElement('small')
+            audience.textContent = listeners.length
+              ? listeners.map((q) => t(q.name)).join(' · ') + ' ' + t('听见了')
+              : t('附近无人听见')
+            words.append(audience)
+          }
+          group.append(words)
+        }
+        if (p.senses && !current) {
+          const { failure, inscription } = p.history.at(-1)
+          for (const gift of replay.life.exchanges.filter(
+            (e) => e.turn === replay.life.offset + n && e.from === p.name,
+          )) {
+            const event = document.createElement('div')
+            event.className = 'gifts'
+            const name = document.createElement('strong')
+            name.textContent = t(p.name) + ' → ' + t(gift.to)
+            event.append(name, t(gift.trade ? '交换' : '赠送') + ' · ' + gift.n + ' ' + t(gift.mat))
+            if (p.say) {
+              const words = document.createElement('small')
+              words.textContent = '“' + p.say + '”'
+              event.append(words)
+            }
+            group.append(event)
+          }
+          if (inscription) {
+            const mark = document.createElement('div')
+            mark.className = 'signText'
+            mark.textContent =
+              t(inscription.text ? '留字' : '擦除留言') + ' [' + inscription.at + '] ' + inscription.text
+            group.append(mark)
+          }
+          const changed = p.senses.lesson !== lessons[index]
+          // The notebook is written at decision time, before this action can fail.
+          for (const [label, value] of [
+            ['经验', changed && (p.senses.lesson || '—')],
+            [
+              '受挫',
+              failure && t(verbs[p.job.d.act]) + (p.job.d.mat ? t(p.job.d.mat) : '') + ' · ' + t(failure.why),
+            ],
+          ]) {
+            if (!value) continue
+            const detail = document.createElement('div')
+            detail.className = 'lessons'
+            const who = document.createElement('strong')
+            who.textContent = t(p.name)
+            detail.append(who, t(label) + ' · ' + value)
+            group.append(detail)
+          }
+        }
+        if (previous) {
+          const now = selfView(p)
+          for (const [key, label] of [
+            ['nature', '性格'],
+            ['experience', '记住的经历'],
+            ['aim', '愿望'],
+          ]) {
+            if (now[key] === previous[index][key] || (!now[key] && !previous[index][key])) continue
+            const detail = document.createElement('div')
+            detail.className = 'agenda changes'
+            const who = document.createElement('strong')
+            who.textContent = t(p.name)
+            detail.append(who, t(label) + ' · ' + (now[key] || '—'))
+            group.append(detail)
+          }
+        }
+        if (p.life && p.job.d.tomorrow) {
+          const next = document.createElement('div')
+          next.className = 'agenda'
+          next.textContent = t('个人明日安排') + ' · ' + p.job.d.tomorrow
+          group.append(next)
+        }
+      }
+    })
+    if (world.life) filter('allEvents')
+    if (!world.life || !turns.length) floorPlan(survey(live ? world : replay))
+    if (!turns.length) entries.textContent = t('思考中')
+    game.open('journal')
+    $('sheet').scrollTop = 0
+  }
+  function seek(target, finish = false, partial = []) {
+    serial++
+    requesting = false
+    $('problem').hidden = true
+    ;({ actors, world } = settlement(mode))
+    scene.reset(world)
+    // Edits are restricted to these four chunks, including both stockpiles.
+    for (const x of [-1, 0]) for (const z of [0, 1]) world.dirty.add(x + ',' + z)
+    turn = target
+    step = 0
+    time = world.life && !live ? -1.35 : 0
+    ended = finish
+    running = !finish
+    decisions = partial
+    for (let i = 1; i < target + (finish ? 1 : 0); i++) {
+      begin(actors, turns[i - 1])
+      for (let k = 0; k < steps; k++) tick(world, actors, i, k)
+    }
+    if (finish) {
+      if (local(mode)) snapshot()
+      step = steps
+      ready = true
+      follow(-1)
+      refresh()
+    } else if (turns[target - 1]) setTurn()
+    else {
+      ready = false
+      refresh()
+      request(partial.some(Boolean))
+    }
+    figures = actors.map((p) => ({ ...p }))
+  }
+  function toggle() {
+    if (ended) {
+      live = false
+      seek(1)
+      return
+    }
+    running = !running
+    if (running && !ready) request(true)
+    caption()
+  }
+  $('problem').onclick = toggle
+  $('play').onclick = toggle
+  $('speed').onclick = () => {
+    speed = speed === 4 ? 1 : speed * 2
+    $('speed').textContent = speed + '×'
+  }
+  $('wide').onclick = () => follow(-1)
+  $('end').onclick = () => seek(turns.length, true)
+  $('collapse').onclick = () => {
+    const closed = ($('people').hidden = !$('people').hidden)
+    $('evidence').hidden = closed || !ended
+    $('collapse').textContent = closed ? '+' : '−'
+    $('collapse').setAttribute('aria-label', t(closed ? '展开动态' : '收起动态'))
+  }
+  modes.forEach(
+    (el) =>
+      (el.onclick = () => {
+        mode = el.dataset.id
+        turns = replays[mode]
+        live = false
+        follow(-1)
+        seek(1)
+      }),
+  )
+  $('condition').onchange = () => {
+    const id = $('condition').value
+    $('rule').textContent = t(descriptions[id])
+    const cached = savedRun(id)
+    const resume = $('continue')
+    resume.hidden = !cached
+    if (cached) {
+      const done = cached.rows.length === duration(id)
+      const pending =
+        actors.length * (duration(id) - cached.rows.length) - cached.partial.filter(Boolean).length
+      resume.textContent = done ? t('回看本页上局') : t('继续上局') + ' · ' + pending + ' ' + t('次待请求')
+      resume.disabled = !done && $('launch').disabled
+    }
+    $('requests').textContent = t(
+      extended(id)
+        ? '3 名玩家 × 25 轮，共 75 次模型请求。失败后可手动重试。'
+        : isLife(id)
+          ? '3 名玩家 × 15 轮，共 45 次模型请求。失败后可手动重试。'
+          : '3 名玩家 × 8 轮，共 24 次模型请求。失败后可手动重试。',
+    )
+  }
+  $('model').onchange = () => {
+    selectedModel = $('model').value
+    $('condition').onchange()
+  }
+  $('new').onclick = async () => {
+    game.open('experiment')
+    $('condition').value = [...$('condition').options].some((option) => option.value === mode)
+      ? mode
+      : mode === 'kimi'
+        ? 'joint'
+        : 'traces'
+    $('launch').disabled = true
+    $('condition').onchange()
+    $('unavailable').hidden = true
+    try {
+      const { models } = await fetch('/api/hub/summary').then((r) => r.json())
+      modelLabels = models || {}
+      const entries = Object.entries(modelLabels)
+      const select = $('model')
+      select.replaceChildren(
+        ...entries.map(([key, label]) => {
+          const option = document.createElement('option')
+          option.value = key
+          option.textContent = label
+          return option
+        }),
+      )
+      if (entries.length) {
+        select.value = Object.hasOwn(modelLabels, defaultModel)
+          ? defaultModel
+          : Object.hasOwn(modelLabels, free)
+            ? free
+            : entries[0][0]
+        selectedModel = select.value
+        $('launch').disabled = false
+      } else {
+        $('launch').disabled = true
+      }
+    } catch {
+      $('launch').disabled = true
+    }
+    $('unavailable').hidden = !$('launch').disabled
+    $('condition').onchange()
+  }
+  $('continue').onclick = () => {
+    const id = $('condition').value
+    const cached = savedRun(id)
+    if (!cached) return
+    mode = id
+    turns = cached.rows
+    live = turns.length < duration(mode)
+    $('sheet').close()
+    follow(-1)
+    seek(live ? turns.length + 1 : 1, false, cached.partial)
+  }
+  $('launch').onclick = () => {
+    mode = $('condition').value
+    live = true
+    turns = []
+    if (isLife(mode)) {
+      try {
+        sessionStorage.removeItem(slot(mode))
+      } catch {
+        game.notify('无法保存，请检查浏览器存储空间')
+      }
+    }
+    $('sheet').close()
+    follow(-1)
+    seek(1)
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    game.audio()
+    canvas.setPointerCapture(e.pointerId)
+    drag = e
+  })
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag || drag.pointerId !== e.pointerId) return
+    yaw -= (e.clientX - drag.clientX) * 0.007
+    angle = clamp(angle + (e.clientY - drag.clientY) * 0.006, 0.085, 1.45)
+    drag = e
+  })
+  canvas.addEventListener('lostpointercapture', () => (drag = null))
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      zoom = clamp(zoom * Math.exp(e.deltaY * 0.0012), 0.38, 2.4)
+    },
+    { passive: false },
+  )
+  window.addEventListener('keydown', (e) => {
+    if ($('sheet').open || e.repeat || e.isComposing) return
+    if (e.code === 'Space') {
+      e.preventDefault()
+      toggle()
+    }
+    if (e.code === 'Escape') follow(-1)
+    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code)) follow(Number(e.code.at(-1)) - 1)
+  })
+  function camera(dt) {
+    const k = 1 - Math.exp(-dt * 14)
+    for (const [i, p] of actors.entries()) {
+      const fig = figures[i],
+        x = fig.x,
+        z = fig.z
+      Object.assign(fig, p)
+      const same = actors.filter((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.32)
+      const offset = (same.indexOf(p) - (same.length - 1) * 0.5) * 0.76
+      fig.x = mix(x, p.x + offset, k)
+      fig.z = mix(z, p.z, k)
+    }
+    const subject = figures[focus]
+    const aspect = canvas.clientWidth / canvas.clientHeight
+    const portrait = aspect < 0.85
+    const bearing = subject ? yaw : yaw - (portrait ? 0.31 : 0)
+    let distance = subject
+      ? 4.9
+      : Math.max(
+          ended ? 15 : world.life ? 13 : 9.3,
+          ...figures.map((p) => Math.hypot(p.x - 0.5, p.z - 16.5) * 1.6 + 3),
+        )
+    if (!subject && world.life) {
+      // Keep the nearest resident clear of the playback controls even at the
+      // corners of the meadow. Yaw changes which resident is nearest.
+      const near = Math.max(
+        ...figures.map((p) => (p.x - 0.5) * Math.sin(bearing) + (p.z - 16.5) * Math.cos(bearing)),
+      )
+      distance = Math.max(distance, 2.24 * near + 1.6)
+    }
+    const radius = distance * zoom * Math.max(1, 0.764 / aspect)
+    const height = subject ? 1.15 : ended ? 1.9 : 1.27
+    const targetX = subject?.x ?? 0.5,
+      targetZ = subject?.z ?? 16.5
+    const shift = subject || portrait || $('people').hidden ? 0 : Math.min(0.18, 200 / canvas.clientWidth)
+    view.frameShift = mix(view.frameShift || 0, shift, 1 - Math.exp(-dt * 6))
+    let a = angle + (subject ? 0 : clamp((radius - 15) * 0.013, 0, 0.22) + (portrait ? 0.18 : 0.069))
+    // Raise the follow camera above intervening walls. Sample columns up to the
+    // horizontal projection of the orbit, starting just outside the player.
+    if (subject) {
+      for (let r = 0.36; r < radius * Math.cos(a); r += 0.14) {
+        const x = Math.floor(targetX + Math.sin(bearing) * r),
+          z = Math.floor(targetZ + Math.cos(bearing) * r)
+        const top = world.top(x, z) - subject.y
+        if (top > height) a = Math.max(a, Math.atan2(top - height + 0.23, r))
+      }
+    }
+    const factor = 1 - Math.exp(-dt * 6)
+    view.pitch = mix(view.pitch, -a, factor)
+    view.yaw += Math.atan2(Math.sin(bearing - view.yaw), Math.cos(bearing - view.yaw)) * factor
+    view.x = mix(view.x, targetX + Math.sin(bearing) * Math.cos(a) * radius, factor)
+    view.z = mix(view.z, targetZ + Math.cos(bearing) * Math.cos(a) * radius, factor)
+    view.y = mix(view.y, 20 + height + Math.sin(a) * radius - 1.62, factor)
+  }
+  let skyTime
+  function frame(dt) {
+    if (running && ready) {
+      time += dt * speed
+      while (time >= 0.05 && step < steps) {
+        time -= 0.05
+        tick(world, actors, turn, step++, ({ x, y, z, id }) => game.burst(x, y, z, id))
+        if (step % 4 === 0) refresh()
+        // Once all three queues are empty, skip just the idle tail of the round.
+        if (step === 145 && actors.every((p) => !p.job.queue.length)) {
+          while (step < steps) tick(world, actors, turn, step++)
+        }
+      }
+      if (step === steps) {
+        if (turn === (live ? duration(mode) : turns.length)) {
+          running = false
+          ended = true
+          if (local(mode)) snapshot()
+          live = false
+          if (focus < 0) follow(-1)
+          refresh()
+        } else {
+          turn++
+          step = 0
+          if (live) {
+            decisions = []
+            ready = false
+            request()
+          } else setTurn()
+        }
+      }
+    }
+    const target = world.life ? daylight[(turn - 1) % phases.length] : null
+    if (target === null || skyTime == null || time < 0 || ended) skyTime = target
+    else {
+      const delta = ((target - skyTime + 36) % 24) - 12
+      skyTime = Math.abs(delta) < 0.015 ? target : (skyTime + delta * (1 - Math.exp(-dt * 5)) + 24) % 24
+    }
+    camera(dt)
+  }
+  $('watch').hidden = false
+  $('wide').setAttribute('aria-pressed', 'true')
+  if (query.has('end')) seek(turns.length, true)
+  else if (query.has('turn')) seek(clamp(parseInt(query.get('turn'), 10) || 1, 1, turns.length))
+  else setTurn()
+  const initial = Number(query.get('follow')) - 1
+  if (actors[initial]) follow(initial)
+  camera(1)
+  return {
+    frame,
+    openRecord() {
+      if (!extended(mode) || live) return
+      const topic = query.get('view')
+      if (topic === 'trail' && mode === 'traces') $('trail').click()
+      else if (topic === 'sight' && local(mode)) $('sight').click()
+      else if (topic === 'profiles') $('profiles').click()
+      else if (
+        ['talk', 'edits', 'changes'].includes(topic) ||
+        (local(mode) && ['lessons', 'gifts'].includes(topic))
+      ) {
+        $('history').click()
+        $(topic).click()
+      }
+    },
+    get hour() {
+      return skyTime
+    },
+    get figures() {
+      return figures
+    },
+    reset() {
+      drag = null
+    },
+  }
+}

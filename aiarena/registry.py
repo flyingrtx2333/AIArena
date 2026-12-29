@@ -147,6 +147,22 @@ _GAMES = [
     ),
     Game(
         {
+            "id": "wilds",
+            "title": "云岬原野",
+            "en_title": "CLOUDCAPE",
+            "genre": "3D 沙盒 · 探索与建造",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/wilds",
+            "accent": "#79e1bd",
+            "cover": "/game-previews/wilds.webp",
+            "desc": "旁观三名 AI 在海湾安家，看它们会不会合建城堡。",
+            "players": "3 名 AI · 自主生活",
+        },
+        local=True,
+    ),
+    Game(
+        {
             "id": "strike",
             "title": "巅峰格斗",
             "en_title": "BREAKPOINT",
@@ -270,6 +286,7 @@ DISABLED = frozenset(filter(None, map(str.strip, os.getenv("ORBIT_DISABLED_GAMES
 REGISTRY = {g.key: g for g in _GAMES if g.key not in DISABLED}
 CATALOG = [g.card for g in REGISTRY.values()]
 PUBLIC_GAMES = tuple(g.key for g in REGISTRY.values() if g.public)
+LOCAL_ROUTES = frozenset(g.card["route"] for g in REGISTRY.values() if g.local)
 # Keep the full engine registry for owner testing. New games start closed to players.
 PLAYER_GAMES = tuple(key for key in ("junqi", "mafia", "tank", "tetris") if key in PUBLIC_GAMES)
 PLAYER_CATALOG = [

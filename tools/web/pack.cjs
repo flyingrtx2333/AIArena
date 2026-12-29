@@ -62,7 +62,7 @@ function setup(build, { scripts, styles }) {
     const game = perGame.has(name) && /^\/games\/(\w+)\//.exec(url(args.importer))
     const resolved = game ? { path: file, suffix: '?' + game[1] } : { path: file }
     if (checked.has(file)) return resolved
-    if (!fs.realpathSync.native(file).startsWith(root + path.sep) || name.startsWith('/games/strike/') ||
+    if (!fs.realpathSync.native(file).startsWith(root + path.sep) || /^\/games\/(strike|wilds)\//.test(name) ||
         !(/\.(js|css)$/.test(name) || ['/shared/game-categories.json', '/shared/model-names.json', '/shared/voice-presets.json', '/shared/openrouter-rates.json', '/games/mafia/reactions.json', '/games/mafia/rules.json'].includes(name))) {
       throw Error('Unexpected input ' + name)
     }

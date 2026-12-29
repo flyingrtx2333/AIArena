@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#152c32">
+  <title>云岬原野 · AI Arena</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/games/wilds/wilds.css">
+</head>
+<body>
+  <main>
+    <canvas id="world" aria-label="云岬原野" tabindex="0"></canvas>
+    <div id="hud">
+      <div id="place" class="plate">
+        <a href="/" aria-label="返回大厅" title="返回大厅"><svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg></a>
+        <div><strong>云岬原野</strong><output id="clock"></output></div>
+      </div>
+      <div id="compass"><span></span><i></i></div>
+      <nav>
+        <button id="switch" class="plate">AI 观战</button>
+        <button id="sound" class="plate" title="音效" aria-label="音效" aria-pressed="true">
+          <svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/><path id="mute" d="m16 10 5 5m0-5-5 5"/></svg>
+        </button>
+        <button id="menu" class="plate" title="设置" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      </nav>
+      <div id="watch" hidden>
+        <div id="modes" class="plate">
+          <button data-id="traces">海湾足迹</button>
+          <button data-id="nearby">身边见闻</button>
+          <button data-id="lives">自由探索</button>
+          <button data-id="days">海湾三日</button>
+          <button data-id="feast">乔迁宴</button>
+          <button data-id="free">自由生活</button>
+          <button data-id="castle">一人想建城堡</button>
+          <button data-id="joint">约好合建</button>
+          <button data-id="team">合建 · 推理</button>
+          <button data-id="kimi">合建 · Kimi</button>
+        </div>
+        <div id="tags"></div>
+        <button id="trail" class="plate" hidden aria-label="查看足迹">
+          <canvas id="mini" width="510" height="510"></canvas>
+          <span>足迹</span><b>↗</b>
+        </button>
+        <aside id="log" class="plate">
+          <div class="row"><b id="source"></b><button id="sight" hidden>视野</button><button id="profiles" hidden>自述</button><button id="history">记录</button><button id="wide">全景</button><button id="collapse" aria-label="收起动态">−</button></div>
+          <div id="people"></div>
+          <div id="evidence" hidden></div>
+        </aside>
+        <div id="transport" class="plate">
+          <button class="gold" id="play" aria-label="播放"></button>
+          <b id="round"></b><div id="track"></div>
+          <button id="speed">1×</button>
+          <button id="end" aria-label="看结果" title="看结果"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM19 5v14"/></svg></button>
+          <button id="new">新实验</button>
+        </div>
+        <button id="problem" hidden></button>
+      </div>
+      <div id="cross"></div>
+      <div id="toast" role="status" hidden></div>
+      <div id="dock">
+        <div id="selected"></div>
+        <div class="row">
+          <div class="plate" id="slots" role="group" aria-label="快捷栏"></div>
+          <button class="plate" id="pack" aria-label="背包" title="背包">
+            <svg viewBox="0 0 24 24"><path d="M8 5V3h8v2M4 10a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v10H4zM8 20v-7h8v7M4 10h16"/></svg><kbd>E</kbd>
+          </button>
+        </div>
+        <div id="tips">
+          <span><kbd>WASD</kbd><span>移动</span></span>
+          <span><kbd>Space</kbd><span>跳跃</span></span>
+          <span><kbd>F</kbd><span>飞行</span></span>
+          <span><kbd>左键</kbd><span>采集</span></span>
+          <span><kbd>右键</kbd><span>放置</span></span>
+          <span><kbd>Esc</kbd><span>释放鼠标</span></span>
+        </div>
+      </div>
+      <div id="touch">
+        <div id="stick"><i></i></div>
+        <div id="actions">
+          <button class="plate" id="fly" aria-label="飞行">飞</button>
+          <button class="plate" data-hold="jump" aria-label="跳跃">↑</button>
+          <button class="plate" data-hold="mine">挖</button>
+          <button class="plate" data-hold="build">放</button>
+          <button class="plate" data-hold="down" aria-label="下降">↓</button>
+        </div>
+      </div>
+      <output id="stats" hidden></output>
+    </div>
+    <div id="loading" role="status"><b>云岬原野</b><progress max="1" value="0"></progress><span>生成地形中</span></div>
+  </main>
+  <dialog id="sheet">
+    <header><h2></h2><button id="close" aria-label="关闭">×</button></header>
+    <section id="journey" hidden>
+      <div id="trailPlot">
+        <canvas id="routes" width="510" height="510" aria-label="三人行动路线"></canvas>
+        <div id="trailPeople"></div>
+      </div>
+      <div id="trailInfo">
+        <div id="trailNav">
+          <button id="trailPrev" aria-label="上一轮">‹</button>
+          <b id="trailWhen"></b>
+          <button id="trailNext" aria-label="下一轮">›</button>
+        </div>
+        <input type="range" id="trailTime" min="1" step="1" aria-label="回看足迹">
+        <div id="trailNotes"></div>
+        <button id="trailWatch" class="gold">观看这一刻</button>
+      </div>
+    </section>
+    <section id="perception" hidden>
+      <div id="sightTime">
+        <button id="sightPrev" aria-label="上一轮">‹</button>
+        <div id="observedAt"></div>
+        <button id="sightNext" aria-label="下一轮">›</button>
+      </div>
+      <div id="observers"></div>
+      <div id="field">
+        <div id="localMap">
+          <canvas id="area" width="340" height="340" aria-label="局部地图"></canvas>
+          <div id="key"><span>可走</span><span>障碍</span><span>未知</span></div>
+        </div>
+        <div id="visible"></div>
+      </div>
+      <div id="findings"></div>
+    </section>
+    <section id="portraits" hidden>
+      <div id="asOf"></div>
+      <div id="profilesList"></div>
+    </section>
+    <section id="journal" hidden>
+      <div id="premise"></div>
+      <div id="dates" hidden></div>
+      <div id="filters" hidden><button id="allEvents">全部</button><button id="talk">公开发言</button><button id="gifts" hidden>交付</button><button id="edits">施工</button><button id="lessons" hidden>经验</button><button id="changes">自述变化</button></div>
+      <div id="entries"></div>
+      <p id="empty" hidden>暂无记录</p>
+      <figure id="plan">
+        <figcaption><b>施工俯视图</b><span>顶层归属 · 数字为高度</span></figcaption>
+        <canvas width="624" height="624" id="site" aria-label="施工俯视图"></canvas>
+        <div id="legend"></div>
+        <div id="dimensions"></div>
+      </figure>
+    </section>
+    <section id="experiment" hidden>
+      <label><span>模型</span><select id="model"></select></label>
+      <label><span>初始条件</span><select id="condition"><option value="traces">海湾足迹</option><option value="nearby">身边见闻</option><option value="lives">自由探索</option><option value="days">海湾三日</option><option value="free">自由生活</option><option value="joint">约好合建</option></select></label>
+      <p id="rule"></p>
+      <p id="requests"></p>
+      <button id="continue" hidden></button>
+      <button class="gold" id="launch">开始实验</button>
+      <output id="unavailable" hidden>请在模型中心启用至少一个模型</output>
+    </section>
+    <section id="inventory" hidden>
+      <div id="items"></div>
+      <h3>合成</h3><div id="recipes"></div>
+    </section>
+    <section id="settings" hidden>
+      <label><span>画质</span><select id="quality"><option value="auto">自动</option><option value="fine">精细</option><option value="fast">流畅</option></select></label>
+      <label><span>时间</span><select id="time"><option value="cycle">昼夜循环</option><option value="10">白天</option><option value="18">黄昏</option><option value="22">夜晚</option></select></label>
+      <label><span>创造模式</span><input type="checkbox" id="creative"></label>
+      <label><span>显示帧率和坐标</span><input type="checkbox" id="debug"></label>
+      <div class="row"><button id="home">回出生点</button><button id="flight">飞行</button><button id="fullscreen">全屏</button></div>
+      <form class="row" id="seeds"><label for="seed">世界种子</label><input type="number" id="seed" min="0" max="999999999" required><button>切换世界</button></form>
+      <small id="saved"></small>
+      <p id="guide">按住 Shift 疾跑，飞行时按空格上升、Shift 下降。滚轮或数字键切换方块。按 E 打开背包。</p>
+      <p id="watchHelp" hidden>拖动旋转视角，滚轮缩放。点玩家名字跟拍，空格暂停。</p>
+      <button id="resume" class="gold">继续游戏</button>
+      <!--locale-->
+    </section>
+  </dialog>
+  <script type="module" src="/games/wilds/game.js"></script>
+</body>
+</html>

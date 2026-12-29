@@ -775,13 +775,15 @@ class ViewerHTTP(unittest.TestCase):
             for path in ("/games/tank", "/en/games/tetris/index.html",
                          "/api/games/tank/status", "/api/games/tetris/status"):
                 self.assertEqual(self.request(path, cookie=cookie)[0], 200, path)
-            for path in ("/games/tycoon", "/en/games/bubble/index.html", "/index.html", "/games/strike"):
+            for path in ("/games/tycoon", "/en/games/bubble/index.html", "/index.html", "/games/strike",
+                         "/games/wilds", "/games/wilds/game.js"):
                 code, headers, _ = self.request(path, cookie=cookie)
                 self.assertEqual(code, 303)
                 self.assertTrue(headers["Location"].endswith("/#all-games"))
                 self.assertEqual(headers["Cache-Control"], "no-store")
                 self.assertEqual(self.request(path, cookie=owner)[0], 200)
             self.assertEqual(self.request("/api/games/tycoon/status", cookie=cookie)[0], 403)
+            self.assertEqual(self.request("/api/games/wilds/plan", {}, cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/games/sanguo/practice", {}, cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/games/tycoon/practice", cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/rooms", {"action": "enter", "game": "tycoon"}, cookie=cookie)[0], 403)
