@@ -80,6 +80,7 @@ let frameCache = new Map()
 let inFlightFrames = new Map()
 let callRows = []
 let deferredLog = false
+let canReadDetails = false
 function loadLog() {
   return refreshLog(statusData.id, callRows, currentMatch()?.usage?.count)
 }
@@ -102,6 +103,18 @@ const providerModal = createProvidersModal({
 })
 const modelPicker = createModelPicker()
 const usageModal = createUsageModal({ game: 'tank', seatColors: SEAT_COLORS })
+
+function usageContext() {
+  const match = currentMatch()
+  return {
+    match, matches: statusData.matches, calls: callRows, models: statusData.models,
+    loadDetail: canReadDetails && match ? async (seq, signal) => {
+      const res = await fetch(`/api/games/tank/traces?id=${match.id}&seq=${seq}`, { cache: 'no-store', signal })
+      if (!res.ok) throw new Error(res.status === 403 ? '仅站长可查看' : '读取调用详情失败，请检查对局是否已切换')
+      return res.json()
+    } : null,
+  }
+}
 
 async function apiGet(path) {
   if (deferredLog && path.includes('/frame?') && !path.endsWith('&turn=0')) path += '&rail=1'
@@ -797,12 +810,7 @@ const refreshLog = activityLog('tank', added => {
     renderRail()
     updateFooter()
   }
-  usageModal.update({
-    match: currentMatch(),
-    matches: statusData.matches,
-    calls: callRows,
-    models: statusData.models,
-  })
+  usageModal.update(usageContext())
   if (openThoughtSeat && !document.getElementById('thought-modal').hidden) {
     renderThoughtHistory(openThoughtSeat)
   }
@@ -812,6 +820,12 @@ async function readMatch() {
   try {
     const prevId = statusData.id
     const raw = await readStatus(() => apiGet('/api/games/tank/status'))
+    // viewing() also sets spectator for an owner watching a read-only replay.
+    if (canReadDetails !== (raw.spectator === false)) {
+      if (canReadDetails) usageModal.close()
+      canReadDetails = raw.spectator === false
+      callRows = []
+    }
     deferredLog = replayId !== null && raw.spectator
     statusData = viewing(raw)
     if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
@@ -1175,12 +1189,7 @@ document.getElementById('btn-rail-close').onclick = () => setRail(true)
 document.getElementById('btn-rail-tab').onclick = () => setRail(false)
 document.getElementById('btn-usage').onclick = async () => {
   if (deferredLog) await waitForFrame(loadLog())
-  usageModal.open({
-    match: currentMatch(),
-    matches: statusData.matches,
-    calls: callRows,
-    models: statusData.models,
-  })
+  usageModal.open(usageContext())
 }
 document.getElementById('btn-providers').onclick = () => providerModal.open(statusData.profiles)
 document.getElementById('btn-new').onclick = openNewModal

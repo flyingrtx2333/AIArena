@@ -347,14 +347,18 @@ async function showExchange(cell, load, seq, signal) {
   cell.append(panel)
   panel.textContent = '正在读取调用详情…'
   try {
-    const {request = null, response = null} = await load(seq,signal)
+    const {request = null, response = null, previous, record} = await load(seq,signal)
     if (signal.aborted) return
     const message = response?.choices?.[0]?.message
     const thought = message?.reasoning_content || message?.reasoning || message?.thinking || message?.reasoning_details
     const format = value => typeof value === 'string' ? value : JSON.stringify(value,null,2)
     // Older receipts retained roles and token counts but never stored message bodies.
     const receiptOnly = request?.messages?.length && request.messages.every(m => m.role && !('content' in m))
-    const tabs = receiptOnly ? [
+    const tabs = record ? [
+      ['思考 / 计划', () => record.thought || '未保存思考内容'],
+      ['回复', () => (record.action?.raw ?? record.action) || '未保存回复内容'],
+      ['保存的记录', () => record],
+    ] : receiptOnly ? [
       ['历史回执', () => ({request,response})],
     ] : [
       ['提示词', () => request?.messages?.map(m => m.role + '\n' +
@@ -363,16 +367,18 @@ async function showExchange(cell, load, seq, signal) {
       ['回复', () => message?.tool_calls ? message : message?.content || '未收到文本回复'],
       ['完整请求', () => request],
       ['完整响应', () => response || '未收到有效响应'],
-      ['完整请求和响应', () => ({request,response})],
+      ['完整请求和响应', () => previous?.length ? [...previous, {request,response}] : {request,response}],
     ]
     const nav = document.createElement('div')
     nav.className = 'um-tabs'
     const pre = document.createElement('pre')
     pre.tabIndex = 0
     panel.replaceChildren(nav,pre)
-    if (receiptOnly) {
+    if (receiptOnly || record || previous?.length) {
       const note = document.createElement('span')
-      note.textContent = '此记录未保存提示词和回复原文'
+      note.textContent = record ? '此记录未保存完整请求和响应'
+        : receiptOnly ? '此记录未保存提示词和回复原文'
+        : `共发送 ${previous.length + 1} 次，完整请求和响应含全部重试`
       nav.append(note)
     }
     const actions = document.createElement('div')
@@ -401,7 +407,7 @@ async function showExchange(cell, load, seq, signal) {
       copy.type = 'button'
       copy.className = cls
       copy.dataset.label = label
-      copy.title = target ? '复制完整请求和响应' : '复制当前内容'
+      copy.title = target ? (record ? '复制保存的记录' : '复制完整请求和响应') : '复制当前内容'
       copy.innerHTML = icon('copy') + '<span aria-live="polite"></span>'
       copy.onclick = async () => {
         if (target) target.click()
@@ -467,8 +473,11 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     opener?.focus({preventScroll:true})
   }
 
-  function draw(resetScroll = false) {
-    exchange?.abort()
+  function draw(resetScroll = false, keepPanel = false) {
+    // New live calls should not reset the selected tab or refetch an immutable exchange.
+    const panel = keepPanel && ctx.loadDetail && expanded != null && query('.um-exchange')
+    const top = panel && panel.getBoundingClientRect().top
+    const innerScroll = panel && panel.querySelector('pre')?.scrollTop
     const { match, matches, models, calls } = ctx
     const all = scope === 'all'
     const body = query('.ar-modal-body')
@@ -500,7 +509,19 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     const content = query('.ar-modal-body')
     if (prices) content.innerHTML = priceList(models || {},calls,sort)
     else drawOverview(content,all,tableKey,sort)
-    content.scrollTop = scroll || 0
+    const cell = !all && tab !== 'models' && ctx.loadDetail && query('.um-expanded')
+    if (cell && panel) {
+      cell.append(panel)
+      if (innerScroll) panel.querySelector('pre').scrollTop = innerScroll
+      content.scrollTop = panel.getBoundingClientRect().top - top
+    } else {
+      exchange?.abort()
+      if (cell) {
+        exchange = new AbortController()
+        showExchange(cell,ctx.loadDetail,expanded,exchange.signal)
+      }
+      content.scrollTop = scroll || 0
+    }
     if (priceX) query('.um-table-wrap')?.scrollTo(priceX,0)
     if (focus) query(`[data-um="${focus}"]`)?.focus({preventScroll:true})
     else if (active?.dataset.bin) query(`[data-bin="${active.dataset.bin}"]`)?.focus({preventScroll:true})
@@ -641,11 +662,6 @@ export function createUsageModal({game,seatColors = {}} = {}) {
         apply()
       }
     }
-    const cell = query('.um-expanded')
-    if (cell && showCalls && ctx.loadDetail) {
-      exchange = new AbortController()
-      showExchange(cell,ctx.loadDetail,expanded,exchange.signal)
-    }
     bindWheel(root,order)
     const choice = query('[data-um="metric"]')
     if (choice) choice.onchange = () => { metric = choice.value; draw() }
@@ -689,7 +705,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     lastView = signature
     const version = ++revision
     costs = null
-    draw(force)
+    draw(force, !force)
     if (scope === 'all') {
       historyCosts(game,ctx.matches,ctx.match,ctx.calls).then(result => {
         if (version !== revision || root.hidden) return
