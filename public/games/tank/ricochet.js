@@ -9,7 +9,7 @@ function logo(label) {
     img.src =
       'data:image/svg+xml,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="white">${BRAND_SVGS[id].body}</svg>`,
+        `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="${BRAND_SVGS[id].viewBox}" fill="white" fill-rule="evenodd">${BRAND_SVGS[id].body}</svg>`,
       )
     logos.set(id, img)
   }
@@ -151,8 +151,7 @@ function backdrop(ctx, st, unit, left, top, zoomed = false) {
   ctx.restore()
 }
 
-function tank(c, s, t, label, x, y, recoil, hull, wheel) {
-  const paint = label ? colors[s] || t.color : t.color
+function tank(c, s, t, paint, img, duplicate, x, y, recoil, hull, wheel) {
   const angle = (t.angle * Math.PI) / 180
   c.save()
   c.translate(x, y)
@@ -190,13 +189,23 @@ function tank(c, s, t, label, x, y, recoil, hull, wheel) {
   const sheen = c.createRadialGradient(-0.056, -0.154, 0, 0, -0.018, 0.213)
   disc(c, 0, -0.009, 0.204, gradient(sheen, ['#ffffff99', '#ffffff09', '#00042612', '#04093377']))
   stroke(c, -0.078, -0.167, 0.006, -0.188, 0.015, '#ffffffa0')
-  const img = label && logo(label)
-  if (img?.naturalWidth) c.drawImage(img, -0.142, -0.15, 0.284, 0.284)
-  else {
+  if (img?.naturalWidth) {
+    c.drawImage(img, -0.175, -0.184, 0.35, 0.35)
+    // Identical team liveries need a call sign outside the hull.
+    if (duplicate) {
+      c.textAlign = 'center'
+      c.font = 'bold .25px sans-serif'
+      c.lineWidth = 0.065
+      c.strokeStyle = '#fff'
+      c.strokeText(s, 0.34, -0.28)
+      c.fillStyle = '#1e293b'
+      c.fillText(s, 0.34, -0.28)
+    }
+  } else {
     c.textAlign = 'center'
     c.fillStyle = 'white'
-    c.font = label ? 'bold .24px sans-serif' : 'bold .32px sans-serif'
-    c.fillText(s, 0, label ? 0.072 : 0.11)
+    c.font = 'bold .28px sans-serif'
+    c.fillText(s, 0, 0.09)
   }
   c.restore()
 }
@@ -348,7 +357,7 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
   const frames = st.motion || [
     [0, Object.fromEntries(st.seats.map((s) => [s, [st.tanks[s].x, st.tanks[s].y]])), []],
   ]
-  const eight = st.seats.length === 8
+  const paintFor = s => st.seats.length === 8 ? st.tanks[s].color : colors[s] || st.tanks[s].color
   const tick = progress * frames.at(-1)[0]
   const i = frames.findLastIndex((frame) => frame[0] <= tick)
   const [start, positions, shots] = frames[i]
@@ -381,7 +390,7 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
       if (!point) break
       points.push(point)
     }
-    const paint = eight ? st.tanks[s].color : colors[s]
+    const paint = paintFor(s)
     const isHighlight = highlightSet && highlightSet.has(id)
     if (showTrails && points.length > 1) {
       ctx.save()
@@ -396,11 +405,14 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
     }
     projectile(ctx, a, b, isHighlight ? '#ffaa00' : paint, points)
   }
+  const marks = Object.fromEntries(st.seats.map(s => [s, logo(label(s))]))
   for (const [s, [x, y]] of Object.entries(positions)) {
     const fire = flashes.find((e) => e.kind === 'fire' && e.seat === s)
     const recoil = fire && !reduced.matches ? Math.sin((Math.PI * (now - fire.start)) / 155) : 0
     const pose = hulls[i][s], endPose = hulls[i + 1]?.[s]
-    tank(ctx, s, st.tanks[s], eight ? null : label(s), mix(x, next[s]?.[0]), mix(y, next[s]?.[1]),
+    const duplicate = st.teams && st.seats.some(other =>
+      s !== other && st.teams[s] === st.teams[other] && marks[s] === marks[other])
+    tank(ctx, s, st.tanks[s], paintFor(s), marks[s], duplicate, mix(x, next[s]?.[0]), mix(y, next[s]?.[1]),
       recoil, mix(pose.angle, endPose?.angle), (mix(pose.wheel, endPose?.wheel) + 20) % 1)
   }
   if (!reduced.matches) for (const cue of flashes) burst(ctx, cue, now)
