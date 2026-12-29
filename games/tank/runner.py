@@ -7,7 +7,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from games.tank import ricochet
 from games.tank.ai import TurnResume, decide_turn
-from games.tank.engine import ACTIONS, SEAT_IDS, step_turn
+from games.tank.engine import SEAT_IDS
 
 
 def _default_models(count=4):
@@ -47,13 +47,13 @@ class TankManager(ArcadeManager):
     default_seed = 8842
     default_models = staticmethod(_default_models)
     new_state = staticmethod(ricochet.create)
+    simulate = staticmethod(ricochet.step)
     decide_turn = staticmethod(decide_turn)
 
     def __init__(self):
         super().__init__(database_path("tank"))
         if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
             self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
-        self._upgrade_unplayed_legacy()
 
     def status_payload(self, include_models=True):
         data = super().status_payload(include_models)
@@ -130,52 +130,15 @@ class TankManager(ArcadeManager):
             raise TurnPaused(f"第 {turn} 回合未结算 · {'、'.join(errors)} · 点播放重试")
         return actions, {}
 
-    @staticmethod
-    def simulate(state, actions):
-        if state.get("mode") == "ricochet":
-            return ricochet.step(state, actions)
-        for seat, tank in state["tanks"].items():
-            if tank["alive"] and (actions.get(seat) or {}).get("action") not in ACTIONS:
-                raise ValueError(f"{seat} 缺少合法指令")
-        return step_turn(state, actions)
-
-    def _upgrade_unplayed_legacy(self):
-        mid = self.active_id()
-        if not mid:
-            return
-        row = self.db.execute(
-            "SELECT seed, config, latest FROM matches WHERE id=?",
-            (mid,),
-        ).fetchone()
-        if not row or row[2] != 0:
-            return
-        seed, config_raw, _ = row
-        call_count = self.db.execute(
-            "SELECT COUNT(*) FROM calls WHERE match_id=?",
-            (mid,),
-        ).fetchone()[0]
-        if call_count > 0:
-            return
-        frame_row = self.db.execute(
-            "SELECT state FROM frames WHERE match_id=? AND turn=0",
-            (mid,),
-        ).fetchone()
-        if not frame_row:
-            return
-        state = json.loads(frame_row[0])
-        if state.get("mode") == "ricochet":
-            return
-        cfg = json.loads(config_raw)
-        seats = (
-            cfg.get("seats") or list((cfg.get("models") or {}).keys()) or list(SEAT_IDS)
-        )
-        max_turns = int(cfg.get("max_turns") or 80)
-        new_state = ricochet.create(seed, seats=seats, max_turns=max_turns)
-        self.db.execute(
-            "UPDATE frames SET state=?, events='[]' WHERE match_id=? AND turn=0",
-            (json.dumps(new_state, ensure_ascii=False), mid),
-        )
-        self.db.commit()
+    def control(self, body):
+        # Reject archived rules before switching the active match or scheduling calls.
+        with self.lock:
+            action = body.get("action")
+            if action in ("play", "step", "resume"):
+                mid = int(body["target"]) if action == "resume" else self.active_id()
+                match = self.match_info(mid)
+                ricochet.require_playable(self.frame(mid, match["latest"])["state"])
+            return super().control(body)
 
 
 def create_manager():

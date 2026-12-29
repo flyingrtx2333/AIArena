@@ -2,7 +2,6 @@
 
 import math
 
-
 RADIO_GAP = 3
 SPEAKER_GAP = 5
 
@@ -10,12 +9,9 @@ SPEAKER_GAP = 5
 MOMENTS = {
     "kill": ("你刚击毁了一辆敌方坦克", ("smug", "wink", "laugh", "cackle")),
     "self": ("自己的反弹炮弹刚擦身飞过", ("dizzy", "blank", "bashful", "sigh")),
-    "hit": ("你刚中了一炮", ("grit", "fury", "pout", "startle")),
     "bank": ("敌人的反弹炮弹刚擦身飞过", ("squeeze", "doubt", "star", "wink")),
     "dodge": ("你刚躲过一发擦身炮弹", ("startle", "wink", "smug", "squeeze", "laugh")),
-    "shield_hit": ("护盾刚替你挡了一炮", ("wink", "smug", "sweat", "startle")),
     "close": ("你和敌人刚冲到近身距离", ("grit", "fury", "doubt", "smug")),
-    "pickup": ("你刚捡到补给", ("laugh", "wink", "love", "smug")),
     "danger": ("有炮弹贴近", ("squeeze", "sweat", "grit")),
 }
 
@@ -34,10 +30,6 @@ def moment(state, seat):
     events = state.get("events", ())
     if any(e["type"] == "kill" and e.get("owner") == seat and e["seat"] != seat for e in events):
         return "kill"
-    if state.get("mode") != "ricochet":
-        # Periodic storm damage isn't an opponent's shot.
-        own = {e["type"] for e in events if e.get("seat") == seat and e.get("cause") != "storm"}
-        return next((kind for kind in ("hit", "shield_hit", "pickup") if kind in own), None)
     miss = tank.get("near_miss")
     if miss:
         if miss["owner"] == seat:

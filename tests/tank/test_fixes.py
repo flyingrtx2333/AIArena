@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games.tank import ai, prompts, ricochet, runner, turn_tool
+from games.tank import ai, ricochet, runner, turn_tool
 from games.tank.bots import solver
 from tests.tank.test_frames import rebound
 from tests.tank.test_protocol import reply
@@ -47,8 +47,7 @@ class FixTests(unittest.TestCase):
 
     def test_only_minus_one_means_hold(self):
         for move, expected in [(-1, None), (0, 0), (359, 359)]:
-            act, _ = turn_tool.parse(reply(move)[0], [], turn_tool.definition(arcade=True),
-                                     prompts.direct_action, "")
+            act, _ = turn_tool.parse(reply(move)[0], [], turn_tool.definition(), "")
             self.assertEqual(act["move"], expected)
 
     def test_technical_exhaustion_after_review_returns_last_failure(self):

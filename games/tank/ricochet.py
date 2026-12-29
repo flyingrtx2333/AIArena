@@ -6,7 +6,6 @@ from copy import deepcopy
 
 from aiarena.cast import expressions
 from games.tank import radar
-from games.tank.engine import new_state
 from games.tank.physics import (
     HIT_R,
     MAX_BOUNCES,
@@ -36,8 +35,7 @@ NEW_RULES = {
 
 
 def create(seed, seats, max_turns):
-    st = new_state(seed, seats, max_turns)
-    del st["grid"]
+    seats = list(seats)
     rng = random.Random(seed)
     walls = [[0, 0, W, 0], [0, H, W, H], [0, 0, 0, H], [W, 0, W, H]]
     # Rotationally symmetric barriers leave a gap between adjacent blocks.
@@ -47,23 +45,32 @@ def create(seed, seats, max_turns):
             walls.extend(
                 [[x, y, x + dx, y + dy], [W - x, H - y, W - x - dx, H - y - dy]]
             )
-    st.update(
-        mode="ricochet",
-        walls=walls,
-        width=W,
-        height=H,
-        serial=0,
-        **NEW_RULES,
-    )
-    for s, (x, y), color in zip(
+    # Preserve the serialized field order and neutral values used by replay clients.
+    tanks = {}
+    directions = {"A": "E", "B": "S", "C": "N", "D": "W"}
+    for seat, (x, y), color in zip(
         seats,
         [(1.5, 1.5), (10.5, 6.5), (10.5, 1.5), (1.5, 6.5)],
         ["#2485ee", "#f35155", "#995bf5", "#0eb978"],
     ):
-        st["tanks"][s].update(
-            x=x, y=y, angle=0 if x < 6 else 180, hp=1, max_hp=1, color=color
-        )
-    return st
+        tanks[seat] = {
+            "seat": seat, "color": color, "x": x, "y": y,
+            "dir": directions[seat],
+            "hp": 1, "max_hp": 1, "cd": 0, "shield": 0, "rapid": 0,
+            "kills": 0, "damage_dealt": 0, "score": 0, "alive": True,
+            "last_action": "hold", "plan": "", "radio": "", "angle": 0 if x < 6 else 180,
+        }
+    return {
+        "seed": seed, "size": 13, "turn": 0, "max_turns": max_turns,
+        "seats": seats, "tanks": tanks, "shells": [], "powerups": [], "storm_inset": 0,
+        "winner": None, "result": "", "events": [], "mode": "ricochet",
+        "walls": walls, "width": W, "height": H, "serial": 0, **NEW_RULES,
+    }
+
+
+def require_playable(state):
+    if state.get("mode") != "ricochet":
+        raise ValueError("旧版坦克对局仅支持回放，请新建对局")
 
 
 def action_warning(state, seat, action, *, check_stall=True, arena=None):
@@ -118,12 +125,14 @@ def action_warning(state, seat, action, *, check_stall=True, arena=None):
 
 
 def step(state, actions):
+    require_playable(state)
     return _step(state, actions, arena_obstacles(state))
 
 
 def _step(state, actions, arena, *, only=None):
     st = deepcopy({k: v for k, v in state.items() if k not in ("motion", "impacts")})
     tanks = st["tanks"]
+    targets = tanks if only is None else {only: tanks[only]}
     tank_blocked, shell_blocked = arena.tank_blocked, arena.shell_blocked
     others = {s: [v for key, v in tanks.items() if key != s] for s in tanks}
     events, frames, moves = [], [], {}
@@ -210,9 +219,7 @@ def _step(state, actions, arena, *, only=None):
                     )
                 if not live:
                     continue
-                for s, t in tanks.items():
-                    if only is not None and s != only:
-                        continue
+                for s, t in targets.items():
                     if not t["alive"] or (b["owner"] == s and not b["bounces"]):
                         continue
                     distance = math.hypot(b["x"] - t["x"], b["y"] - t["y"])

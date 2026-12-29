@@ -5,9 +5,9 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-from aiarena.models import connections
 from aiarena.cast import expressions
-from games.tank import ai, engine, prompts, reactions, ricochet, turn_tool
+from aiarena.models import connections
+from games.tank import ai, prompts, reactions, ricochet, turn_tool
 from games.tank.bots import solver
 
 
@@ -258,43 +258,27 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual(reactions.moment(self.state, "A"), "danger")
         self.assertIsNone(reactions.speaker(self.state))
 
-    def test_classic_radio_is_also_optional_and_a_hit_allows_silent_acting(self):
-        state = engine.new_state(8842)
-        state.update(turn=2, events=[{"seat": "A", "type": "hit"}])
-        self.assertEqual(reactions.speaker(state), "A")
-        state["tanks"]["B"]["last_radio_turn"] = 2
-        result = self.decide(reply(call('{"action":"hold","radio":"接招","expression":"grit"}')), state=state)
-        req = self.requests[0].kwargs
-        self.assertNotIn("radio", req["tools"][0]["function"]["parameters"]["properties"])
-        self.assertEqual(result["action"], dict(action="hold", plan="hold", radio="", expression="grit"))
-
-    def test_classic_kill_beats_pickup_and_storm_damage_is_not_a_shell(self):
-        state = engine.new_state(8842, list("ABC"))
-        state.update(turn=3, events=[{"type": "hit", "cause": "storm", "seat": "A"}])
-        self.assertIsNone(reactions.speaker(state))
-        state["events"].append({"type": "pickup", "seat": "A"})
-        self.assertEqual(reactions.speaker(state), "A")
+    def test_kill_has_priority_over_a_near_miss_and_radio_cools_down(self):
+        state = ricochet.create(8842, list("ABC"), 80)
+        state.update(turn=3, events=[{"type": "kill", "owner": "B", "seat": "C"}])
         state["tanks"]["C"].update(alive=False)
-        state["events"].append({"type": "kill", "owner": "B", "seat": "C"})
+        state["tanks"]["A"]["near_miss"] = {"owner": "B", "bounces": 0}
         self.assertEqual(reactions.speaker(state), "B")
-        after, _ = engine.step_turn(state, {"A": "hold", "B": {"action": "hold", "radio": "拿下！"}})
-        after, _ = engine.step_turn(after, {"A": "hold", "B": "hold"})
+        quiet = {"fire": False}
+        after, _ = ricochet.step(state, {"A": quiet, "B": dict(quiet, radio="拿下！")})
+        after, _ = ricochet.step(after, {"A": quiet, "B": quiet})
         self.assertEqual(after["tanks"]["B"]["last_radio_turn"], 4)
         self.assertEqual(after["tanks"]["B"]["radio"], "")
-        after["events"] = [{"type": "shield_hit", "seat": "A"}]
+        after["tanks"]["A"]["near_miss"] = {"owner": "B", "bounces": 0}
         self.assertIsNone(reactions.speaker(after))
 
     def test_eliminated_seats_do_not_repeat_radio_or_expression_on_later_frames(self):
-        for state, step in (
-            (engine.new_state(8842, list("ABC")), engine.step_turn),
-            (ricochet.create(8842, list("ABC"), 80), ricochet.step),
-        ):
-            state["tanks"]["C"].update(alive=False, hp=0, radio="接招", expression="wink")
-            quiet = {"fire": False} if state.get("mode") == "ricochet" else "hold"
-            after, _ = step(state, {"A": quiet, "B": quiet})
-            self.assertFalse(after["tanks"]["C"]["radio"])
-            self.assertNotIn("expression", after["tanks"]["C"])
-            self.assertEqual(state["tanks"]["C"]["radio"], "接招")
+        state = ricochet.create(8842, list("ABC"), 80)
+        state["tanks"]["C"].update(alive=False, hp=0, radio="接招", expression="wink")
+        after, _ = ricochet.step(state, {s: {"fire": False} for s in "AB"})
+        self.assertFalse(after["tanks"]["C"]["radio"])
+        self.assertNotIn("expression", after["tanks"]["C"])
+        self.assertEqual(state["tanks"]["C"]["radio"], "接招")
 
     def test_radio_schema_guides_to_15_and_accepts_up_to_24(self):
         self.graze()
@@ -373,16 +357,16 @@ class TankToolTests(unittest.TestCase):
         self.assertNotIn("右下为正", prompt["content"])
 
     def test_free_controls_preserve_every_degree_and_reject_old_choices(self):
-        tool = turn_tool.definition(arcade=True)
+        tool = turn_tool.definition()
         for move in range(-1, 360):
             aim = (move + 137) % 360
             for fire in (True, False):
                 text = json.dumps(dict(move=move, aim=aim, fire=fire))
-                act, _ = turn_tool.parse(text, [], tool, prompts.direct_action, "")
+                act, _ = turn_tool.parse(text, [], tool, "")
                 self.assertEqual((act["move"], act["aim"], act["fire"]),
                                  (None if move == -1 else move, aim, fire))
-        for text in ("1", '{"choice":1}', '{"move":1}', '1|0|90|下移避弹寻机|-'):
-            self.assertIsNone(turn_tool.parse(text, [], tool, prompts.direct_action, "")[0])
+        for text in ('{"action":"hold"}', "1", '{"choice":1}', '{"move":1}', '1|0|90|下移避弹寻机|-'):
+            self.assertIsNone(turn_tool.parse(text, [], tool, "")[0])
 
     def test_out_of_range_replays_the_tool_call_and_links_feedback(self):
         wrong = call('{"move":360,"aim":29,"fire":true}')
@@ -447,24 +431,6 @@ class TankToolTests(unittest.TestCase):
         self.assertIn('"maximum":359', fallback["messages"][0]["content"])
         self.assertEqual(result["action"], self.action)
         self.assertEqual(json.loads(json.loads(result["response"])["raw"]), json.loads(self.raw))
-
-    def test_classic_actions_and_map_legend(self):
-        state = engine.new_state(8842)
-        result = self.decide(reply(call('{"action":"fire_n"}')), state=state)
-        self.assertEqual(result["action"]["action"], "fire_n")
-        req = self.requests[0].kwargs
-        schema = req["tools"][0]["function"]["parameters"]
-        self.assertEqual(schema["required"], ["action"])
-        self.assertEqual(schema["properties"]["action"]["enum"], list(engine.ACTIONS))
-        system, prompt = req["messages"]
-        self.assertNotIn("50字", system["content"])
-        self.assertIn("=砖墙", system["content"])
-        self.assertTrue(prompt["content"].startswith("【对局程序"))
-        board = engine.map_ascii(state)
-        self.assertEqual(board.count("B"), 1)
-        self.assertEqual(board.count("="), sum(row.count(engine.BRICK) for row in state["grid"]))
-        tank = state["tanks"]["B"]
-        self.assertEqual(board.splitlines()[1 + tank["y"]][3 + tank["x"]], "B")
 
     def test_lan_grammar_keeps_text_protocol_even_on_retry(self):
         self.graze()

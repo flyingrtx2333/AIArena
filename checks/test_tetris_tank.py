@@ -1,5 +1,6 @@
 """Unit tests for AI Arena catalog, global leaderboard, Tetris Arena, and Tank Arena."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -862,40 +863,17 @@ class TestTetrisEngine(unittest.TestCase):
 
 
 class TestTankEngine(unittest.TestCase):
-    def test_map_generation_and_spawns_clear(self):
-        st = tank_engine.new_state(8842)
-        self.assertEqual(len(st["grid"]), tank_engine.SIZE)
-        for s in tank_engine.SEAT_IDS:
-            t = st["tanks"][s]
-            self.assertEqual(st["grid"][t["y"]][t["x"]], tank_engine.EMPTY)
+    def test_public_engine_entry_points_use_ricochet(self):
+        from games.tank import physics, ricochet
 
-    def test_firing_destroys_brick_and_damages_tank(self):
         st = tank_engine.new_state(8842)
-        # Clear lane between A (1,1) and (4,1) with a brick at (2,1) and B at (3,1)
-        st["grid"][1][2] = tank_engine.BRICK
-        st["grid"][1][3] = tank_engine.EMPTY
-        st["tanks"]["B"]["x"], st["tanks"]["B"]["y"] = 3, 1
-        # First shot breaks brick at (2,1)
-        nxt, ev1 = tank_engine.step_turn(st, {"A": "fire_e"})
-        self.assertEqual(nxt["grid"][1][2], tank_engine.EMPTY)
-        self.assertTrue(any(e["type"] == "brick" for e in ev1))
-        # Wait cooldown then fire at B
-        nxt, _ = tank_engine.step_turn(nxt, {"A": "hold"})
-        nxt, _ = tank_engine.step_turn(nxt, {"A": "fire_e"})
-        nxt, ev3 = tank_engine.step_turn(nxt, {"A": "hold"})
-        self.assertLess(nxt["tanks"]["B"]["hp"], 3)
-        self.assertTrue(any(e["type"] == "hit" and e["seat"] == "B" for e in ev3))
-
-    def test_storm_zone_shrink_and_damage(self):
-        self.assertEqual(tank_engine.storm_inset_for_turn(10), 0)
-        self.assertGreater(tank_engine.storm_inset_for_turn(40), 0)
-        st = tank_engine.new_state(8842)
-        st["turn"] = 36
-        # Place A at corner (0,0), outside safe zone once inset=1
-        st["tanks"]["A"]["x"], st["tanks"]["A"]["y"] = 0, 0
-        nxt, evs = tank_engine.step_turn(st, {"A": "hold"})
-        self.assertEqual(nxt["tanks"]["A"]["hp"], 2)
-        self.assertTrue(any(e["type"] == "hit" and e.get("cause") == "storm" for e in evs))
+        self.assertEqual(st, ricochet.create(8842, list(tank_engine.SEAT_IDS), 80))
+        self.assertNotIn("grid", st)
+        blocked = physics.arena_obstacles(st).tank_blocked
+        for tank in st["tanks"].values():
+            self.assertFalse(blocked(tank["x"], tank["y"]))
+        actions = {s: {"fire": True, "aim": 90} for s in st["seats"]}
+        self.assertEqual(tank_engine.step_turn(st, actions), ricochet.step(st, actions))
 
     def test_heuristic_ai_runs_match_cleanly(self):
         st = tank_engine.new_state(8842)
@@ -924,50 +902,22 @@ class TestTankEngine(unittest.TestCase):
                 else:
                     os.environ["ORBIT_TANK_DB"] = old
 
-    def test_tank_runner_upgrades_unplayed_legacy_match(self):
-        import json
-        import sqlite3
+    def test_tank_runner_preserves_archived_frames_on_restart(self):
+        from games.tank.runner import TankManager
 
-        with tempfile.TemporaryDirectory() as tmp:
-            old = os.environ.get("ORBIT_TANK_DB")
-            db_path = Path(tmp) / "tank.db"
-            os.environ["ORBIT_TANK_DB"] = str(db_path)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ORBIT_TANK_DB=str(Path(tmp) / "tank.db")):
+            manager = TankManager()
+            mid = manager.active_id()
+            stored = {"turn": 0, "grid": [[0] * 13 for _ in range(13)], "seats": ["A", "B"]}
+            with manager.db:
+                manager.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0",
+                                   (json.dumps(stored), mid))
+            manager.db.close()
+            reopened = TankManager()
             try:
-                from games.tank.runner import TankManager
-
-                mgr = TankManager()
-                mid = mgr.active_id()
-                legacy_state = tank_engine.new_state(8842)
-                self.assertNotEqual(legacy_state.get("mode"), "ricochet")
-                mgr.db.execute(
-                    "UPDATE frames SET state=?, events='[]' WHERE match_id=? AND turn=0",
-                    (json.dumps(legacy_state), mid),
-                )
-                mgr.db.execute("UPDATE matches SET latest=0 WHERE id=?", (mid,))
-                mgr.db.commit()
-                mgr.db.close()
-
-                upgraded = TankManager()
-                self.assertEqual(upgraded.frame(mid, 0)["state"].get("mode"), "ricochet")
-                upgraded.db.close()
-
-                conn = sqlite3.connect(str(db_path))
-                conn.execute(
-                    "UPDATE frames SET state=?, events='[]' WHERE match_id=? AND turn=0",
-                    (json.dumps(legacy_state), mid),
-                )
-                conn.execute("UPDATE matches SET latest=1 WHERE id=?", (mid,))
-                conn.commit()
-                conn.close()
-
-                played = TankManager()
-                self.assertNotEqual(played.frame(mid, 0)["state"].get("mode"), "ricochet")
-                played.db.close()
+                self.assertEqual(reopened.frame(mid, 0)["state"], stored)
             finally:
-                if old is None:
-                    os.environ.pop("ORBIT_TANK_DB", None)
-                else:
-                    os.environ["ORBIT_TANK_DB"] = old
+                reopened.db.close()
 
 
 if __name__ == "__main__":

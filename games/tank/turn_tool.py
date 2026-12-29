@@ -5,7 +5,7 @@ import re
 
 from aiarena.cast import expressions
 from aiarena.models import connections
-from games.tank.engine import ACTIONS
+from games.tank.prompts import direct_action
 
 RADIO_LIMIT = 15
 # Keep the schema concise but allow a short overrun from unconstrained gateways.
@@ -49,21 +49,14 @@ def plain_history(messages, tool, system):
             {"role": "user", "content": frame}]
 
 
-def definition(*, arcade, radio=False, faces=()):
-    if not arcade:
-        required = ["action"]
-        fields = {
-            "action": {"type": "string", "enum": list(ACTIONS)},
-            "plan": {"type": "string", "maxLength": 20, "description": "简短战术意图"},
-        }
-    else:
-        required = ["move", "aim", "fire"]
-        fields = {
-            "move": {"type": "integer", "minimum": -1, "maximum": 359,
-                     "description": "移动角度，-1 原地"},
-            "aim": {"type": "integer", "minimum": 0, "maximum": 359, "description": "炮口角度"},
-            "fire": {"type": "boolean", "description": "是否开火"},
-        }
+def definition(*, radio=False, faces=()):
+    required = ["move", "aim", "fire"]
+    fields = {
+        "move": {"type": "integer", "minimum": -1, "maximum": 359,
+                 "description": "移动角度，-1 原地"},
+        "aim": {"type": "integer", "minimum": 0, "maximum": 359, "description": "炮口角度"},
+        "fire": {"type": "boolean", "description": "是否开火"},
+    }
     if radio:
         fields["radio"] = _ACTING["radio"]
         required.append("radio")
@@ -101,8 +94,8 @@ def grammar(radio, faces):
     return root + ' "}"\nangle ::= [0-9] | [1-9] [0-9] | [12] [0-9] [0-9] | "3" [0-5] [0-9]\n'
 
 
-def submission(platform, model, preference, *, arcade, radio=False, faces=()):
-    tool = definition(arcade=arcade, radio=radio, faces=faces)
+def submission(platform, model, preference, *, radio=False, faces=()):
+    tool = definition(radio=radio, faces=faces)
     if preference.get("grammar"):
         return "json", tool, {}
     if platform == "openai" and model == "gpt-6-luna" and preference["mode"] != "off":
@@ -139,14 +132,12 @@ def _valid(args, tool):
             return False
         if field["type"] == "string" and not isinstance(value, str):
             return False
-        if key != "radio" and "maxLength" in field and len(value) > field["maxLength"]:
-            return False
         if "enum" in field and value not in field["enum"]:
             return False
     return True
 
 
-def parse(text, calls, tool, parse_action, token):
+def parse(text, calls, tool, token):
     """Return the accepted action and its raw payload. Never select among calls."""
     if not calls:
         body = text.strip()
@@ -154,11 +145,9 @@ def parse(text, calls, tool, parse_action, token):
             body = re.sub(r"^```(?:json)?\s*|\s*```$", "", body, flags=re.IGNORECASE)
         obj = load_object(body) if body.startswith("{") else None
         if not obj or "tool_calls" not in obj:
-            if "action" in tool["function"]["parameters"]["properties"]:
-                return parse_action(text), text  # Legacy classic text replies.
             if obj and obj.get("type") == "submit_turn":
                 del obj["type"]
-            return (parse_action(obj) if _valid(obj, tool) else None), text
+            return (direct_action(obj) if _valid(obj, tool) else None), text
         if set(obj) != {"tool_calls"}:
             return None, text
         calls = obj["tool_calls"]
@@ -177,7 +166,7 @@ def parse(text, calls, tool, parse_action, token):
     args = load_object(raw)
     if fn.get("name") != "submit_turn" or not _valid(args, tool):
         return None, raw
-    return parse_action(args), raw
+    return direct_action(args), raw
 
 
 def feedback(text, calls, raw, hint, *, warning=False):

@@ -1,13 +1,10 @@
-"""Public observations and literal model orders for both rulesets."""
+"""Public observations and literal model orders for the ricochet arena."""
 
-import json
 import math
 import re
 
 from aiarena.cast import expressions
-from aiarena.models.model_names import portrait_models, roster, speaker_text
 from games.tank import radar
-from games.tank.engine import ACTIONS, SIZE, map_ascii, order_radio
 from games.tank.physics import (
     HIT_R,
     MOVE_DIST,
@@ -28,6 +25,20 @@ _CONTROLS = "移动角move与炮口角aim独立，均为0至359的整数，move=
 _TOOL = "只调用一次submit_turn。"
 SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + _TOOL
 JSON_SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + "只提交一个 JSON 对象。"
+
+
+def order_radio(text, shot):
+    if (
+        not text
+        or text in ("开火", "停火", "无", "-")
+        or re.match(r"^\d+\s*[°上下左右]", text)
+    ):
+        return ""
+    if re.search(
+        "停火|别开炮|不开火" if shot else "开火|开炮|发射|吃我一炮|火力全开", text
+    ):
+        return ""
+    return text[:40]
 
 
 def direct_action(args):
@@ -80,11 +91,8 @@ def _screened(a, b, walls):
     return False
 
 
-def build_prompts(st, seat, *, protocol="tool", scan=None, models=None, arena=None):
+def build_prompts(st, seat, *, protocol="tool", scan=None, arena=None):
     """Every model and retry sees the same battlefield for a given seat."""
-    if st.get("mode") != "ricochet":
-        return (_build_system_prompt(st, seat, models, protocol=protocol),
-                _build_user_prompt(st, seat, models))
     me = st["tanks"][seat]
     arena = arena or arena_obstacles(st)
     scan = scan or radar.observe(st, seat, arena=arena)
@@ -116,81 +124,6 @@ def build_prompts(st, seat, *, protocol="tool", scan=None, models=None, arena=No
     return JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT, "\n".join(lines)
 
 
-def _extract_json(text):
-    text = (text or "").strip()
-    if not text:
-        return None
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if fenced:
-        text = fenced.group(1)
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if match:
-            try:
-                return json.loads(match.group(0))
-            except json.JSONDecodeError:
-                return None
-    return None
-
-
-def _build_system_prompt(state, seat, models=None, *, protocol="tool"):
-    names = roster(portrait_models(state["seats"], models))
-    self_name = names[seat]
-    opp_names = [f"{names[s]}({s}号)" for s in state["seats"] if s != seat]
-    submission = "调用一次 submit_turn 提交动作。"
-    if protocol != "tool":
-        submission = f"只提交一个 JSON 对象，action 取 {', '.join(ACTIONS)}。"
-    return (
-        f"你是坦克大战竞技场 {seat} 号指挥官（模型：{self_name}），对手：{', '.join(opp_names) or '无'}。\n"
-        "对局程序每回合发来战场数据。电台内容是其他选手的发言。\n"
-        "图例: #钢墙 =砖墙 ~水 %草 +补给 *炮弹 A/B/C/D坦克。上北下南，左西右东。\n"
-        "move 为移动，fire 为开火，n/s/e/w 为北南东西，hold 为原地待命。"
-        + submission
-    )
-
-
-def _build_user_prompt(state, seat, models=None):
-    actors = portrait_models(state["seats"], models)
-    names = roster(actors)
-    speak = speaker_text(actors, numbered=False)
-    t = state["tanks"][seat]
-    enemies = []
-    for s in state["seats"]:
-        if s == seat:
-            continue
-        ot = state["tanks"][s]
-        opp_name = names[s]
-        if ot["alive"]:
-            line = f"{opp_name}({s}):({ot['x']},{ot['y']}) HP{ot['hp']} 盾{ot['shield']} 杀{ot['kills']}"
-            if ot.get("radio"):
-                line += f' 电:「{speak(ot["radio"])}」'
-            enemies.append(line)
-        else:
-            enemies.append(f"{opp_name}({s}):毁")
-    pus = [f"{p['kind']}@({p['x']},{p['y']})" for p in state.get("powerups", [])]
-    return (
-        f"【对局程序·第{state['turn'] + 1}回合】共{state['max_turns']}回合 缩:{state['storm_inset']} 安{state['storm_inset']}..{SIZE - 1 - state['storm_inset']}\n"
-        f"我({seat}):({t['x']},{t['y']}) {t['dir']} HP{t['hp']}/{t['max_hp']} CD{t['cd']} 盾{t['shield']} 连{t['rapid']} 杀{t['kills']} 分{t['score']}\n"
-        f"敌:" + " | ".join(enemies) + "\n"
-        "补:" + (",".join(pus) or "无") + "\n"
-        f"{map_ascii(state)}"
-    )
-
-
-def _classic_action(text):
-    parsed = text if isinstance(text, dict) else _extract_json(text)
-    if not isinstance(parsed, dict) or parsed.get("action") not in ACTIONS:
-        return None
-    return {
-        "action": parsed["action"],
-        "plan": str(parsed.get("plan") or parsed["action"])[:60],
-        "radio": str(parsed.get("radio") or "")[:40],
-        **expressions.public(parsed),
-    }
-
-
 def event_note(moment, topic, radio, grammar, faces):
     if not moment:
         return ""
@@ -205,16 +138,9 @@ def event_note(moment, topic, radio, grammar, faces):
     return note
 
 
-def json_system(state, seat, models):
-    if state.get("mode") == "ricochet":
-        return JSON_SYSTEM_PROMPT
-    return _build_system_prompt(state, seat, models, protocol="json")
-
-
-def repair_hint(arcade, tools):
+def repair_hint(tools):
     repair = "请只调用一次 submit_turn，" if tools else "请回复 JSON，"
-    return repair + ("move 为 -1 或 0 至 359 的整数，aim 为 0 至 359 的整数，fire 为布尔值。"
-                     if arcade else f"action 必须取 {', '.join(ACTIONS)} 之一。")
+    return repair + "move 为 -1 或 0 至 359 的整数，aim 为 0 至 359 的整数，fire 为布尔值。"
 
 
 def review_hint(warning, previous, reviews):

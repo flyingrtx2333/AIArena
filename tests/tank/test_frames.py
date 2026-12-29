@@ -5,27 +5,22 @@ import json
 import random
 import unittest
 
-from games.tank import engine, radar, ricochet
+from games.tank import radar, ricochet
 
 
-def replay_digest(seed, arcade):
+def replay_digest(seed):
     rng = random.Random(seed)
-    create, advance = ((ricochet.create, ricochet.step) if arcade
-                       else (engine.new_state, engine.step_turn))
-    state = create(seed, list("ABCD"), 15)
+    state = ricochet.create(seed, list("ABCD"), 15)
     digest = hashlib.sha256()
     for _ in range(15):
         if state["result"]:
             raise AssertionError("snapshot must exercise all 15 turns")
-        if arcade:
-            actions = {
-                s: {"move": rng.choice([None, rng.randrange(360)]),
-                        "aim": rng.randrange(360), "fire": rng.random() < .28}
-                for s in state["seats"]
-            }
-        else:
-            actions = {s: {"action": rng.choice(engine.ACTIONS)} for s in state["seats"]}
-        state, events = advance(state, actions)
+        actions = {
+            s: {"move": rng.choice([None, rng.randrange(360)]),
+                "aim": rng.randrange(360), "fire": rng.random() < .28}
+            for s in state["seats"]
+        }
+        state, events = ricochet.step(state, actions)
         # Include ordering, subframes, impacts and the final outcome in the byte contract.
         digest.update(json.dumps([state, events], ensure_ascii=False, separators=(",", ":")).encode())
     return digest.hexdigest()
@@ -45,26 +40,20 @@ def rebound():
 
 
 SNAPSHOTS = {
-    1: ("5ba5ae586afa5e76aa4398992be58985251c9171f6c50e0bfe28ed0338139e91",
-         "93b4ae0f25e70cea3271a752eb0e599044b89e27d5df54121e0b1d110a4ebed2"),
-    5: ("10369e962d24f090119482ac326e5ad452f22250e7dfe06d4b4ae73f3f8f15c0",
-         "049a4f708a649484e81677379d61f3c202c957a2c5c6d830430f151db512f6f4"),
-    28: ("b828ccc02ba3f3e7f3e8891c6590408dc2d08571cbd991beee4b97ee7743cdc6",
-         "274fa669d5883302b57274b920e942cc7b817389960ceab282764539f627bf80"),
-    40: ("2e009cad45cebdd0ad5dc5eed78987abd86f1fd6f15d38195f8442108ccaa560",
-         "33531f1333d8664d7a4fe14d0bab661c014a85e852cd20badb7561c8821e2393"),
-    42: ("746a065104907f68eb710693f58a1abf93b3a2d17d9a71bf35e5e77dff1323a7",
-         "a28653f6fa3165642e7a1106b656f49ac7d29c8a7e90dc7c2e9b914003ac9c13"),
+    1: "93b4ae0f25e70cea3271a752eb0e599044b89e27d5df54121e0b1d110a4ebed2",
+    5: "049a4f708a649484e81677379d61f3c202c957a2c5c6d830430f151db512f6f4",
+    28: "274fa669d5883302b57274b920e942cc7b817389960ceab282764539f627bf80",
+    40: "33531f1333d8664d7a4fe14d0bab661c014a85e852cd20badb7561c8821e2393",
+    42: "a28653f6fa3165642e7a1106b656f49ac7d29c8a7e90dc7c2e9b914003ac9c13",
 }
 
 
 class FrameTests(unittest.TestCase):
-    def test_both_rulesets(self):
+    def test_ricochet_frames(self):
         self.assertEqual(len(SNAPSHOTS), 5)
-        for seed, hashes in SNAPSHOTS.items():
-            for arcade, expected in enumerate(hashes):
-                with self.subTest(seed=seed, arcade=arcade):
-                    self.assertEqual(replay_digest(seed, arcade), expected)
+        for seed, expected in SNAPSHOTS.items():
+            with self.subTest(seed=seed):
+                self.assertEqual(replay_digest(seed), expected)
 
     def test_mirrored_subtick_hits(self):
         for order in ("AB", "BA"):
