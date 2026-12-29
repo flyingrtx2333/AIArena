@@ -23,6 +23,68 @@ HAS_JS = sys.platform == "darwin" and all(
 
 
 class ProgrammingContract(unittest.TestCase):
+    def test_stream_failure_retry_and_repair_are_independent(self):
+        state = {"seats": ["A", "B"], "max_turns": 80}
+        chunk = b'data: {"choices":[{"delta":{"content":"private-draft"}}],"usage":{"prompt_tokens":12}}\n'
+        done = b'data: [DONE]\n'
+        ok = {"choices": [{"finish_reason": "stop", "message": {"content": CODE}}]}
+        for fail_at in (0, 1):
+            saved, validated = [], []
+            def send(p, token, body, publish):
+                if len(saved) == fail_at:
+                    return ai.connections.read_stream([chunk, done] if fail_at else [chunk], token, publish)
+                return ok
+
+            def validate(code):
+                validated.append(code)
+                if len(validated) == 1:
+                    raise program.ScriptError("TypeError")
+                return {"A": 1}
+
+            with (
+                self.subTest(fail_at=fail_at),
+                patch.object(ai.connections, "token_for", return_value=""),
+                patch.object(ai.connections, "game_options", return_value={}),
+                patch.object(ai.connections, "call", side_effect=send) as wire,
+            ):
+                actions, _ = program.generate(state, "A", "openai|demo", validate,
+                                              lambda s,r,c: saved.append(r), lambda *_: None)
+            self.assertEqual(actions, {"A": 1})
+            self.assertEqual(validated, [CODE, CODE])
+            self.assertEqual(wire.call_count, 3)
+            self.assertEqual(wire.call_args_list[fail_at].args[2], wire.call_args_list[fail_at+1].args[2])
+            failed = saved[fail_at]
+            self.assertEqual((failed["failed"], failed["input_tokens"]), ("策略传输中断", 12))
+            receipts = [json.loads(r["response"]) for r in saved]
+            self.assertEqual(receipts[fail_at]["transport"], {
+                "category":"stream_incomplete", "done":bool(fail_at), "finish_seen":False,
+                "received_bytes":len(chunk) + fail_at * len(done), "end":"done" if fail_at else "eof",
+            })
+            self.assertTrue(receipts[fail_at+1]["transport_retry"])
+            self.assertEqual([r["repair"] for r in receipts], [False, bool(fail_at), True])
+            self.assertNotIn("private-draft", str(saved))
+
+    def test_socket_reset_during_stream_preserves_only_safe_diagnostics(self):
+        chunk = b'data: {"choices":[{"finish_reason":"stop"}]}\n'
+        def reset():
+            yield chunk
+            raise ConnectionResetError("sensitive")
+        with self.assertRaises(ai.connections.PlatformError) as error:
+            ai.connections.read_stream(reset(), "", lambda *_: None)
+        self.assertEqual(error.exception.stream, {
+            "received_bytes":len(chunk), "finish_seen":True, "done":False, "end":"reset",
+        })
+        self.assertNotIn("sensitive", str(error.exception))
+
+    def test_truncated_event_and_malformed_complete_event_are_distinct(self):
+        partial = b'data: {"choices":[{"delta":{"content":"\xe5\xad'
+        with self.assertRaises(ai.connections.PlatformError) as error:
+            ai.connections.read_stream([partial], "", lambda *_: None)
+        self.assertEqual(error.exception.stream["end"], "partial_event")
+        self.assertEqual(error.exception.stream["received_bytes"], len(partial))
+        with self.assertRaises(json.JSONDecodeError):
+            ai.connections.read_stream([b'data: {bad}\n'], "", lambda *_: None)
+
     def test_uncapped_program_default_does_not_change_realtime_settings(self):
         manager = SimpleNamespace(lock=threading.Lock(), status={"streams": {}})
         state = {"seats": ["A", "B"], "max_turns": 80}

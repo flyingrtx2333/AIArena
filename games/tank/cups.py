@@ -166,12 +166,36 @@ class Cups:
             self.db.executemany("INSERT INTO cup_players(cup,player,model,label,cast_model) VALUES(?,?,?,?,?)",
                                 [(cid, i, route, MODELS[route], key if key != route else None)
                                  for i, (key, route) in enumerate(zip(models, routes))])
-            self.db.executemany(
-                "INSERT INTO cup_games(cup,number,round,seed,a,b) VALUES(?,?,?,?,?,?)",
-                ((cid, n, *game) for n, game in enumerate(cup_rules.schedule(len(models), seeds), 1)),
-            )
+            self._schedule(cid, range(len(models)), seeds)
         self.wake.set()
         return cid
+
+    def _schedule(self, cid, players, seeds):
+        games = cup_rules.schedule(len(players), seeds)
+        self.db.executemany(
+            "INSERT INTO cup_games(cup,number,round,seed,a,b) VALUES(?,?,?,?,?,?)",
+            ((cid, n, r, seed, players[a], players[b]) for n, (r, seed, a, b) in enumerate(games, 1)),
+        )
+
+    def _skip_failed(self, cid, expected):
+        row = self.db.execute("SELECT seeds FROM tank_cups WHERE id=? AND status IN ('failed','paused')",
+                              (cid,)).fetchone()
+        players = self.db.execute("""SELECT player,phase,receipt,program IS NOT NULL
+            FROM cup_players LEFT JOIN calls ON seq=receipt WHERE cup=? ORDER BY player""", (cid,)).fetchall()
+        ready = [i for i, phase, _, saved in players if phase == "ready" and saved]
+        failed = [i for i, phase, receipt, _ in players if phase == "failed" and not receipt]
+        if (not row or not failed or len(failed) + len(ready) != len(players)
+                or expected != failed or not all(type(i) is int for i in expected)):
+            raise ValueError("参赛状态已变更，请刷新")
+        if len(ready) < 2:
+            raise ValueError("至少需要 2 个就绪模型")
+        if self.db.execute("SELECT 1 FROM cup_games WHERE cup=? AND (turn>0 OR result!='') LIMIT 1",
+                           (cid,)).fetchone():
+            raise ValueError("赛事已开打，不能重排")
+        # Keep entry IDs, strategy receipts and all failed attempts for the audit.
+        self.db.execute("UPDATE cup_players SET phase='skipped' WHERE cup=? AND phase='failed'", (cid,))
+        self.db.execute("DELETE FROM cup_games WHERE cup=?", (cid,))
+        self._schedule(cid, ready, json.loads(row[0]))
 
     def control(self, body):
         action = body["action"]
@@ -189,6 +213,20 @@ class Cups:
                 if changed.rowcount:
                     self.db.execute("""UPDATE cup_players SET phase='pending',error='',started=NULL
                         WHERE cup=? AND phase='failed' AND receipt IS NULL""", (cid,))
+            elif action == "cup_retry":
+                player = body.get("player")
+                if type(player) is not int or not 0 <= player < 32:
+                    raise ValueError("无效参赛模型")
+                # A single retry must never start other pending, paused requests.
+                changed = self.db.execute("""UPDATE tank_cups SET status='running',error=''
+                    WHERE id=? AND (status='running' OR (status IN ('failed','paused') AND NOT EXISTS (
+                        SELECT 1 FROM cup_players WHERE cup=? AND phase='pending')))""", (cid, cid))
+                if changed.rowcount:
+                    changed = self.db.execute("""UPDATE cup_players SET phase='pending',error='',started=NULL
+                        WHERE cup=? AND player=? AND phase='failed' AND receipt IS NULL""", (cid, player))
+            elif action == "cup_skip":
+                self._skip_failed(cid, body.get("failed"))
+                changed = self.db.execute("UPDATE tank_cups SET status='running',error='' WHERE id=?", (cid,))
             else:
                 raise ValueError("无效赛事操作")
             if not changed.rowcount:
@@ -263,26 +301,50 @@ class Cups:
             self.db.execute("UPDATE cup_players SET phase='failed',error=? WHERE cup=? AND player=?",
                             (error, cid, index))
 
-    def _run(self, cid, pool):
+    def _write(self, cid):
         with self.lock:
-            pending = self.db.execute(
-                "SELECT player,coalesce(cast_model,model),repaired FROM cup_players WHERE cup=? AND phase='pending' ORDER BY player", (cid,)
-            ).fetchall()
-        if pending:
-            opening = self.frame(cid, 1, 0)["state"]
-            # Validation serializes the same two opening views into fresh sandboxes.
-            # Compute them once and start every pending model in the same batch.
-            features = program.check_sandbox()
-            views = {s: features(opening, s) for s in "AB"}
-            with ThreadPoolExecutor(max_workers=len(pending), thread_name_prefix="CupWriter") as writers:
-                jobs = [writers.submit(self._prepare, cid, opening, views, p) for p in pending]
-                for job in jobs:
-                    job.result()
+            size, pending = self.db.execute(
+                "SELECT count(*),sum(phase='pending') FROM cup_players WHERE cup=?", (cid,)
+            ).fetchone()
+        if not pending:
+            return
+        opening = self.frame(cid, 1, 0)["state"]
+        features = program.check_sandbox()
+        views = {s: features(opening, s) for s in "AB"}
+        # A failed entrant can be retried while slower authors are still writing.
+        # Only this supervisor submits work, including after a pause or restart.
+        jobs = {}
+        with ThreadPoolExecutor(max_workers=size, thread_name_prefix="CupWriter") as writers:
+            while True:
+                self.wake.clear()
+                for i, job in list(jobs.items()):
+                    if job.done():
+                        job.result()
+                        del jobs[i]
+                with self.lock:
+                    if not self._running(cid):
+                        return
+                    pending = self.db.execute("""SELECT player,coalesce(cast_model,model),repaired
+                        FROM cup_players WHERE cup=? AND phase='pending' ORDER BY player""", (cid,))
+                    for player in pending:
+                        if player[0] not in jobs:
+                            job = writers.submit(self._prepare, cid, opening, views, player)
+                            jobs[player[0]] = job
+                            job.add_done_callback(lambda _: self.wake.set())
+                if not jobs:
+                    return
+                self.wake.wait()
+
+    def _run(self, cid, pool):
+        self._write(cid)
         with self.lock, self.db:
             if not self._running(cid):
                 return
+            # A single-player retry may have arrived as the writer pool closed.
+            if self.db.execute("SELECT 1 FROM cup_players WHERE cup=? AND phase='pending'", (cid,)).fetchone():
+                return
             scripts = dict(self.db.execute("""SELECT player,program FROM cup_players LEFT JOIN calls ON seq=receipt
-                WHERE cup=?""", (cid,)))
+                WHERE cup=? AND phase!='skipped'""", (cid,)))
             if not all(scripts.values()):
                 self.db.execute("UPDATE tank_cups SET status='failed',error='部分策略未就绪' WHERE id=?", (cid,))
                 return
@@ -377,7 +439,7 @@ class Cups:
             items = []
             for cid, name, created, seeds, status, count, done, size in self.db.execute("""
                 SELECT id,name,created,seeds,status,count(*),sum(g.result!=''),
-                    (SELECT count(*) FROM cup_players WHERE cup=id)
+                    (SELECT count(*) FROM cup_players WHERE cup=id AND phase!='skipped')
                 FROM tank_cups JOIN cup_games g ON g.cup=id GROUP BY id ORDER BY id DESC"""):
                 items.append(dict(id=cid, name=name, created=created, seeds=json.loads(seeds),
                                   status=status, total=count, done=done, size=size))
@@ -429,13 +491,15 @@ class Cups:
             games.append(game)
             if after is not None and (not res or settled > after):
                 changes.append(game)
+        entrants = [p["id"] for p in players if p["phase"] != "skipped"]
         data = dict(id=cid, name=name, created=created, seeds=json.loads(seeds), status=status, active=active,
                     error=error if owner else "", owner=owner, players=players, done=done, playing=playing)
+        data["total"] = len(entrants) * (len(entrants) - 1) * len(data["seeds"])
         if after is None:
             rules = json.loads(zlib.decompress(opening))
             data["rules"] = {k: rules[k] for k in ("shell_speed", "speed_cap", "max_bounces")}
         if after != done:
-            data["standings"] = cup_rules.standings(len(players), games)
+            data["standings"] = cup_rules.standings(len(players), games, entrants)
             data["highlights"] = cup_rules.highlights(games, lambda n: self._from_replay(cid, n))
         data["games"] = games if after is None else changes
         for game in data["games"]:

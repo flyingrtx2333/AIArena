@@ -25,6 +25,16 @@ class BadStrategy(Exception):
     seat = None
 
 
+class TransportError(BadStrategy):
+    """An interrupted request, independent of strategy validation."""
+
+    def __init__(self, exc):
+        super().__init__(_generation_error(exc))
+        self.details = {"category": exc.category, **getattr(exc, "stream", {
+            "end": "connection_error", "received_bytes": 0, "done": False, "finish_seen": False,
+        })}
+
+
 class ScriptError(BadStrategy):
     """An executed policy failed. Only the author receives the diagnostic."""
 
@@ -242,6 +252,12 @@ def _attempt(route, task, run, repair):
     except ai.connections.EmptyReply as exc:
         usage = exc.usage
         problem = BadStrategy(_incomplete(exc.finish, usage, limit))
+    except ai.connections.PlatformError as exc:
+        usage = usage or exc.usage
+        if elapsed is None and exc.category in ("stream_incomplete", "network") and not exc.status:
+            problem = TransportError(exc)
+        else:
+            problem = BadStrategy(_generation_error(exc))
     except Exception as exc:
         usage = usage or getattr(exc, "usage", None) or {}
         problem = BadStrategy(_generation_error(exc))
@@ -255,15 +271,22 @@ def generate(state, seat, model, run, save, progress, *, can_repair=True):
     settings = policy(model, route.saved)
     started = time.monotonic()
     repair = None
+    retried = False
+    retrying = False
     while True:
         progress(started, bool(repair))
         with traces.capture() as sends:
             start, elapsed, usage, code, actions, problem = _attempt(route, task, run, repair)
         # One receipt and one private trace per transport attempt, before any retry.
+        receipt = {"program": not problem, "repair": bool(repair), **settings}
+        if retrying:
+            receipt["transport_retry"] = True
+        if isinstance(problem, TransportError):
+            receipt["transport"] = problem.details
         row = ai._result(
             seat, model, start, usage=usage, error=str(problem) if problem else "",
             thought="" if problem else "策略修复成功" if repair else "策略已生成",
-            response=json.dumps({"program": not problem, "repair": bool(repair), **settings}),
+            response=json.dumps(receipt),
         )
         if elapsed is not None:
             row["seconds"] = elapsed
@@ -272,9 +295,15 @@ def generate(state, seat, model, run, save, progress, *, can_repair=True):
         save(seat, row, code if not problem else None)
         if not problem:
             return actions, round(time.monotonic() - started, 2)
+        # One extra send for the entire generation, including a possible repair.
+        # Reuse the same prompt, settings and (if present) QuickJS diagnostic.
+        if isinstance(problem, TransportError) and not retried:
+            retried = retrying = True
+            continue
         if not can_repair or repair or not code or not isinstance(problem, ScriptError):
             raise problem
         repair = (code, problem)
+        retrying = False
 
 
 def _generate(manager, state, seats, model, run, save, *, can_repair=True):

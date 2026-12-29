@@ -347,7 +347,7 @@ async function showExchange(cell, load, seq, signal) {
   cell.append(panel)
   panel.textContent = '正在读取调用详情…'
   try {
-    const {request = null, response = null, previous, record} = await load(seq,signal)
+    const {request = null, response = null, previous, record, transport} = await load(seq,signal)
     if (signal.aborted) return
     const message = response?.choices?.[0]?.message
     const thought = message?.reasoning_content || message?.reasoning || message?.thinking || message?.reasoning_details
@@ -369,6 +369,7 @@ async function showExchange(cell, load, seq, signal) {
       ['完整响应', () => response || '未收到有效响应'],
       ['完整请求和响应', () => previous?.length ? [...previous, {request,response}] : {request,response}],
     ]
+    if (transport) tabs.unshift(['传输诊断', () => transport])
     const nav = document.createElement('div')
     nav.className = 'um-tabs'
     const pre = document.createElement('pre')

@@ -82,6 +82,7 @@ class CupTests(unittest.TestCase):
         self.enterContext(patch.dict(MODELS, ROUTES, clear=True))
         self.enterContext(patch.object(ai.connections, "token_for", return_value=""))
         self.enterContext(patch.object(ai.connections, "game_options", return_value={}))
+        self.real_chat = ai.connections.chat
         self.chat = self.enterContext(patch.object(ai.connections, "chat", return_value=(CODE, USAGE)))
         self.manager = TankManager()
         self.addCleanup(lambda: self.manager.close())
@@ -320,6 +321,123 @@ class CupTests(unittest.TestCase):
         kimi = values["demo|kimi-k3"]
         self.assertEqual((kimi["matches"], kimi["calls"], kimi["ok"]), (2, 4, 1))
         self.assertEqual(kimi["input"] + kimi["output"], 4 * 130)
+
+    def test_two_interrupted_sends_are_metered_once_each_and_wait_for_owner(self):
+        from games.tank import traces
+
+        def send(p, token, body, publish):
+            if "kimi" in body["model"]:
+                return ai.connections.read_stream([b'data: {"usage":{"prompt_tokens":30,"completion_tokens":4}}'],
+                                                  token, publish)
+            return {"choices":[{"finish_reason":"stop","message":{"content":CODE}}], "usage":dict(USAGE)}
+
+        cid = self.cups.create(self.body)
+        with patch.object(ai.connections, "chat", self.real_chat), patch.object(ai.connections, "call", side_effect=send):
+            self.cups._run(cid, self.pool)
+        data = self.cups.detail(cid, True)
+        self.assertEqual(data["status"], "failed")
+        failed = data["players"][1]
+        self.assertEqual((failed["attempts"], failed["tokens"], failed["repaired"]), (2, 68, False))
+        audit = usage_audit.batch({"tank": (self.manager.db, self.manager.lock)})
+        self.assertEqual(len(audit["rows"]), 3)
+        self.assertEqual(sum(r[7]+r[8] for r in audit["rows"]), 198)
+        seqs = self.manager.db.execute(
+            "SELECT seq FROM calls WHERE match_id=? AND seat='2' ORDER BY seq", (-cid,)
+        ).fetchall()
+        for n, (seq,) in enumerate(seqs):
+            trace = traces.read(self.manager, -cid, seq)
+            self.assertIsNone(trace["response"])
+            self.assertEqual(trace["transport"]["retry"], bool(n))
+            self.assertGreater(trace["transport"]["received_bytes"], 0)
+            self.assertIn("seconds", trace["transport"])
+        self.assertNotIn("transport", json.dumps(self.cups.detail(cid, False)))
+        self.restart()
+        self.cups.control(dict(action="cup_retry", cup=cid, player=1))
+        self.cups._run(cid, self.pool)
+        self.chat.assert_called_once()
+        self.assertEqual(self.cups.detail(cid, True)["status"], "finished")
+
+    def test_single_retry_can_run_alongside_another_author(self):
+        cid = self.cups.create({**self.body, "models": list(ROUTES)})
+        release, retried = threading.Event(), threading.Event()
+        sent = []
+        def respond(p, token, model, *a, **kw):
+            if "minimax" in model:
+                self.assertTrue(release.wait(6))
+            if "kimi" in model:
+                sent.append(model)
+                if len(sent) == 1:
+                    return "broken", USAGE
+                retried.set()
+            return CODE, USAGE
+        self.chat.side_effect = respond
+        job = self.pool.submit(self.cups._run, cid, self.pool)
+        try:
+            end = time.monotonic()+4
+            while time.monotonic() < end and self.cups.detail(cid, True)["players"][1]["phase"] != "failed":
+                time.sleep(.01)
+            with self.assertRaises(ValueError):
+                self.cups.control(dict(action="cup_skip", cup=cid, failed=[1]))
+            self.cups.control(dict(action="cup_retry", cup=cid, player=1))
+            self.assertTrue(retried.wait(2))
+            with self.assertRaises(ValueError):
+                self.cups.control(dict(action="cup_retry", cup=cid, player=1))
+        finally:
+            release.set()
+        job.result(timeout=8)
+        self.assertEqual(self.chat.call_count, 4)
+        self.assertEqual(self.cups.detail(cid, True)["status"], "finished")
+
+    def test_skip_keeps_receipts_original_seats_and_rebuilds_both_sides(self):
+        models = [*ROUTES, "demo|other", "demo|fifth"]
+        MODELS.update({key:key for key in models[3:]})
+        self.chat.side_effect = lambda p, t, m, *a, **kw: (("broken" if m in ("kimi-k3","other") else CODE), USAGE)
+        cid = self.cups.create(dict(self.body, models=models, seeds=[15, 17]))
+        self.cups._run(cid, self.pool)
+        for player in (True, 0, 5, -1, "1"):
+            with self.assertRaises(ValueError):
+                self.cups.control(dict(action="cup_retry", cup=cid, player=player))
+        self.cups.control(dict(action="cup_retry", cup=cid, player=1))
+        self.cups._run(cid, self.pool)
+        data = self.cups.detail(cid, True)
+        self.assertEqual([p["attempts"] for p in data["players"]], [1,2,1,1,1])
+        self.assertEqual(data["total"], 40)
+        for failed in (None, [], [1], [True, 3]):
+            with self.assertRaises(ValueError):
+                self.cups.control(dict(action="cup_skip", cup=cid, failed=failed))
+        self.assertEqual(len(self.cups.detail(cid, True)["games"]), 40)
+        self.cups.control(dict(action="cup_skip", cup=cid, failed=[1,3]))
+        self.assertEqual(self.cups.detail(cid, False, after=0)["total"], 12)
+        self.restart()
+        self.cups._run(cid, self.pool)
+        self.assertEqual(self.chat.call_count, 6)
+        data = self.cups.detail(cid, True)
+        self.assertEqual((data["status"], data["done"]), ("finished", 12))
+        self.assertEqual([p["phase"] for p in data["players"]], ["ready","skipped","ready","skipped","ready"])
+        self.assertEqual({p["id"] for p in data["standings"]}, {0,2,4})
+        self.assertEqual(self.cups.listing(True)["cups"][0]["size"], 3)
+        self.assertEqual({(g["A"],g["B"],g["seed"]) for g in data["games"]},
+                         {(a,b,s) for a,b in itertools.permutations([0,2,4],2) for s in [15,17]})
+        self.assertEqual(set(sqlite_token_totals(self.manager.db,game="tank")), {models[i] for i in (0,2,4)})
+        self.assertEqual(len(usage_audit.batch({"tank": (self.manager.db,self.manager.lock)})["rows"]), 6)
+        for g in data["games"]:
+            self.assertEqual(self.cups.duel(cid, g["number"], True)["matches"][0]["config"]["models"],
+                             {s:models[g[s]] for s in "AB"})
+
+    def test_skip_requires_two_ready_and_an_untouched_schedule(self):
+        cid = self.cups.create({**self.body, "models": list(ROUTES)})
+        self.chat.side_effect = lambda p,t,m,*a,**kw: (CODE if "kimi" in m else "broken", USAGE)
+        self.cups._run(cid, self.pool)
+        with self.assertRaises(ValueError):
+            self.cups.control(dict(action="cup_skip", cup=cid, failed=[0,2]))
+        self.chat.side_effect = None
+        self.cups.control(dict(action="cup_retry", cup=cid, player=0))
+        self.cups._run(cid, self.pool)
+        with self.manager.db:
+            self.manager.db.execute("UPDATE cup_games SET turn=1 WHERE cup=? AND number=1", (cid,))
+        with self.assertRaises(ValueError):
+            self.cups.control(dict(action="cup_skip", cup=cid, failed=[2]))
+        self.assertEqual(self.cups.detail(cid, True)["games"][0]["turn"], 1)
 
     def test_memory_is_private_and_restarts_for_each_duel(self):
         def play(code, view, **kwargs):

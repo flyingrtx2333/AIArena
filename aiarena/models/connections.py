@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from contextvars import ContextVar
 from functools import lru_cache
+from http.client import IncompleteRead
 from pathlib import Path
 
 from aiarena.models import router_pricing
@@ -503,14 +504,44 @@ def read_stream(response, token, publish):
     text, thought, usage, finish = [], "", {}, None
     tool_calls = {}
     prefixes = [token[:n] for n in range(len(token) - 1, 0, -1)]
-    for raw in response:
-        line = raw.decode("utf-8").strip()
-        if not line.startswith("data:"):
+    received = 0
+    done = False
+
+    def interrupted(end):
+        # Count SSE payload bytes only. Never retain a partial answer or raw error.
+        exc = PlatformError("stream_incomplete", "流式响应提前结束", usage=usage)
+        exc.stream = dict(received_bytes=received, end=end, done=done, finish_seen=bool(finish))
+        return exc
+
+    def lines():
+        nonlocal received
+        try:
+            for raw in response:
+                received += len(raw)
+                yield raw
+        except IncompleteRead as exc:
+            received += len(exc.partial)
+            raise interrupted("incomplete_read") from None
+        except TimeoutError:
+            raise interrupted("read_timeout") from None
+        except OSError as exc:
+            raise interrupted("reset" if isinstance(exc, ConnectionResetError) else "read_error") from None
+
+    for raw in lines():
+        line = raw.strip()
+        if not line.startswith(b"data:"):
             continue
         chunk = line[5:].strip()
-        if chunk == "[DONE]":
+        if chunk == b"[DONE]":
+            done = True
             break
-        item = json.loads(chunk)
+        try:
+            item = json.loads(chunk.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            # readline() can return the last fragment without a trailing newline.
+            if not raw.endswith(b"\n"):
+                raise interrupted("partial_event") from None
+            raise
         if item.get("error"):
             err = item["error"]
             msg = err.get("message") if isinstance(err, dict) else str(err)
@@ -564,7 +595,7 @@ def read_stream(response, token, publish):
                             break
                 publish(safe)
     if not finish:
-        raise PlatformError("stream_incomplete", "流式响应提前结束", usage=usage)
+        raise interrupted("done" if done else "eof")
     msg = {
         "content": "".join(text),
         "reasoning_content": redact(thought, token),

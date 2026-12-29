@@ -54,17 +54,21 @@ def encode(sends, token):
 def read(manager, mid, seq):
     with manager.lock:
         row = manager.db.execute(
-            "SELECT trace,thought,response FROM calls WHERE match_id=? AND seq=?", (mid, seq)
+            "SELECT trace,thought,response,seconds FROM calls WHERE match_id=? AND seq=?", (mid, seq)
         ).fetchone()
     if not row:
         raise KeyError(seq)
-    blob, thought, response = row
-    if blob:
-        sends = json.loads(zlib.decompress(blob))
-        return {**sends[-1], "previous": sends[:-1]}
-    # Old rows have only a stored thought (sometimes a plan) and an action record.
+    blob, thought, response, seconds = row
     try:
         action = json.loads(response)
     except ValueError:
         action = response
+    if blob:
+        sends = json.loads(zlib.decompress(blob))
+        data = {**sends[-1], "previous": sends[:-1]}
+        if isinstance(action, dict) and (action.get("transport") or action.get("transport_retry")):
+            data["transport"] = {**action.get("transport", {}), "seconds": seconds,
+                                 "retry": bool(action.get("transport_retry"))}
+        return data
+    # Old rows have only a stored thought (sometimes a plan) and an action record.
     return {"record": {"thought": thought, "action": action}}

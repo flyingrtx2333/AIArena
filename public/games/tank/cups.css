@@ -213,6 +213,9 @@
 .cup-progress div { margin-bottom:7px; justify-content:space-between; font-size:.8125rem }
 .cup-progress strong { font-weight:550 }
 .cup-actions:empty,#cup-hall .cup-record { display:none }
+.cup-actions { flex-wrap:wrap }
+#cup-hall .cup-retry { margin-left:8px; color:var(--cyan); min-height:28px; font-size:.8125rem }
+#cup-hall .cup-retry:hover { text-decoration:underline }
 .cup-status { display:inline-flex; align-items:center; gap:7px; font-size:.8125rem; font-weight:500; white-space:nowrap; color:var(--soft) }
 .cup-status::before { content:''; width:6px; height:6px; background:currentColor; border-radius:50% }
 .cup-status:is(.writing,.running,.repairing),.cup-link { color:var(--cyan) }
@@ -337,6 +340,7 @@
   .cup-progress { flex:1; width:auto }
   .cup-progress div { gap:5px; flex-wrap:wrap; font-size:.75rem }
   .cup-actions { gap:6px }
+  .cup-actions:has(#cup-skip) { flex-basis:100% }
   #cup-hall .cup-actions :is(button,.cup-primary) { font-size:.8125rem; padding-inline:9px }
   .cup-tabs { gap:18px; font-size:.8125rem }
   #cup-hall :is(td,th) { font-size:.8125rem; padding-inline:6px }

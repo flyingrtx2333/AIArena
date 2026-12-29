@@ -10,7 +10,9 @@ const api = '/api/games/tank/cups'
 const trophy = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2v2a5 5 0 0 0 5 5m11-7h4v2a5 5 0 0 1-5 5M12 15v5m-5 1h10"/></svg>'
 const searchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>'
 const states = {running:'进行中', paused:'已暂停', failed:'待处理', finished:'已结束'}
-const phases = {pending:'等待编程', writing:'编写中', repairing:'自修中', ready:'就绪', failed:'失败'}
+const phases = {pending:'等待编程', writing:'编写中', repairing:'自修中', ready:'就绪', failed:'失败', skipped:'已跳过'}
+const entrants = c => c.players.filter(p => p.phase !== 'skipped')
+const failures = c => c.players.filter(p => p.phase === 'failed')
 const date = time => new Date(time * 1000).toLocaleString(english ? 'en-GB' : 'zh-CN', {hour12:false, dateStyle:'short', timeStyle:'short'})
 const defaultTitle = id => t('坦克锦标赛') + ' #' + id
 const title = cup => esc(cup.name || defaultTitle(cup.id))
@@ -319,6 +321,7 @@ function rankings(c) {
 }
 
 function matrix(c) {
+  const active = entrants(c)
   const cells = c.players.map(() => c.players.map(() => [0,0,0]))
   for (const g of c.games) {
     if (!g.result) continue
@@ -327,8 +330,9 @@ function matrix(c) {
       cells[g[s]][g[opp]][s === g.winner ? 0 : g.winner || g.fault ? 2 : 1]++
     }
   }
-  return table(['胜 / 平 / 负', ...c.players.map(p => player(p,true))], c.players.map(p =>
-    `<tr><td>${player(p)}</td>${cells[p.id].map(([w,d,l], i) => {
+  return table(['胜 / 平 / 负', ...active.map(p => player(p,true))], active.map(p =>
+    `<tr><td>${player(p)}</td>${active.map(({id:i}) => {
+      const [w,d,l] = cells[p.id][i]
       if (p.id === i) return '<td>—</td>'
       const cls = w > l ? 'better' : w < l ? 'worse' : ''
       return `<td><button class="${cls}" data-pair="${p.id},${i}" title="${esc(name(p))} vs ${esc(name(c.players[i]))}">${w+d+l ? [w,d,l].join(' / ') : '待赛'}</button></td>`
@@ -338,9 +342,12 @@ function matrix(c) {
 function programming(c) {
   // The API counts receipts. A writing or repairing player also has one open request.
   const requests = p => p.attempts + Number(p.phase === 'writing' || p.phase === 'repairing')
+  const retry = c.owner && !c.done && (c.status === 'running' || !c.players.some(p => p.phase === 'pending'))
   return table(['参赛模型','策略状态','生成耗时','请求次数','首次通过','技术自修','Token'],
     c.players.map(p => `<tr><td>${player(p)}</td>
-      <td>${status(p.phase, phases[p.phase])}${p.error ? `<small>${esc(p.error)}</small>` : ''}</td>
+      <td>${status(p.phase, phases[p.phase])}${retry && p.phase === 'failed' ?
+        `<button class="cup-retry" data-retry="${p.id}" aria-label="重试 ${esc(name(p))}">重试</button>` : ''}
+        ${p.error ? `<small>${esc(p.error)}</small>` : ''}</td>
       <td>${p.elapsed != null ? p.elapsed+'s' : p.attempts ? p.seconds+'s' : '—'}</td>
       <td>${requests(p)}</td>
       <td>${p.attempts ? p.attempts === 1 && p.phase === 'ready' ? '是' : '否' : '—'}</td>
@@ -502,33 +509,38 @@ async function showCup(id, modal) {
     const done = c.done
     const live = c.playing.map(n => c.games[n - 1])
     const playing = live.length ? (english ? qty(live.length,'game') + ' live' : `${live.length} 局进行中`) : '进行中'
+    const size = entrants(c).length
     const ready = c.players.filter(p => p.phase === 'ready').length
-    const prepared = ready === c.players.length
+    const prepared = ready === size
+    const failed = failures(c).length
+    const skip = (c.status === 'failed' || c.status === 'paused') && failed && ready >= 2 &&
+      ready + failed === size && !c.done && !c.games.some(g => g.turn)
     const finished = c.status === 'finished'
     const progress = status(c.status, c.status !== 'running' ? states[c.status] :
       !c.active ? '排队中' : prepared ? playing : '编写策略')
-    const control = c.status === 'running' ? '暂停' : c.status === 'failed' ? '重试并继续' : '继续'
-    const action = c.owner ? (finished ? 'new' : control) : ''
+    const control = c.status === 'running' ? '暂停' : failed ? '重试全部失败' : '继续'
+    const action = c.owner ? (finished ? 'new' : control + skip) : ''
     if (lastAction !== action && !busy) {
       lastAction = action
       find('.cup-actions').innerHTML = !c.owner ? '' : `<button id="cup-usage">AI 用量</button>
+        ${skip ? '<button id="cup-skip">跳过失败模型并开赛</button>' : ''}
         ${finished ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' :
           `<button class="cup-primary" id="cup-control">${control}</button>`}`
     }
     if (!find('#cup-index').children.length) {
       document.title = (c.name || defaultTitle(c.id)) + ' · ' + t('坦克大战')
       find('#cup-hero h1').textContent = c.name || defaultTitle(c.id)
-      find('.cup-info').textContent = `${sizeText(c.players.length,c.seeds.length)} · ${english ? '1v1 double round robin' : '1v1 双循环'} · ${gameCount(c.games.length)}`
-      const {shell_speed, speed_cap, max_bounces} = c.rules
-      find('.cup-info').textContent += ` · ${english ? 'Speed' : '弹速'} ${shell_speed}→${speed_cap} · ${english ? 'Max bounces' : '反弹上限'} ${max_bounces}`
       find('.cup-info').title = date(c.created)
       mapIndex()
     }
+    const {shell_speed, speed_cap, max_bounces} = c.rules
+    find('.cup-info').textContent = `${sizeText(size,c.seeds.length)} · ${english ? '1v1 double round robin' : '1v1 双循环'} · ${gameCount(c.games.length)}` +
+      ` · ${english ? 'Speed' : '弹速'} ${shell_speed}→${speed_cap} · ${english ? 'Max bounces' : '反弹上限'} ${max_bounces}`
     const bar = find('.cup-progress progress')
-    bar.max = prepared ? c.games.length : c.players.length
+    bar.max = prepared ? c.games.length : size
     bar.value = prepared ? done : ready
     find('.cup-progress div').innerHTML = `${progress}<strong>${prepared ? `${done} / ${c.games.length}` :
-      `${t('策略就绪')} ${ready} / ${c.players.length}`}</strong>`
+      `${t('策略就绪')} ${ready} / ${size}`}</strong>`
     const counts = new Map()
     for (const game of c.games) {
       if (game.result) counts.set(game.seed, (counts.get(game.seed) || 0) + 1)
@@ -559,8 +571,13 @@ async function showCup(id, modal) {
     clearTimeout(timer)
     pending = true
     try {
-      const data = await request(api + '?id=' + id + (c ? '&after=' + c.done : ''))
-      if (c) {
+      let data = await request(api + '?id=' + id + (c ? '&after=' + c.done : ''))
+      if (c && data.total != null && data.total !== c.games.length) {
+        // Skipping entrants replaces the entire schedule, including unplayed pairings.
+        data = await request(api + '?id=' + id)
+        filter.pair = null
+        filter.page = 0
+      } else if (c) {
         for (const game of data.games) c.games[game.number - 1] = game
         data.games = c.games
         data.standings ??= c.standings
@@ -581,12 +598,24 @@ async function showCup(id, modal) {
   root.onclick = async event => {
     const b = event.target.closest('button')
     if (!b || busy || !c) return
-    if (b.id === 'cup-control' || b.id === 'cup-usage') {
+    if (b.id === 'cup-control' || b.id === 'cup-usage' || b.id === 'cup-skip' || b.hasAttribute('data-retry')) {
       busy = b.disabled = true
       try {
         if (b.id === 'cup-usage') await showUsage(c,modal)
         else {
-          await post({action:c.status === 'running' ? 'cup_pause' : 'cup_resume', cup:c.id})
+          const body = {action:c.status === 'running' ? 'cup_pause' : 'cup_resume', cup:c.id}
+          if (b.id === 'cup-skip') {
+            const failed = failures(c)
+            const size = entrants(c).length - failed.length
+            const total = size * (size - 1) * c.seeds.length
+            if (!confirm(`跳过 ${failed.length} 个失败模型，用 ${size} 个就绪模型重排 ${total} 局并开赛？本届无法再加入已跳过的模型。`)) return
+            body.action = 'cup_skip'
+            body.failed = failed.map(p => p.id)
+          } else if (b.hasAttribute('data-retry')) {
+            body.action = 'cup_retry'
+            body.player = Number(b.dataset.retry)
+          }
+          await post(body)
           clearTimeout(timer)
           timer = setTimeout(refresh, 100)
         }
