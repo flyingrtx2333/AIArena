@@ -1,5 +1,5 @@
 import {
-  describeModel, escHtml as esc, modelLogoSvg, pickerIdentity, pickerSearchKey, pickerSeries, providerIconSvg, shortModelName,
+  describeModel, escHtml as esc, modelLogoSvg, pickerIdentity, pickerSearchKey, pickerSeries, providerIconSvg, shortModelName, showModelPrices,
 } from '/shared/providers-modal.js'
 import { english, localPath, t } from '/shared/locale.js'
 import { family, modelSearchTerms, routeKey, standIn } from '/shared/model-names.js'
@@ -140,6 +140,7 @@ async function setup() {
           <label title="${esc(m.key)}"><input type="checkbox" value="${m.index}">
             <span><strong>${m.actor ? `<b class="cup-standin">${standInLabel}</b> ${modelLogoSvg(m.route)}` : ''}${esc(m.name)}</strong>
               <small>${m.vendors.map(([id, text]) => `<span>${providerIconSvg(id)}${esc(t(text))}</span>`).join('')}</small>
+              <small class="cup-price" data-model-price="${esc(m.route)}" hidden></small>
               <small class="cup-alternate" hidden></small>
             </span>
           </label>`)}</div>
@@ -183,6 +184,7 @@ async function setup() {
   const form = find('#cup-form'), submit = find('[type=submit]'), seed = find('#cup-seed')
   const roster = find('.cup-models')
   const boxes = [...roster.querySelectorAll('input')]
+  showModelPrices(roster, data.profiles?.openrouter?.prices)
   let saving = false
   function update() {
     const n = selected.size, m = maps.size

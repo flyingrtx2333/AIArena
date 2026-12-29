@@ -115,7 +115,7 @@
 .cup-models .mp-identity { align-self:center }
 #cup-hall .mp-identity strong svg { width:18px; height:18px }
 .cup-models .mp-versions {
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,192px),1fr));
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));
   align-content:center;
 }
 .cup-models label {
@@ -164,6 +164,7 @@
 .cup-models label strong { font-weight:550 }
 .cup-standin { color:#ffd384; font-size:.75rem; font-weight:550 }
 #cup-hall .cup-models strong .model-logo { width:14px; height:14px; vertical-align:-2px; margin-right:4px }
+#cup-hall .cup-models .cup-price:not([hidden]) { display:block; color:#b7b7c2; font-size:.6875rem; line-height:1.35; margin-top:3px; overflow-wrap:anywhere }
 #cup-hall .cup-models .cup-alternate { color:var(--cyan) }
 #cup-hall .cup-models small { display:flex; flex-wrap:wrap; gap:3px 9px; margin-top:2px; font-size:.6875rem }
 .cup-models small span { display:inline-flex; align-items:center; gap:4px }
