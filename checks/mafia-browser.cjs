@@ -139,15 +139,23 @@ async function checkRoom(p, origin) {
   const call = {seq:22,day:1,turn:2,seat:'B',phase:'day_speech',provider:'openai',model:'gpt-5',
     started:1700000000,seconds:2,attempt:1,send:1,usage:{input:1300,output:47,cached:120}}
   const fetched = []
+  let includeWhisper = false
   await p.route(traces+'*',route=>{
     const seq = new URL(route.request().url()).searchParams.get('seq')
     if (seq) fetched.push(seq)
+    if (seq === '25') return route.fulfill({json:{
+      request:{model:'models/gemini-3.5-flash-lite',messages:[{role:'system'},{role:'user'},{role:'user'}]},
+      response:{choices:[{finish_reason:'tool_calls'}],usage:{prompt_tokens:442,completion_tokens:117}},
+    }})
     return route.fulfill({json:seq ? {
       request:{messages:[{role:'system',content:'原始规则'},{role:'user',content:'发言记录 '+seq}]},
       response:{choices:[{message:{tool_calls:[{function:{name:'speak',arguments:'{"speech":"再说一次"}'}}]}}]},
     } : {calls:[{...call,seconds:28,error:'TimeoutError',usage:{}},
       {...call,seq:23,attempt:2},{...call,seq:24,seat:'C',provider:'flyingrtx',phase:'night',
-      model:'workbuddy_4080:mimo-v2.6-pro',error:'HTTP 503',seconds:.1,usage:{}}]}})
+      model:'workbuddy_4080:mimo-v2.6-pro',error:'HTTP 503',seconds:.1,usage:{}},
+      ...(includeWhisper ? [{...call,seq:25,phase:'day_speech',provider:'gemini',model:'models/gemini-3.5-flash-lite',
+        attempt:2,error:'回复无效',usage:{input:442,output:117}},
+        {...call,seq:26,phase:'whisper',usage:{input:625,output:231}}] : [])]}})
   })
   await p.click('#room-usage')
   const audit = p.locator('#shared-usage-modal')
@@ -201,9 +209,23 @@ async function checkRoom(p, origin) {
   assert.equal(await copy.innerText(),'请手动复制')
   assert.equal(await p.evaluate(() => getSelection().toString()),await exchange.locator('pre').textContent())
   await p.evaluate(() => { delete navigator.clipboard; delete document.execCommand; delete window.copied })
+  includeWhisper = true
   await audit.locator('[data-um=refresh]').click()
   await audit.locator('.um-exchange').waitFor({state:'detached'})
   assert.equal(await audit.locator('[data-um=seat]').inputValue(),'B')
+  await audit.locator('.um-item').filter({hasText:'回复无效'}).click()
+  await exchange.getByText('历史回执').waitFor()
+  assert.match(await exchange.innerText(),/未保存提示词和回复原文/)
+  assert.match(await exchange.locator('pre').innerText(),/tool_calls/)
+  assert.equal(await exchange.getByText('完整响应',{exact:true}).count(),0)
+  await audit.locator('[data-um=phase]').selectOption('狼队密议')
+  assert.equal(await audit.locator('.um-item').count(),1)
+  assert.match(await audit.locator('.um-item .um-usage').textContent(),/856/)
+  await audit.locator('.um-item').click()
+  assert.match(await audit.locator('.um-expanded').innerText(),/输入 625 · 输出 231/)
+  await exchange.locator('pre').filter({hasText:'发言记录 26'}).waitFor()
+  await exchange.getByText('完整请求和响应',{exact:true}).click()
+  assert.match(await exchange.locator('pre').innerText(),/再说一次/)
   await audit.locator('.ar-modal-close').click()
   await audit.locator('.um-diagnostics').waitFor({state:'detached'})
   const last_votes = {A:'C',B:'C',C:'B',D:'C',E:'C',F:'abstain'}

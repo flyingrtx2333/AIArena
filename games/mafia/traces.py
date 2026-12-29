@@ -1,4 +1,4 @@
-"""Provider receipts without message text, model replies or private reasoning."""
+"""Owner-only provider exchanges, separate from public calls, game state and replay frames."""
 import hashlib
 import json
 import logging
@@ -7,11 +7,17 @@ import zlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from aiarena.models import connections
+from aiarena.models import connections, usage_audit
 from aiarena.models.router_pricing import metering
 
 destination = ContextVar("mafia_trace_destination", default=None)
-PUBLIC_PHASES = frozenset(("signup", "direction", "day_speech", "day_vote", "badge", "farewell"))
+ISSUES = {
+    "limit": "输出未完成", "empty": "空回复", "guard": "安全校验拦截",
+    "speech_length": "发言超长", "target": "目标无效", "json": "回复格式异常",
+    "missing_speech": "未发言或过麦", "ambiguous_speech": "发言与其他行动冲突",
+    "tool_count": "工具调用数量异常", "tool_name": "工具名称不匹配",
+    "fields": "包含多余字段", "potion_target": "用药与目标不匹配",
+}
 
 
 def initialize(db):
@@ -37,34 +43,7 @@ def scope(store, key):
 
 
 def tokens(usage):
-    def count(data, key, default=None):
-        value = data.get(key, default) if isinstance(data, dict) else default
-        return value if type(value) is int and value >= 0 else None
-
-    return {
-        **metering(usage),
-        "input": count(usage, "prompt_tokens"), "output": count(usage, "completion_tokens"),
-        "reasoning": count(usage.get("completion_tokens_details"), "reasoning_tokens"),
-        "cached": count(usage.get("prompt_tokens_details"), "cached_tokens", usage.get("prompt_cache_hit_tokens")),
-    }
-
-
-def _receipt(reply, counts):
-    if not reply:
-        return None
-    reasons = {"stop", "length", "max_tokens", "content_filter", "tool_calls"}
-    choices = []
-    for choice in reply.get("choices", []):
-        reason = choice.get("finish_reason")
-        choices.append({"finish_reason": reason if reason in reasons else "unknown"})
-    return {
-        "usage": {
-            "prompt_tokens": counts["input"], "completion_tokens": counts["output"],
-            "completion_tokens_details": {"reasoning_tokens": counts["reasoning"]},
-            "prompt_tokens_details": {"cached_tokens": counts["cached"]},
-        },
-        "choices": choices,
-    }
+    return {**metering(usage), **usage_audit.token_counts(usage)}
 
 
 def _clean(obj, token):
@@ -73,7 +52,7 @@ def _clean(obj, token):
                 if k.lower().replace("-", "").replace("_", "") not in {
                     "authorization", "apikey", "xapikey", "accesstoken", "cookie", "setcookie",
                     "headers", "token", "signature", "thoughtsignature", "encryptedcontent"}}
-    if isinstance(obj, list):
+    if isinstance(obj, (list, tuple)):
         return [_clean(v, token) for v in obj]
     return connections.redact(obj, token) if isinstance(obj, str) else obj
 
@@ -106,16 +85,14 @@ def attempt(state, seat, phase, provider, token, number):
             try:
                 seconds = round(time.monotonic() - clock, 3)
                 if isinstance(reply, dict) and reply.get("error"):
-                    error, reply = "平台返回错误", None
+                    error = "平台返回错误"
+                usage = reply.get("usage") if isinstance(reply, dict) else None
                 meta = dict(day=state.get("day"), turn=state.get("turn"), seat=seat, phase=phase,
                             provider=provider, model=payload.get("model"), attempt=number,
                             send=sends, seconds=seconds, error=error,
-                            usage=tokens((reply or {}).get("usage") or {}))
-                # A room owner can also be a competing player. Neither the
-                # projected prompt nor a raw reply is a shareable receipt.
-                request = dict(payload, messages=[{"role": m["role"]} for m in payload.get("messages", [])])
-                response = _receipt(reply, meta["usage"])
-                detail = _clean({"request": request, "response": response}, token)
+                            usage=tokens(usage))
+                # Only the private, per-send blob contains prompts and model output.
+                detail = _clean({"request": payload, "response": reply}, token)
                 data = zlib.compress(json.dumps(detail, ensure_ascii=False, separators=(",", ":")).encode(), 3)
                 receipts.append((key, started, _clean(meta, token), data))
             except Exception as exc:
@@ -128,15 +105,13 @@ def attempt(state, seat, phase, provider, token, number):
         connections.request_observer.reset(binding)
         if receipts:
             # HTTP success alone doesn't establish that the action was accepted.
-            # Persist only a bounded category, never the rejected content.
+            # Keep rejected drafts out of the usage listing.
             meta = receipts[-1][2]
             if "issue" in outcome:
                 issue = outcome["issue"]
                 meta["accepted"] = not issue
                 if issue and not meta["error"]:
-                    meta["error"] = {"limit": "输出未完成", "empty": "空回复", "guard": "安全校验拦截",
-                                     "speech_length": "发言超长", "target": "目标无效",
-                                     "json": "回复格式异常"}.get(issue, "回复无效")
+                    meta["error"] = ISSUES.get(issue, f"回复无效（{issue}）")
             try:
                 with store.lock, store.db:
                     store.db.executemany("INSERT INTO mafia_traces(game_key,started,meta,detail) VALUES(?,?,?,?)",
@@ -146,7 +121,7 @@ def attempt(state, seat, phase, provider, token, number):
 
 
 def read(store, mid, seq=None, *, participant=None, room_id=None, match=None):
-    playing = False
+    """The HTTP handler requires the site owner. Private rooms also require a seat."""
     with store.lock:
         if room_id is not None:
             room = store._load(room_id)
@@ -154,19 +129,18 @@ def read(store, mid, seq=None, *, participant=None, room_id=None, match=None):
                     or not match or room_key(room) != match or not participant or not participant(room)):
                 raise KeyError(room_id)
             key = match
-            playing = room["phase"] == "playing"
         elif mid < 0:
             row = store.db.execute("SELECT trace_key,audience FROM mafia_replays WHERE id=?", (-mid,)).fetchone()
             if not row or not participant or not participant(json.loads(row[1])):
                 raise KeyError(mid)
             key = row[0]
         else:
-            if not store.db.execute("SELECT 1 FROM matches WHERE id=? AND result!=''", (mid,)).fetchone():
+            if not store.db.execute("SELECT 1 FROM matches WHERE id=?", (mid,)).fetchone():
                 raise KeyError(mid)
             key = str(mid)
         if seq is not None:
-            row = store.db.execute("SELECT detail,meta FROM mafia_traces WHERE game_key=? AND seq=?", (key, seq)).fetchone()
-            if not row or (playing and json.loads(row[1]).get("phase") not in PUBLIC_PHASES):
+            row = store.db.execute("SELECT detail FROM mafia_traces WHERE game_key=? AND seq=?", (key, seq)).fetchone()
+            if not row:
                 raise KeyError(seq)
             detail = row[0]
         else:
@@ -177,21 +151,12 @@ def read(store, mid, seq=None, *, participant=None, room_id=None, match=None):
                     THEN detail END
                 FROM mafia_traces WHERE game_key=? ORDER BY started,seq""", (key,)).fetchall()
     if seq is not None:
-        receipt = json.loads(zlib.decompress(detail))
-        if playing:
-            # Even a public speaker's tool schema can reveal a wolf's skill.
-            request = receipt["request"]
-            return {"request": {"model": request.get("model"),
-                                "messages": [{"role": m.get("role")} for m in request.get("messages", [])]},
-                    "response": None}
-        return receipt
+        return json.loads(zlib.decompress(detail))
     # Older games only kept token counts in the compressed reply. Decode off the room lock.
     calls = []
     previous = {}
     for i, started, meta, legacy in rows:
         call = dict(json.loads(meta), seq=i, started=started)
-        if playing and call.get("phase") not in PUBLIC_PHASES:
-            continue
         if legacy:
             response = json.loads(zlib.decompress(legacy)).get("response") or {}
             usage = call.setdefault("usage", tokens(response.get("usage") or {}))

@@ -32,6 +32,7 @@ class TraceTest(unittest.TestCase):
                                    headers={}, server=SimpleNamespace(access=SimpleNamespace(cookie="arena")),
                                    send=lambda item, code=200, **kw: (code, item, kw))
         for item in (patch.object(connections, "settings", return_value=dict(mode="auto", effort="low", budget=4096)),
+                     patch.object(connections, "game_options", return_value={}),
                      patch.object(connections, "token_for", return_value="FAKE_SECRET")):
             item.start()
             self.addCleanup(item.stop)
@@ -49,14 +50,14 @@ class TraceTest(unittest.TestCase):
             _, record = ai._call_model(self.st, self.me, GEMINI, "day_vote", self.models)
         self.assertIsNone(connections.request_observer.get())
         self.assertNotIn("PRIVATE", str(record))
-        self.assertEqual(self.get("id=1")[0],404)
-        self.store.db.execute("UPDATE matches SET result='win'")
+        self.assertEqual(self.get("id=1")[0],200)
+        self.assertEqual(self.get("id=999")[0],404)
         for query in ("id=1", "id=1&seq=1"):
             self.assertEqual(self.get(query, "spectator")[0],403)
         code, listing, options = self.get("id=1")
         self.assertEqual(code,200)
         self.assertIn("no-store", options["cache"])
-        self.assertNotIn("BAD_DRAFT",str(listing))
+        self.assertNotIn("PRIVATE",str(listing))
         rows = listing["calls"]
         self.assertEqual([(r["attempt"],r["send"]) for r in rows], [(1,1),(2,1)])
         self.assertEqual(rows[0]["error"],"HTTP 400")
@@ -64,10 +65,13 @@ class TraceTest(unittest.TestCase):
             query = f"id=1&seq={r['seq']}"
             code, data, options = self.get(query)
             self.assertEqual(code,200)
-            self.assertEqual(data["request"]["model"],call.args[2]["model"])
+            self.assertEqual(data["request"],call.args[2])
+            self.assertIn("PRIVATE_MEMO",str(data["request"]))
             self.assertNotRegex(str(data),"FAKE_SECRET|PRIVATE_ERROR|OPAQUE")
             self.assertEqual(self.get(query.replace("id=1","id=2"))[0],404)
-            self.assertNotIn("PRIVATE", str(data))
+        message = data["response"]["choices"][0]["message"]
+        self.assertIn("PRIVATE_NOTE", message["content"])
+        self.assertEqual(message["reasoning_content"], "PRIVATE [已隐藏]")
         self.assertEqual(data["response"]["choices"][0]["finish_reason"],"stop")
 
     def test_rejected_actions_and_legacy_retries(self):
@@ -114,27 +118,49 @@ class TraceTest(unittest.TestCase):
             self.assertNotIn("messages", str(data))
             self.assertEqual(data["calls"][0]["usage"], dict(input=123,output=46,cached=7,reasoning=22))
         detail = query + "&seq=1"
-        self.assertIn("messages", self.get(detail)[1]["request"])
-        self.assertNotIn("tools", self.get(detail)[1]["request"])
-        self.assertNotIn("content", str(self.get(detail)[1]))
-        # Site owners can also be competing players. Neither a listing nor a
-        # direct lookup may identify a secret skill during the game.
+        self.assertIn("tools", self.get(detail)[1]["request"])
+        self.assertTrue(self.get(detail)[1]["request"]["messages"][0]["content"])
+        self.assertEqual(self.get(detail)[1]["response"], response)
         self.st.update(phase="night", pk=[])
+        whisper = reply("whisper", {"speech": "今晚先空刀。"}, prompt_tokens=625, completion_tokens=231)
+        with patch.object(connections, "call", return_value=whisper) as send:
+            multiplayer.bot(api, room, (self.wolf, "whisper", {"round": 1}), {self.wolf: GEMINI})
+        self.assertEqual(self.get(query+"&seq=2")[1], {"request": send.call_args.args[2], "response": whisper})
         with patch.object(connections, "call", return_value=reply("wolf_vote", {"target": "pass"})):
             multiplayer.bot(api, room, (self.wolf, "night", {}), {self.wolf: GEMINI})
-        self.assertEqual(api.db.execute("SELECT count(*) FROM mafia_traces").fetchone()[0], 2)
-        self.assertEqual([c["seq"] for c in self.get(query)[1]["calls"]], [1])
-        self.assertEqual(self.get(query + "&seq=2")[0], 404)
-        for q in (query,detail):
+        calls = self.get(query)[1]["calls"]
+        self.assertEqual([c["phase"] for c in calls], ["day_vote", "whisper", "night"])
+        self.assertEqual(calls[1]["usage"]["input"], 625)
+        self.assertEqual(calls[1]["usage"]["output"], 231)
+        self.assertNotIn("今晚先空刀", str(calls))
+        self.assertIn("wolf_vote", str(self.get(query+"&seq=3")[1]["request"]))
+        for q in (query,detail,query+"&seq=2",query+"&seq=3"):
             self.assertEqual(self.get(q, "spectator")[0],403)
+            self.assertEqual(self.get(q, "player")[0],403)
             self.assertEqual(self.get(q.replace("match=", "match=stale"))[0],404)
         room.update(creator="other")
         api._save(room)
         self.assertEqual(self.get(detail)[0],404)
+        self.assertEqual(self.get(query+"&seq=2")[0],404)
         room.update(creator="owner", matchTag="another-hand")
         api._save(room)
         self.assertEqual(self.get(query)[0],404)
         self.assertEqual(self.get(f"room={room['id']}&match={traces.room_key(room)}&seq=1")[0],404)
+
+    def test_gemini_rejected_speech_keeps_each_tool_call_and_retry(self):
+        self.st.update(phase="day_speech", pk=[], remaining_speakers=[self.me])
+        first = reply("speak", {"speech":"我来发言", "pass":True}, prompt_tokens=426, completion_tokens=132)
+        second = reply("speak", {"speech":"我来发言"}, prompt_tokens=442, completion_tokens=117)
+        with traces.scope(self.store, "1"), patch.object(connections, "call", side_effect=[first, second]) as send:
+            ai._call_model(self.st, self.me, GEMINI, "day_speech", self.models)
+        calls = self.get("id=1")[1]["calls"]
+        self.assertEqual([c["error"] for c in calls], ["发言与其他行动冲突", None])
+        self.assertNotIn("我来发言", str(calls))
+        for seq, response in enumerate([first, second], 1):
+            data = self.get(f"id=1&seq={seq}")[1]
+            self.assertEqual(data["response"], response)
+            self.assertEqual(data["request"], send.call_args_list[seq-1].args[2])
+            self.assertEqual(len(data["request"]["messages"]), 1 + seq)
 
     def test_room_archive_independent_of_ticket_and_access(self):
         api = self.req.app.private_rooms = Rooms(":memory:")

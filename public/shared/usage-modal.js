@@ -345,7 +345,11 @@ async function showExchange(cell, load, seq, signal) {
     const message = response?.choices?.[0]?.message
     const thought = message?.reasoning_content || message?.reasoning || message?.thinking || message?.reasoning_details
     const format = value => typeof value === 'string' ? value : JSON.stringify(value,null,2)
-    const tabs = [
+    // Older receipts retained roles and token counts but never stored message bodies.
+    const receiptOnly = request?.messages?.length && request.messages.every(m => m.role && !('content' in m))
+    const tabs = receiptOnly ? [
+      ['历史回执', () => ({request,response})],
+    ] : [
       ['提示词', () => request?.messages?.map(m => m.role + '\n' +
         format(Object.keys(m).length === 2 && m.content != null ? m.content : m)).join('\n\n') || '未收到提示词'],
       ['思考', () => thought || '接口未返回可读思考内容'],
@@ -359,6 +363,11 @@ async function showExchange(cell, load, seq, signal) {
     const pre = document.createElement('pre')
     pre.tabIndex = 0
     panel.replaceChildren(nav,pre)
+    if (receiptOnly) {
+      const note = document.createElement('span')
+      note.textContent = '此记录未保存提示词和回复原文'
+      nav.append(note)
+    }
     const actions = document.createElement('div')
     actions.className = 'um-copy-actions'
     let version = 0
@@ -380,6 +389,7 @@ async function showExchange(cell, load, seq, signal) {
     }
     const combined = nav.lastChild
     for (const [cls,label,target] of [['um-copy','复制'],['um-copy-all','复制全部',combined]]) {
+      if (receiptOnly && target) continue
       const copy = document.createElement('button')
       copy.type = 'button'
       copy.className = cls
@@ -399,7 +409,7 @@ async function showExchange(cell, load, seq, signal) {
       actions.append(copy)
     }
     nav.append(actions)
-    nav.firstChild.click()
+    nav.querySelector('button').click()
   } catch (err) {
     if (!signal.aborted) panel.textContent = err.message
   }
@@ -468,9 +478,10 @@ export function createUsageModal({game,seatColors = {}} = {}) {
           <h3>${icon('chart')} AI 用量与费用</h3>
           <div class="um-tabs" role="group" aria-label="统计范围">
             ${ctx.currentOnly
-              ? '<strong>本局统计</strong>' + (ctx.refresh ? '<button data-um="refresh">刷新</button>' : '')
+              ? '<strong>本局统计</strong>'
               : scopeButton('current','当前对局 #' + (match?.id ?? '—')) +
                 scopeButton('all','全部历史 <span>' + matches.length + '</span>')}
+            ${ctx.refresh && !all ? '<button data-um="refresh">刷新</button>' : ''}
           </div>
           <button class="um-rates" data-um="rates" aria-expanded="${prices}">
             ${prices ? icon('back') + '返回概览' : icon('tag') + '模型单价'}

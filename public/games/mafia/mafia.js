@@ -645,6 +645,7 @@ $('fee').onclick = $('btn-usage').onclick = () => {
   if (!state) return
   if (match().roomSeats) return traces.open('id='+match().id,match().names)
   if (!god && !state.result) return flash('迷雾视角下隐藏用量，终局后揭晓')
+  if (!data.spectator) return traces.open('id='+match().id,match().names,null,usageContext())
   usage.open(usageContext())
 }
 $('expand').hidden = !document.fullscreenEnabled

@@ -1,4 +1,4 @@
-// Load a receipt only when the owner expands a single send.
+// Load private content only when the owner expands a single send.
 import { phases } from './notebooks.js'
 
 const endpoint = '/api/games/mafia/traces?'
@@ -25,7 +25,7 @@ export function createTraceUsage(usage, notice) {
   const roomButton = document.createElement('button')
   roomButton.id = 'room-usage'
   roomButton.textContent = 'AI 用量'
-  roomButton.title = '对局中只显示公开行动的用量'
+  roomButton.title = '站长可查看全部阶段的调用详情'
   roomButton.hidden = true
   roomButton.setAttribute('aria-haspopup','dialog')
 
@@ -35,15 +35,17 @@ export function createTraceUsage(usage, notice) {
   }
   window.addEventListener('pagehide', reset)
 
-  async function open(query, names, panel) {
+  async function open(query, names, panel, overview) {
     pending?.abort()
     pending = new AbortController()
     const session = pending
     const {signal} = session
     async function load() {
       const {calls} = await get(query, signal)
+      // Old AI matches may have metering in calls but no provider traces.
+      if (overview && !calls.length && overview.calls.length) return overview
       return {
-        match:{id:query,names}, matches:[], models:{}, currentOnly:true, diagnostics:true,
+        match:{id:query,names}, matches:[], models:{}, currentOnly:!overview, ...overview, diagnostics:true,
         calls:calls.map(callRow), refresh:load,
         loadDetail:(seq, abort) => get(query+'&seq='+seq,abort),
         onClose() { active = false; session.abort() },
@@ -53,7 +55,7 @@ export function createTraceUsage(usage, notice) {
       const data = await load()
       if (signal.aborted || (panel && !panel.open)) return
       panel?.close()
-      active = true
+      active = data !== overview
       usage.open(data)
     } catch (err) {
       if (!signal.aborted) {
