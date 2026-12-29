@@ -72,7 +72,7 @@ let localSpeed = 1
 let frameReqSeq = 0
 
 const providerModal = createProvidersModal({
-  limitNote: '默认上限 128 Token，自动推理预留 256。手动开启时使用设定上限。',
+  limitNote: '关闭思考时，首次请求默认上限 128 Token。',
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles

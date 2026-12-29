@@ -56,7 +56,7 @@ def number(pos, a, b):
 class Facts(unittest.TestCase):
     def setUp(self):
         self.options = connections.options(
-            {"mode": "auto", "effort": "low", "budget": 4096}
+            {"mode": "on", "effort": "low", "budget": 4096}
         )
         self.enterContext(
             patch.object(connections, "settings", return_value=self.options)

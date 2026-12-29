@@ -31,7 +31,7 @@ class TraceTest(unittest.TestCase):
         self.req = SimpleNamespace(app=SimpleNamespace(sources={"mafia": self.store}),
                                    headers={}, server=SimpleNamespace(access=SimpleNamespace(cookie="arena")),
                                    send=lambda item, code=200, **kw: (code, item, kw))
-        for item in (patch.object(connections, "settings", return_value=dict(mode="auto", effort="low", budget=4096)),
+        for item in (patch.object(connections, "settings", return_value=dict(mode="on", effort="low", budget=4096)),
                      patch.object(connections, "token_for", return_value="FAKE_SECRET")):
             item.start()
             self.addCleanup(item.stop)

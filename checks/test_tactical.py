@@ -246,31 +246,20 @@ class CommandBudget(unittest.TestCase):
         self.assertIn("1>2", fallback["messages"][0]["content"])
         self.assertNotIn("1>2", q["messages"][0]["content"])
 
-    def test_auto_caps_apply_before_reservation_and_dispatch(self):
+    def test_campaign_keeps_configured_budget_for_reservation_and_dispatch(self):
         ai = provider.Inference()
         ai.style = "quality"
-        ai.compact_campaign = True
-        opts = {"mode": "auto", "budget": 4096, "effort": "low"}
-        with (
-            patch("aiarena.models.connections.settings", return_value=opts),
-            patch("games.starorbit.ai.inference.remote", return_value={"text": "待"}) as run,
-        ):
-            for model in ("openai|gpt-6-luna", "gemini|models/gemini-3.5-flash-lite"):
-                for ai.phase, cap in [
-                    ("command", 1024),
-                    ("retry", 192),
-                    ("confirm", 128),
-                ]:
-                    self.assertEqual(ai.options(model)["budget"], cap)
-                    day = ai.batch({"A": "待"}, {"A": model}, 72, {})
-                    self.assertEqual(run.call_args.args[2], cap)
-                    self.assertEqual(day["A"]["diagnostics"]["budget"], cap)
-            ai.phase = "command"
-            self.assertEqual(ai.options("lan|sample")["budget"], 4096)
-            opts["budget"] = 256
-            self.assertEqual(ai.options(model)["budget"], 256)
-            opts.update(budget=4096, mode="on")
-            self.assertEqual(ai.options(model)["budget"], 4096)
-            opts["mode"] = "auto"
-            ai.compact_campaign = False
-            self.assertEqual(ai.options(model)["budget"], 4096)
+        for model in ("openai|gpt-6-luna", "gemini|models/gemini-3.5-flash-lite", "lan|sample"):
+            for ai.phase in ("command", "retry", "confirm"):
+                for budget in (256, 4096):
+                    opts = dict(mode="on", budget=budget, effort="low")
+                    with (
+                        self.subTest(model=model, phase=ai.phase, budget=budget),
+                        patch("aiarena.models.connections.settings", return_value=opts),
+                        patch("games.starorbit.ai.inference.remote", return_value={"text": "待"}) as run,
+                        patch.object(ai, "preflight") as preflight,
+                    ):
+                        day = ai.batch({"A": "待"}, {"A": model}, 72, {})
+                        preflight.assert_called_once_with({"A": ai.reservation("待", budget)})
+                        self.assertEqual(run.call_args.args[2], budget)
+                        self.assertEqual(day["A"]["diagnostics"]["budget"], budget)

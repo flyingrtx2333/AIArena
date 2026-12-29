@@ -37,7 +37,7 @@ class ProtocolTest(unittest.TestCase):
         self.me = seats(self.st, "villager")[0]
         self.wolf, self.ally = seats(self.st, "wolf")
         self.st.update(phase="day_speech", remaining_speakers=[self.me, self.wolf])
-        self.opts = dict(mode="auto", effort="high", budget=4096)
+        self.opts = dict(mode="on", effort="high", budget=4096)
         self.enterContext(patch.object(connections, "settings", return_value=self.opts))
         self.enterContext(patch.object(connections, "token_for", return_value=""))
 
@@ -274,8 +274,8 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(row["attempts"][0]["issue"], "limit")
             after = sent[1]["tools"][0]["function"]["parameters"]["properties"]
             self.assertEqual(set(after), {"speech", "pass"})
-            self.assertEqual([b["reasoning_effort"] for b in sent], ["high", "medium"])
-            self.assertEqual(self.opts, dict(mode="auto", effort="high", budget=4096))
+            self.assertEqual([b["reasoning_effort"] for b in sent], ["high", "high"])
+            self.assertEqual(self.opts, dict(mode="on", effort="high", budget=4096))
         for finish in ("length", "max_tokens", "stop"):
             move, _, sent = self.act("day_speech", [plain('{"speech":"说完了"}', finish)])
             self.assertEqual(move["speech"], "说完了")
@@ -283,12 +283,12 @@ class ProtocolTest(unittest.TestCase):
         _, _, sent = self.act("day_speech", [reply("speak", {}), reply("speak", {"speech": "重来"})])
         self.assertEqual(sent[0]["tools"], sent[1]["tools"])
 
-    def test_truncation_only_reduces_auto_for_the_second_request(self):
+    def test_truncation_preserves_selected_effort_for_every_request(self):
         for mode, effort, expected in (
             ("on", "high", "high"),
             ("off", "high", "none"),
-            ("auto", "max", "high"),
-            ("auto", "low", "none"),
+            ("on", "max", "max"),
+            ("on", "low", "low"),
         ):
             with self.subTest(mode=mode, effort=effort):
                 self.opts.update(mode=mode, effort=effort)
@@ -300,9 +300,9 @@ class ProtocolTest(unittest.TestCase):
                 self.assertEqual(self.opts, original)
                 _, _, later = self.act("day_speech", [reply("speak", {"pass": True})])
                 self.assertEqual(later[0], sent[0])
-        self.opts.update(mode="auto", effort="high")
+        self.opts.update(mode="on", effort="high")
         _, _, sent = self.act("day_speech", [plain("", "max_tokens"), plain('{"pass":true}')], model=LUNA)
-        self.assertEqual([b["reasoning_effort"] for b in sent], ["high", "medium"])
+        self.assertEqual([b["reasoning_effort"] for b in sent], ["high", "high"])
         self.assertNotRegex(str(sent[1]["messages"]), "thought|memo")
         _, _, sent = self.act("day_speech", [plain('{"speech":123}', "length"), plain('{"pass":true}')])
         self.assertEqual(sent[1]["reasoning_effort"], "high")
@@ -328,7 +328,7 @@ class ProtocolTest(unittest.TestCase):
             if route == LUNA:
                 self.assertNotIn("tools", body)
                 self.assertIn("speech（可选", body["messages"][-1]["content"])
-        self.assertEqual(self.opts, dict(mode="auto", effort="high", budget=4096))
+        self.assertEqual(self.opts, dict(mode="on", effort="high", budget=4096))
 
     def test_deny_repeated_or_unauthorized_special_actions(self):
         st = self.st

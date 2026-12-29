@@ -2617,7 +2617,6 @@ select.ar-input {
   grid-template-columns: 18px minmax(0, 1fr);
   gap: 3px 7px;
 }
-.pm-model-cell:has(.router-caption) .pm-reasoning { grid-column: 2; }
 .pm-model-cell .router-caption .pm-model-id {
   word-break: normal;
   overflow-wrap: anywhere;

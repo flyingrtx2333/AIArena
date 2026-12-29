@@ -82,7 +82,7 @@ class Plans(unittest.TestCase):
         client.publish = Mock()
         client.quick = {"A"}
         key = "flyingrtx|dashscope:deepseek-v4.1-flash-1017"
-        for mode in ("auto", "on"):
+        for mode in ("off", "on"):
             with (
                 patch(
                     "aiarena.models.connections.settings",

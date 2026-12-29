@@ -8,7 +8,7 @@ from aiarena.matches.match_listing import MatchListing
 from aiarena.models import connections
 from aiarena.models.catalog import MODELS
 from aiarena.supervisor import Supervisor
-from games.starorbit.ai import cabinet, strategy
+from games.starorbit.ai import strategy
 from games.starorbit.ai.brain import PHASES, open_round, turn
 from games.starorbit.ai.inference import Inference
 from games.starorbit.archive import Archive
@@ -261,7 +261,6 @@ class StarOrbitManager(Supervisor):
         self.ai.style = match["config"].get("style", "custom")
         with self.lock:
             self.ai.resume_truncated = self.archive.truncated_seats(mid, s, match["config"])
-        self.ai.compact_campaign = s.get("ruleset", 1) >= 9 and cabinet.eligible(s, match["config"])
 
         def log_call(c, model, response, error):
             with self.lock, self.archive.db:

@@ -5,7 +5,6 @@ import { confirmAction, confirmRemoveProvider } from '../../shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { roster, speakerText, standIn, family } from '../../shared/model-names.js'
 import { portraitFor } from '../../shared/portraits.js'
-import { reasoningNote } from '../../shared/thinking.js'
 import { routingControls, limitButton, editLimits } from '../../shared/router-settings.js'
 import { localPath, english } from '../../shared/locale.js'
 import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from '../../shared/replay.js'
@@ -2360,7 +2359,7 @@ let preferences,
 function modelOpts(id, edit = true) {
   const value = preferences[id] || (isLan(providerVendor)
     ? { mode: 'off', effort: 'low', budget: 1024 }
-    : { mode: 'auto', effort: 'low', budget: 4096 })
+    : { mode: 'on', effort: 'low', budget: 4096 })
   if (edit) preferences[id] = value
   return value
 }
@@ -2506,22 +2505,10 @@ function renderProviderRows() {
     .map((id) => {
       const on = providerEnabled.has(id)
       const opts = modelOpts(id, false)
-      const note = isLan(v) ? '' : reasoningNote(status.profiles[v], id, opts.mode, opts.effort)
-      const deep = id.toLowerCase().includes('deepseek-v4')
       const sep = v === 'openrouter' ? -1 : id.indexOf(':')
       const source = sep > 0 ? id.slice(0, sep) : ''
       const shortName = sep > 0 ? id.slice(sep + 1) : id
-      const levels = deep
-        ? [
-            ['low', '低'],
-            ['high', '高'],
-            ['max', '最高'],
-          ]
-        : [
-            ['low', '低'],
-            ['medium', '中'],
-            ['high', '高'],
-          ]
+      const levels = [['low', '低'], ['medium', '中'], ['high', '高'], ['max', '最高']]
       const showEffort = !isLan(v) && opts.mode !== 'off'
       const optSelect = (field, choices, val) =>
         `<select data-opt="${field}" data-model="${esc(id)}" aria-label="${esc(field)}">` +
@@ -2532,9 +2519,9 @@ function renderProviderRows() {
       return (
         `<div class="pm-row ${on ? 'is-on' : 'is-off'}" data-model="${esc(id)}">` +
         `<button type="button" class="pm-status ${on ? 'on' : 'off'}" data-act="toggleModel" data-key="${esc(id)}" title="${on ? '点击禁用' : '点击启用'}"><i></i>${on ? '启用' : '禁用'}</button>` +
-        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}${note ? `<span class="modal-source">${esc(note)}</span>` : ''}</div>` +
+        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}</div>` +
         `<div class="pm-opt-wrap">${optSelect('budget', budgets.map((x) => [x, x]), opts.budget)}</div>` +
-        `<div class="pm-opt-wrap">${optSelect('mode', [['auto', deep ? '自动 · 开启' : '自动'], ['on', '开启'], ['off', '关闭']], opts.mode)}</div>` +
+        `<div class="pm-opt-wrap">${optSelect('mode', [['on', '开启'], ['off', '关闭']], opts.mode)}</div>` +
         `<div class="pm-opt-wrap">${showEffort ? optSelect('effort', levels, opts.effort) : '<span class="pm-na">—</span>'}</div>` +
         `<div class="pm-row-act">${v === 'openrouter' ? limitButton(esc(id), opts.max_price) : ''}<button type="button" data-act="testRow" data-key="${esc(id)}" title="测试此模型">测试</button><button type="button" class="pm-del" data-act="removeModel" data-key="${esc(id)}" title="移除此行" aria-label="移除 ${esc(id)}">×</button></div>` +
         `</div>`

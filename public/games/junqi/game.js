@@ -38,7 +38,6 @@ let replayOpening = false
 let openingUntil = 0
 const picker = createModelPicker()
 const providers = createProvidersModal({
-  gameLimit: 256,
   onUpdate(models, profiles) {
     Object.assign(status, { models, profiles })
     if (table.data) guard(table.poll)

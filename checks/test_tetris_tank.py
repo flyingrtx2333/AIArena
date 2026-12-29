@@ -722,7 +722,7 @@ class TestTetrisEngine(unittest.TestCase):
         self.assertEqual(ready, ["B", "A"])
         self.assertEqual(list(results), ["A", "B"])
 
-    def test_auto_budget_respects_seat_and_explicit_modes(self):
+    def test_prior_turn_never_changes_the_selected_mode(self):
         state = tetris_engine.new_state(123, seats=["A", "B"])
         models = {"A": "p|a", "B": "p|b"}
         previous = {"A": {"needs_reasoning_room": True}}
@@ -732,8 +732,8 @@ class TestTetrisEngine(unittest.TestCase):
             patch.object(api, "settings") as settings,
             patch.object(api, "chat", return_value=("0|稳铺|接招", {})) as send,
         ):
-            for seat, mode, limit in (("A", "auto", 256), ("B", "auto", 128),
-                                      ("A", "off", 128), ("A", "on", 1024)):
+            for seat, mode, limit in (("A", "on", 1024), ("B", "on", 1024),
+                                      ("A", "off", 128), ("B", "off", 128)):
                 settings.return_value = {"mode": mode, "budget": 1024}
                 tetris_ai._decide_seat(state, seat, models[seat], models=models, previous=previous)
                 self.assertEqual(send.call_args.args[4], limit)
@@ -775,6 +775,7 @@ class TestTetrisEngine(unittest.TestCase):
             patch.dict(os.environ, {"ORBIT_TETRIS_DB": str(Path(tmp) / "test.db")}),
             patch.object(runner, "RETRY_DELAYS", (0, 0)),
             patch.object(api, "token_for", return_value=""),
+            patch.object(api, "settings", return_value=api.options({"mode": "off"})),
             patch.object(api, "chat", side_effect=chat) as send,
             patch.object(tetris_ai, "choose_heuristic", side_effect=AssertionError("no substitution")),
         ):

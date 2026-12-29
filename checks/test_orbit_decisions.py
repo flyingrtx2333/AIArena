@@ -28,7 +28,6 @@ class OrbitDecisions(unittest.TestCase):
         self.ai = provider.Inference()
         self.ai.phase = "command"
         self.ai.style = "quality"
-        self.ai.compact_campaign = True
         self.ai.publish = Mock()
         self.ai.log = Mock()
         self.ai.retry_wait = Mock()
@@ -47,6 +46,10 @@ class OrbitDecisions(unittest.TestCase):
         self.ai.parallel = 3
         seen = []
         barrier = threading.Barrier(3, timeout=3)
+        # B must finish after an outage is recorded. Otherwise the pool can
+        # legitimately fill its freed slot before learning about A or C.
+        outage = threading.Event()
+        self.ai.log.side_effect = lambda seat, key, reply, error: outage.set() if error else None
 
         def respond(key, prompt, *args, **kwargs):
             seen.append(prompt)
@@ -54,6 +57,7 @@ class OrbitDecisions(unittest.TestCase):
                 barrier.wait()
                 if prompt != "B":
                     raise connections.PlatformError("stream_error", "流式响应异常 · Model provider unavailable")
+                self.assertTrue(outage.wait(timeout=3))
             return {"text": "待", "input": 10, "output": 1}
 
         with patch.object(provider, "remote", side_effect=respond):
@@ -120,7 +124,7 @@ class OrbitDecisions(unittest.TestCase):
         self.assertEqual(day["turn"], 1)
         self.assertEqual(trace["A"]["command"]["text"], expected)
         first, retry, fixed = self.chat.call_args_list
-        self.assertEqual([x.args[4] for x in (first, retry, fixed)], [1536, 2048, 1024])
+        self.assertEqual([x.args[4] for x in (first, retry, fixed)], [4096, 1024, 1024])
         self.assertIsNone(retry.kwargs["tools"])
         self.assertEqual(retry.kwargs["messages"][:-1], fixed.kwargs["messages"][:-1])
         self.assertIn("格式无效", fixed.kwargs["messages"][-1]["content"])
@@ -168,7 +172,7 @@ class OrbitDecisions(unittest.TestCase):
             self.decide(self.menu)
         self.chat.assert_called_once()
         first, second = self.ai.preflight.call_args_list
-        self.assertGreater(second.args[0]["A"], first.args[0]["A"] + 1024)
+        self.assertGreater(second.args[0]["A"], first.args[0]["A"])
         self.assertEqual(self.cfg["targetTokens"], 150000)
 
     def test_menu_truncation_reserves_feedback_and_reuses_it_on_network_error(self):
@@ -200,7 +204,7 @@ class OrbitDecisions(unittest.TestCase):
         self.assertEqual([r.args[4] for r in self.chat.call_args_list], [256, 256])
         self.assertIn("格式无效", self.chat.call_args.kwargs["messages"][-1]["content"])
 
-    def test_truncated_order_reserves_extra_room_even_after_resume(self):
+    def test_truncated_order_keeps_configured_budget_even_after_resume(self):
         self.cfg["models"]["A"] = "flyingrtx|workbuddy_4080:hy4.1-flash"
         prompt = cabinet.request(self.s, "A", target=150000)
         answer = ("", {"_finish": "tool_calls", "_tool_calls": [submit("待")]})
@@ -209,10 +213,10 @@ class OrbitDecisions(unittest.TestCase):
         self.ai.resume_truncated = {("command", "A")}
         self.assertEqual(self.decide(prompt)["text"], "待")
         first, retry, resumed = self.chat.call_args_list
-        self.assertEqual([item.args[4] for item in (first, retry, resumed)], [1536, 4096, 4096])
+        self.assertEqual([item.args[4] for item in (first, retry, resumed)], [4096, 4096, 4096])
         self.assertEqual(retry.kwargs["messages"], resumed.kwargs["messages"])
         costs = [call.args[0]["A"] for call in self.ai.preflight.call_args_list]
-        self.assertGreater(costs[1] - costs[0], 4096 - 1536)
+        self.assertGreater(costs[1], costs[0])
         self.assertEqual(costs[1], costs[2])
 
     def test_filtered_text_never_executes_or_retries(self):
@@ -239,7 +243,7 @@ class OrbitDecisions(unittest.TestCase):
         self.assertEqual(trace["B"]["confirm"]["text"], "收 A1")
         self.assertEqual([r.args[0] for r in self.ai.log.call_args_list], ["B", "B"])
         retry, fixed = self.chat.call_args_list
-        self.assertEqual([retry.args[4], fixed.args[4]], [2048, 1024])
+        self.assertEqual([retry.args[4], fixed.args[4]], [4096, 4096])
         self.assertIn("三日商约", retry.kwargs["messages"][1]["content"])
         self.assertIn("上次回复被截断", retry.kwargs["messages"][-1]["content"])
         self.assertNotIn("工具", fixed.kwargs["messages"][-1]["content"])

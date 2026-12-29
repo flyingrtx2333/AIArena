@@ -12,7 +12,7 @@ const fields = {
   effort: text('推理强度','Effort'),
 }
 const labels = {
-  auto:text('自动','Auto'), on:text('开启','On'), off:text('关闭','Off'),
+  on:text('开启','On'), off:text('关闭','Off'),
   low:text('低','Low'), medium:text('中','Medium'), high:text('高','High'), max:text('最高','Max'),
 }
 const label = value => labels[value] || (value >= 1024 ? value/1024+'K' : String(value))
@@ -49,12 +49,13 @@ export function mountGameOptions(panel, summary, data, api) {
       const title = fields[field]
       const fallback = inherited[field]
       const from = base ? text('模型中心','Models') : text('继承','Inherit')
-      const usePolicy = field==='budget' && !settings['*']?.budget && !['mafia','junqi'].includes(game)
+      const usePolicy = field==='budget' && !settings['*']?.budget && !['mafia','junqi','tank'].includes(game)
       const hint = singleEffort ? platformDefault : usePolicy ? text('游戏策略','Game policy')
         : fallback ? from+' · '+label(fallback) : from
       const disabled = !singleEffort && field === 'effort' && (lan || mode === 'off')
+      if (disabled) return `<label><small>${title}</small><select disabled data-field="effort" aria-label="${esc(name+' '+title)}"><option>—</option></select></label>`
       return `<label${singleEffort ? ' class="go-platform"' : ''}><small>${field==='budget' ? text('输出上限','Max tokens') : title}</small>
-        <select aria-label="${esc(name+' '+title)}" data-field="${field}" ${disabled?'disabled':''}
+        <select aria-label="${esc(name+' '+title)}" data-field="${field}"
           class="${own[field]!=null?'go-custom':''}">
           <option value="">${esc(hint)}</option>
           ${values.map(v=>`<option value="${v}" ${v===own[field]?'selected':''}>${label(v)}</option>`).join('')}
@@ -65,7 +66,7 @@ export function mountGameOptions(panel, summary, data, api) {
         <div title="${esc(route)}"><strong translate="no">${esc(name)}</strong>
         <small>${base ? text('全部模型','All models') : esc(channel)}</small></div></div>
       ${select('budget',lan ? budgets.filter(v=>v<=4096) : budgets)}
-      ${game !== 'junqi' ? select('mode',['auto','on','off'])+select('effort',['low','medium','high','max'])
+      ${game !== 'junqi' ? select('mode',['on','off'])+select('effort',['low','medium','high','max'])
         : !base && !lan && data.junqiEfforts?.length ? select('effort',data.junqiEfforts)
         : `<span class="go-platform">${platformDefault}</span>`}
       <button type="button" data-reset aria-label="${esc(reset+' '+name)}" ${settings[route]?'':'disabled'}>${reset}</button>

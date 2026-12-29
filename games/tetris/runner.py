@@ -12,7 +12,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from aiarena.supervisor import Supervisor
 from games.tetris import banter
-from games.tetris.ai import FAST_LIMIT, decide_turn
+from games.tetris.ai import decide_turn
 from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
 
 RETRY_DELAYS = (1, 2)
@@ -310,8 +310,8 @@ class TetrisManager(Supervisor):
         before = json.loads(row[0])["players"] if row else {}
         previous = {}
         # A turn can have multiple attempts. Only the final one counts for dialogue.
-        for seat, model, seconds, failed, output, reasoning in self.db.execute(
-            """SELECT seat,COALESCE(cast_model,model),seconds,failed,output_tokens,reasoning_tokens
+        for seat, model, seconds, failed in self.db.execute(
+            """SELECT seat,COALESCE(cast_model,model),seconds,failed
                FROM calls WHERE match_id=? AND turn=? ORDER BY seq""",
             (mid, turn),
         ):
@@ -325,10 +325,6 @@ class TetrisManager(Supervisor):
                     info["failures"] = 1
                 elif seconds > 0:
                     info["seconds"] = seconds
-                # A full reasoning reply or an empty, exhausted completion can
-                # use more room. Transport and parsing failures never qualify.
-                if reasoning and (output or 0) >= FAST_LIMIT and (not failed or failed.startswith("EmptyReply:")):
-                    info["needs_reasoning_room"] = True
         return previous
 
     def _collect_turn(self, mid, cur, config, previous, publish):

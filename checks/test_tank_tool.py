@@ -315,7 +315,7 @@ class TankToolTests(unittest.TestCase):
             connections.profiles["lan"] = {"gbnf": True}
             result = self.decide(("", {"_finish": "length"}), (self.raw, {}), model=model)
             first, second = self.requests
-            self.assertEqual(second.args[4], 1024 if model == "lan|test" else 2048)
+            self.assertEqual(second.args[4], 1024 if model == "lan|test" else 4096)
             self.assertEqual(first.args[5]["mode"], second.args[5]["mode"])
             self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
             self.assertEqual(
@@ -491,7 +491,7 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in messages], ["system", "user"])
         self.assertIn("无法识别", messages[1]["content"])
 
-    def test_nvidia_empty_after_reasoning_raises_auto_retry_limit_on_same_frame(self):
+    def test_empty_after_reasoning_keeps_saved_limit_on_same_frame(self):
         state = ricochet.create(442194, list("AB"), 80)
         usage = {"completion_tokens": 1024, "completion_tokens_details": {"reasoning_tokens": 1024}}
         short = connections.EmptyReply({"finish_reason": "length"}, usage, 1024)
@@ -499,17 +499,17 @@ class TankToolTests(unittest.TestCase):
         result = self.decide(short, reply(call('{"move":37,"aim":91,"fire":true}')), state=state, model=model)
         self.assertFalse(result["failed"])
         self.assertIn("截断", self.rows[0]["failed"])
-        self.assertIn("1024", self.rows[0]["failed"])
+        self.assertIn("4096", self.rows[0]["failed"])
         self.assertEqual(self.rows[0]["reasoning_tokens"], 1024)
-        self.assertEqual([req.args[4] for req in self.requests], [1024, 2048])
+        self.assertEqual([req.args[4] for req in self.requests], [4096, 4096])
         first, retry = self.requests
         self.assertEqual(first.args[2], retry.args[2])
         self.assertEqual(first.kwargs["tools"], retry.kwargs["tools"])
         self.assertEqual([m["role"] for m in retry.kwargs["messages"]], ["system", "user"])
-        self.assertEqual(retry.args[5], dict(first.args[5], budget=2048))
+        self.assertEqual(retry.args[5], first.args[5])
 
     def test_tank_budget_does_not_override_saved_effort_or_other_games(self):
-        for mode, expected in (("auto", 1024), ("off", 1024), ("on", 4096)):
+        for mode, expected in (("off", 4096), ("on", 4096)):
             opts = dict(budget=4096, mode=mode, effort="high")
             with patch.object(connections, "settings", return_value=opts):
                 self.decide((self.raw, {}))
@@ -518,32 +518,45 @@ class TankToolTests(unittest.TestCase):
                 self.assertEqual(connections.game_settings("demo", "test")["budget"],
                                  4096 if mode == "on" else 256)
 
+    def test_inherited_effort_is_sent_on_the_first_turn_and_retry_for_new_routes(self):
+        truncated = {"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}
+        success = {"choices": [{"message": {"tool_calls": [call(self.raw)]}, "finish_reason": "tool_calls"}]}
+        for name in ("workbuddy_4080:minimax-m3.1-flash", "other:new-model"):
+            with (
+                self.subTest(name=name),
+                patch.object(connections, "game_options", return_value={"tank": {"*": {"budget": 4096}}}),
+                patch.object(connections, "call", side_effect=[truncated, success]) as send,
+            ):
+                result = ai._decide_seat(self.state, "A", "flyingrtx|" + name)
+                self.assertFalse(result["failed"])
+                bodies = [req.args[2] for req in send.call_args_list]
+                self.assertEqual([(b["max_tokens"], b.get("reasoning_effort")) for b in bodies],
+                                 [(4096, "low"), (4096, "low")])
+                self.assertEqual(bodies[0]["tools"], bodies[1]["tools"])
+
     def test_router_cold_start_follows_shared_reasoning_policy(self):
         model = "mistralai/mistral-5-nano"
         response = {"choices": [{"message": {"content": self.raw}, "finish_reason": "stop"}]}
         with (
-            patch.dict(connections._router_models, {}, clear=True),
             patch.object(connections, "call", return_value=response) as send,
         ):
-            def tank_request(mode="auto", effort="low"):
+            def tank_request(mode="on", effort="low"):
                 saved = connections.options(dict(mode=mode, effort=effort))
                 with patch.object(connections, "settings", return_value=saved):
                     ai._decide_seat(self.state, "A", "openrouter|" + model)
                 return send.call_args.args[2].get("reasoning")
 
-            self.assertIsNone(tank_request())
-            self.assertIsNone(tank_request(effort="high"))
+            self.assertEqual(tank_request(), {"effort": "low"})
+            self.assertEqual(tank_request(effort="high"), {"effort": "high"})
             self.assertEqual(tank_request("off"), {"effort": "none"})
-            self.assertIsNone(tank_request(effort="medium"))
+            self.assertEqual(tank_request(effort="medium"), {"effort": "medium"})
             connections.chat("openrouter", "", model, "hi", 1024)
-            self.assertNotIn("reasoning", send.call_args.args[2])
-            connections._router_models[model] = (True, ("high",))
-            self.assertEqual(tank_request(), {"effort": "high"})
+            self.assertEqual(send.call_args.args[2]["reasoning"], {"effort": "low"})
 
     def test_nano_keeps_full_prompt_and_saved_limits_after_truncation(self):
         model = "openrouter|mistralai/mistral-5-nano"
-        for mode, saved, limits in (("auto", 512, (512, 512)), ("auto", 4096, (1024, 2048)),
-                                    ("off", 4096, (1024, 1024)), ("on", 4096, (4096, 4096))):
+        for mode, saved, limits in (("on", 512, (512, 512)), ("off", 4096, (4096, 4096)),
+                                    ("on", 4096, (4096, 4096))):
             opts = dict(budget=saved, mode=mode, effort="low")
             with patch.object(connections, "settings", return_value=opts):
                 self.decide(("", {"_finish": "length"}), (self.raw, {}), model=model)
@@ -554,7 +567,7 @@ class TankToolTests(unittest.TestCase):
                 self.assertEqual(req.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
                                  prompts.build_prompts(self.state, "A")[1])
         self.decide(TimeoutError(), (self.raw, {}), model=model)
-        self.assertEqual([req.args[4] for req in self.requests], [1024, 1024])
+        self.assertEqual([req.args[4] for req in self.requests], [4096, 4096])
 
     def test_luna_keeps_reasoning_and_uses_the_same_fields_without_function_tools(self):
         self.graze()
@@ -567,7 +580,7 @@ class TankToolTests(unittest.TestCase):
         body = send.call_args.args[2]
         self.assertNotIn("tools", body)
         self.assertEqual(body["reasoning_effort"], "low")
-        self.assertEqual(body["max_completion_tokens"], 1024)
+        self.assertEqual(body["max_completion_tokens"], 4096)
         self.assertEqual(body["response_format"]["type"], "json_schema")
         schema = body["response_format"]["json_schema"]["schema"]
         self.assertEqual(schema["required"][:3], ["move", "aim", "fire"])

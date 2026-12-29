@@ -281,16 +281,6 @@ def remote(key, prompt, limit, preference=None, publish=None):
     }
 
 
-# Per completion, for automatic cloud command turns only. Leave more room
-# for the full order set than for repairs or accepting a treaty.
-CAMPAIGN_LIMITS = {"command": 1024, "replan": 1024, "retry": 192, "confirm": 128}
-CAMPAIGN_MODELS = {
-    "openai|gpt-6-luna",
-    "gemini|models/gemini-3.5-flash-lite",
-    "gemini|gemini-3.5-flash-lite",
-}
-
-
 class RetryDecision(ValueError):
     """A failed, already accounted attempt that can be repeated on the same seat."""
 
@@ -323,7 +313,6 @@ class Inference:
         self.retry_wait = lambda attempt, delay: time.sleep(delay)
         self.publish = None
         self.style = "custom"
-        self.compact_campaign = False
         self.resume_truncated = set()
         self.phase = "talk"
         self.structured = True
@@ -366,25 +355,7 @@ class Inference:
         if opts.get("game_budget"):
             return cap
         if isinstance(prompt, dict) and prompt.get("dispatch"):
-            # A short menu still needs room for a reasoning-only prefix.
-            retry = prompt.get("truncated") and opts["mode"] == "auto"
-            return min(cap, 2048 if retry else 1024)
-        if self.style == "quality" and opts["mode"] == "auto":
-            if self.phase == "confirm" and isinstance(prompt, dict) and prompt.get("offer_ids"):
-                return min(cap, 2048 if prompt.get("truncated") else 1024)
-            if (self.phase in ("command", "replan") and isinstance(prompt, dict)
-                    and prompt.get("truncated") and prompt.get("phase") == "command"):
-                # A full order packet can take longer than a menu choice.
-                # Lift only the arcade cap, after reserving the new cost.
-                return min(cap, 4096)
-            if self.phase in ("talk", "confirm"):
-                return min(cap, 512 if self.phase == "confirm" else 1024)
-            if (
-                self.phase in ("command", "replan", "retry")
-                and (isinstance(prompt, str) or self.phase != "retry")
-                and "|" in key and not connections.is_lan(key.partition("|")[0])
-            ):
-                return min(cap, 512 if self.phase == "retry" else 1536)
+            return min(cap, 1024)
         return cap
 
     def batch(self, requests, models, limit, spec):
@@ -502,16 +473,7 @@ class Inference:
         )
         if opts.get("game_budget"):
             return opts
-        opts = phase_options(opts, self.style, self.phase)
-        if (
-            self.compact_campaign
-            and self.style == "quality"
-            and self.phase in CAMPAIGN_LIMITS
-            and key in CAMPAIGN_MODELS
-            and opts["mode"] == "auto"
-        ):
-            return dict(opts, budget=min(opts["budget"], CAMPAIGN_LIMITS[self.phase]))
-        return opts
+        return phase_options(opts, self.style, self.phase)
 
     def run_remote(self, c, key, prompt, limit, failed, spec=None, attempt=1):
         start = time.monotonic()
@@ -525,7 +487,6 @@ class Inference:
                 self.style == "quality"
                 and self.phase == "action"
                 and c in self.quick
-                and opts["mode"] == "auto"
             )
             meta.update(budget=budget, quick=quick)
             p_name = key.split("|", 1)[0] if "|" in key else ""
