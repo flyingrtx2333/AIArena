@@ -2,6 +2,7 @@
 
 import copy
 import random
+import re
 
 from aiarena.cast import expressions
 
@@ -402,3 +403,17 @@ def step_turn(state, actions):
         nxt["result"] = f"{ranked[0]} 胜出（积分胜利）"
 
     return nxt, events
+
+
+def order_radio(text, shot):
+    if (
+        not text
+        or text in ("开火", "停火", "无", "-")
+        or re.match(r"^\d+\s*[°上下左右]", text)
+    ):
+        return ""
+    if re.search(
+        "停火|别开炮|不开火" if shot else "开火|开炮|发射|吃我一炮|火力全开", text
+    ):
+        return ""
+    return text[:40]

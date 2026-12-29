@@ -46,11 +46,11 @@ class FixTests(unittest.TestCase):
 
     def test_minus_one_means_hold_for_legacy_and_current_orders(self):
         for move in (-1, "-1"):
-            self.assertIsNone(ricochet.command(dict(move=move, aim=0))["move"])
+            self.assertIsNone(ricochet.command({"move": move, "aim": 0})["move"])
         self.assertIsNone(ricochet.parse_reply("1|30|-1|等待|-")["move"])
         self.assertIsNone(ricochet.parse_reply(reply(-1)[0])["move"])
         self.assertIsNone(tactics.direct_action(json.loads(reply(-1)[0]))["move"])
-        self.assertEqual(ricochet.command(dict(move=359, aim=0))["move"], 359)
+        self.assertEqual(ricochet.command({"move": 359, "aim": 0})["move"], 359)
 
     def test_technical_exhaustion_after_review_returns_last_failure(self):
         records = []
