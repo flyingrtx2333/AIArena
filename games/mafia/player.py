@@ -49,7 +49,8 @@ def _system(view, seat, phase):
     style = "用口语中文跟同桌的人说话，叫昵称，不念座位字母。可以伪装、质疑、改口。"
     if phase in ("day_speech", "whisper", "farewell"):
         goal = f"你想让{team}赢。"
-        style = "熟人语音局，提到人用昵称，不念座位字母。可以撒谎、改口。"
+        address = "不必喊人，真要指名才用昵称" if phase == "day_speech" else "提到人用昵称"
+        style = f"熟人语音局，{address}，不念座位字母。可以撒谎、改口。"
     return (
         f"{public_rules(view)}"
         f"你是【{me['role_name']}】，{goal}\n{style}"
@@ -189,10 +190,13 @@ _TOPIC = re.compile(r"查杀|金水|警徽|刀口|被刀|救|解药|毒|验了|�
 
 def _speech_sources(view, seat, names):
     """Quote only public statements, in order. A quote is not a verified claim."""
+    # The transcript stays verbatim. Highlighting the same claim a second
+    # time invites an uninvolved listener to repeat a question already asked.
     if not (
         view["phase"] == "day_speech" and view.get("speaker") == seat
         and view["day"] == 1 and not view.get("pending_dawn")
         and not view.get("pk") and not view.get("election")
+        and not protocol.can_skip_echo(view, seat)
         and len(view["seats"]) == len(e.alive_seats(view)) == 6
         and view["lineup"]["wolves"] == 2
         and set(view["lineup"]["specials"]) == {"seer", "witch"}
@@ -248,13 +252,42 @@ def _previous_votes(view, seat, names):
 
 # Vary delivery independently of hidden roles, including on all-one-model tables.
 _VOICES = (
-    "能省就省，话到嘴边经常只剩半句。",
-    "有点较真，别人说岔了你的话你可不认。",
-    "脾气好，跟人熟了就忍不住逗两句。",
-    "说话冲，谁让你不爽就当面顶回去。",
-    "慢热，没把握就懒得说，俩字都够。",
-    "嘴比脑子快，话说一半自己都能改口。",
+    "你嫌兜圈子，主意拿定了就撂个结果，没定也说得干脆。极少追问。",
+    "你记性好，真有人冤你才慢条斯理跟他掰扯两句。平常就说说自己的打算，不评别人。",
+    "熟人局你爱逗个乐，碰到离谱的事就顺嘴损一句，不硬凑笑话。很少长篇大论。",
+    "你脾气急，听不惯就当面怼一句，半句话也算。别人已经怼过的懒得再怼。",
+    "你是个闷葫芦。不关你的事通常就过。要表态也就几个字，不爱解释、不喊人。",
+    "你不爱跟着起哄。大家都在盯一件事，你反而会想还有没有别的可能。嘀咕半句，不给结论也行。",
+    "你听人聊天爱琢磨他到底图什么。有疑惑就随口一问，不爱下定论。",
+    "你尤其记得昨天谁投了你。能报清一笔旧账就够了，没账也懒得找事。",
+    "你喜欢打个圆场，听见有人被误解才多解释两句。没人吵时不多说。",
+    "你主意变得快。真改主意了就承认，嘴上比脑子快一步，想到哪儿说到哪儿。",
+    "你更留意谁和谁有默契，偶尔点一下就算，不长篇分析。",
+    "你不爱跟人吵，真有要紧事才把前因后果讲清楚，平时一句带过。",
 )
+
+
+def _on_mic(view, seat):
+    """React to public conversation without feeding another copy of its wording."""
+    voice = _VOICES[view["seats"].index(seat)]
+    cue = ""
+    if not view.get("pk") and not view.get("election"):
+        heard = [
+            row.get("mentions", ())
+            for row in view["log"]
+            if row["type"] == "speech" and not row.get("secret") and row["day"] == view["day"]
+            and not row.get("campaign") and not row.get("defense")
+        ]
+        if any(seat in refs for refs in heard):
+            cue = "有人提到你，接不接茬你自己定。"
+        elif protocol.can_skip_echo(view, seat):
+            cue = "这轮有人接过话了。没新东西直接过，别再问一遍。"
+        elif len(heard) >= 2 and set(heard[-2]).intersection(heard[-1]):
+            cue = "前面连续点了同一个人，你赞成也不用跟着点名。"
+    return (
+        f"现在开麦。{cue}没话可以过。报信息、替自己辩解时尽管说清楚。\n"
+        f"{voice}随口说，十来个字也行。不学别人开头和口误，不总结，不安排下一位。"
+    )
 
 
 def _task(view, seat, phase, extra, spec, names):
@@ -272,19 +305,7 @@ def _task(view, seat, phase, extra, spec, names):
             cue = "你先开麦。没事可以直接过，过就行，不必另找理由。"
         else:
             cue = ""
-        voice = _VOICES[view["seats"].index(seat) % len(_VOICES)]
-        if protocol.can_skip_echo(view, seat):
-            return (
-                f"{label}。{timing}\n现在开麦。{voice}"
-                "这轮有人接过话了。你没有新话就过。不用替上家加一句。想说的随口讲，十来个字也行。报验、报药或自辩可以讲清楚。"
-            )
-        return (
-            f"{label}。{timing}{cue}\n"
-            f"现在开麦。{voice}按住说话，像朋友间随口接茬，十来个字也行。"
-            "只讲你在意的那一件事。大家都听了上家，别照着他再说一遍。"
-            "接话可以只接半句，说完就停。别在末尾安排别人发言或预告还要听谁。没话就过。"
-            "报验、报药、被冤了想解释可以多讲。"
-        )
+        return f"{label}。{timing}{cue}\n{_on_mic(view, seat)}"
     if phase == "whisper":
         turn = extra.get("round", 1)
         next_step = "想听队友回话就选再谈一轮。" if "more" in spec.fields else "这是最后一轮。"
