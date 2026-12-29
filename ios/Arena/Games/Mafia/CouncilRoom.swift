@@ -1,6 +1,26 @@
 import SwiftUI
 import UIKit
 
+// The room API measures Python string length and accepts single-line messages.
+// Keep the original editor contents intact, including marked text and emoji.
+struct CouncilSpeech {
+  let line: String
+  let limit: Int
+
+  init(_ text: String, limit: Int) {
+    self.limit = limit
+    line = text.replacingOccurrences(of: "\r\n", with: " ")
+      .components(separatedBy: CharacterSet.newlines.union(.init(charactersIn: "\t")))
+      .joined(separator: " ")
+  }
+
+  var count: Int { line.unicodeScalars.count }
+  var excess: Int { max(0, count - limit) }
+  func canSend(required: Bool) -> Bool {
+    excess == 0 && (!required || !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  }
+}
+
 struct CouncilRoom: View {
   let room: Field
   let busy: Bool
@@ -913,8 +933,7 @@ struct CouncilRoom: View {
         Text(nightStageLabel(room["nightStage"].text))
           .font(.subheadline.bold()).foregroundStyle(Color.ice)
         Spacer()
-        Text("\(nightDraft.unicodeScalars.count) / \(limit)").font(.caption.monospacedDigit())
-          .foregroundStyle(Color.dim)
+        speechCount(CouncilSpeech(nightDraft, limit: limit))
       }
       TextField(tr("预写发言 · 仅自己可见", "Draft a speech · Private"), text: $nightDraft, axis: .vertical)
         .focused($editing).lineLimit(2...5)
@@ -923,12 +942,18 @@ struct CouncilRoom: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.ice.opacity(0.3)))
         .contentShape(Rectangle()).onTapGesture { editing = true }
         .accessibilityIdentifier("night-draft")
-        .onChange(of: nightDraft) { _, text in
-          if text.unicodeScalars.count > limit {
-            nightDraft = String(text.unicodeScalars.prefix(limit))
-          }
-        }
     }
+  }
+
+  private func speechCount(_ message: CouncilSpeech) -> some View {
+    let excess = message.excess
+    return Text(excess > 0
+      ? tr("超出 \(excess) 字", "\(excess) over limit")
+      : "\(message.count) / \(message.limit)")
+      .font(.caption.monospacedDigit())
+      .foregroundStyle(excess > 0 ? Color(rgb: 0xffa0a3) : message.count == message.limit ? .sand : .dim)
+      .fixedSize(horizontal: true, vertical: false)
+      .accessibilityIdentifier("speech-count")
   }
 
   private func playerPanel(faces: RoomFaces) -> some View {
@@ -997,6 +1022,7 @@ struct CouncilRoom: View {
 
   @ViewBuilder private var actionPrompt: some View {
     let limit = prompt["limit"].int
+    let message = CouncilSpeech(limit > 0 ? speech : "", limit: limit)
     let options = prompt["choices"].keys
     HStack(spacing: 8) {
       if limit > 0 {
@@ -1009,11 +1035,7 @@ struct CouncilRoom: View {
         Text(tr("剩余 \(seconds) 秒", "\(seconds)s left"))
           .font(.caption.monospacedDigit().bold()).foregroundStyle(Color.sand)
       }
-      if limit > 0 {
-        Text("\(speech.unicodeScalars.count) / \(limit)")
-          .font(.caption.monospacedDigit())
-          .foregroundStyle(speech.unicodeScalars.count >= limit ? Color.sand : Color.dim)
-      }
+      if limit > 0 { speechCount(message) }
     }
     if !prompt["hint"].text.isEmpty {
       Text(gameText(prompt["hint"].text)).font(.caption).foregroundStyle(Color(rgb: 0xc4d5f2))
@@ -1033,18 +1055,18 @@ struct CouncilRoom: View {
       let layout = inline ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 9))
         : AnyLayout(VStackLayout(spacing: 9))
       layout {
-        if limit > 0 { speechField(limit) }
-        actionButton(options.first ?? "", inline: inline)
+        if limit > 0 { speechField }
+        actionButton(options.first ?? "", message: message, inline: inline)
       }
     } else {
-      if limit > 0 { speechField(limit) }
+      if limit > 0 { speechField }
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
-        ForEach(options, id: \.self) { option in actionButton(option) }
+        ForEach(options, id: \.self) { option in actionButton(option, message: message) }
       }
     }
   }
 
-  private func speechField(_ limit: Int) -> some View {
+  private var speechField: some View {
     let placeholder = prompt["text"].text.isEmpty ? tr("输入发言", "Message") : gameText(prompt["text"].text)
     return TextField(placeholder, text: $speech, prompt: Text(placeholder).foregroundColor(.dim), axis: .vertical)
       .focused($editing).font(.body).lineLimit(1...5)
@@ -1054,29 +1076,24 @@ struct CouncilRoom: View {
       .background(Color(rgb: 0x090d19), in: RoundedRectangle(cornerRadius: 10))
       .overlay(RoundedRectangle(cornerRadius: 10).stroke(editing ? Color.sand.opacity(0.72) : .white.opacity(0.2)))
       .contentShape(Rectangle()).onTapGesture { editing = true }
-      .onChange(of: speech) { _, value in
-        let line = value.replacingOccurrences(of: "\n", with: " ")
-        speech = String(line.unicodeScalars.prefix(limit))
-      }
   }
 
-  private func actionButton(_ option: String, inline: Bool = false) -> some View {
+  private func actionButton(_ option: String, message: CouncilSpeech, inline: Bool = false) -> some View {
     let choice = prompt["choices"][option].text
-    let disabled = busy || (prompt["required"].flag
-      && speech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    let disabled = busy || !message.canSend(required: prompt["required"].flag)
     return Button {
-      onAct(option, speech)
+      onAct(option, message.line)
     } label: {
       Text(choice.isEmpty ? tr("确认", "Confirm") : gameText(choice))
-        .font(.subheadline.bold()).foregroundStyle(Color(rgb: 0x2c2010))
+        .font(.subheadline.bold()).foregroundStyle(Color(rgb: disabled ? 0xb4bdd0 : 0x2c2010))
         .padding(.horizontal, 12)
         .frame(minWidth: 80, maxWidth: inline ? 116 : .infinity, minHeight: 44)
         .background(
-          LinearGradient(colors: [Color(rgb: 0xffe399), Color(rgb: 0xffcf6a)],
+          LinearGradient(colors: disabled ? [Color(rgb: 0x2d3547)] : [Color(rgb: 0xffe399), Color(rgb: 0xffcf6a)],
             startPoint: .topLeading, endPoint: .bottomTrailing),
           in: RoundedRectangle(cornerRadius: 10))
     }
-    .buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.45 : 1)
+    .buttonStyle(.plain).disabled(disabled)
   }
 
   private func playPanel(scene: CouncilScene, faces: RoomFaces) -> some View {

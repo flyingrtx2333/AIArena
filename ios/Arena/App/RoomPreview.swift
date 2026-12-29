@@ -106,6 +106,7 @@
 
   // Simulate public stage changes without ever creating a private role for another seat.
   struct CouncilPreview: View {
+    private static let speechLimit = CommandLine.arguments.contains("-shortSpeech") ? 6 : 300
     @State private var inRoom = true
     @State private var thinker = 0
     private static let thinking = CommandLine.arguments.contains("-thinkingSeats")
@@ -127,7 +128,7 @@
       }
       var state: [String: Any] = [
         "phase": step == 0 ? "night" : step == 1 ? "signup" : "day_speech",
-        "day": 1, "players": players, "speech_limit": 300,
+        "day": 1, "players": players, "speech_limit": Self.speechLimit,
       ]
       if CommandLine.arguments.contains("-longJournal") {
         state["log"] = (1...44).map { ["type": "speech", "seat": "H", "day": 1, "turn": $0,
@@ -156,7 +157,7 @@
       if step > 0 && step <= 2 {
         sample["prompt"] = [
           "ticket": String(step), "title": step == 1 ? "竞选警长" : "轮到你发言",
-          "limit": step == 1 ? 0 : 300, "text": step == 1 ? "" : "公开发言，留空放弃",
+          "limit": step == 1 ? 0 : Self.speechLimit, "text": step == 1 ? "" : "公开发言，留空放弃",
           "choices": ["done": step == 1 ? "不上警" : "说完了"],
         ]
       }

@@ -40,4 +40,30 @@ import XCTest
     seat.tap()
     XCTAssertTrue(app.staticTexts["111112-12"].waitForExistence(timeout: 5))
   }
+
+  func testOverflowSurvivesNightAndRequiresCorrectionBeforeSending() {
+    let app = start(["-offlineCouncilRoom", "-shortSpeech"])
+    let draft = app.descendants(matching: .any)["night-draft"]
+    let count = app.staticTexts["speech-count"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 10))
+    draft.tap()
+    draft.typeText("12345678")
+    XCTAssertTrue(count.wait(for: \.label, toEqual: "超出 2 字", timeout: 4))
+    XCTAssertEqual(draft.value as? String, "12345678")
+    app.buttons["fixture-dawn"].tap()
+    app.buttons["不上警"].tap()
+    app.buttons["insert-night-draft"].tap()
+    let speech = app.descendants(matching: .any)["room-speech"]
+    let send = app.buttons["说完了"]
+    XCTAssertEqual(speech.value as? String, "12345678")
+    XCTAssertFalse(send.isEnabled)
+    capture("CouncilOverLimit")
+    speech.tap()
+    speech.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+    XCTAssertTrue(count.wait(for: \.label, toEqual: "6 / 6", timeout: 4))
+    XCTAssertTrue(send.isEnabled)
+    speech.typeText("9")
+    XCTAssertFalse(send.isEnabled)
+    XCTAssertEqual(speech.value as? String, "1234569")
+  }
 }

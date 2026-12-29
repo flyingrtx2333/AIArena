@@ -4,6 +4,20 @@ import XCTest
 @testable import AIArena
 
 final class PageInteractionTests: XCTestCase {
+  func testSpeechLimitPreservesTheFullDraftAndCountsServerCodePoints() {
+    let original = String(repeating: "字", count: 299) + "👍🏽尾"
+    let long = CouncilSpeech(original, limit: 300)
+    XCTAssertEqual(long.line, original)
+    XCTAssertEqual(long.excess, 2)
+    XCTAssertFalse(long.canSend(required: false))
+    let exact = CouncilSpeech(String(repeating: "字", count: 298) + "👍🏽", limit: 300)
+    XCTAssertTrue(exact.canSend(required: true))
+    XCTAssertEqual(exact.excess, 0)
+    XCTAssertEqual(CouncilSpeech("甲\r\n乙\t丙", limit: 5).line, "甲 乙 丙")
+    XCTAssertFalse(CouncilSpeech(" \n ", limit: 6).canSend(required: true))
+    XCTAssertTrue(CouncilSpeech("", limit: 6).canSend(required: false))
+  }
+
   func testSeatUsesItsOwnRoomAndOffer() {
     let lookup = RoomCodeRequest(code: "123456")
     let request = RoomCodeRequest(code: "123456", offer: Field(["seat": "H", "offer": "first"]))
