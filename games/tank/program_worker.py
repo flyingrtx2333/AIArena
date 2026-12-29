@@ -24,6 +24,10 @@ def diagnostic(exc, prelude):
                    r"(?:-?\d{1,5}|range|NaN|noninteger|object|string|boolean|undefined|function|symbol|bigint))\n", detail)
     if arg and kind in ("TypeError", "RangeError"):
         return f"{kind}::{line}:{arg[1]}".encode()
+    issue = re.fullmatch(r"sdk:(field:(?:move|shot|target|tank|bullet):[a-zA-Z_$][a-zA-Z0-9_$]{0,47}"
+                         r"|score:best:NaN)", detail.split("\n", 1)[0])
+    if issue and kind == "TypeError":
+        return f"{kind}::{line}:{issue[1]}".encode()
     return ":".join((kind, name[1] if name else "", line)).encode()
 
 

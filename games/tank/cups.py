@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolE
 
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_names import family, program_cast, route_key
-from games.tank import cup_rules, program, ricochet
+from games.tank import cup_rules, physics, program, ricochet
 
 
 _PARALLEL = 4
@@ -99,6 +99,7 @@ class Cups:
         if "settled" not in {r[1] for r in self.db.execute("PRAGMA table_info(cup_games)")}:
             self.db.execute("ALTER TABLE cup_games ADD COLUMN settled INTEGER")
         self.playing = set()
+        self._archived_activity = {}
         self.wake = threading.Event()
         self.stop = threading.Event()
         self.worker = None
@@ -134,11 +135,22 @@ class Cups:
                 or any(type(s) is not int or abs(s) >= 2**53 for s in seeds)
                 or len(set(map(abs, seeds))) != len(seeds)):
             raise ValueError("请选择 1 至 10 张不同的地图，种子须为安全整数")
+        speed = body.get("shell_speed", physics.SHELL_SPEED)
+        limit = body.get("max_bounces", physics.MAX_BOUNCES)
+        if type(speed) not in (int, float) or speed not in (2, 2.2, 2.4, 2.6, 2.8, 3):
+            raise ValueError("初始弹速须为 2.0 至 3.0，步长 0.2")
+        if type(limit) is not int or not 0 <= limit <= 12:
+            raise ValueError("反弹上限须为 0 至 12 的整数")
         try:
             program.check_sandbox()
         except (program.BadStrategy, ImportError, OSError):
             raise ValueError("编程沙盒不可用") from None
-        openings = [(seed, _pack(ricochet.create(seed, "AB", 80))) for seed in seeds]
+        openings = []
+        for seed in seeds:
+            opening = ricochet.create(seed, "AB", 80)
+            opening.update(shell_speed=speed, max_bounces=limit,
+                           speed_cap=min(physics.MAX_SHELL_SPEED, round(speed + 2, 1)))
+            openings.append((seed, _pack(opening)))
         with self.lock, self.db:
             cid = self.db.execute(
                 "INSERT INTO tank_cups(name,created,seeds,status) VALUES(?,?,?,'running')",
@@ -227,7 +239,7 @@ class Cups:
 
         def validate(code):
             for seat in "AB":
-                program.execute(code, dict(views[seat]))
+                program.execute(code, dict(views[seat]), checking=True)
 
         with self.lock:
             if not self._running(cid):
@@ -365,6 +377,22 @@ class Cups:
                                   status=status, total=count, done=done, size=size))
         return dict(owner=owner, cups=items)
 
+    def _from_replay(self, cid, number):
+        # Pre-upgrade results are immutable. Cache only derived counters, never
+        # private script memory, and decompress outside the live game lock.
+        key = cid, number
+        with self.lock:
+            if key in self._archived_activity:
+                return self._archived_activity[key]
+            frames = self.db.execute("""SELECT state FROM cup_frames
+                WHERE cup=? AND number=? ORDER BY turn""", key).fetchall()
+        summary = {}
+        for frame, in frames:
+            cup_rules.activity(summary, json.loads(zlib.decompress(frame)))
+        with self.lock:
+            self._archived_activity[key] = summary
+        return summary
+
     def detail(self, cid, owner, after=None):
         with self.lock:
             row = self.db.execute("SELECT name,created,seeds,status,error FROM tank_cups WHERE id=?", (cid,)).fetchone()
@@ -373,6 +401,8 @@ class Cups:
             name, created, seeds, status, error = row
             players = self._players(cid, owner)
             done = self._done(cid)
+            if after is None:
+                opening = self._blob(cid, 1, 0)
             if after is not None and not 0 <= after <= done:
                 raise ValueError("无效赛程进度")
             active = self.active == cid and status == "running"
@@ -395,9 +425,15 @@ class Cups:
                 changes.append(game)
         data = dict(id=cid, name=name, created=created, seeds=json.loads(seeds), status=status, active=active,
                     error=error if owner else "", owner=owner, players=players, done=done, playing=playing)
+        if after is None:
+            rules = json.loads(zlib.decompress(opening))
+            data["rules"] = {k: rules[k] for k in ("shell_speed", "speed_cap", "max_bounces")}
         if after != done:
             data["standings"] = cup_rules.standings(len(players), games)
+            data["highlights"] = cup_rules.highlights(games, lambda n: self._from_replay(cid, n))
         data["games"] = games if after is None else changes
+        for game in data["games"]:
+            game["stats"].pop("activity", None)
         return data
 
     def duel(self, cid, number, owner):

@@ -1,6 +1,9 @@
 """Double round robin. Players are stable zero-based entry IDs, never seat letters."""
 
 
+import math
+
+
 def schedule(size, seeds):
     ring = list(range(size))
     if size % 2:
@@ -22,7 +25,63 @@ def schedule(size, seeds):
                     yield (number, seed, b, a) if swap else (number, seed, a, b)
 
 
+def activity(summary, state):
+    """Count reciprocal fire in rolling four-turn windows, not just shots fired."""
+    tanks, turn = state["tanks"], state["turn"]
+    for side in "AB":
+        tank = tanks[side]
+        row = summary.setdefault(side, dict(moved=0, passes=0, last=-4, idle=0))
+        moved = math.hypot(tank["vx"], tank["vy"]) > .08
+        row["moved"] += moved
+        if tank["fired"]:
+            row["last"] = turn
+        miss = tank.get("near_miss")
+        if miss and miss["owner"] != side:
+            row["passes"] += 1
+        row["idle"] = 0 if moved or tank["fired"] else row["idle"] + 1
+        summary["stall"] = max(summary.get("stall", 0), row["idle"])
+    if turn >= 4 and min(summary[s]["last"] for s in "AB") > turn - 4:
+        summary["trades"] = summary.get("trades", 0) + 1
+    if math.hypot(tanks["A"]["x"] - tanks["B"]["x"], tanks["A"]["y"] - tanks["B"]["y"]) <= 5:
+        summary["close"] = summary.get("close", 0) + 1
+    summary["turns"] = summary.get("turns", 0) + 1
+
+
+def highlights(games, from_replay):
+    """Rank only contested wins. Keep the strongest showing per matchup."""
+    best = {}
+    for game in games:
+        stats, turns, winner = game["stats"], game["turn"], game["winner"]
+        if not game["result"] or game["fault"] or not winner or not stats.get(winner, {}).get("kill"):
+            continue
+        shots = min(stats[s]["shots"] for s in "AB")
+        if shots < max(4, turns / 4) or any(stats[s].get("self") for s in "AB"):
+            continue
+        summary = stats.get("activity", {})
+        if summary.get("turns") != turns:
+            summary = from_replay(game["number"])
+        if summary.get("turns") != turns:
+            continue
+        moves = min(summary[s]["moved"] for s in "AB")
+        passes = [summary[s]["passes"] for s in "AB"]
+        trades = summary.get("trades", 0) / (turns - 3)
+        if not min(passes) or moves < turns / 2 or trades < .5 or summary["stall"] >= 6:
+            continue
+        # Reward pressure on both vehicles and sustained movement. Duration
+        # peaks at 20–30 turns and neither a long wait nor one bank shot wins.
+        tempo = min(1, turns / 20, 30 / turns)
+        pressure = min(1, min(passes) / 4, 8 * min(passes) / turns)
+        score = (30 * trades + 20 * pressure + 15 * moves / turns + 15 * tempo
+                 + 10 * summary.get("close", 0) / turns + 5 * shots / turns
+                 + min(5, stats.get("bounces", 0)) - 2 * summary["stall"])
+        pair = tuple(sorted((game["A"], game["B"])))
+        if pair not in best or score > best[pair][0]:
+            best[pair] = (score, dict(number=game["number"], passes=passes))
+    return [pick for _, pick in sorted(best.values(), key=lambda item: (-item[0], item[1]["number"]))[:6]]
+
+
 def accumulate(stats, state, elapsed):
+    activity(stats.setdefault("activity", {}), state)
     for side, tank in state["tanks"].items():
         row = stats.setdefault(side, dict(shots=0, grazes=0, ms=0))
         row["shots"] += int(tank["fired"])

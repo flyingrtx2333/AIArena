@@ -1,4 +1,4 @@
-function prepare(g) {
+function prepare(g, checking = false) {
   Object.assign(g, g.targets[0]);
   // Replay-stable, with independent streams for cars sharing the same script.
   let seed = Math.imul(g.turn, 2654435761) ^ Math.imul(g.me.seat.charCodeAt(0), 2246822519);
@@ -28,6 +28,9 @@ function prepare(g) {
     let value = -Infinity, chosen = null;
     for (const item of arr) {
       const s = score(item);
+      if (checking && (typeof s !== 'number' || Number.isNaN(s))) {
+        throw new TypeError('sdk:score:best:NaN');
+      }
       if (chosen === null || s > value) { value=s; chosen=item; }
     }
     return chosen;
@@ -188,5 +191,33 @@ function prepare(g) {
     samples.set(move,count);
     return count;
   };
+  // Use the same lazy cache as g.mobility, even when a script sorts g.moves.
+  for (const m of positions) {
+    const angle = m.move;
+    Object.defineProperty(m, 'mobility', {get: () => g.mobility(angle)});
+  }
+  if (!checking) return g;
+
+  // Only probe the documented observation during submission. Do not proxy
+  // strategy memory, or change how an accepted script runs in a later turn.
+  const guard = (obj, kind) => new Proxy(obj, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && key !== 'toJSON' && !(key in target)
+          && /^[a-zA-Z_$][a-zA-Z0-9_$]{0,47}$/.test(key)) {
+        throw new TypeError('sdk:field:' + kind + ':' + key);
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  g.moves = g.moves.map(m => guard(m, 'move'));
+  g.me = guard(g.me, 'tank');
+  g.allies = g.allies.map(t => guard(t, 'tank'));
+  g.bullets = g.bullets.map(b => guard(b, 'bullet'));
+  g.targets = g.targets.map(t => {
+    t.enemy = guard(t.enemy, 'tank');
+    t.shots = t.shots.map(s => guard(s, 'shot'));
+    return guard(t, 'target');
+  });
+  Object.assign(g, g.targets[0]);
   return g;
 }
