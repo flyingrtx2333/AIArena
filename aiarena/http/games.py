@@ -262,7 +262,9 @@ def post(request, control, body):
         result = {"ok": True}
         with request.app.model_lock:
             manager = request.app.controls[control]
-            if control == "/api/games/tank/control" and body.get("action") in ("cup_new", "cup_pause", "cup_resume"):
+            if control == "/api/games/tank/control" and body.get("action") in (
+                "cup_new", "cup_pause", "cup_resume", "cup_trial", "cup_revise", "cup_start",
+            ):
                 result["cup"] = manager.cups.control(body)
             else:
                 manager.control(body)

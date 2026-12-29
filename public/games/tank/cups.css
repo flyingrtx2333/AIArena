@@ -370,3 +370,27 @@
   #cup-hall *,#cup-hall *::before,#cup-hall *::after { transition:none!important; animation:none!important }
   #cup-hall progress::-webkit-progress-value { transition:none }
 }
+
+.cup-status.waiting { color:#f0bf70 }
+.cup-trials>div {
+  display:grid; align-items:center; gap:9px 16px; padding:14px 6px;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(72px,.42fr);
+  border-bottom:1px solid var(--line); font-size:.875rem;
+}
+.cup-trials small { display:block; color:var(--soft); margin-top:5px; overflow-wrap:anywhere }
+.cup-trials summary { display:flex; align-items:center; gap:6px; list-style:none }
+.cup-trials summary::-webkit-details-marker { display:none }
+.cup-trials summary::after { content:'⌄'; color:var(--cyan) }
+.cup-trials details[open] summary::after { transform:rotate(180deg) }
+.cup-trials details p { color:var(--soft); font-size:.8125rem; line-height:1.65; margin:10px 0 0; overflow-wrap:anywhere }
+.cup-trial-games { flex:1; display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.cup-trial-choice { text-align:right; color:var(--cyan) }
+.cup-trial-choice small { color:#ff9191 }
+.cup-trial-choice label { display:inline-flex; align-items:center; min-height:44px; gap:7px; cursor:pointer }
+#cup-hall .cup-trial-choice input { accent-color:var(--cyan); width:17px; height:17px }
+@media(max-width:760px) {
+  .cup-actions:has(#cup-start) { flex-basis:100% }
+  .cup-trials>div { grid-template-columns:minmax(0,1fr) minmax(82px,32%); padding-inline:2px }
+  .cup-trials>div>:nth-child(2) { grid-column:1/-1; grid-row:2 }
+  .cup-trial-choice { grid-area:1/2 }
+}

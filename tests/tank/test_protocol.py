@@ -66,6 +66,8 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn("0 至 359", request["messages"][1]["content"])
 
     def test_tool_parameter_rejection_keeps_settings_and_retries_once(self):
+        self.enterContext(patch.object(connections, "game_options",
+                                       return_value={"tank": {"demo|test": {"budget": 4096}}}))
         last = {"choices": [{"message": {"content": reply(-1, False)[0]}, "finish_reason": "stop"}]}
         with patch.object(connections, "call", side_effect=[
                 connections.PlatformError("http", "parallel_tool_calls unsupported", 422), last]) as send:

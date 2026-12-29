@@ -6,7 +6,7 @@ import { drawArena } from './ricochet.js'
 const api = '/api/games/tank/cups'
 const trophy = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2v2a5 5 0 0 0 5 5m11-7h4v2a5 5 0 0 1-5 5M12 15v5m-5 1h10"/></svg>'
 const searchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>'
-const states = {running:'进行中', paused:'已暂停', failed:'待处理', finished:'已结束'}
+const states = {waiting:english ? 'Awaiting owner' : '待确认', running:'进行中', paused:'已暂停', failed:'待处理', finished:'已结束'}
 const phases = {pending:'等待编程', writing:'编写中', repairing:'自修中', ready:'就绪', failed:'失败'}
 const date = time => new Date(time * 1000).toLocaleString(english ? 'en-GB' : 'zh-CN', {hour12:false, dateStyle:'short', timeStyle:'short'})
 const defaultTitle = id => t('坦克锦标赛') + ' #' + id
@@ -138,7 +138,7 @@ async function setup() {
                 `<option value="${v}" ${v === 10 ? 'selected' : ''}>${v}</option>`).join('')}</select>
             </label>
           </div>
-          <p>每个模型编写一份策略，技术错误可自修一次。通过校验后全程冻结。</p>
+          <p>${english ? 'Each model writes one draft with one technical fix. Local trials are free. Only selected models get one revision. Start locks all strategies.' : '初稿可自修一次技术错误。手动试跑不消耗 Token，选中的模型各可修改一次。正式开赛后策略冻结。'}</p>
           <p>每对选手在每张图交换出生位置打两局。每局最多 80 回合，一击淘汰。胜 3 分，平 1 分，负 0 分。</p>
           <p>同分依次比较相互交手积分、胜场、主动击杀和更少的自伤。仍相同则并列。比赛中脚本出错判技术负，双方出错均不得分。</p>
         </details>
@@ -153,7 +153,7 @@ async function setup() {
         </div>
         <div id="cup-maps"></div>
         <footer><div class="cup-grow" role="status"><strong id="cup-total"></strong><small id="cup-cost"></small></div>
-          <button type="submit" class="cup-primary" disabled>开始锦标赛</button></footer>
+          <button type="submit" class="cup-primary" disabled>${english ? "Generate drafts" : "生成初稿"}</button></footer>
       </section>
     </form>`
   const form = find('#cup-form'), submit = find('[type=submit]'), seed = find('#cup-seed')
@@ -164,7 +164,7 @@ async function setup() {
     find('#map-count').textContent = m + ' / 10'
     find('#player-count').textContent = n + ' / ' + models.length
     find('#cup-total').textContent = sizeText(n,m) + ' · ' + gameCount(n * (n-1) * m)
-    find('#cup-cost').textContent = english ? `${n} initial calls · Repairs extra` : `初始请求 ${n} 次 · 自修另计`
+    find('#cup-cost').textContent = english ? `${n} drafts · Fixes and retries extra` : `初始请求 ${n} 次 · 自修、重试另计`
     submit.disabled = saving || n < 2 || n > 32 || !m || [...maps.values()].includes(null)
     for (const box of boxes) {
       box.checked = selected.has(box.value)
@@ -300,7 +300,32 @@ function matrix(c) {
     }).join('')}</tr>`), 'cup-matrix')
 }
 
-function programming(c) {
+function trials(c, picks) {
+  const select = c.owner && c.status === 'waiting' && c.preparation.stage === 'review'
+  const labels = english
+    ? {queued:'Queued',sending:'Revising',changed:'Revised',kept:'Unchanged',fallback:'Draft kept'}
+    : {queued:'等待修改',sending:'修改中',changed:'已修改',kept:'沿用初稿',fallback:'修改失败 · 保留初稿'}
+  const outcomes = {'新弹自伤':'Own new shot','旧弹自伤':'Own old shot','执行失败':'Script error','被对手击毁':'Killed','胜':'Win','负':'Loss','平':'Draw','平局':'Draw'}
+  return '<div class="cup-trials">' + c.players.map(p => {
+    const trial = p.trial
+    if (!trial) return `<div>${player(p)}<small>${phases[p.phase]}</small></div>`
+    const {reports,revision,elapsed} = trial
+    const time = elapsed == null ? '' : ' · ' + elapsed + 's'
+    const result = reports.map(r => `<span>${r.seat} · ${esc(english ? outcomes[r.outcome] || r.outcome : r.outcome)}
+      <small>${english ? qty(r.turns,'turn')+' · '+qty(r.shots,'shot') : r.turns+' 回合 · '+r.shots+' 炮'}</small></span>`).join('')
+    const state = labels[revision] || (reports.length < 2 ? `${reports.length} / 2` : english ? 'Draft' : '初稿')
+    const canPick = select && !revision && reports.length === 2
+    const info = `<div class="cup-trial-games">${result || (english ? 'Local trial' : '本地试跑')}</div>`
+    return `<div><div>${player(p)}<small>${p.attempts} ${english ? 'calls' : '次请求'} · ${p.seconds}s · ${p.tokens.toLocaleString()} Token</small></div>
+      ${c.owner && reports.length === 2 ? `<details><summary>${info}</summary>${reports.map(r => `<p>${esc(r.report)}</p>`).join('')}</details>` : info}
+      <div class="cup-trial-choice">${canPick ? `<label><input data-pick="${p.id}" type="checkbox" ${picks.has(p.id) ? 'checked' : ''}
+        aria-label="${esc(name(p))} ${english ? 'Revise' : '修改策略'}">${english ? 'Revise' : '修改'}</label>` : state + time}
+        ${trial.error ? `<small>${esc(trial.error)}</small>` : ''}</div></div>`
+  }).join('') + '</div>'
+}
+
+function programming(c, filter) {
+  if (c.players.some(p => p.trial)) return trials(c, filter.picks)
   // The API counts receipts. A writing or repairing player also has one open request.
   const requests = p => p.attempts + Number(p.phase === 'writing' || p.phase === 'repairing')
   return table(['参赛模型','策略状态','生成耗时','请求次数','首次通过','技术自修','Token'],
@@ -383,7 +408,7 @@ async function showUsage(c, modal) {
 
 
 async function showCup(id, modal) {
-  const filter = {pair:null, page:0, seed:''}
+  const filter = {pair:null, page:0, seed:'', picks:new Set()}
   let c, tab, timer, transition, busy = false, pending = false, userTab = false, lastView = ''
   header('赛事详情')
   const content = find('#cup-content')
@@ -462,24 +487,45 @@ async function showCup(id, modal) {
     anchor.dataset.turn = game.turn
   }
 
+  function updatePicks() {
+    const revise = find('#cup-revise')
+    if (!revise) return
+    const n = filter.picks.size
+    revise.disabled = !n
+    revise.textContent = english ? 'Revise (' + n + ')' : '确认修改（' + n + '）'
+    find('#cup-start').disabled = n > 0
+  }
+
   let lastAction
   async function render() {
     const done = c.done
     const live = c.playing.map(n => c.games[n - 1])
     const playing = live.length ? (english ? qty(live.length,'game') + ' live' : `${live.length} 局进行中`) : '进行中'
     const ready = c.players.filter(p => p.phase === 'ready').length
-    const prepared = ready === c.players.length
+    const size = c.players.length
+    const stage = c.preparation?.stage
+    const prepared = ready === size && (!stage || stage === 'frozen')
+    const waiting = c.status === 'waiting'
+    const testing = stage === 'testing'
+    const revising = stage === 'revising'
+    const phase = testing ? (english ? 'Local trials' : '本地试跑') : revising ? (english ? 'Revising' : '修改策略') : '编写策略'
     const finished = c.status === 'finished'
     const progress = status(c.status, c.status !== 'running' ? states[c.status] :
-      !c.active ? '排队中' : prepared ? playing : '编写策略')
+      !c.active ? '排队中' : prepared ? playing : phase)
     const control = c.status === 'running' ? '暂停' : c.status === 'failed' ? '重试并继续' : '继续'
-    const action = c.owner ? (finished ? 'new' : control) : ''
+    const action = c.owner ? (finished ? 'new' : waiting ? stage + c.preparation.version : control) : ''
+    const eligible = c.players.some(p => p.trial && !p.trial.revision)
     if (lastAction !== action && !busy) {
       lastAction = action
       find('.cup-actions').innerHTML = !c.owner ? '' : `<button id="cup-usage">AI 用量</button>
-        ${finished ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' :
+        ${waiting ? `
+          ${stage === 'draft' ? `<button id="cup-trial" class="cup-primary">${english ? '2 local trials · 0 tokens' : '试跑 2 局 · 0 Token'}</button>` :
+            eligible ? '<button disabled id="cup-revise"></button>' : ''}
+          <button id="cup-start" class="${stage === 'draft' ? '' : 'cup-primary'}">${english ? 'Start tournament' : '正式开赛'}</button>` :
+          finished ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' :
           `<button class="cup-primary" id="cup-control">${control}</button>`}`
     }
+    updatePicks()
     if (!find('#cup-index').children.length) {
       document.title = (c.name || defaultTitle(c.id)) + ' · ' + t('坦克大战')
       find('#cup-hero h1').textContent = c.name || defaultTitle(c.id)
@@ -490,10 +536,17 @@ async function showCup(id, modal) {
       mapIndex()
     }
     const bar = find('.cup-progress progress')
-    bar.max = prepared ? c.games.length : c.players.length
-    bar.value = prepared ? done : ready
-    find('.cup-progress div').innerHTML = `${progress}<strong>${prepared ? `${done} / ${c.games.length}` :
-      `${t('策略就绪')} ${ready} / ${c.players.length}`}</strong>`
+    const trials = c.players.map(p => p.trial).filter(Boolean)
+    const complete = trials.filter(p => p.reports.length === 2).length
+    const requested = trials.filter(p => p.revision)
+    const revised = requested.filter(p => !['queued','sending'].includes(p.revision))
+    const [count, max, label] = prepared ? [done, c.games.length, ''] :
+      revising ? [revised.length, requested.length, ''] :
+      testing || stage === 'review' ? [complete, size, english ? 'Tested' : '试跑完成'] :
+      [ready, size, t('策略就绪')]
+    bar.max = max
+    bar.value = count
+    find('.cup-progress div').innerHTML = `${progress}<strong>${label} ${count} / ${max}</strong>`
     const counts = new Map()
     for (const game of c.games) {
       if (game.result) counts.set(game.seed, (counts.get(game.seed) || 0) + 1)
@@ -532,6 +585,7 @@ async function showCup(id, modal) {
         data.highlights ??= c.highlights
         data.rules ??= c.rules
       }
+      if (data.preparation?.version !== c?.preparation?.version) filter.picks.clear()
       c = data
       await render()
       error(c.error)
@@ -540,18 +594,35 @@ async function showCup(id, modal) {
       if (!c) find('#cup-content').innerHTML = '<a class="cup-link" href="">重新加载</a>'
     } finally {
       pending = false
-      if (c && c.status !== 'finished' && !document.hidden) timer = setTimeout(refresh, c.status === 'running' ? 1500 : 5000)
+      if (c && c.status !== 'finished' && !document.hidden) timer = setTimeout(refresh, c.status === 'running' ? (c.preparation?.stage === 'testing' ? 750 : 1500) : 5000)
     }
   }
   root.onclick = async event => {
     const b = event.target.closest('button')
     if (!b || busy || !c) return
-    if (b.id === 'cup-control' || b.id === 'cup-usage') {
+    if (['cup-trial','cup-revise','cup-start'].includes(b.id) || b.id === 'cup-control' || b.id === 'cup-usage') {
       busy = b.disabled = true
       try {
         if (b.id === 'cup-usage') await showUsage(c,modal)
         else {
-          await post({action:c.status === 'running' ? 'cup_pause' : 'cup_resume', cup:c.id})
+          const body = {action:c.status === 'running' ? 'cup_pause' : 'cup_resume', cup:c.id}
+          if (c.status === 'waiting') {
+            body.version = c.preparation.version
+            if (b.id === 'cup-trial') body.action = 'cup_trial'
+            else if (b.id === 'cup-revise') {
+              body.action = 'cup_revise'
+              body.players = [...filter.picks]
+              const n = body.players.length
+              const names = body.players.map(i => name(c.players[i])).join('、')
+              if (!n || !confirm(english ? `Revise ${names}? ${n} model requests, one per entrant. Failed revisions keep the draft. No automatic retries.` :
+                `让 ${names} 根据试跑结果修改策略？将新增 ${n} 次模型请求，每人仅一次。失败保留初稿，不自动重试。`)) return
+            } else if (b.id === 'cup-start') {
+              body.action = 'cup_start'
+              if (!confirm(english ? 'Freeze the current strategies and start the tournament?' :
+                (c.preparation.stage === 'draft' ? '跳过试跑，' : '') + '冻结当前策略并正式开赛？开赛后无法再修改。')) return
+            } else return
+          }
+          await post(body)
           clearTimeout(timer)
           timer = setTimeout(refresh, 100)
         }
@@ -583,6 +654,13 @@ async function showCup(id, modal) {
     }
   }
   root.onchange = e => {
+    if (e.target.hasAttribute('data-pick')) {
+      const i = Number(e.target.dataset.pick)
+      if (e.target.checked) filter.picks.add(i)
+      else filter.picks.delete(i)
+      updatePicks()
+      return
+    }
     if (e.target.id !== 'cup-filter') return
     filter.seed = e.target.value
     filter.page = 0
