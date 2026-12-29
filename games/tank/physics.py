@@ -2,6 +2,8 @@
 
 import math
 from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import lru_cache
 
 STEPS = 80
@@ -54,6 +56,22 @@ def contact_time(tick, tank0, tank1, shot0, shot1):
     return round(tick - 1 + min(1.0, fraction), 6)
 
 
+@dataclass(frozen=True)
+class PhysicsContext:
+    tank_blocked: Callable[[float, float], bool]
+    shell_blocked: Callable[[float, float], bool]
+
+
+def arena_obstacles(st):
+    # Snapshot mutable replay walls once before handing work to seat threads.
+    return _arena(tuple(map(tuple, st["walls"])))
+
+
+@lru_cache(maxsize=32)
+def _arena(walls):
+    return PhysicsContext(_index(walls, TANK_R), _index(walls, SHELL_R))
+
+
 def obstacles(walls, radius):
     return _index(tuple(map(tuple, walls)), radius)
 
@@ -62,9 +80,11 @@ def obstacles(walls, radius):
 def _index(walls, radius):
     """Bucket expanded wall rectangles by tile; preserve strict edge comparisons."""
     tiles = defaultdict(list)
+    rectangles = []
     for a, b, c, d in walls:
         left, right = min(a, c) - radius, max(a, c) + radius
         top, bottom = min(b, d) - radius, max(b, d) + radius
+        rectangles.append((left, top, right, bottom))
         for i in range(math.floor(left), math.floor(right) + 1):
             for j in range(math.floor(top), math.floor(bottom) + 1):
                 tiles[i, j].append((left, top, right, bottom))
@@ -75,6 +95,7 @@ def _index(walls, radius):
                 return True
         return False
 
+    blocked.rectangles = tuple(rectangles)
     return blocked
 
 
@@ -137,12 +158,37 @@ def track(shell, blocked, horizon, limit):
     return pts
 
 
-def path(start, angle, blocked, others):
+def _open(x, y):
+    return False
+
+
+def _path_obstacles(x, y, dx, dy, blocked, others):
+    # Axis slides can only shorten each component of the displacement.
+    # Keep the full drive order and round the swept box outwards.
+    left, right = min(x, x + dx) - 1e-9, max(x, x + dx) + 1e-9
+    top, bottom = min(y, y + dy) - 1e-9, max(y, y + dy) + 1e-9
+    nearby = [
+        t for t in others if t["alive"] and left - SEP_R <= t["x"] <= right + SEP_R
+        and top - SEP_R <= t["y"] <= bottom + SEP_R
+    ]
+    rectangles = getattr(blocked, "rectangles", None)
+    if rectangles is not None:
+        for a, b, c, d in rectangles:
+            if a <= right and b <= bottom and c >= left and d >= top:
+                break
+        else:
+            blocked = _open
+    return blocked, nearby
+
+
+def path(start, angle, blocked, others, *, steps=STEPS):
     dx, dy = vector(angle, MOVE_DIST)
     x, y = start
+    dx, dy = dx / STEPS, dy / STEPS
+    blocked, others = _path_obstacles(x, y, dx * steps, dy * steps, blocked, others)
     points = [start]
-    for _ in range(STEPS):
-        x, y = drive(x, y, dx / STEPS, dy / STEPS, blocked, others)
+    for _ in range(steps):
+        x, y = drive(x, y, dx, dy, blocked, others)
         points.append((x, y))
     return points
 
@@ -152,13 +198,13 @@ MISS = STEPS + 1
 MAX_CLOSING_SPEED = (MAX_SHELL_SPEED + MOVE_DIST) / STEPS
 
 
-def hit_tick(path, pts, own, offset=0):
-    end = min(STEPS, len(pts) - 1 - offset)
+def hit_tick(path, pts, own, offset=0, *, first=1, last=STEPS):
+    end = min(last, STEPS, len(pts) - 1 - offset)
     if end < 1 or (own and not pts[offset + end][2]):
         return MISS
     # Even a head-on approach cannot close the gap faster than this.
     # Wall bounces and sliding only reduce the displacement in a tick.
-    i = 1
+    i = first
     while i <= end:
         bx, by, bounces = pts[offset + i]
         x, y = path[i]

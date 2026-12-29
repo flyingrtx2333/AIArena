@@ -16,11 +16,10 @@ from games.tank.physics import (
     MOVE_DIST,
     SHELL_R,
     STEPS,
-    TANK_R,
+    arena_obstacles,
     bearing,
     drive,
     heading,
-    obstacles,
     reach,
     shell_speed,
     track,
@@ -29,10 +28,10 @@ from games.tank.physics import (
 from games.tank.turn_tool import load_object
 
 
-def simulate_shells(st, horizon=None):
+def simulate_shells(st, horizon=None, *, arena=None):
     if horizon is None:
         horizon = (st["max_turns"] - st["turn"]) * STEPS
-    blocked = obstacles(st["walls"], SHELL_R)
+    blocked = (arena or arena_obstacles(st)).shell_blocked
     return {
         b["id"]: {
             "id": b["id"],
@@ -107,7 +106,8 @@ class Move:
         return self.angle if self.angle is not None else "-"
 
 
-def _moves(st, seat, enemies, tracks, blocked):
+def _moves(st, seat, enemies, tracks, arena):
+    blocked = arena.tank_blocked
     me = st["tanks"][seat]
     start = me["x"], me["y"]
     last = start[0] - me.get("vx", 0), start[1] - me.get("vy", 0)
@@ -116,7 +116,7 @@ def _moves(st, seat, enemies, tracks, blocked):
     ex, ey = enemy["x"] - start[0], enemy["y"] - start[1]
     dist = math.hypot(ex, ey)
     # A nearby tank behind a partition is still a navigation problem.
-    wall = obstacles(st["walls"], SHELL_R)
+    wall = arena.shell_blocked
     # Keep the same reaction time when shells get faster. Start traversing
     # a clear firing lane sooner, without backing away from a solid wall.
     speed = shell_speed(st)
@@ -242,20 +242,40 @@ class Shot:
     cuts: int = 0
 
 
-def _shots(st, seat, enemies, tracks, blocked, routes):
+def _shots(st, seat, enemies, tracks, arena, routes):
+    blocked = arena.tank_blocked
     moves = routes[seat]
     speed = shell_speed(st)
     me = st["tanks"][seat]
     start = me["x"], me["y"]
-    shell_blocked = obstacles(st["walls"], SHELL_R)
+    shell_blocked = arena.shell_blocked
     paths = {}
     remaining = (st["max_turns"] - st["turn"]) * STEPS
     probe = min(remaining, 6 * STEPS)
+    initial = min(probe, 2 * STEPS)
 
     def trajectory(angle, horizon):
         vx, vy = vector(angle, speed)
         shell = {"x": start[0], "y": start[1], "vx": vx, "vy": vy, "bounces": 0}
         return track(shell, shell_blocked, horizon, st.get("max_bounces"))
+
+    def first_hit(angle, goal, prediction):
+        # Most close shots reach the target in the two turns needed for
+        # self-safety. Only a miss requires looking for a later bank.
+        if angle not in paths:
+            paths[angle] = trajectory(angle, initial)
+        first = 1
+        while True:
+            pts = paths[angle]
+            for tick in range(first, len(pts)):
+                x, y, bounces = pts[tick]
+                target = prediction[min(STEPS, tick)] if prediction else goal
+                if math.hypot(x - target[0], y - target[1]) < HIT_R:
+                    return tick, bounces
+            if initial == probe or len(pts) != initial + 1 or first > 1:
+                return None
+            first = len(pts)
+            paths[angle] = trajectory(angle, probe)
 
     found = []
     for enemy in enemies:
@@ -290,23 +310,11 @@ def _shots(st, seat, enemies, tracks, blocked, routes):
                         break
         for goal, prediction, walls in goals:
             for angle in dict.fromkeys(_angles(start, goal, walls)):
-                if angle not in paths:
-                    paths[angle] = trajectory(angle, probe)
-                pts = paths[angle]
-                for tick, (x, y, bounces) in enumerate(pts[1:], 1):
-                    target = prediction[min(STEPS, tick)] if prediction else goal
-                    if math.hypot(x - target[0], y - target[1]) < HIT_R:
-                        found.append(
-                            (
-                                tick + bounces * WEIGHTS.bank_ticks,
-                                angle,
-                                enemy["seat"],
-                                bool(prediction),
-                                bounces,
-                                tick,
-                            )
-                        )
-                        break
+                hit = first_hit(angle, goal, prediction)
+                if hit:
+                    tick, bounces = hit
+                    found.append((tick + bounces * WEIGHTS.bank_ticks, angle, enemy["seat"],
+                                  bool(prediction), bounces, tick))
 
     shots = []
     for _, angle, target, lead, bounces, tick in sorted(found):
@@ -323,7 +331,7 @@ def _shots(st, seat, enemies, tracks, blocked, routes):
         if len(forbidden) < len(moves):
             # Aim search is short; if the target dodges, the projectile can
             # remain dangerous to the shooter long after the intended hit.
-            if remaining > probe and len(pts) > probe:
+            if remaining >= len(pts) and len(pts) > initial:
                 pts = trajectory(angle, remaining)
             shots.append(Shot(angle, target, lead, bounces, tick, forbidden, pts))
         if len(shots) == 5:
@@ -583,10 +591,10 @@ def _plan(move, shot):
     return f"{drive} · {'预判' if shot.lead else ''}{kind} {shot.angle}°"
 
 
-def turn_options(st, shell_tracks=None):
-    tracks = simulate_shells(st) if shell_tracks is None else shell_tracks
+def turn_options(st, shell_tracks=None, *, arena=None):
+    arena = arena or arena_obstacles(st)
+    tracks = simulate_shells(st, arena=arena) if shell_tracks is None else shell_tracks
     alive = {s: t for s, t in st["tanks"].items() if t["alive"]}
-    blocked = obstacles(st["walls"], TANK_R)
     enemies = {s: [t for other, t in alive.items() if other != s] for s in alive}
     near = {
         s: [
@@ -596,18 +604,18 @@ def turn_options(st, shell_tracks=None):
         ]
         for s, tank in alive.items()
     }
-    routes = {s: _moves(st, s, enemies[s], near[s], blocked) for s in alive}
+    routes = {s: _moves(st, s, enemies[s], near[s], arena) for s in alive}
     choices = {
         s: Options(
             routes[s],
-            _shots(st, s, enemies[s], near[s], blocked, routes),
+            _shots(st, s, enemies[s], near[s], arena, routes),
             f"{st['seed']}/{s}/{st['turn']}",
         )
         for s in alive
     }
-    exchange.evaluate(st, choices, tracks)
+    exchange.evaluate(st, choices, tracks, arena=arena)
     for seat in choices:
-        escape.evaluate(st, seat, choices, tracks, blocked)
+        escape.evaluate(st, seat, choices, tracks, arena.tank_blocked)
     density = (len(st["shells"]) + WEIGHTS.rival_density * max(0, len(alive) - 2)) / (
         st["width"] * st["height"]
     )

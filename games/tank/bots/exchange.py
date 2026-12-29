@@ -10,24 +10,35 @@ from games.tank.physics import (
     MISS,
     MOVE_DIST,
     SEP_R,
-    SHELL_R,
     STEPS,
-    TANK_R,
     advance,
+    arena_obstacles,
     contact_time,
     drive,
     hit_tick,
-    obstacles,
     reach,
     shell_speed,
     vector,
 )
 
 
+def _separated(pa, pb):
+    # Each axis either advances in one direction or stalls. Include one
+    # more attempted step in case the stationary rival blocked an endpoint.
+    margin = SEP_R + MOVE_DIST / STEPS + 1e-9
+    for axis in (0, 1):
+        a0, a1 = pa[0][axis], pa[-1][axis]
+        b0, b1 = pb[0][axis], pb[-1][axis]
+        if min(a0, a1) - max(b0, b1) > margin or min(b0, b1) - max(a0, a1) > margin:
+            return True
+    return False
+
+
 def _paths(st, a, b, move_a, move_b, blocked):
     # Individual paths assume the other tank stays put. When the hulls could
     # touch, recompute both in the engine's actual seat order.
-    if math.dist(move_a.path[0], move_b.path[0]) > 2 * MOVE_DIST + SEP_R:
+    if (math.dist(move_a.path[0], move_b.path[0]) > 2 * MOVE_DIST + SEP_R
+            or _separated(move_a.path, move_b.path)):
         return move_a.path, move_b.path
     tanks = {s: t.copy() for s, t in st["tanks"].items() if t["alive"]}
     paths = {s: [(tanks[s]["x"], tanks[s]["y"])] for s in (a, b)}
@@ -157,7 +168,7 @@ def _arrivals(side, index, move, owner, a, b, pa, pb, precise):
     }
 
 
-def compare(st, a, b, options, tracks):
+def compare(st, a, b, options, tracks, *, arena=None):
     """Evaluate each combination once, factoring shell travel out of the cross product.
 
     Compare against the quickest feasible countershot for each rival drive.
@@ -165,8 +176,8 @@ def compare(st, a, b, options, tracks):
     """
     left, right = options[a], options[b]
     exchanges = []
-    blocked = obstacles(st["walls"], TANK_R)
-    wall = obstacles(st["walls"], SHELL_R)
+    arena = arena or arena_obstacles(st)
+    blocked, wall = arena.tank_blocked, arena.shell_blocked
     speed = shell_speed(st, ahead=1)
     exit_speed = shell_speed(st, ahead=2)
     next_turn = st["turn"] + 1 < st["max_turns"]
@@ -241,7 +252,8 @@ def compare(st, a, b, options, tracks):
                         right.counters[kb].record(hit_a, hit_b, close, corner)
 
 
-def evaluate(st, options, tracks):
+def evaluate(st, options, tracks, *, arena=None):
+    arena = arena or arena_obstacles(st)
     seats = [s for s in st["tanks"] if s in options]
     for s in seats:
         options[s].races = defaultdict(Race)
@@ -251,4 +263,4 @@ def evaluate(st, options, tracks):
             if math.dist(
                 options[a].moves[0].path[0], options[b].moves[0].path[0]
             ) <= reach(st):
-                compare(st, a, b, options, tracks)
+                compare(st, a, b, options, tracks, arena=arena)

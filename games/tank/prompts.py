@@ -13,6 +13,7 @@ from games.tank.physics import (
     MOVE_DIST,
     SHELL_R,
     TANK_R,
+    arena_obstacles,
     bearing,
     heading,
     shell_speed,
@@ -79,13 +80,14 @@ def _screened(a, b, walls):
     return False
 
 
-def build_prompts(st, seat, *, protocol="tool", scan=None, models=None):
+def build_prompts(st, seat, *, protocol="tool", scan=None, models=None, arena=None):
     """Every model and retry sees the same battlefield for a given seat."""
     if st.get("mode") != "ricochet":
         return (_build_system_prompt(st, seat, models, protocol=protocol),
                 _build_user_prompt(st, seat, models))
     me = st["tanks"][seat]
-    scan = scan or radar.observe(st, seat)
+    arena = arena or arena_obstacles(st)
+    scan = scan or radar.observe(st, seat, arena=arena)
     limit = st.get("max_bounces")
     bounce_rule = "反弹不限" if limit is None else f"最多反弹{limit}次"
     lines = [
@@ -95,7 +97,7 @@ def build_prompts(st, seat, *, protocol="tool", scan=None, models=None):
     ]
     lines.extend((
         f"【对局程序·第{st['turn'] + 1}回合】上限{st['max_turns']}，新弹速度{shell_speed(st):g}",
-        f"我({seat}) {me['x']:.2f},{me['y']:.2f} 炮口{me['angle']}° {radar.clearance(st, seat)}",
+        f"我({seat}) {me['x']:.2f},{me['y']:.2f} 炮口{me['angle']}° {radar.clearance(st, seat, arena=arena)}",
     ))
     for s, t in st["tanks"].items():
         if s == seat or not t["alive"]:
@@ -107,7 +109,7 @@ def build_prompts(st, seat, *, protocol="tool", scan=None, models=None):
         sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
         lines.append(f"敌({s}) {t['x']:.2f},{t['y']:.2f} {motion} 炮口{t['angle']}° "
                      f"相距{math.hypot(dx, dy):.2f} 我看敌方位{bearing(dx, dy)}° 车心连线{sight}")
-    arcs = radar.return_arcs(st, seat, None)
+    arcs = radar.return_arcs(st, seat, None, arena=arena)
     if arcs:
         lines.append(f"原地开火时，aim={arcs}°会反弹回自己(未计拦截，移动后范围会变)")
     lines.append(scan.describe())

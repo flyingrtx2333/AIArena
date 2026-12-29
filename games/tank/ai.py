@@ -10,6 +10,7 @@ from aiarena.models import connections
 from aiarena.models.model_names import portrait_models, route_key, speaker_text
 from aiarena.models.router_pricing import metering
 from games.tank import prompts, radar, reactions, ricochet, traces, turn_tool
+from games.tank.physics import PhysicsContext, arena_obstacles
 from games.tank.prompts import _classic_action
 
 
@@ -139,6 +140,7 @@ class SeatTurn:
     moment: str | None
     radio: bool
     scan: radar.Scan | None
+    arena: PhysicsContext | None
 
     @property
     def arcade(self):
@@ -173,7 +175,7 @@ def _build_request_frame(turn, route, action_only, notice=""):
         route.platform, route.model, prefs, arcade=turn.arcade, radio=acting, faces=faces
     )
     system, prompt = prompts.build_prompts(
-        turn.state, turn.seat, protocol=protocol, scan=turn.scan, models=turn.models
+        turn.state, turn.seat, protocol=protocol, scan=turn.scan, models=turn.models, arena=turn.arena
     )
     topic = reactions.TOPICS.get(moment)
     prompt += prompts.event_note(event, topic, acting, grammar, faces) + notice
@@ -228,7 +230,7 @@ def _review_order(turn, act, attempt):
     proposal = (act["move"], act["aim"] if act["fire"] else None)
     if proposal == attempt.previous or attempt.reviews >= MAX_REVIEWS:
         return ""
-    warning = ricochet.action_warning(turn.state, turn.seat, act, check_stall=not attempt.reviews)
+    warning = ricochet.action_warning(turn.state, turn.seat, act, check_stall=not attempt.reviews, arena=turn.arena)
     if not warning:
         return ""
     attempt.warning = prompts.review_hint(warning, attempt.previous, attempt.reviews)
@@ -319,7 +321,7 @@ def choose_heuristic(state, seat, local_options=None):
 
 def _decide_seat(
     state, seat, model_key, publish=None, models=None, local_options=None, on_attempt=None,
-    *, resumed=None,
+    *, resumed=None, arena=None,
 ):
     start = time.monotonic()
     actors = portrait_models(state["seats"], models or {seat: model_key})
@@ -346,8 +348,10 @@ def _decide_seat(
     except ValueError as exc:
         return record(start, error=str(exc))
     token = route.token
-    scan = radar.observe(state, seat) if state.get("mode") == "ricochet" else None
-    turn = SeatTurn(state, seat, models, moment, radio, scan)
+    if state.get("mode") == "ricochet":
+        arena = arena or arena_obstacles(state)
+    scan = radar.observe(state, seat, arena=arena) if arena else None
+    turn = SeatTurn(state, seat, models, moment, radio, scan, arena)
     attempt = AttemptState(*TurnResume(*(resumed or ())))
     return _run_decision(turn, route, attempt, record, publish, speak)
 
@@ -374,10 +378,11 @@ def decide_turn(
         return results
     local = {s for s in missing if models.get(s) == "local"}
     options = {}
-    if local and state.get("mode") == "ricochet":
+    arena = arena_obstacles(state) if state.get("mode") == "ricochet" else None
+    if local and arena:
         from games.tank import bots
 
-        options = bots.prepare_turn(state)
+        options = bots.prepare_turn(state, arena=arena)
     with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
         futs = {
             pool.submit(
@@ -390,6 +395,7 @@ def decide_turn(
                 options.get(s) if s in local else None,
                 on_attempt,
                 resumed=(resumed or {}).get(s),
+                arena=arena,
             ): s
             for s in missing
         }
