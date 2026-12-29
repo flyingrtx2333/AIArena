@@ -101,3 +101,13 @@
   .sl-foot { gap: 6px; padding: 10px 0; }
   .sl-foot [role=status]:not(:empty) { order: -1; flex-basis: 100%; }
 }
+#login .sl-tools .sl-search { width:auto; min-width:100px; flex:1; max-width:280px; margin-left:auto }
+#login .sl-tools select { height:36px }
+#login .sl-list .sl-row:hover { background:#ffffff03 }
+.sl-empty { align-self:center; position:absolute; margin-top:180px; font-size:13px; color:var(--muted) }
+@container owner (max-width:760px) {
+  .sl-tabs { flex:1 0 100% }
+  #login .sl-tabs button { flex:1 }
+  #login .sl-tools select { width:42% }
+  #login .sl-tools .sl-search { max-width:none }
+}

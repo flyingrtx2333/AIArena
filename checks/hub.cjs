@@ -663,6 +663,7 @@ async function checkDuel(page) {
     assert.equal(await page.inputValue(`[data-pm-budget="${mimo}"]`), '4096')
     assert.equal(await page.getAttribute('.pm-vendor-btn.active', 'data-key'), 'openai')
     await page.click('[data-key=openrouter]')
+    if (!await page.isVisible('[data-router-strategy]')) await page.click('.pm-connection summary')
     assert.equal(await page.inputValue('[data-router-strategy]'), 'price')
     await page.selectOption('[data-router-strategy]', 'latency')
     await page.click('[data-pm=catalog]')

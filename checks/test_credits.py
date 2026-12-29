@@ -519,6 +519,8 @@ class Credits(unittest.TestCase):
             self.assertEqual(wallet.summary(self.db, days=1)["games"], 0)
             today = wallet.summary(self.db, days=1)["budget"]
             self.assertEqual((today["games"], today["cost"], today["remaining"]), (0, 1, 49))
+            self.assertEqual([r["calls"] for r in today["trend"]], [0]*5 + [1, 1])
+            self.assertEqual((today["calls"], today["failed"], today["players"]), (1, 0, 0))
             self.assertEqual([r["cost"] for r in today["trend"]], [0]*5 + [.07, 1])
             self.assertEqual(wallet.summary(self.db, game="junqi")["games"], 0)
             d = wallet.summary(self.db, game="mafia", code=room["code"])

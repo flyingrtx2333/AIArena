@@ -734,7 +734,10 @@ class ViewerHTTP(unittest.TestCase):
             if section == "navigation":
                 self.assertEqual(data["account"], full["account"])
                 self.assertNotIn("live", data)
+                self.assertNotIn("daily", data)
             else:
+                self.assertEqual(len(data["daily"]["trend"]), 7)
+                self.assertEqual(data["daily"]["calls"], 0)
                 self.assertEqual(data["live"]["mafia"], full["live"]["mafia"])
                 self.assertNotIn("profiles", data)
         self.assertIsNone(json.loads(self.request("/api/hub/navigation")[2])["account"])

@@ -302,6 +302,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     <div class="mc-tools">
       <input type="search" aria-label="搜索形象或模型" placeholder="搜索形象或模型" autocomplete="off">
       <select aria-label="提供商"></select>
+      <button type="button" class="mc-enabled"></button>
     </div>
     <div class="mc-summary" aria-live="polite"></div>
     <div class="mc-grid"></div>
@@ -402,18 +403,30 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     const box = grid.getBoundingClientRect(), item = tile.getBoundingClientRect()
     grid.scrollTop += Math.min(0, item.top - box.top) + Math.max(0, item.bottom - box.bottom)
   }
+  const enabledOnly = get('.mc-enabled')
+  const filterKey = () => rows.some(row => row.external) ? 'opened' : 'enabled'
+  enabledOnly.onclick = () => {
+    const key = filterKey()
+    view[key] = !view[key]
+    filter()
+  }
   function filter() {
+    const flag = filterKey()
+    const only = !!view[flag]
+    enabledOnly.textContent = flag === 'opened' ? (english ? 'Open' : '已开放') : (english ? 'Enabled' : '已启用')
+    enabledOnly.setAttribute('aria-pressed', String(only))
     const q = input.value.trim().toLowerCase()
     const matches = (...fields) => fields.some(s => s?.toLowerCase().includes(q))
     visible = []
     for (const row of rows) {
+      if (only && row.external && !row.opened) continue
       const parent = matches(row.key, row.name, row.voice, row.style, BRAND_META[row.key]?.label, row.key && family(row.key))
-      const models = row.models.filter(m => (!provider.value || provider.value === m.provider) &&
+      const models = row.models.filter(m => (!only || m.enabled) && (!provider.value || provider.value === m.provider) &&
         (parent || matches(m.id, m.alias, m.label, m.provider, m.name)))
       const sub = row.standin
       const via = sub && (!provider.value || provider.value === sub.provider) &&
         (parent || matches(sub.id, sub.label, sub.provider, sub.name, sub.alias, english ? 'stand-in' : '代演'))
-      if (models.length || via || (row.key && !provider.value && parent)) visible.push({...row, all:row.models, models})
+      if (models.length || via || ((row.external || !only) && row.key && !provider.value && parent)) visible.push({...row, all:row.models, models})
     }
     const num = visible.filter(row => row.key).length
     const missing = visible.find(row => !row.key)?.models.length || 0

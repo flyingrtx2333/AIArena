@@ -24,22 +24,39 @@ const pages = {
 const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`
 const format = n => n.toLocaleString('zh-CN')
 const stat = (name, value) => `<div><small>${name}</small><strong>${format(value)}</strong></div>`
+const groups = [
+  ['', ['home']],
+  [english ? 'Operations' : '运营管理', ['users', 'costs', 'usage']],
+  [english ? 'AI models' : '模型管理', ['models', 'gameOptions', 'cast', 'slang']],
+  [english ? 'Content' : '内容管理', ['films', 'rooms']],
+  [english ? 'System' : '系统设置', ['smtp', 'owner']],
+]
+const tr = (zh, en) => english ? en : zh
 const actions = { grant: '赠送 Pro', cancelTrial: '取消试用', suspend: '停用', enable: '恢复', revoke: '退出所有会话' }
 
-function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
+function userManager(panel, api, face, { rows, stats }, initialState, view) {
   panel.innerHTML = `<div class="oc-stats">${stats}</div>
-    <button class="cr-link" data-page="costs">${english ? 'Business dashboard' : '经营看板'} ↗</button>
+
     <div class="oc-filters">
       <input type="search" placeholder="搜索昵称或邮箱" aria-label="搜索昵称或邮箱" maxlength="254" autocomplete="off">
       <select aria-label="用户状态"><option value="all">全部用户</option><option value="enabled">正常</option>
         <option value="signedIn">已登录</option><option value="suspended">已停用</option></select>
+      <select aria-label="${tr('排序','Sort')}" class="oc-order">
+        <option value="new">${tr('注册时间 ↓','Newest first')}</option>
+        <option value="old">${tr('注册时间 ↑','Oldest first')}</option>
+        <option value="sessions">${tr('会话数 ↓','Most sessions')}</option>
+      </select>
     </div>
     <p role="status" class="oc-status"></p><div class="oc-users"></div><div class="oc-pages"></div>`
   const find = sel => panel.querySelector(sel)
   const search = find('input'), state = find('select'), status = find('.oc-status')
   const list = find('.oc-users'), pagination = find('.oc-pages')
   const refresh = panel.parentElement.querySelector('.oc-head button')
-  state.value = initialState
+  const order = find('.oc-order')
+  if (initialState) Object.assign(view, {state:initialState, query:'', page:1, scroll:0})
+  search.value = view.query || ''
+  order.value = view.sort || 'new'
+  state.value = view.state || 'all'
   let timer, request = 0, results, saving = false
   function showPending() {
     if (list.hasAttribute('aria-busy')) return
@@ -53,18 +70,22 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
     const id = ++request
     showPending()
     try {
-      const data = await api('member/users', { query:search.value, state:state.value, page })
+      const params = { query:search.value, state:state.value, sort:order.value, page }
+      const data = await api('member/users', params)
       if (id !== request || !panel.isConnected) return
       results = data
+      Object.assign(view, params, {page:data.page})
       list.replaceChildren()
       pagination.replaceChildren()
       find('.oc-stats').innerHTML = stat('注册用户', data.total) + stat('已登录用户', data.signedIn)
         + stat('有效会话', data.sessions) + stat('已停用', data.suspended)
       status.textContent = data.found ? '' : data.total ? '没有匹配的用户' : '暂无注册玩家'
       if (!data.found) return
-      list.innerHTML = `<div class="oc-user oc-columns"><span>用户</span><span>注册日期</span><span>会话</span><span>状态</span><span>操作</span></div>`
+      list.innerHTML = `<div class="oc-user oc-columns"><span>用户</span><span>${tr('积分余额','Balance')}</span><span>${tr('会员','Plan')}</span><span>注册日期</span><span>会话</span><span>状态</span><span>操作</span></div>`
         + data.users.map((u, i) => `<div class="oc-user" data-row="${i}">
-          <div translate="no">${face(u.avatar)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small><small>${u.credit?.pro ? "Pro · " : ""}${u.credit?.balance ?? 0} 积分</small></div></div>
+          <div translate="no">${face(u.avatar)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div></div>
+          <button class="oc-balance" data-operation="ledger" aria-expanded="false" ${u.credit?'':'disabled'} title="${tr('查看积分流水','Credit activity')}">${u.credit ? format(u.credit.balance) : '—'} <small>${tr('分','cr')}</small> ›</button>
+          <em class="oc-plan ${u.credit?.pro?'is-pro':''}">${u.credit?.pro?'Pro':tr('基础','Basic')}</em>
           <time>${new Date(u.created*1000).toLocaleDateString(english ? 'en-US' : 'zh-CN')}</time>
           <span>${u.devices}<span class="oc-mobile">${english ? (u.devices === 1 ? ' session' : ' sessions') : ' 个会话'}</span></span>
           <span class="${u.suspended?'oc-red':'oc-green'}">${u.suspended?'已停用':'正常'}</span>
@@ -94,15 +115,16 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
     showPending()
     timer = setTimeout(() => load(), 200)
   }
-  state.onchange = () => { clearTimeout(timer); load() }
+  state.onchange = order.onchange = () => { clearTimeout(timer); load() }
   pagination.onclick = e => {
     const jump = e.target.dataset.jump
     if (jump) load(results.page + Number(jump))
   }
   list.onclick = async e => {
-    const operation = e.target.dataset.operation
-    if (!operation || saving) return
+    const operation = e.target.closest('button')?.dataset.operation
+    if (!operation || saving || !e.target.closest('[data-row]')) return
     const user = results.users[e.target.closest('[data-row]').dataset.row]
+    if (operation === 'ledger') return showCredits(e.target.closest('button'), user)
     const trial = operation === 'grant' || operation === 'cancelTrial'
     const consequence = trial ? (operation === 'grant' ? '发放 30 天 Pro 试用和 3000 试用积分。' : '收回剩余试用积分，已开局的阵容不受影响。')
       : operation === 'suspend' ? '该用户将退出所有登录会话，恢复前不能登录。'
@@ -123,40 +145,104 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
     } catch (e) { status.textContent = e.message }
     finally { saving = false; panel.inert = false; e.target.removeAttribute('aria-busy') }
   }
-  load()
+  async function showCredits(button, user) {
+    const row = button.closest('[data-row]')
+    const expanded = button.getAttribute('aria-expanded') === 'true'
+    list.querySelector('.oc-wallet')?.remove()
+    list.querySelector('[aria-expanded=true]')?.setAttribute('aria-expanded','false')
+    if (expanded) return
+    button.setAttribute('aria-expanded','true')
+    const sheet = document.createElement('section')
+    sheet.className = 'oc-wallet'
+    sheet.innerHTML = `<h3>${tr('积分流水','Credit history')} · ${esc(user.name)}</h3>
+      <div></div><button type="button">${tr('加载更多','Load more')}</button>`
+    row.after(sheet)
+    const more = sheet.querySelector('button'), log = sheet.querySelector('div')
+    const kinds = {usage:'模型调用',welcome:'新人赠分',weekly:'每周补给',grant:'赠送试用',revoke:'取消试用',expire:'试用到期',hold:'冻结',settle:'结算',refund:'退款'}
+    let before = 0
+    more.onclick = async () => {
+      more.disabled = true
+      more.textContent = tr('读取中…','Loading…')
+      try {
+        const {entries,more:hasMore} = await api('member/credits', {id:user.id,operation:'read',before})
+        if (!sheet.isConnected) return
+        for (const entry of entries) {
+          const event = english ? entry.kind : kinds[entry.kind] || entry.kind
+          const game = entry.game === 'mafia' ? t('狼人杀') : entry.game === 'junqi' ? t('四国军棋') : entry.game
+          log.insertAdjacentHTML('beforeend', `<div><time>${new Date(entry.stamp*1000).toLocaleString(english?'en-GB':'zh-CN',{dateStyle:'short',timeStyle:'short'})}</time>
+            <span>${esc(event)} ${esc(game || '')}</span><b class="${entry.amount>0?'oc-green':''}">${entry.amount>0?'+':''}${entry.amount}</b></div>`)
+          before = entry.seq
+        }
+        if (!log.children.length) log.textContent = tr('暂无流水','No activity')
+        more.hidden = !hasMore
+        more.textContent = tr('加载更多','Load more')
+      } catch (err) {
+        more.textContent = err.message + ' · ' + tr('重试','Retry')
+      } finally { more.disabled = false }
+    }
+    more.click()
+  }
+  load(view.page || 1).then(() => { if (panel.isConnected) panel.scrollTop = view.scroll || 0 })
   return () => { clearTimeout(timer); request++ }
+
 }
 
 function overview(summary, users, rooms) {
   const games = summary.catalog.filter(g => Number.isInteger(summary.live[g.id]?.matches))
   const total = games.reduce((n, g) => n + summary.live[g.id].matches, 0)
+  const active = g => summary.live[g.id].running || summary.live[g.id].busy
+  const running = games.filter(active)
   const models = summary.modelCount ?? cloudModelCount(summary.models)
-  return `<div class="oc-stats">${stat('注册用户', users.total)}${stat('已登录用户', users.signedIn)}
-      ${stat('历史对局', total)}${stat('已启用模型', models)}</div>
+  const d = summary.daily
+  const link = (page, label, value, state = '') => `<button data-page="${page}" data-state="${state}">
+    ${label}<strong>${value}</strong>${icon('m9 5 7 7-7 7')}</button>`
+  const trend = d?.trend ?? []
+  const peak = Math.max(.01, ...trend.map(r => r.cost))
+  const spend = row => (row.missing ? '≥ ' : '') + '¥' + row.cost.toFixed(2)
+  const runningText = tr('运行中','Live')
+  return `${d ? `<div class="oc-daily">
+    <div class="oc-line"><h3>${tr('今日积分局','Credit games today')}</h3><small>${tr('北京时间','UTC+8')}</small>
+      <button data-page="costs" data-state="today">${pages.costs[0]} ↗</button></div>
+    <div class="oc-stats">${stat(tr('模型调用','AI calls'), d.calls)}${stat(tr('模型费用','Model cost'), spend(d))}
+    ${stat(tr('活跃房主','Active hosts'), d.players)}${stat(tr('调用失败率','Failure rate'), d.calls ? (d.failed*100/d.calls).toFixed(2)+'%' : '—')}</div></div>` : ''}
     <div class="oc-split">
-      <section class="oc-widget"><h3>游戏运行情况<a href="${localPath('/history')}">历史对局 ↗</a></h3>
-        ${games.map(g => {
+      <section class="oc-widget oc-running"><h3>游戏运行情况<small>${running.length} ${runningText} · ${format(total)} ${tr('场对局','games')}</small><a href="${localPath('/history')}">历史对局 ↗</a></h3>
+        ${games.sort((a,b) => Number(!!active(b))-Number(!!active(a))).map(g => {
           const live = summary.live[g.id]
           return `<a class="oc-game" href="${esc(localPath(g.route))}">
             <svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>
-            <b>${esc(g.title)}</b><span class="${live.running || live.busy ? 'oc-green':''}">${live.busy?'处理中':live.running?'进行中':'空闲'}</span>
-            <span>${format(live.matches)} 场</span>›</a>`
-        }).join('')}
-      </section>
-      <div>
-        <section class="oc-widget"><h3>站点服务</h3>
-          <button data-page="rooms">我的房间<small>${rooms.rooms.length} 间</small>›</button>
-          <button data-page="smtp">邮件服务<small>${summary.mailReady?'已配置':'未配置'}</small>›</button>
-          <button data-page="models">模型中心<small>${models} 个模型</small>›</button>
-          <button data-page="usage">AI 用量审计<small>用量与费用</small>›</button>
-        </section>
-        <section class="oc-widget"><h3>账号与安全</h3>
-          <button data-page="users" data-state="signedIn">有效会话<small>${users.sessions} 个</small>›</button>
-          <button data-page="users" data-state="suspended">已停用用户<small>${users.suspended} 人</small>›</button>
-          <button data-page="owner">站长账号设置<span>›</span></button>
-        </section>
+            <b>${esc(g.title)}</b><span class="${active(g)?'oc-green':''}">${live.busy?'处理中':live.running?'进行中':'空闲'}</span>
+            <span>${format(live.matches)} 场</span>${icon('m9 5 7 7-7 7')}</a>`
+        }).join('')}</section>
+      <div class="oc-summary">
+        ${trend.length ? `<section class="oc-widget"><h3>${tr('近七日积分局模型费','7-day credit game cost')}<button data-page="costs" data-state="games">${tr('逐局明细','Ledger')} ↗</button></h3>
+        <div class="oc-bars">${trend.map((r,i)=>`<div title="${r.label} · ${format(r.calls)} ${tr('次调用','calls')} · ${r.failed} ${tr('失败','failed')}">
+          <b>${spend(r).replace('¥','')}</b><i style="height:${Math.max(2,96*r.cost/peak)}px"></i>
+          <small>${i===6?tr('今日','Today'):r.label}</small></div>`).join('')}</div></section>` : ''}
+        <section class="oc-widget oc-links"><h3>${tr('站点与服务','Site & services')}</h3>
+          ${link('users','注册用户',format(users.total))}
+          ${link('users','已登录用户',format(users.signedIn),'signedIn')}
+          ${link('models','已启用模型',models)}
+          ${link('rooms','我的房间',rooms.rooms.length)}
+          ${link('smtp','邮件服务',summary.mailReady?'已配置':'未配置')}
+          ${link('usage','AI 用量审计',tr('全部调用','All calls'))}</section>
       </div>
     </div>`
+}
+
+function roomList(rooms, face, label, account) {
+  if (!rooms.length) return '<p class="oc-status">暂无房间</p>'
+  const stamp = n => n ? new Date(n*1000).toLocaleString(english?'en-GB':'zh-CN',
+    {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : '—'
+  return `<div class="oc-room-list"><div class="oc-room-row oc-columns">${['游戏 / 房号','房主','人数','创建时间','上局结束','状态']
+    .map(s=>`<span>${t(s)}</span>`).join('')}</div>${rooms.map(r=>`<a class="oc-room-row oc-room" href="${esc(roomPath(r))}">
+    <b><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[r.game]||''}</svg>${esc(t(r.title))}<code translate="no">${esc(roomCode(r))}</code></b>
+    <em>${face(r.hostAvatar || (r.host && account.avatar))}<bdi translate="no">${esc(r.hostName || (r.host && account.name) || '—')}</bdi></em>
+    <small>${r.count} / ${r.size} ${tr('人','seats')}</small>
+    <time><i>${tr('创建','Created')}</i>${stamp(r.createdAt)}</time>
+    <time><i>${tr('上局结束','Last ended')}</i>${stamp(r.lastEndedAt)}</time>
+    <strong class="${r.paused?'oc-amber':r.phase==='playing'?'oc-green':''}">${label(r)}</strong>
+  </a>`).join('')}</div>`
 }
 
 export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel, loading }) {
@@ -182,20 +268,37 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       }).catch(() => null) // The first request can fail before the panel module is ready.
     },
   }
-  let dispose, castView = {}, slangView = {}
+  let dispose, castView = {}, slangView = {}, views = {}
+  const compact = matchMedia('(max-width: 980px)')
+  let menu, cancelMenu
+  function toggleMenu(open) {
+    if (!menu?.isConnected) return
+    content.classList.toggle('oc-open', open)
+    menu.setAttribute('aria-expanded', String(open))
+    content.querySelector('.oc-pane').inert = open
+    if (open) content.querySelector('[aria-current]').focus()
+    else if (compact.matches) menu.focus()
+  }
+  const resize = () => { if (content.classList.contains('oc-open')) toggleMenu(false) }
   function clear() {
+    cancelMenu?.()
     dispose?.()
     dispose = null
   }
   async function show(page, state, home) {
+    const oldPanel = content.querySelector('.oc-body')
+    if (oldPanel && views[oldPanel.dataset.view]) views[oldPanel.dataset.view].scroll = oldPanel.scrollTop
     clear()
+    const view = views[page] ??= {}
     const [title] = pages[page]
     const refresh = ['home','rooms','users','costs','films','gameOptions'].includes(page)
     content.innerHTML = `<aside class="oc-side">
       <div class="oc-identity">${face(summary.account.avatar)}
         <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
-      <nav aria-label="个人中心">${Object.entries(pages).map(([id,[name,path]]) =>
-        `<button data-page="${id}" ${id===page?'aria-current="page"':''}>${icon(path)}${name}</button>`).join('')}</nav>
+      <nav aria-label="个人中心">${groups.map(([group, keys]) =>
+        (group ? `<div class="oc-group">${group}</div>` : '') + keys.map(id =>
+          `<button data-page="${id}" ${id===page?'aria-current="page"':''}>${icon(pages[id][1])}${pages[id][0]}</button>`
+        ).join('')).join('')}</nav>
       <button id="logout">${icon('M10 4H4v16h6M9 12h12m-5-5 5 5-5 5')}退出登录</button>
     </aside>
     <section class="oc-pane" aria-label="${title}">
@@ -204,10 +307,39 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
         ${refresh?`<button data-page="${page}" aria-label="刷新" title="刷新">${icon('M20 5v6h-6M4 19v-6h6M4 9a8 8 0 0 1 15.8 1M20 15A8 8 0 0 1 4 14')}</button>`:''}
       </header>
       <section class="oc-body" data-view="${page}"></section>
-    </section>`
+    </section>
+    <button class="oc-window" data-menu-open aria-expanded="false" aria-label="${tr('切换页面','Navigation')}">${icon('M3 6h18M3 12h18M3 18h18')}</button>
+    <button class="oc-window" data-expand></button>
+    <button class="oc-shade" tabindex="-1" aria-label="${tr('收起菜单','Dismiss navigation')}"></button>`
+    menu = content.querySelector('[data-menu-open]')
+    const maximize = content.querySelector('[data-expand]')
+    function windowButton() {
+      const full = dialog.classList.contains('oc-full')
+      maximize.title = full ? tr('还原窗口','Restore') : tr('最大化','Maximize')
+      maximize.setAttribute('aria-label', maximize.title)
+      maximize.innerHTML = icon(full ? 'M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6' : 'M9 3H3v6M15 3h6v6M9 21H3v-6M15 21h6v-6')
+    }
+    windowButton()
+    maximize.onclick = () => { dialog.classList.toggle('oc-full'); windowButton() }
+    menu.onclick = () => toggleMenu(true)
+    content.querySelector('.oc-shade').onclick = () => toggleMenu(false)
+    const onCancel = e => {
+      if (!content.classList.contains('oc-open')) return
+      e.preventDefault()
+      toggleMenu(false)
+    }
+    dialog.addEventListener('cancel', onCancel)
+    compact.addEventListener('change', resize)
+    cancelMenu = () => {
+      dialog.removeEventListener('cancel', onCancel)
+      compact.removeEventListener('change', resize)
+      content.classList.remove('oc-open')
+    }
     const selected = content.querySelector('[aria-current]')
-    selected.scrollIntoView({block:'nearest', inline:'nearest'})
+    if (!compact.matches) selected.scrollIntoView({block:'nearest', inline:'nearest'})
     const panel = content.querySelector('.oc-body')
+    if (compact.matches) menu.focus({preventScroll:true})
+    else selected.focus({preventScroll:true})
     if (['home', 'usage', 'rooms', 'smtp', 'films'].includes(page)) {
       panel.setAttribute('aria-busy', 'true')
       if (page === 'home') panel.innerHTML = loading.overview(summary)
@@ -220,14 +352,14 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     }
     if (page === 'films') {
       const [{ mountFilms }, data] = await Promise.all([import('./owner-films.js'), api('films/manage')])
-      if (panel.isConnected) await mountFilms(panel, api, data)
+      if (panel.isConnected) await mountFilms(panel, api, data, view)
     } else if (page === 'usage') {
       const controller = new AbortController()
       dispose = () => controller.abort()
       const first = usage.page(controller.signal)
       const [{ mountUsageAudit }] = await Promise.all([import('./usage-audit.js'), loading.stylesheet('usage-audit')])
       if (controller.signal.aborted || !panel.isConnected) return
-      dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading, usage, { controller, first })
+      dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading, usage, { controller, first }, view)
     } else if (page === 'cast') {
       panel.innerHTML = loading.rows(6)
       const [{ mountCast }, traits] = await Promise.all([
@@ -247,7 +379,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       const [{ mountGameOptions }, data] = await Promise.all([
         import('./owner-game-options.js'), api('providers', {action:'game-options'}),
       ])
-      if (panel.isConnected) mountGameOptions(panel, summary, data, api)
+      if (panel.isConnected) mountGameOptions(panel, summary, data, api, view)
     } else if (page === 'models') {
       await providers.settled()
       if (!panel.isConnected) return
@@ -256,22 +388,29 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       dispose = providers.close
     } else if (page === 'costs') {
       await loading.stylesheet('credit-report')
-      if (panel.isConnected) await creditReport(panel, api)
+      if (panel.isConnected) await creditReport(panel, api, view, state)
     } else if (page === 'users') {
-      dispose = userManager(panel, api, face, loading, state)
+      dispose = userManager(panel, api, face, loading, state, view)
     } else if (page === 'owner') {
       panel.innerHTML = forms()
     } else if (page === 'smtp') {
       panel.innerHTML = smtpPanel(await api('member/smtp'))
+      const filter = panel.querySelector('[data-delivery]')
+      filter.value = view.delivery || ''
+      filter.onchange = () => {
+        view.delivery = filter.value
+        const results = panel.querySelectorAll('[data-result]')
+        for (const result of results) result.parentElement.hidden = !!filter.value && filter.value !== result.dataset.result
+        panel.querySelector('.delivery-log small').hidden = !results.length || !!panel.querySelector('.delivery-log > div:not([hidden])')
+      }
+      filter.onchange()
     } else if (page === 'rooms') {
       const {rooms,games} = await roomIndex()
       if (!rooms) throw Error('请重新登录站长账号')
       const links = summary.catalog.filter(g => games[g.id]).map(g =>
         `<a href="${esc(localPath(g.route))}?play=new"><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>${esc(t(g.title))} ↗</a>`)
-      panel.innerHTML = (links.length ? `<div class="oc-create">进入游戏开房 ${links.join('')}</div>` : '') + (rooms.length ? rooms.map(r => `<a class="oc-room"
-        href="${esc(roomPath(r))}">
-        <b>${esc(r.title)} <code translate="no">${esc(roomCode(r))}</code></b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>
-        <span>${roomLabel(r)} ›</span></a>`).join('') : '<p class="oc-status">暂无房间</p>')
+      panel.innerHTML = (links.length ? `<div class="oc-create">${tr('新建房间','New room')} ${links.join('')}</div>` : '') +
+        roomList(rooms, face, roomLabel, summary.account)
     } else {
       const [users, rooms, response] = await home
       if (!response.ok) throw Error('站点概览加载失败，请刷新重试')
@@ -281,11 +420,14 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       panel.innerHTML = overview({...latest, catalog:summary.catalog}, users, rooms)
     }
     panel.removeAttribute('aria-busy')
+    if (view.scroll && !state && panel.isConnected) panel.scrollTop = view.scroll
   }
   function close() {
     clear()
     castView = {}
     slangView = {}
+    views = {}
+    dialog.classList.remove('oc-full')
     usage.snapshot = null
   }
   return { show, clear: close }

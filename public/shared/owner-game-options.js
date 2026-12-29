@@ -17,7 +17,7 @@ const labels = {
 }
 const label = value => labels[value] || (value >= 1024 ? value/1024+'K' : String(value))
 
-export function mountGameOptions(panel, summary, data, api) {
+export function mountGameOptions(panel, summary, data, api, view = {}) {
   const games = summary.catalog.filter(g => data.games.includes(g.id))
   let game = games.find(g => data.overrides[g.id])?.id || games[0]?.id
   if (!game) return
@@ -30,7 +30,14 @@ export function mountGameOptions(panel, summary, data, api) {
     <span role="status"></span></div><div class="go-list"></div>`
   const picker = panel.querySelector('select'), search = panel.querySelector('input')
   const status = panel.querySelector('[role=status]'), list = panel.querySelector('.go-list')
+  if (games.some(g => g.id === view.game)) game = view.game
   picker.value = game
+  search.value = view.query || ''
+  const changed = document.createElement('button')
+  changed.type = 'button'
+  changed.className = 'go-changed'
+  changed.onclick = () => { view.changed = !view.changed; draw() }
+  search.after(changed)
 
   function row(route, settings) {
     const base = route === '*'
@@ -76,7 +83,10 @@ export function mountGameOptions(panel, summary, data, api) {
     const settings = data.overrides[game] || {}
     const routes = Object.keys(data.routes)
     const query = search.value.toLowerCase().trim()
-    const filtered = routes.filter(key =>
+    Object.assign(view, {game, query:search.value})
+    changed.textContent = text('已调整','Custom') + ' · ' + routes.filter(key=>settings[key]).length
+    changed.setAttribute('aria-pressed', String(!!view.changed))
+    const filtered = routes.filter(key => (!view.changed || settings[key]) &&
       (key+' '+(summary.profiles[key.split('|')[0]]?.label || '')).toLowerCase().includes(query))
     list.innerHTML = `<div class="go-row go-header"><span>${text('模型','Model')} · ${filtered.length}</span>
       <span>${fields.budget}</span>${game === 'junqi' ? `<span class="go-platform">${fields.effort}</span>`

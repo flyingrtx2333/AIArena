@@ -363,7 +363,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                   <div class="pm-model-cell">
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
                     ${modelCaption(activeVendor, m, 'pm-model-id')}
-                    ${embedded ? modelInputs(d, m) : ''}
+                    ${embedded ? modelInputs(d, m) + '<small class="pm-probe" role="status" hidden></small>' : ''}
                   </div>
                 </td>
                 <td>
@@ -435,7 +435,14 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
   function updateTestButtons(d) {
     const locked = writes.saving(activeVendor) || !!d.pending
     for (const button of root.querySelectorAll('[data-pm=test]')) {
-      const pending = tests.get(activeVendor + '|' + button.dataset.model)?.pending
+      const receipt = tests.get(activeVendor + '|' + button.dataset.model)
+      const pending = receipt?.pending
+      if (embedded) {
+        const note = button.closest('tr').querySelector('.pm-probe')
+        note.hidden = !receipt || !!pending
+        note.classList.toggle('oc-red', !!receipt?.error)
+        note.textContent = receipt?.error ? `${receipt.error} · ${receipt.elapsed} s` : receipt?.result || ''
+      }
       button.disabled = locked || !!pending
       button.textContent = pending ? (english ? 'Testing…' : '测试中…') : t('测试')
     }
@@ -490,11 +497,12 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
         <div class="pm-shell">
           ${sidebar}
           <div class="pm-main">
-            <div>
+            ${embedded ? `<details class="pm-connection" ${d.connectionOpen ?? !hasSaved ? 'open' : ''}><summary>` : '<div>'}
               <strong style="font-size:14px">${escHtml(list.find((v) => v.id === activeVendor)?.name || activeVendor)}</strong>
               <span class="pm-pill ${hasSaved ? 'ok' : ''}">${isLan ? '局域网 · 免密' : curProf.hint ? `已配置 ${escHtml(curProf.hint)}` : '未配置'}</span>
+              ${embedded ? `<span>${english ? 'Channel settings' : '渠道配置'}</span></summary>` : ''}
               ${curProf.url ? `<div class="pm-url">${escHtml(curProf.url)}</div>` : ''}
-            </div>
+            ${embedded ? '' : '</div>'}
             <div class="pm-row">
               ${
                 isLan
@@ -504,6 +512,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
               <button class="ar-btn" data-pm="catalog">${d.catalog.length ? '重新拉取' : '拉取模型列表'}</button>
             </div>
             ${router ? routingControls(d.routing) : ''}
+            ${embedded ? '</details>' : ''}
             <div class="pm-row">
               <input class="ar-input" id="sp-filter" type="search" style="flex:1" aria-label="筛选模型" value="${escHtml(d.filter)}" />
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
@@ -543,6 +552,10 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       </div>
     `
 
+    if (embedded) {
+      const connection = root.querySelector('.pm-connection')
+      connection.ontoggle = () => { d.connectionOpen = connection.open }
+    }
     const keyInput = root.querySelector('#sp-key')
     const filterInput = root.querySelector('#sp-filter')
     const newInput = root.querySelector('#sp-new')
@@ -732,7 +745,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (model) Object.assign(draftFor(activeVendor), {filter:model, enabledOnly:false, page:1})
     const current = draftFor(activeVendor)
     sortEnabledFirst(current)
-    current.page = 1
+    if (vendor || !embedded) current.page = 1
     if (embedded) parent.replaceChildren(root)
     else if (!root.open) trigger = document.activeElement
     root.hidden = false
@@ -808,7 +821,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       const res = await postJson('/api/providers', payload, AbortSignal.timeout(90000))
       if (!res.ok) throw Error('模型测试失败')
       return { result:`✓ ${((performance.now() - start) / 1000).toFixed(2)} s` }
-    }).catch(err => ({error:err.message || '模型测试失败'})).then(receipt => {
+    }).catch(err => ({error:err.message || '模型测试失败', elapsed:((performance.now()-start)/1000).toFixed(2)})).then(receipt => {
       tests.set(route, receipt)
       if (!root.hidden && activeVendor === platform) updateTestButtons(draftFor(platform))
       return receipt

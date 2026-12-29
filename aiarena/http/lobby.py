@@ -6,6 +6,7 @@ import time
 from functools import cached_property
 from urllib.parse import parse_qs
 
+from aiarena.billing import budget
 from aiarena.lobby import pages as arena_pages
 from aiarena.matches import history, history_store
 from aiarena.media import gallery
@@ -128,8 +129,12 @@ def get(request, role, name, url):
     if name == "api/hub/overview":
         if role != "owner":
             return request.send({}, 403)
+        private = request.app.private_rooms
+        with private.lock:
+            daily = budget.activity(private.db, int(time.time()))
         return request.send(
             dict(
+                daily=daily,
                 live=request.app.lobby_summary(overview=True),
                 spectator=False,
                 modelCount=sum("|" in key and not model_names.stand_in(key) for key in MODELS.copy()),

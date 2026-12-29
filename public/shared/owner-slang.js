@@ -18,6 +18,7 @@ export function mountSlang(panel, catalog, snapshot, view, api) {
   panel.innerHTML = `<div class="sl-tools">
     <div class="sl-tabs">${Object.entries(tabs).map(([id,label]) =>
       `<button type="button" data-section="${id}">${label}</button>`).join('')}</div>
+    <input type="search" class="sl-search" placeholder="${text('搜索当前词池','Find phrase')}" aria-label="${text('搜索当前词池','Find phrase')}">
     <select aria-label="${text('词池范围','Phrase scope')}">
       <option value="">${text('通用词池','All games')}</option>
       ${[...games].map(([id,name]) => `<option value="${esc(id)}">${esc(name)} · ${text('扩展','Extra')}</option>`).join('')}
@@ -25,6 +26,7 @@ export function mountSlang(panel, catalog, snapshot, view, api) {
     <button type="button" class="sl-new">＋ ${text('新增冷却组','New group')}</button>
   </div>
   <div class="sl-list"></div>
+  <span class="sl-empty" hidden>${text('未找到匹配的词','No matching phrases')}</span>
   <div class="sl-foot">
     <label>${text('版本','Version')}<input maxlength="32" autocomplete="off" spellcheck="false"></label>
     <span role="status"></span>
@@ -75,6 +77,22 @@ export function mountSlang(panel, catalog, snapshot, view, api) {
       ${group ? `<button type="button" class="sl-delete" aria-label="${text('删除冷却组','Delete group')} ${label}">×</button>` : ''}
     </section>`
   }
+  const query = get('.sl-search')
+  query.value = view.query || ''
+  function filter() {
+    view.query = query.value
+    const term = query.value.trim().toLowerCase()
+    for (const row of list.querySelectorAll('.sl-row')) {
+      let matches = !term
+      for (const button of row.querySelectorAll('[data-word]')) {
+        button.hidden = !button.firstElementChild.textContent.toLowerCase().includes(term)
+        if (!button.hidden) matches = true
+      }
+      row.hidden = !matches
+    }
+    get('.sl-empty').hidden = !term || !!list.querySelector('.sl-row:not([hidden])')
+  }
+  query.oninput = filter
   function draw() {
     for (const b of panel.querySelectorAll('[data-section]')) b.setAttribute('aria-pressed', b.dataset.section === view.tab)
     picker.hidden = view.tab !== 'pools'
@@ -85,6 +103,7 @@ export function mountSlang(panel, catalog, snapshot, view, api) {
     else if (view.tab === 'banned') list.innerHTML = row('banned',tabs.banned)
     else list.innerHTML = `<p>${text('同组任一词出现后，整组冷却。军棋看最近 12 句。','Any phrase cools down its group. Junqi checks the last 12 lines.')}</p>`
       + view.draft.cooldown_groups.map((_, i) => row(i, String(i+1).padStart(2,'0'), true)).join('')
+    filter()
     update()
   }
   function collect() {
@@ -131,6 +150,7 @@ export function mountSlang(panel, catalog, snapshot, view, api) {
   }
   newGroup.onclick = () => {
     collect()
+    query.value = ''
     view.draft.cooldown_groups.unshift([])
     draw()
     list.scrollTop = 0

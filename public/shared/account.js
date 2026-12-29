@@ -153,6 +153,7 @@ function smtpPanel({ settings: s, today, recent }) {
   const limit = s.daily || 50
   return `<div class="smtp-grid">
     <form id="smtp-settings">
+    <h3>${english ? 'Sender settings' : '发信配置'}</h3>
     ${input('smtp-host', 'SMTP 服务器', 'required placeholder="smtp.example.com" autocomplete="off"', s.host)}
     <div class="account-row">
       <div><label for="smtp-port">加密端口</label><select id="smtp-port"><option value="465">465 · TLS</option><option value="587" ${s.port === 587 ? 'selected' : ''}>587 · STARTTLS</option></select></div>
@@ -163,14 +164,18 @@ function smtpPanel({ settings: s, today, recent }) {
     ${input('smtp-secret', 'SMTP 授权码', `type="password" autocomplete="off" ${ready ? 'placeholder="留空保留已保存的授权码"' : 'required'}`)}
     ${primary('保存发信配置')}</form>
     <div class="smtp-activity">
-      <div class="mail-usage"><b>${ready ? '已配置' : '未配置'}</b><span>今日已用 ${today} / ${limit} 封</span></div>
+      <div class="mail-usage"><b>${ready ? '已配置' : '未配置'}</b><span>今日已用 ${today} / ${limit} 封 · ${Math.round(100 * today / limit)}%</span></div>
       <progress max="${limit}" value="${Math.min(today, limit)}" aria-label="今日发信量"></progress>
       <form id="smtp-test">
         <label for="test-email">测试收件邮箱</label>
         <div class="verify-row"><input id="test-email" type="email" name="recipient" required autocomplete="off" ${ready ? '' : 'disabled placeholder="请先保存发信配置"'}>
         <button type="submit" ${ready ? '' : 'disabled'}>发测试邮件</button></div>
       </form>
-      <div class="delivery-log"><h3>最近发信</h3>${recent.length ? recent.map((r) => `<div><time>${new Date(r.ts * 1000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time><span>${esc(r.masked)}</span><b data-result="${r.status}">${{ accepted: '已提交', failed: '失败', pending: '发送中' }[r.status]}</b></div>`).join('') : '<small>暂无发信记录</small>'}</div>
+      <div class="delivery-log"><h3>最近发信
+        <select aria-label="${english ? 'Delivery status' : '发信状态'}" data-delivery>
+          <option value="">${english ? 'All' : '全部状态'}</option>
+          <option value="failed">失败</option><option value="accepted">已提交</option><option value="pending">发送中</option>
+        </select></h3><small hidden>${english ? 'No matching emails' : '暂无匹配的发信记录'}</small>${recent.length ? recent.map((r) => `<div><time>${new Date(r.ts * 1000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time><span>${esc(r.masked)}</span><b data-result="${r.status}">${{ accepted: '已提交', failed: '失败', pending: '发送中' }[r.status]}</b></div>`).join('') : '<small>暂无发信记录</small>'}</div>
     </div>
   </div>`
 }

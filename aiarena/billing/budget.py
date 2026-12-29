@@ -39,9 +39,10 @@ def update(db, fen, version, now):
 def _daily(db, first, last):
     # Sum all game states, including holds, refunds and calls received after
     # a room closed. Do not round each receipt to whole fen.
-    rows = db.execute("""SELECT day, total(actual), total(estimate), sum(missing)
+    rows = db.execute("""SELECT day, total(actual), total(estimate), sum(missing), sum(calls), sum(failed)
         FROM credit_cost WHERE day BETWEEN ? AND ? GROUP BY day""", (first, last))
-    return {d: dict(actual=a, estimate=e, missing=m, cost=round(a+e, 10)) for d,a,e,m in rows}
+    return {d: dict(actual=a, estimate=e, missing=m, cost=round(a+e, 10), calls=n, failed=f)
+            for d, a, e, m, n, f in rows}
 
 
 def blocked(db, now):
@@ -58,7 +59,8 @@ def spent(db, today):
     return round(legacy + used / 1_000_000, 6)
 
 
-def overview(db, now):
+def activity(db, now):
+    """Seven billing days for the owner landing page, without loading matches or prompts."""
     version, fen = _setting(db)
     today = day(now)
     first = today - 6
@@ -66,18 +68,25 @@ def overview(db, now):
     trend = []
     for d in range(first, today+1):
         stamp = date(1970, 1, 1) + timedelta(days=d)
-        entry = rows.get(d, dict(actual=0, estimate=0, missing=0, cost=0))
+        entry = rows.get(d, dict(actual=0, estimate=0, missing=0, cost=0, calls=0, failed=0))
         trend.append(dict(entry, label=stamp.strftime("%m/%d")))
     current = trend[-1]
     start = today * DAY - 8*3600
-    active, = db.execute("SELECT count(*) FROM credit_games WHERE status='hold'").fetchone()
     players, games = db.execute("""SELECT count(DISTINCT player), count(*)
         FROM credit_games WHERE stamp>=? AND stamp<?""", (start, start+DAY)).fetchone()
+    return dict(current, version=version, limitFen=fen, blocked=current["cost"] >= fen / 100,
+                remaining=max(0, round(fen / 100 - current["cost"], 10)), trend=trend,
+                players=players, games=games)
+
+
+def overview(db, now):
+    current = activity(db, now)
+    today = day(now)
+    start = today * DAY - 8*3600
+    active, = db.execute("SELECT count(*) FROM credit_games WHERE status='hold'").fetchone()
     claims, issued, trials = db.execute("""SELECT count(DISTINCT CASE WHEN gift>0 THEN player END),
         coalesce(sum(gift),0), count(CASE WHEN kind='grant' THEN 1 END)
         FROM credit_log WHERE stamp>=? AND stamp<? AND kind IN ('welcome','weekly','grant')""",
         (start, start+DAY)).fetchone()
-    return dict(current, version=version, limitFen=fen, blocked=current["cost"] >= fen / 100,
-                remaining=max(0, round(fen / 100 - current["cost"], 10)), trend=trend,
-                players=players, games=games, active=active, claims=claims, issued=issued,
+    return dict(current, active=active, claims=claims, issued=issued,
                 trials=trials, gift=spent(db, today))

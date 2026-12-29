@@ -231,11 +231,12 @@ function compileShell() {
   const query = tr('搜索模型或 #局号', 'Model or #match')
   return `<header>
     <h2 id="au-heading">${icon('chart')}${tr('AI 用量审计', 'AI usage audit')}</h2>
+    <button data-act="filters" aria-controls="au-filters" aria-expanded="false">${tr('筛选','Filter')}</button>
     <button data-act="charts" aria-label="${charts}" aria-expanded="true" aria-controls="au-charts">${icon('trend')}<span>${charts}</span></button>
     <button data-act="refresh" title="${tr('刷新', 'Refresh')}" aria-label="${tr('刷新', 'Refresh')}">${icon('refresh')}</button>
     <button data-act="export" aria-label="${download}" disabled>${icon('export')}<span>${download}</span></button>
   </header>
-  <form class="au-filters">
+  <form class="au-filters" id="au-filters">
     ${select('time', {
       all: tr('全部时间', 'All time'),
       today: tr('今天', 'Today'),
@@ -289,7 +290,7 @@ function compileShell() {
   </details>`
 }
 
-export function mountUsageAudit(catalog, parent, loading, usage, initial) {
+export function mountUsageAudit(catalog, parent, loading, usage, initial, view = {}) {
   const sources = new Map(catalog.map((g) => [g.id, g.title]))
   sources.set('strike', tr('格斗教练', 'Fight coach'))
   sources.set('test', tr('模型测试', 'Model test'))
@@ -316,15 +317,36 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     request,
     updated = '',
     ready = false
-  let tab = 'model',
+  let tab = view.tab ?? 'model',
     page = 0,
     scope = null,
-    sort = defaultSort('model')
-  let metric = 'total',
+    sort = view.sort ?? defaultSort(tab)
+  let metric = view.metric ?? 'total',
     points = [],
     gameGroups = [],
     ranking = [],
-    rankBy = 'model'
+    rankBy = view.rankBy ?? 'model'
+  const filterButton = $('[data-act=filters]')
+  const compact = matchMedia('(max-width: 720px)')
+  function showCharts(on) {
+    chartToggle.setAttribute('aria-expanded', String(on))
+    chartToggle.querySelector('span').textContent = on ? tr('收起图表','Hide charts') : tr('看图表','Charts')
+    chartToggle.setAttribute('aria-label',chartToggle.querySelector('span').textContent)
+    root.classList.toggle('au-compact', !on)
+    charts.hidden = !on
+  }
+  showCharts(view.charts ?? !compact.matches)
+  function filterCount() {
+    const count = ['game','provider','status','query'].filter(key=>controls[key].value).length + Number(controls.time.value!=='all')
+    filterButton.textContent = tr('筛选','Filter') + (count ? ' · ' + count : '')
+    $('.au-dates').hidden = controls.time.value !== 'custom'
+  }
+  function remember() {
+    if (!ready) return
+    Object.assign(view, { tab, metric, rankBy, sort, page:scope ? 0 : page, top:scope ? 0 : scroll.scrollTop,
+      left:scroll.scrollLeft, filters:Object.fromEntries(new FormData(form)),
+      charts:chartToggle.getAttribute('aria-expanded') === 'true' })
+  }
 
   function defaultSort(currentTab) {
     return currentTab === 'calls' || currentTab === 'day'
@@ -409,12 +431,16 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
   }
 
   async function load({ controller = new AbortController(), first } = {}) {
-    clear()
+    remember()
+    const refreshing = ready
+    request?.abort()
     request = controller
     scroll.setAttribute('aria-busy', 'true')
     $('[data-act=refresh]').setAttribute('aria-busy', 'true')
-    $('.au-metrics').innerHTML = loading.stats
-    list.innerHTML = loading.rows(6)
+    if (!refreshing) {
+      $('.au-metrics').innerHTML = loading.stats
+      list.innerHTML = loading.rows(6)
+    }
     status.textContent = tr('正在读取调用记录…', 'Loading usage…')
     try {
       const records = []
@@ -430,6 +456,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
         }
         usage.snapshot = null
         if (res.status === 403) {
+          clear()
           list.textContent = tr('登录已过期，请重新登录。', 'Session expired. Sign in again.')
           return
         }
@@ -464,9 +491,24 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
         control.value = saved
         if (control.selectedIndex < 0) control.selectedIndex = 0
       }
+      if (refreshing) remember()
+      for (const [key,value] of Object.entries(view.filters ?? {})) {
+        if (controls[key]) {
+          controls[key].value = value
+          if (controls[key].selectedIndex === -1) controls[key].selectedIndex = 0
+        }
+      }
+      filterCount()
+      scope = null
       updated = new Date().toLocaleTimeString(english ? 'en-GB' : 'zh-CN', { hour12: false })
       ready = true
       render()
+      if (view.page) {
+        page = Math.min(view.page, Math.max(0, Math.ceil(displayed.length/PAGE)-1))
+        render(false)
+      }
+      scroll.scrollTop = view.top ?? 0
+      scroll.scrollLeft = view.left ?? 0
     } catch {
       if (!controller.signal.aborted) {
         clear()
@@ -621,10 +663,12 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
       } else {
         chartToggle.hidden = false
         charts.hidden = chartToggle.getAttribute('aria-expanded') === 'false'
-        points = usageTimeline(filtered, filters.start, filters.end)
-        gameGroups = tab === 'game' ? displayed : groupCalls(filtered, 'game')
-        gameShares(games, gameGroups, gameName)
-        drawCharts()
+        if (!charts.hidden) {
+          points = usageTimeline(filtered, filters.start, filters.end)
+          gameGroups = tab === 'game' ? displayed : groupCalls(filtered, 'game')
+          gameShares(games, gameGroups, gameName)
+          drawCharts()
+        }
       }
       const totals = summarize(filtered)
       $('.au-metrics').innerHTML = metrics(totals, !scope)
@@ -687,7 +731,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
   form.onsubmit = (e) => e.preventDefault()
   function change() {
     scope = null
-    $('.au-dates').hidden = controls.time.value !== 'custom'
+    filterCount()
     render()
   }
   form.oninput = change
@@ -697,6 +741,10 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     const item = e.target.closest('button, [data-game]')
     if (!item) return
     const { act, group, tab: nextTab, measure, rank, point, game, sort: sortBy } = item.dataset
+    if (act === 'filters') {
+      filterButton.setAttribute('aria-expanded', String(form.classList.toggle('au-open')))
+      return
+    }
     if (act === 'refresh') return load()
     if (!ready) return
     if (sortBy) {
@@ -710,8 +758,16 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
       return
     }
     if (act === 'charts') {
-      charts.hidden = !charts.hidden
-      chartToggle.setAttribute('aria-expanded', String(!charts.hidden))
+      const expand = charts.hidden
+      showCharts(expand)
+      if (expand) {
+        const current = page
+        render(true)
+        if (current) {
+          page = current
+          render(false)
+        }
+      }
       scroll.scrollTop = 0
       return
     }
@@ -726,6 +782,13 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     }
     if (nextTab) {
       tab = nextTab
+      if (tab === 'calls') {
+        showCharts(false)
+        if (compact.matches) {
+          form.classList.remove('au-open')
+          filterButton.setAttribute('aria-expanded', 'false')
+        }
+      }
       sort = defaultSort(tab)
       scope = null
       return render(true, scroll.scrollTop)
@@ -753,6 +816,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
   }
   load(initial)
   return () => {
+    remember()
     clear()
     root.remove()
   }

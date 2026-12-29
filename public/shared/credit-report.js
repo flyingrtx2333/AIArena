@@ -10,7 +10,7 @@ const date = n => new Date(n * 1000).toLocaleString(english ? 'en' : 'zh-CN', {d
 const cost = r => r.calls <= r.missing ? '—' : (r.missing || r.incomplete ? '≥ ' : '') + money(r.actual + r.estimate)
 const points = n => num(n) + tr(' 分', ' cr')
 const states = {hold: tr('进行中', 'Active'), settle: tr('已结算', 'Settled'), refund: tr('已退款', 'Refunded')}
-const stat = (label, val) => '<div><small>' + label + '</small><strong>' + val + '</strong></div>'
+const stat = (label, val) => `<div><button type="button" data-breakdown><small>${label} ↘</small><strong>${val}</strong></button></div>`
 const billed = r => tr('平台实扣 ', 'Reported ') + money(r.actual) + tr(' · 估算 ', ' · Estimate ') + money(r.estimate)
 const counts = r => num(r.calls) + tr(' 次调用 · 失败 ', ' calls · Failed ') + r.failed +
   tr(' · 缺价或用量 ', ' · Unpriced ') + r.missing
@@ -62,7 +62,8 @@ function summary(d) {
       <div class="cr-meter"><i style="width:${percent}%"></i></div>
       <div class="cr-between"><span>${b.cost > limit ? warning(tr('超出 ','Over ') + cash(b.cost-limit)) :
         tr('剩余 ', 'Left ') + cash(b.remaining)}</span><small>${tr('北京时间 00:00 重置', 'Resets at 00:00 UTC+8')}</small></div>
-      <small>${billed(b)}</small>
+      <div class="cr-between"><small>${billed(b)}</small>
+        <button type="button" data-drill>${tr('今日开局明细','Games started today')} ↗</button></div>
     </section>${trend(b.trend)}</div>
     ${b.missing ? warning(b.missing + tr(' 次调用缺价或用量，未计入预算',' unpriced calls excluded')) : ''}
     ${b.blocked ? warning(tr('已暂停新开积分局，已有对局可继续','New credit games paused. Ongoing games continue.')) : ''}
@@ -270,13 +271,17 @@ function layout() {
     <div data-section="history" class="cr-samples" hidden></div>`
 }
 
-export async function creditReport(panel, api) {
+export async function creditReport(panel, api, view = {}, state) {
   panel.innerHTML = layout()
   const $ = selector => panel.querySelector(selector)
   const today = $('.cr-today'), editor = $('.cr-editor'), menu = $('.cr-top')
   const report = $('.credit-report'), history = $('.cr-samples'), notice = $('.cr-notice')
   const code = $('[name=code]'), settings = $('[data-settings]')
   let current = 1, version = 0, data, section = 'today', timer
+  if (state) Object.assign(view, {section:state, code:'', game:'', days:7, page:1})
+  code.value = view.code || ''
+  $('[name=game]').value = view.game || ''
+  $('[name=days]').value = view.days ?? 7
 
   function overview() {
     today.innerHTML = summary(data) + rates(data)
@@ -291,6 +296,7 @@ export async function creditReport(panel, api) {
         days:Number($('[name=days]').value), game:$('[name=game]').value })
       if (id !== version || !panel.isConnected) return
       current = d.page
+      Object.assign(view, {page:d.page, code:code.value, days:$('[name=days]').value, game:$('[name=game]').value})
       data = d
       overview()
       report.innerHTML = render(d)
@@ -306,7 +312,7 @@ export async function creditReport(panel, api) {
     catch (e) { history.textContent = e.message }
   }
   function select(key) {
-    section = key
+    view.section = section = key
     for (const tab of menu.querySelectorAll('[data-tab]')) tab.setAttribute('aria-pressed', String(tab.dataset.tab === key))
     for (const part of panel.querySelectorAll('[data-section]')) part.hidden = part.dataset.section !== key
     if (key === 'history') compare()
@@ -340,16 +346,32 @@ export async function creditReport(panel, api) {
   }
   for (const tab of menu.querySelectorAll('[data-tab]')) tab.onclick = () => select(tab.dataset.tab)
   settings.onclick = () => open(false)
-  today.onclick = e => { if (e.target.closest('[data-budget-edit]')) open(true) }
+  today.onclick = e => {
+    if (e.target.closest('[data-budget-edit]')) open(true)
+    if (e.target.closest('[data-drill]')) {
+      code.value = ''
+      $('[name=game]').value = ''
+      $('[name=days]').value = '1'
+      select('games')
+      load()
+    }
+  }
   for (const filter of panel.querySelectorAll('select')) filter.onchange = () => load()
   code.onkeydown = e => { if (e.key === 'Enter') load() }
   code.oninput = () => { if (!code.value) load() }
   $('[data-search]').onclick = () => load()
   report.onclick = async e => {
+    if (e.target.closest('[data-breakdown]')) {
+      const group = report.querySelector('.cr-group')
+      group.open = true
+      group.querySelector('summary').focus({preventScroll:true})
+      group.scrollIntoView({block:'nearest'})
+    }
     if (e.target.dataset.jump) {
       await load(current + Number(e.target.dataset.jump))
       report.querySelector('h3')?.scrollIntoView({block:'start'})
     }
   }
-  await load()
+  await load(view.page || 1)
+  if (panel.isConnected && view.section && view.section !== 'today') select(view.section)
 }

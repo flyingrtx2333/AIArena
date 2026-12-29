@@ -17,7 +17,7 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  padding: 20px 12px 12px;
+  padding: 18px 12px 12px;
   background: #0c0c10;
   border-right: 1px solid var(--stroke);
 }
@@ -31,12 +31,12 @@
 #login .oc-identity small, #login .oc-body small { color: var(--muted); font-size: 12px; }
 #login .oc-side button {
   display: flex;
-  height: 39px;
+  height: 34px;
   width: 100%;
   border-radius: 8px;
   padding: 0 12px;
   color: #c4c6d0;
-  margin: 0 0 4px;
+  margin: 0 0 2px;
   white-space: nowrap;
 }
 #login .oc-side #logout { margin: auto 0 0; min-height: 36px; background: transparent; color: #ffa9a9; }
@@ -237,7 +237,7 @@
 .oc-users, .of-list { margin-top: 15px; }
 .oc-user, .of-row {
   display: grid;
-  grid-template-columns: minmax(0,1fr) 110px 60px 75px 146px;
+  grid-template-columns: minmax(0,1fr) 112px 100px 76px 150px;
   gap: 12px;
   align-items: center;
   min-height: var(--oc-row);
@@ -257,33 +257,10 @@
 #login .au-filters > button { display: inline-flex; margin: 0; width: auto; height: auto; font: inherit; color: #c8c9d1; background: none; }
 #login .au-filters > button:hover { color: white; }
 @container owner (max-width: 740px) {
-  .oc-user { grid-template-columns: minmax(0,1fr) auto auto; gap: 6px 12px; padding: 10px 0; }
-  .oc-user > div:first-child { grid-column: 1 / 3; }
-  .oc-user > div:last-child { grid-column: 2 / 4; }
-  .oc-user time { grid-row: 2; font-size: 12px; color: var(--muted); }
-  .oc-user > span { grid-column: 3; grid-row: 1; text-align: right; font-size: 12px; }
-  .oc-user > span:first-of-type { padding-top: 20px; color: var(--muted); }
-  .oc-user > span:last-of-type { padding-bottom: 20px; }
   .oc-columns { display: none; }
   .oc-mobile { display: inline; }
 }
-@media (max-width: 980px) {
-  .oc-side { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 8px; padding: 0 12px; border-right: 0; border-bottom: 1px solid var(--stroke); }
-  .oc-identity { height: 44px; padding: 0; margin: 0; border: none; }
-  .oc-identity .account-face { width: 25px; }
-  .oc-identity > div { display: flex; align-items: center; gap: 8px; }
-  .oc-identity b { font-size: 14px; }
-  #login .oc-side #logout { width: auto; font-size: 12px; margin: auto 37px auto 0; padding: 0 6px; }
-  .oc-side nav { grid-column: 1/-1; grid-row: 2; overflow-x: auto; display: flex; gap: 3px; scrollbar-width: none; }
-  #login .oc-side nav [data-page] { width: auto; padding: 0 10px; height: 33px; justify-content: center; }
-  .oc-side svg { display: none; }
-}
-@media (max-width: 590px) {
-  .oc-side nav { display: flex; flex-wrap: wrap; gap: 0 3px; }
-  #login .oc-side nav button[data-page] { flex: 1 0 18%; }
-  #login .oc-side nav [data-page] { height: 30px; padding: 0 3px; font-size: 12px; }
-  .oc-room { flex-wrap: wrap; gap: 6px; padding: 8px 0; }
-}
+
 
 /* Highlights share the owner list's filters, row height and controls. */
 #login .of-tools [data-op=new] { margin-left: auto; padding-inline: 12px; white-space: nowrap; }
@@ -420,3 +397,224 @@
 }
 .oc-user > div:last-child { flex-wrap:wrap; gap:4px }
 #login .cr-link { color:var(--oc-accent); font-size:14px; padding:9px 0 }
+
+/* Owner shell: a persistent rail on desktop, a focusable drawer on small screens. */
+#login.owner-center.oc-full { width:100vw; height:100dvh; max-width:100vw; max-height:100dvh; border:0; border-radius:0 }
+#login.owner-center { --muted:var(--oc-faint); color-scheme:dark }
+#login.owner-center :is(button,a,input,select,summary):focus-visible { outline:2px solid var(--oc-accent); outline-offset:-2px }
+#login.owner-center .oc-head h2 { font-size:17px; letter-spacing:.01em }
+.oc-group { margin:16px 12px 6px; font-size:11px; font-weight:600; letter-spacing:.07em; color:#9499a9 }
+#login .oc-side [aria-current=page] { box-shadow:inset 3px 0 var(--oc-accent) }
+#login .oc-side #logout { flex-shrink:0 }
+#login .oc-window {
+  display:grid; place-items:center; position:absolute; top:10px; right:46px;
+  border:0; background:transparent; color:#c4c9d3; margin:0; width:30px; height:30px;
+  padding:0; border-radius:7px; z-index:6
+}
+#login .oc-window:hover { background:#ffffff10; color:white }
+.oc-window svg,.oc-links svg,.oc-game svg:last-child { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+#login .oc-window[data-menu-open],#login .oc-shade { display:none }
+.oc-body { --oc-field:36px; --oc-row:62px }
+#login .oc-body :is(input[type=search],.oc-filters select,.go-tools select,.mc-tools select) {
+  font:inherit; min-width:0; height:var(--oc-field); border:1px solid #ffffff21; border-radius:8px;
+  padding-inline:11px; background-color:#19191f; margin:0
+}
+#login .oc-body :is(input,select):focus { border-color:#72dec59e }
+.oc-body :is(input,select) { accent-color:var(--oc-accent) }
+#login .oc-amber { color:#f2bf74 }
+.oc-line { display:flex; gap:12px; align-items:center; margin:0 0 17px }
+.oc-line h3 { margin:0; font-size:15px }
+#login .oc-line button,#login .oc-widget h3 :is(button,a) { font-size:13px; font-weight:500; width:auto; margin-left:auto; min-height:28px; padding:0; border:0; color:var(--oc-accent); background:none }
+#login .oc-body .oc-stats { margin-bottom:25px }
+#login .oc-stats strong { font-size:clamp(23px,2.3vw,32px); letter-spacing:-.03em; font-weight:600 }
+.oc-stats > div { min-width:0; overflow-wrap:anywhere }
+.oc-stats small { line-height:1.6 }
+#login .oc-daily .oc-stats > div:nth-child(2) strong { color:var(--oc-accent) }
+.oc-body[data-view=home] .oc-split { grid-template-columns:minmax(0,1.25fr) minmax(365px,1fr); gap:22px }
+#login .oc-widget { background:#151519; border-color:var(--oc-line) }
+#login .oc-widget h3 { min-height:50px; gap:12px; font-size:14px; display:flex; flex-wrap:wrap }
+#login .oc-widget .oc-game { min-height:46px; gap:12px }
+#login .oc-game span:first-of-type { min-width:70px; text-align:left }
+#login .oc-game span:first-of-type::before,.oc-room strong::before {
+  content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor;
+  margin:0 7px 2px 0; opacity:.85
+}
+#login .oc-game svg:last-child,.oc-links svg { width:13px; color:#7c8090 }
+#login .oc-game b { font-size:14px }
+#login .oc-links button { min-height:44px; font-size:13px }
+.oc-links strong { margin-left:auto; font-weight:500; color:#c7ccda }
+.oc-bars { display:flex; gap:5px; padding:12px 13px 18px; min-height:185px; align-items:flex-end; border-top:1px solid var(--oc-line) }
+.oc-bars div { display:flex; flex:1; min-width:0; gap:7px; flex-direction:column; align-items:center }
+.oc-bars b { font-weight:500; font-size:12px }
+.oc-bars i { width:63%; max-width:30px; background:#44887f; border-radius:4px 4px 1px 1px }
+.oc-bars :last-child i,.oc-bars div:hover i { background:var(--oc-accent) }
+#login .oc-bars :last-child :is(b,small) { color:var(--oc-accent) }
+
+#login .oc-user { grid-template-columns:minmax(138px,1fr) 94px 58px 97px 42px 55px 226px; gap:10px; min-height:64px }
+#login .oc-user.oc-columns { min-height:36px }
+#login .oc-user > :nth-child(2),#login .oc-user > :nth-child(5) { text-align:right }
+#login .oc-user > :nth-child(3),#login .oc-user > :nth-child(6) { text-align:center }
+#login .oc-user:last-child,.oc-room:last-child { border-bottom:0 }
+#login .oc-user .oc-balance { color:var(--oc-accent); font-size:13px; padding:8px 0; background:transparent; font-variant-numeric:tabular-nums }
+#login .oc-user .oc-balance:hover { text-decoration:underline }
+.oc-plan { font-style:normal; color:var(--muted); font-size:12px }
+.oc-plan.is-pro { color:#f4ca80; font-weight:650 }
+.oc-user time { color:var(--muted); font-size:12px }
+.oc-user:not(.oc-columns):hover,.of-row:not(.oc-columns):hover { background:#ffffff04 }
+.oc-columns { position:sticky; top:calc(-1 * var(--oc-gap)); z-index:2 }
+.oc-wallet { background:#0c0d11; padding:14px 20px; border-left:2px solid var(--oc-accent) }
+.oc-wallet h3 { font-size:14px; margin:0 0 8px }
+.oc-wallet > div { max-height:255px; overflow:auto }
+.oc-wallet > div div { display:grid; grid-template-columns:1fr 1fr auto; border-top:1px solid var(--oc-line); padding:9px 4px; font-size:12px }
+.oc-wallet time { color:var(--muted) }
+#login .oc-wallet button { background:none; color:var(--oc-accent); padding:10px }
+#login .oc-wallet button[hidden] { display:none }
+.oc-room-row { display:grid; grid-template-columns:1.35fr 1fr .5fr .8fr .8fr .62fr; gap:10px; align-items:center; padding-inline:12px }
+#login .oc-room { min-height:68px; font-size:13px }
+.oc-room :is(b,em) { display:flex; align-items:center; min-width:0; gap:8px; font-style:normal; font-weight:500 }
+.oc-room code { color:var(--oc-faint); font:12px var(--mono) }
+.oc-room bdi { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+.oc-room svg { width:18px; height:18px; flex:none }
+.oc-room strong { font-size:12px; font-weight:500 }
+#login .oc-room .account-face { width:28px; flex:none }
+.oc-room time { font-size:12px; color:var(--muted) }
+.oc-room time i { display:none }
+#login .oc-create a { border-color:#ffffff20; background:#ffffff04; font-weight:500; font-size:13px }
+#login .oc-create a:hover { border-color:#72dec57d; color:var(--oc-accent) }
+@container owner (max-width: 970px) {
+  #login .oc-user { grid-template-columns:minmax(132px,1fr) 82px 45px 85px 32px 46px 185px; gap:5px; padding-inline:4px }
+  #login .oc-user > :last-child { gap:3px; flex-wrap:wrap }
+  #login .oc-user [data-operation]:not(.oc-balance) { padding:7px 5px }
+  .oc-room-row { grid-template-columns:1.25fr 1fr .6fr .84fr .84fr .66fr; padding-inline:5px }
+  .oc-room b { flex-wrap:wrap }
+}
+@container owner (max-width: 790px) {
+  .oc-body[data-view=home] .oc-split { grid-template-columns:1fr }
+  .oc-summary { display:contents }
+  .oc-running { grid-row:2 }
+  #login .oc-user.oc-columns, .oc-room-list .oc-columns { display:none }
+  #login .oc-user > span:last-of-type { grid-area:1 / 3; justify-self:end; font-size:12px }
+  #login .oc-user .oc-plan { grid-area:1 / 2; text-align:right }
+  #login .oc-user > div:last-child { grid-column:2/-1; justify-content:end }
+  .oc-room-row { grid-template-columns:1fr auto auto; gap:9px 10px; padding:14px 0 }
+  .oc-room b { grid-column:1/3; grid-row:1 }
+  .oc-room strong { grid-column:3; grid-row:1; text-align:right }
+  .oc-room em { grid-column:1/3; grid-row:2 }
+  .oc-room small { text-align:right }
+  .oc-room time { white-space:nowrap; font-size:11px }
+  .oc-room time:last-of-type { grid-column:2/4; text-align:right }
+  .oc-room time i { display:inline; font-style:normal; margin-right:5px; color:#9296a6 }
+}
+@media (max-width: 980px) {
+  #login .oc-window[data-menu-open] { display:grid; top:5px; left:7px; width:36px; height:36px }
+  #login .oc-window[data-expand] { display:none }
+  #login .oc-side { display:none; position:absolute; inset:0 auto 0 0; width:min(275px,82vw); z-index:12; box-shadow:10px 0 44px #0005 }
+  #login .oc-open .oc-side { display:flex }
+  #login .oc-open .oc-shade { display:block; position:absolute; inset:0; background:#0009; width:100%; z-index:11; border-radius:0 }
+  #login .oc-open .oc-window { display:none }
+  #login .oc-side nav button[data-page] { height:39px }
+}
+@media (max-width:590px) {
+  #login .oc-daily .oc-stats { gap:16px 0 }
+  .oc-line { margin-bottom:12px }
+  #login .oc-widget h3 { gap:8px; padding-inline:12px; font-size:13px }
+  #login .oc-widget .oc-game { padding-inline:12px; gap:7px }
+  #login .oc-game span:first-of-type { min-width:55px }
+  #login .oc-bars :is(b,small) { font-size:11px }
+  .oc-bars { padding-inline:6px; gap:3px }
+  #login .oc-filters { flex-wrap:wrap; gap:8px }
+  #login .oc-filters input { width:100%; flex:1 0 100%; max-width:none }
+  #login .oc-filters select { flex:1 }
+  .oc-wallet { padding-inline:8px }
+  .oc-wallet > div div { grid-template-columns:1fr auto 62px; gap:6px }
+  .oc-wallet b { text-align:right }
+}
+
+/* Controls shared across the model, publishing and account sections. */
+#login .oc-widget h3 button[data-page] { width:auto; min-height:26px; padding:0; border:none; background:none; line-height:1.4; color:var(--oc-accent) }
+#login .oc-widget h3 { padding-block:10px }
+#login .oc-user .oc-balance small { display:inline }
+#login .oc-user .oc-balance { white-space:nowrap; min-height:0; width:auto; justify-self:end; line-height:18px }
+#login .oc-room { color:inherit }
+#login .oc-room:hover b { color:var(--oc-accent) }
+#login .oc-room em { color:#d5d6df }
+#login .oc-room .oc-amber { color:#ffc37a }
+#login .oc-room-row > small { white-space:nowrap }
+#login .oc-body :is(.go-changed,.mc-enabled) {
+  padding:0 12px; height:var(--oc-field); min-width:max-content; border-radius:8px;
+  border:1px solid var(--oc-line); background:#ffffff06; color:#c1c4cd; font-size:13px
+}
+#login .oc-body :is(.go-changed,.mc-enabled):is(:hover,[aria-pressed=true]) {
+  background:#72dec519; color:var(--oc-accent); border-color:#72dec557
+}
+#login .oc-filters input { max-width:340px }
+#login .of-tools select { min-width:94px }
+#login .of-actions button { min-height:30px }
+#login .of-info .of-cover { width:90px; height:51px }
+#login .of-row:not(.oc-columns) { min-height:76px }
+#login .of-metrics { font-variant-numeric:tabular-nums }
+#login .go-tools { padding-bottom:3px }
+#login .go-header { position:sticky; top:0; background:#1b1b21; z-index:1; min-height:37px; border:none }
+#login .go-row { padding-inline:9px }
+#login .go-row[data-route]:hover { background:#ffffff04 }
+#login .go-row[data-route]:has(.go-custom) { box-shadow:inset 2px 0 #72dec58a; background:#72dec508 }
+#login .pm-connection { flex:none; min-width:0; max-height:45%; overflow:auto; border-bottom:1px solid var(--oc-line); padding:0 0 10px }
+#login .pm-connection summary { display:flex; align-items:center; min-height:30px; cursor:pointer; list-style:none }
+#login .pm-connection summary::-webkit-details-marker { display:none }
+#login .pm-connection summary span:last-child { margin-left:auto; color:var(--oc-accent); font-size:12px; white-space:nowrap }
+.pm-connection summary span:last-child::after { content:'⌄'; display:inline-block; margin-left:6px }
+.pm-connection[open] summary span:last-child::after { transform:rotate(180deg) }
+#login .pm-connection .pm-row { margin-top:8px }
+#login .pm-connection .pm-url { overflow-wrap:anywhere }
+#login .pm-model-cell .pm-probe { grid-column:2; color:var(--oc-accent); font-size:11px; overflow-wrap:anywhere; white-space:normal }
+#login .pm-model-cell .pm-probe.oc-red { color:#ffa5a0 }
+#login .pm-embedded .pm-models-table tr:hover { background:#72dec508 }
+#login .pm-embedded .pm-models-table [data-pm=test] { color:var(--oc-accent); background:#72dec510 }
+#login .pm-embedded .pm-models-table [data-pm=del]:hover { color:#ff9d9d }
+#login .pm-embedded .pm-table-scroll { border-color:var(--oc-line) }
+#login .pm-embedded .pm-pager { padding-block:3px }
+#login .oc-settings { margin-inline:auto; max-width:960px }
+#login .oc-settings .avatar-grid { gap:8px }
+#login .oc-settings .avatar-grid [aria-pressed=true] { box-shadow:0 0 0 2px #72dec534; background:#72dec51c }
+#login .oc-settings h3,#login #smtp-settings h3 { border-bottom:1px solid var(--oc-line); padding-bottom:15px; margin:0 0 18px; font-size:16px; color:inherit; font-weight:600 }
+#login .oc-settings .oc-save { margin-top:4px }
+#login #smtp-settings h3 + label { margin-top:0 }
+#login .smtp-grid .delivery-log h3 { display:flex; align-items:center; justify-content:space-between; margin:0 0 6px; font-size:14px }
+#login .smtp-grid [data-delivery] { width:auto; height:31px; margin:0; font-size:12px }
+#login .delivery-log [hidden] { display:none }
+#login .delivery-log > div { min-height:35px; border-bottom:1px solid var(--oc-line); font-size:12px }
+#login .delivery-log time { font-variant-numeric:tabular-nums; color:var(--muted) }
+#login .delivery-log > div:last-child { border:0 }
+#login .smtp-grid .smtp-activity { border-color:var(--oc-line); background:#ffffff03 }
+#login .smtp-activity .mail-usage span { font-variant-numeric:tabular-nums }
+@container owner (max-width:790px) {
+  #login .oc-user { grid-template-columns:minmax(0,1fr) auto minmax(74px,auto); grid-template-rows:19px 19px auto; gap:4px 8px; padding:12px 0 }
+  #login .oc-user > div:first-child { grid-column:1; grid-row:1 / 3; min-width:0; gap:8px }
+  #login .oc-user .oc-balance { grid-area:2 / 3; align-self:center; padding:0 }
+  #login .oc-user > span:first-of-type { grid-area:2 / 2; display:block; color:var(--muted); font-size:11px; white-space:nowrap }
+  #login .oc-user > span > .oc-mobile { display:inline }
+  #login .oc-user time { grid-area:3 / 1; font-size:11px }
+  #login .oc-user > div:last-child { grid-row:3; margin:4px 0 0 -54px; gap:4px }
+  #login .oc-user > div:last-child button { font-size:11px; padding:7px 5px }
+  #login .oc-filters { flex-wrap:wrap }
+  #login .oc-filters input { flex:1 0 100%; max-width:none }
+  #login .go-row { padding-inline:5px }
+  #login .oc-body .go-tools select { width:30% }
+  #login .oc-body .go-changed { padding-inline:7px; font-size:12px }
+  #login .oc-body .go-tools input { font-size:12px; padding-inline:6px; min-width:68px; width:0 }
+  #login .oc-body .go-tools [role=status]:empty { display:none }
+  #login .oc-body .mc-tools select { width:33%; font-size:12px }
+  #login .oc-body .mc-tools :is(input,.mc-enabled) { padding-inline:7px; font-size:12px }
+}
+@container owner (max-width:660px) {
+  .mc-tools:has(.mc-scope) { flex-wrap:wrap }
+  .mc-tools .mc-scope { flex-basis:100% }
+  #login .mc-tools .mc-scope button { flex:1 }
+  #login .oc-settings { max-width:460px }
+  #login .oc-settings h3,#login #smtp-settings h3 { margin-bottom:12px; padding-block:6px 10px }
+  #login .oc-room { padding-inline:0 }
+  #login .oc-settings form + form { padding-top:18px; margin-top:10px }
+  #login .oc-settings .avatar-grid { gap:4px }
+  #login .of-tools select { min-width:0 }
+  #login .of-tools [data-op=new] { padding-inline:8px }
+}

@@ -1,3 +1,4 @@
+import { english } from './locale.js'
 import { escHtml as esc } from './providers-modal.js'
 import { confirmAction } from './dialog.js'
 import { revealCovers } from './navigation.js'
@@ -10,11 +11,16 @@ function cover(f, staged = false) {
   return `<img class="of-cover" src="${src}" alt="" width="80" height="45" loading="lazy">`
 }
 
-export async function mountFilms(panel, api, data) {
+export async function mountFilms(panel, api, data, view = {}) {
   if (!panel.isConnected) return
   panel.innerHTML = `<div class="oc-filters of-tools">
     <input type="search" placeholder="搜索集锦" title="搜索标题、游戏或期数" aria-label="搜索集锦">
     <select aria-label="上架状态"><option value="">全部状态</option><option value="show">已上架</option><option value="hide">已下架</option></select>
+    <select class="of-order" aria-label="${english ? 'Sort videos' : '集锦排序'}">
+      <option value="">${english ? 'Default order' : '默认排序'}</option>
+      <option value="day">${english ? 'Last 24 hours' : '近 24 小时'} ↓</option>
+      <option value="plays">${english ? 'All views' : '总播放量'} ↓</option>
+    </select>
     <button type="button" data-op="new">新增集锦</button></div>
     <div class="of-editor"></div><div class="of-message" role="status"></div>
     <div class="of-list"><div class="of-row oc-columns">
@@ -24,10 +30,17 @@ export async function mountFilms(panel, api, data) {
   const list = find('.of-items'), editor = find('.of-editor'), message = find('.of-message')
   const query = find('input'), filter = find('select')
   const button = (op, label) => `<button type="button" data-op="${op}"${op === 'delete' ? ' class="oc-red"' : ''}>${label}</button>`
+  query.value = view.query || ''
+  filter.value = view.filter || ''
+  const order = find('.of-order')
+  order.value = view.order || ''
+  order.onchange = render
   function render() {
+    Object.assign(view,{query:query.value,filter:filter.value,order:order.value})
     const term = query.value.trim().toLowerCase()
     const rows = data.films.filter(f => (!filter.value || filter.value === (f.hidden ? 'hide' : 'show')) &&
       [f.title, f.game, f.episode, f.id].join(' ').toLowerCase().includes(term))
+    if (order.value) rows.sort((a,b)=>b[order.value]-a[order.value])
     list.innerHTML = rows.map(f => `<article class="of-row" data-film="${esc(f.id)}">
       <div class="of-info">${cover(f)}<div>
         <b title="${esc(f.title)}" translate="no">${esc(f.title)}</b>

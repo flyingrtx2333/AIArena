@@ -584,3 +584,38 @@
   font-size: 10px;
   line-height: 1.35;
 }
+
+/* Reserve the owner window controls even while the audit replaces the pane. */
+#usage-audit header { min-height:51px; padding-right:87px }
+#usage-audit h2 { font-size:17px }
+#usage-audit [data-act=filters] { display:none }
+#usage-audit header button { border-radius:7px }
+#usage-audit .au-tabs button[aria-pressed=true] { color:var(--au-accent) }
+#usage-audit .au-tabs { scrollbar-width:thin }
+#usage-audit.au-compact .au-metrics { margin-block:10px }
+#usage-audit.au-compact .au-metrics b { font-size:20px }
+#usage-audit.au-compact .au-metrics > div > small:not(:has(.au-warn,.au-error)) { display:none }
+#usage-audit .au-list tbody tr:hover { background:#72dec508 }
+@media (max-width:980px) {
+  #usage-audit header { padding:5px 48px; min-height:46px; gap:4px }
+  #usage-audit h2 svg { display:none }
+}
+@media (max-width:720px) {
+  #usage-audit header { gap:1px }
+  #usage-audit h2 { white-space:nowrap; font-size:15px }
+  #usage-audit .au-filters:not(.au-open) { display:none }
+  #usage-audit [data-act=filters] { display:inline-flex; padding-inline:7px; font-size:12px; white-space:nowrap }
+  #usage-audit header button[aria-expanded=true] { color:var(--au-accent); background:#72dec516 }
+  #usage-audit.au-compact .au-metrics { row-gap:10px; margin-block:16px 10px }
+  #usage-audit .au-tabs { gap:14px }
+  #usage-audit [data-act=charts] span { display:inline; font-size:12px }
+  #usage-audit [data-act=charts] { padding-inline:5px }
+  #usage-audit [data-act=charts] svg { display:none }
+}
+@media (max-width:365px) {
+  #usage-audit [data-act=charts] span { display:none }
+  #usage-audit [data-act=charts] svg { display:block }
+  #usage-audit h2 { font-size:14px }
+  #usage-audit header button { min-width:27px }
+  #usage-audit [data-act=filters] { padding-inline:2px }
+}

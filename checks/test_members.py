@@ -422,6 +422,10 @@ class MembersTest(unittest.TestCase):
         self.assertEqual(
             set(result["users"][0]), {"id", "name", "avatar", "email", "created", "suspended", "devices"}
         )
+        for sort in ("old", "sessions", "new"):
+            self.assertEqual(self.apply("users", admin, sort=sort)["users"][0]["id"], player["id"])
+        with self.assertRaisesRegex(ValueError, "排序"):
+            self.apply("users", admin, sort="unsupported")
         self.apply("users", admin, operation="revoke", id=player["id"])
         self.assertIsNone(self.me())
         self.apply("login", email=EMAIL, password=PASS)

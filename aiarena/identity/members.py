@@ -422,6 +422,10 @@ class Members:
                 AND (?3='all' OR (?3='enabled' AND b.player IS NULL)
                      OR (?3='suspended' AND b.player IS NOT NULL)
                      OR (?3='signedIn' AND s.devices>0))"""
+            order = {"new": "p.created DESC", "old": "p.created ASC",
+                     "sessions": "coalesce(s.devices, 0) DESC, p.created DESC"}.get(owner.text(body.get("sort")) or "new")
+            if not order:
+                raise ValueError("无效的用户排序")
             args = (now, query, state)
             found = db.execute("SELECT count(*) " + selection, args).fetchone()[0]
             size = 20
@@ -431,7 +435,7 @@ class Members:
                 coalesce(s.devices,0) AS devices,
                 substr(p.email,1,1) || '***' || substr(p.email,instr(p.email,'@')) AS email """
                 + selection
-                + " ORDER BY p.created DESC,p.id LIMIT ?4 OFFSET ?5",
+                + f" ORDER BY {order},p.id LIMIT ?4 OFFSET ?5",
                 (*args, size, (page - 1) * size),
             )
             return dict(
