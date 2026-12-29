@@ -9,10 +9,11 @@
 ## 本版范围
 
 - 钢铁防线的公开观赛、已结算回合回放、倍速、逐步播放、击毁跳转、前后台切换与横屏。支持炮口闪光、弹道反弹、左右声像与击毁慢镜，旧局从轨迹转折推断反弹点。画面根据存档中的运动采样插值，胜负直接读取服务端数据。
+- [人物动画](Arena/Shared/Actors/StagePortrait.swift)和[钢铁防线](Arena/Games/Tank/TankDisplay.swift)复用 21 套分层人物资源，由 Metal 按显示区域的像素尺寸绘制。缺少分层资源时使用帧图或头像。[回放时钟](Arena/Shared/Playback/GameFrameClock.swift)根据屏幕、低电量模式、温度和「减弱动态效果」调节刷新率，最高 120 Hz。
 - [大厅](Arena/Features/Lobby/Lobby.swift)用 SwiftUI 实现。左右滑动场景或点游戏栏切换，右上角四格图标打开全部游戏。全站和分游戏榜单、最近完赛回放、集锦取自[公开大厅](https://arena.flyingrtx.com/api/hub/summary)。首屏按每款游戏最多 12 场展示最近对局。首页展示最新三部集锦，点「全部」进入回放页；回放页提供「历史记录」与「精彩集锦」两个入口，集锦列表和远端封面随公开接口刷新，无需为新视频重新发版。
 - 大厅游戏卡片和观赛工具栏的时钟图标打开[历史对局](Arena/Features/History/HistoryDialog.swift)。[完整对局列表](Arena/Features/History/MatchHistory.swift)通过 `/api/hub/history?details=1` 一次读取公开索引和战果。旧版服务缺少游戏明细时，每批最多并行补取三款游戏的公开状态。当前局置顶，可以按完赛状态筛选、按模型名和种子搜索，用 `#6` 精确查找第 6 局。展开一局可看各席战果。观赛中切换对局从头开始。大厅的历史搜索、单游戏历史和排行榜跳转沿用同一份续看进度。加载失败时提供已有记录和重试按钮。
 - [通用弹窗](Arena/Shared/Components/ArenaDialog.swift)用于历史、战绩榜、游戏目录、席位、视角、角色、倍速、确认及加载错误。打开观赛弹窗时暂停，正常关闭时恢复此前的播放状态。狼人杀公开视角和军棋单军视角下，当前局的胜负和席位统计不会在弹窗中提前显示，战绩榜也排除该局。费用估算和站主管理操作未接入。使用 `node ios/Tools/render_lobby.cjs --logos-only` 可从仓库内的网页标志生成原生图标。
-- [游戏目录](Arena/Core/Catalog.swift)和[观赛控制](Arena/Shared/Playback/Theater.swift)只路由到本机 Swift 视图。官网 HTTPS 链接用于分享与接收系统跳转。运行时不加载 HTML、不执行脚本，也没有浏览器兜底。站主专用的巅峰格斗和未上线的国际象棋未纳入游客目录。
+- [游戏目录](Arena/Core/Catalog.swift)和[观赛控制](Arena/Shared/Playback/Theater.swift)只路由到本机 Swift 视图。官网 HTTPS 链接用于分享与接收系统跳转。运行时不加载网页或远程脚本。JavaScriptCore 执行随包分发的人物动作代码。站主专用的巅峰格斗和未上线的国际象棋未纳入游客目录。
 - [对局接口](Arena/Networking/MatchService.swift)读取公开 JSON，按游戏、局号、开局时间和回合缓存。集锦通过 [FilmStream](Arena/Networking/FilmStream.swift) 分段读取 MP4，交给系统播放器。短期媒体地址和军棋会话只在内存里使用。收藏和续看沿用前两版的本机键。
 - [狼人杀](Arena/Games/Mafia/Council.swift)按完整时间线保存进度与末节点。已看完的对局可重新观看。第 6 局含开局共 58 个节点。[回放时序](Arena/Games/Mafia/CouncilDirector.swift)把一个节点内的多个事件依次播放，例如先计票、再放逐、最后才轮到遗言。行动前使用上阶段的座次和状态，生死、验人结果与实录在相应事件生效时更新。公开视角剔除秘密行动。
 - [圆桌镜头](Arena/Games/Mafia/CouncilStage.swift)与[技能动画](Arena/Games/Mafia/CouncilEffects.swift)共用坐标，先交代行动人和目标，再对关键动作推近、拉回。自动运镜覆盖首轮密议、发言、关键技能与遗言。点摄像机可固定全景，系统“减弱动态效果”会关闭推镜。点下方回转箭头重播当前节点，点人物可暂停查看历史。拖动进度条后显示动作结果，点播放从本段开头开始。播放中暂停则保留当前画面。“下一步”只播放一个完整节点，续看自动从保存的节点开始。
@@ -76,6 +77,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
+
+## TestFlight 1.0 (25)
+
+2026-12-29 从提交 `8022498` 构建。狼人杀、俄罗斯方块和四国军棋使用与钢铁防线相同的分层人物资源。四款游戏均支持高刷新率，暂停、变速和切换对局时同步更新角色动作。
+
+91 项单元测试和 4 项模拟器界面测试通过。发布前用独立测试包在 iPhone 16 Pro Max 上测量离线回放中人物图层的实际呈现时间。每段预热 2 秒、采样 3 秒，狼人杀全景为 119 FPS、双人特写为 120 FPS，俄罗斯方块为 116.7 FPS，四国军棋四个常驻席位为 116.3 FPS。长时间直播及 TestFlight 安装版仍待真机验收。
+
+Apple 交付编号 `80f5ef41-b2ba-4aa8-a501-3ec6a423c136`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。已核对中英文测试说明，内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。记录见 `build/TestFlight-1.0-25/testflight.json`。
 
 ## TestFlight 1.0 (24)
 
