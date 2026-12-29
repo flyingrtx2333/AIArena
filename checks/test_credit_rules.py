@@ -62,16 +62,19 @@ class CreditRules(unittest.TestCase):
 
     def test_usage_cap_and_price_are_checked_at_start(self):
         route = "tencent|hy4-flash"
+        seat = "xiaoyu@" + route
+        bindings = {"xiaoyu": {"route": route, "open": True}}
         room = dict(id="test", game="mafia", phase="lobby", matchTag="match",
-                    creator="one", manager="player:one", models={"B": route})
+                    creator="one", manager="player:one", models={"B": seat})
         wallet.read(self.db, "one", "claim")
         now = 1900000000
-        with patch.dict("aiarena.billing.pricing.MODELS", {route: "test"}):
+        with (patch.dict("aiarena.billing.pricing.MODELS", {route: "test"}),
+              patch("aiarena.models.catalog.public_cast", return_value=bindings)):
             self.edit(giftLimit=0)
             with self.assertRaisesRegex(ValueError, "额度"):
-                wallet.reserve(self.db, room, [route], wallet.rules(self.db)["version"], now)
+                wallet.reserve(self.db, room, [seat], wallet.rules(self.db)["version"], now)
             self.edit(giftLimit=20, packFen=4500, basicRate=300)
-            wallet.reserve(self.db, room, [route], wallet.rules(self.db)["version"], now)
+            wallet.reserve(self.db, room, [seat], wallet.rules(self.db)["version"], now)
         room["charge"] = "metered"
         self.edit(giftLimit=40, packFen=1800, basicRate=400)
         wallet.meter(self.db, room, route, dict(input=0, output=50000))

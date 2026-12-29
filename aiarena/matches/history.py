@@ -14,7 +14,7 @@ from operator import itemgetter
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from aiarena.models.model_names import CAST, family
+from aiarena.models.model_names import CAST, PUBLIC_CAST, family
 from aiarena.paths import PUBLIC
 
 PAGE_SIZE = 15
@@ -127,6 +127,8 @@ def search(rows, query, games, *, status="", model="", start=None, end=None):
 
 @lru_cache(maxsize=512)
 def model_label(name, english):
+    if name in PUBLIC_CAST:
+        return PUBLIC_CAST[name]
     label = name
     if name == "真人":
         label = "Human" if english else name

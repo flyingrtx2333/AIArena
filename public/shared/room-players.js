@@ -14,6 +14,9 @@ export function roomPlayers(seats) {
   const free = new Set([...humanCast, ...localCast].filter((art) => !taken.has(art)))
   return Object.fromEntries(
     Object.entries(seats).map(([seat, p], i) => {
+      if (!p.human && p.avatar === 'unassigned') {
+        return [seat, {...p, art:p.avatar, brand:'', detail:p.model === 'local' ? '本地模拟' : '待选形象'}]
+      }
       // A photo is used on badges only. Animated seats still need a real character sheet.
       const preset = avatars.includes(p.avatar) ? p.avatar : null
       const preferred = p.human ? humanCast[i] : localCast[i]

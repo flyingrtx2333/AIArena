@@ -69,6 +69,16 @@ def _models(room):
         options.update(pricing.routes(room))
         return options
     options.update({k: v for k, v in MODELS.copy().items() if "|" in k})
+    if room["game"] in pricing.GAMES:
+        actors = list(pricing.cast_routes(owner=True))
+        if room["phase"] != "lobby":
+            # Owner rooms also retain their selected character after rebinding.
+            actors.extend(k for k in room.get("models", {}).values()
+                          if model_names.stand_in(k) in model_names.PUBLIC_CAST)
+        for key in actors:
+            route = model_names.route_key(key)
+            if route in options:
+                options[key] = options[route]
     return options
 
 

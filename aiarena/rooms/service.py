@@ -138,6 +138,9 @@ def _lobby(room):
 def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=None, db=None):
     game = GAMES[room["game"]]
     models = _desk(room)
+    # A saved lineup may refer to a retired character or an earlier binding.
+    # Keep the private assignment for revalidation, hide it in the lobby.
+    offered = pricing.routes(room) if room["phase"] == "lobby" and pricing.payer(room) else None
     site_owner = _is_site_owner(room, seat)
     cast = (room.get("state") or {}).get("_cast")
     if cast:
@@ -166,6 +169,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 "byCode": s in room.get("code_seats", {}),
                 "ready": False,
             }
+        elif offered is not None and models[s] not in offered and models[s] != "local":
+            seats[s] = {"name": "待选形象", "human": False, "model": "", "avatar": "unassigned"}
         else:
             seats[s] = {
                 "name": names[s],
@@ -179,6 +184,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 seats[s]["avatar"] = actor
                 if not site_owner:
                     seats[s]["model"] = actor
+            elif models[s] == "local" and pricing.payer(room):
+                seats[s]["avatar"] = "unassigned"
         seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
         if m and m["id"] == _host(room):
             seats[s]["host"] = True
@@ -256,7 +263,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
     if data["owner"] and db is not None and (payer := pricing.payer(room)):
         if room["phase"] == "lobby":
             info = wallet.balance(db, payer)
-            enabled = pricing.routes(room)
+            enabled = offered
             offers = pricing.menu(room, enabled, wallet.rules(db))
             keys = [*models.values(), *(room["models"][s] for s in room.get("code_seats", {}))]
             quote = wallet.quote(db, room, keys, info, int(time.time()))

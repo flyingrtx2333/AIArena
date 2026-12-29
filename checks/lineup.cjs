@@ -370,7 +370,9 @@ async function checkNonOwnerPicker(page) {
       const picker = createModelPicker('non-owner-picker-check')
       const opts = {
         title: '选择模型',
+        offers: { xiaoyu:{brand:'xiaoyu', rate:100, pro:false}, claude:{brand:'claude', rate:100, pro:false} },
         models: {
+          xiaoyu:'小雨', xiaobai:'小白', claude:'Claude',
           'openai|gpt-6-luna': 'OpenAI / gpt-6-luna',
           'flyingrtx|volcengine_ark:hy4-flash': 'FlyingRTX / volcengine_ark:hy4-flash',
           'claude@openai|gpt-6-luna': 'OpenAI / gpt-6-luna',
@@ -401,23 +403,21 @@ async function checkNonOwnerPicker(page) {
     for (const secret of ['提供商', 'FlyingRTX', '火山方舟', 'OpenRouter', 'gpt-6-luna', 'hy4-flash', 'deepseek-v4.1-flash-1214', '代演']) {
       assert(!exposed.includes(secret), `non-owner (${mode}) exposed: ${secret}`)
     }
-    for (const visible of ['DeepSeek', 'Claude', 'OpenAI', '本地启发式引擎']) {
+    for (const visible of ['小雨', '本地启发式引擎']) {
       assert(exposed.includes(visible), `non-owner (${mode}) missing: ${visible}`)
     }
     const search = picker.locator('.mp-search')
-    for (const hidden of ['火山方舟', 'gpt-6-luna', 'OpenRouter']) {
+    for (const hidden of ['火山方舟', 'gpt-6-luna', 'OpenRouter', '小白', 'Claude', '蓝色大肥鱼']) {
       await search.fill(hidden)
       assert.equal(await picker.locator('.mp-m-btn').count(), 0, `non-owner (${mode}) matched hidden: ${hidden}`)
     }
-    await search.fill('蓝色大肥鱼')
-    assert.equal(await picker.locator('.mp-m-btn').count(), 1)
-    await search.fill('Claude')
+    await search.fill('小雨')
     assert.equal(await picker.locator('.mp-m-btn').count(), 1)
     await picker.locator('.mp-m-btn').first().click()
     await picker.waitFor({state:'hidden'})
-    assert.equal(await page.evaluate(() => window.__nonOwnerPicked), 'claude@openai|gpt-6-luna')
+    assert.equal(await page.evaluate(() => window.__nonOwnerPicked), 'xiaoyu')
   }
-  console.log('PASS non-owner picker hides providers, model IDs, stand-ins and prices')
+  console.log('PASS non-owner picker only accepts offered public characters')
 }
 
 async function run() {
@@ -425,7 +425,8 @@ async function run() {
   await once(listener, 'listening')
   const port = listener.address().port
   listener.close()
-  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'arena-lineup-'))
+  fs.mkdirSync('.worktrees', {recursive:true})
+  const tmp = fs.mkdtempSync(path.resolve('.worktrees/arena-lineup-'))
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('ORBIT_')))
   Object.assign(env, {
     ORBIT_PACK: process.argv.includes('--pack') ? '1' : '0',

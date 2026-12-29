@@ -3,6 +3,8 @@ import json
 import os
 import time
 
+from aiarena.models.model_names import route_key
+
 from . import budget, pricing
 from .budget import DAY, day
 
@@ -198,7 +200,7 @@ def reserve(db, room, keys, confirmed, now):
     policy = rules(db)
     db.execute("INSERT INTO credit_games VALUES(?,?,?,?,?,0,0,?, 'hold')",
                (mid, player, room["id"], room["game"], now, info["until"]))
-    cloud = [k for k in keys if k and k != "local"]
+    cloud = [route_key(k) for k in keys if k and k != "local"]
     db.execute("INSERT INTO credit_lineups VALUES(?,?,?,?,?,?)",
                (mid, room.get("code"), len(room["models"]), json.dumps(cloud),
                 policy["packFen"], pricing.PACK_POINTS))
@@ -253,6 +255,7 @@ def settle(db, room, now):
 
 
 def meter(db, room, model, row):
+    model = route_key(model)
     kind, amount = pricing.cost(model, row)
     if room.get("charge") == "metered":
         from .usage import debit

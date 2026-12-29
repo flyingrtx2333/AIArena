@@ -6,7 +6,7 @@ import { replayLink } from './replay.js'
 import { roomPlayers } from './room-players.js'
 import { escHtml, modelLogoSvg, shortModelName } from './providers-modal.js'
 import { fillHistoryCosts } from './history-costs.js'
-import { modelSearchTerms } from './model-names.js'
+import { characters, modelSearchTerms } from './model-names.js'
 
 const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
@@ -75,7 +75,7 @@ export function createMatchHistory({ game, colors, status, act }) {
   const unit = isMafia ? '天' : mystery ? '阶段' : junqi || sanguo ? '步' : '回合'
   let filter = 'all'
   let busy = false
-  const label = (key) => (!key || key === 'local' ? '本地启发式' : status().models?.[key] || key.split('|').pop())
+  const label = (key) => (!key || key === 'local' ? '本地启发式' : characters[key]?.publicName || status().models?.[key] || key.split('|').pop())
 
   head.querySelectorAll('.mh-tabs, .mh-search').forEach((node) => node.remove())
   const bar = document.createElement('div')
@@ -116,10 +116,12 @@ export function createMatchHistory({ game, colors, status, act }) {
       } else {
         glyph = icon('person')
       }
+    } else if (characters[key]?.publicName) {
+      glyph = `<i class="mh-avatar" aria-hidden="true" style="${avatarStyle(key)}"></i>`
     } else {
       glyph = key === 'local' ? icon('local') : modelLogoSvg(text)
     }
-    const sub = nickname && !isHuman && key && key !== 'local' && short && short.toLowerCase() !== nickname.toLowerCase()
+    const sub = nickname && !isHuman && key && !characters[key]?.publicName && key !== 'local' && short && short.toLowerCase() !== nickname.toLowerCase()
       ? `<span class="mh-sub">${escHtml(short)}</span>`
       : ''
     return `${glyph}<span class="mh-name" title="${escHtml(isHuman ? nickname || '真人' : text)}">${escHtml(nickname || short)}</span>${sub}`

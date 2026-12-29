@@ -7,9 +7,9 @@ from unittest.mock import patch
 from aiarena.lobby.leaderboard import leaderboard
 from aiarena.models import catalog, characters, connections, model_names, usage_audit
 from aiarena.rooms import service as rooms
-from checks.test_mafia_dark import seats, table
+from checks.test_mafia_dark import seats
 from checks.test_mafia_protocol import LUNA, reply
-from games.mafia import ai, forum, runner
+from games.mafia import ai, engine, forum, runner
 from games.tank import runner as tank
 
 CLAUDE = "claude@" + LUNA
@@ -52,8 +52,37 @@ class Standins(unittest.TestCase):
         self.assertEqual(model_names.character(CLAUDE), "claude")
         self.assertEqual(model_names.route_key("openrouter|org/a@v2"), "openrouter|org/a@v2")
 
+    def test_public_and_internal_bindings_are_independent(self):
+        from aiarena.billing import pricing
+
+        owner = {"game": "mafia", "phase": "lobby"}
+        first = catalog.set_public_actor("xiaoyu", LUNA, False, None)
+        key = "xiaoyu@" + LUNA
+        self.assertEqual(pricing.cast_routes(), {})
+        self.assertIn(key, rooms._models(owner))
+        self.assertIn(CLAUDE, rooms._models(owner))
+        with self.assertRaisesRegex(ValueError, "别处"):
+            catalog.set_public_actor("xiaoyu", LUNA, True, None)
+        for bad in [("claude", LUNA, True), ("xiaoyu", CLAUDE, True), ("xiaoyu", LUNA, "yes")]:
+            with self.assertRaises(ValueError):
+                catalog.set_public_actor(*bad, first)
+        with self.assertRaises(ValueError):
+            catalog.set_standin("xiaoyu", LUNA, "")
+        current = catalog.set_public_actor("xiaoyu", LUNA, True, first)
+        catalog._read_public.cache_clear()
+        self.assertEqual(pricing.cast_routes(), {key: "xiaoyu"})
+        self.assertEqual(catalog.standins(), {"claude": LUNA})
+        self.assertNotIn("test-token", catalog._public_path().read_text())
+        connections.set_enabled("openai", "gpt-6-luna", False)
+        catalog.refresh([LUNA])
+        self.assertFalse(pricing.cast_routes())
+        self.assertNotIn(key, rooms._models(owner))
+        catalog.set_public_actor("xiaoyu", "", False, current)
+        self.assertFalse(catalog.public_cast())
+
     def test_mafia_prompt_transport_and_billing(self):
-        state = table()
+        # table() has already pinned a local cast before the test assigns models.
+        state = engine.standard(17, engine.default_seats(8))
         me, other = seats(state, "villager")[:2]
         wolf, ally = seats(state, "wolf")[:2]
         state.update(phase="day_vote", pk=[wolf, ally])
@@ -106,11 +135,11 @@ class Standins(unittest.TestCase):
         self.addCleanup(game.db.close)
         lineup = {"A": LUNA, "B": CLAUDE}
         mid = game.create(28, lineup)
-        game._record_call(mid, 1, "B", dict(model=CLAUDE, thought="", response="{}", failed="", seconds=1))
+        game._record_call(mid, 1, "B", dict(model=CLAUDE, thought="", response='{"move":"stay"}', failed="", seconds=1))
         call = game.calls(mid)[0]
         self.assertEqual((call["model"], call["cast_model"]), (LUNA, CLAUDE))
-        self.assertEqual(game._pending(mid, 1, lineup)["B"]["model"], CLAUDE)
-        self.assertFalse(game._pending(mid, 1, {"B": LUNA}))
+        self.assertEqual(game._resume_calls(mid, 1, lineup)[0]["B"]["model"], CLAUDE)
+        self.assertFalse(game._resume_calls(mid, 1, {"B": LUNA})[0])
         match = dict(config={"models": lineup}, winner="B")
         rows = leaderboard({"tank": [match]}, catalog.MODELS, {"tank": {LUNA: 135}})
         self.assertEqual([(r["model_key"], r["matches"], r["wins"], r["tokens"]) for r in rows],

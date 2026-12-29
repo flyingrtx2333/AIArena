@@ -3,19 +3,21 @@ import { createActorRenderer } from '/shared/actors/renderer.js'
 import { dialogue } from '/shared/actors/performance.js'
 import { avatars } from './avatars.js'
 import { upstreamVendors } from './model-text.js'
-import { characters, family } from './model-names.js'
+import { characters, family, publicCast } from './model-names.js'
 import { portraitFor, reduced } from './portraits.js'
 import { describeModel, escHtml as esc, providerIconSvg, showModelPrices } from './providers-modal.js'
 import { envelope, voicePreset } from './voice.js'
 import { mountSample } from './owner-voice.js'
+import { expressionControls, mountExpressions } from './owner-expressions.js'
 import { english } from './locale.js'
 
+const color = key => characters[key]?.color || BRAND_COLORS[key] || '#ffbe86'
 const label = key => key === 'openai' ? 'GPT' : key === 'mimo' ? '小米 MiMo' : BRAND_META[key].label
 const count = (n, zh, en) => english ? n + ' ' + en + (n === 1 ? '' : 's') : n + ' ' + zh
 
 // Collect saved IDs, including disabled ones with persisted options. A downloaded
 // vendor catalog is not a binding. Never collapse distinct providers or ID suffixes.
-function catalog({ profiles, models }, order, bindings) {
+function catalog({ profiles, models }, order, bindings, external, traits) {
   // Resolve the primary in game order before applying either display filter.
   const rank = new Map(Object.keys(models).map((key, i) => [key, i]))
   const rows = new Map(avatars.map(key => [key, {
@@ -40,6 +42,16 @@ function catalog({ profiles, models }, order, bindings) {
   }
   const enabled = new Map([...rows.values(), missing].flatMap(row =>
     row.models.filter(m => m.enabled && rank.has(m.full)).map(m => [m.full, m])))
+  if (external) {
+    return publicCast.map(key => {
+      const config = traits.publicCast?.[key]
+      const binding = config?.route || ''
+      const standin = enabled.get(binding)
+      const tier = standin && traits.tiers?.[binding]
+      return {key, name:characters[key].publicName, ...voicePreset(key), external:true,
+        binding, standin, tier, opened:!!config?.open, options:[...enabled.values()], models:[]}
+    })
+  }
   for (const row of rows.values()) {
     row.binding = bindings[row.key] || ''
     row.standin = enabled.get(row.binding)
@@ -63,13 +75,19 @@ function mountPreview(panel, key) {
   function wake() {
     if (!stopped && !frame && !document.hidden) frame = requestAnimationFrame(paint)
   }
+  const expressions = mountExpressions(panel, actor, idle, wake)
+  const expand = panel.querySelector('.mc-expand')
+  expand.addEventListener('click', () => {
+    if (expand.getAttribute('aria-expanded') === 'false') expressions.collapse()
+  })
   function paint(now) {
     frame = 0
     if (document.hidden || stopped) return
-    if (!reduced.matches) {
+    if (!reduced.matches || expressions.playing) {
       preview ??= createActorRenderer()
       preview.prepareActors([key], wake)
       if (!preview.needsFallback(key)) {
+        if (actor.viewport) expressions.advance(now)
         preview.renderActors([actor], now, canvas.width)
         ctx.clearRect(0, 0, canvas.width, canvas.height)
         if (preview.drawActor(ctx, actor, 0, 0, canvas.width, canvas.height)) {
@@ -78,7 +96,7 @@ function mountPreview(panel, key) {
           wake()
           return
         }
-      }
+      } else expressions.fallback()
     }
     still.hidden = false
     canvas.hidden = true
@@ -86,6 +104,7 @@ function mountPreview(panel, key) {
   const dispose = mountSample(panel.querySelector('[data-play]'), panel.querySelector('[role=status]'),
     () => ({actor:key}), {
       onStart(ctx, buffer, signal) {
+        expressions.reset()
         const start = ctx.currentTime
         const line = dialogue('等一下，这一步我可不让你。轮到你啦！', buffer.duration, {expression:'smug'})
         line.duration = buffer.duration
@@ -110,7 +129,7 @@ function mountPreview(panel, key) {
 
 function heading({key, name, voice, style}) {
   return key ? `<div class="mc-preview">
-    <div class="mc-stage" style="--tint:${BRAND_COLORS[key]}">
+    <div class="mc-stage" style="--tint:${color(key)}">
       <img alt="" src="/shared/actors/faces/${key}.webp">
       <canvas hidden width="544" height="737" aria-hidden="true"></canvas>
       <strong translate="no">${brandSvg(key,'mc-logo')}${esc(name)}</strong>
@@ -118,6 +137,7 @@ function heading({key, name, voice, style}) {
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
       </button>
     </div>
+    ${expressionControls()}
     <div class="mc-sample">
       <div><span>声线</span> <b translate="no">${voice[0].toUpperCase()+voice.slice(1)}</b><small>${esc(style)}</small></div>
       <button data-page="models" data-state="qwen-tts">千问 TTS</button>
@@ -139,9 +159,10 @@ function heading({key, name, voice, style}) {
     </div>` : `<strong>${name}</strong>`
 }
 
-function tile({ key, name, models, primary, standin, binding }) {
+function tile({ key, name, models, primary, standin, binding, external, tier, opened }) {
   const route = !key && models.length === 1 && models[0].enabled ? models[0] : standin || primary
-  const status = !key && models.length > 1 ? count(models.length, '个模型配置', 'configuration')
+  const status = external ? (binding ? (english ? 'Model disabled' : '模型已停用') : (english ? 'Choose a model' : '待选模型'))
+    : !key && models.length > 1 ? count(models.length, '个模型配置', 'configuration')
     : models.length ? '未启用' : '未配置'
   const info = route ? `<span class="mc-provider">
       ${providerIconSvg(route.logo || route.provider)}
@@ -150,14 +171,18 @@ function tile({ key, name, models, primary, standin, binding }) {
     </span>
     <span class="mc-model" translate="no">${esc(route.model)}</span>`
     : `<span class="mc-inactive">${status}</span>`
-  return `<button data-actor="${key}" style="--tint:${BRAND_COLORS[key] || '#ffbe86'}"
+  const live = opened && tier
+  const badge = external
+    ? `<small class="mc-badge ${live ? 'mc-live' : 'mc-closed'}">${live ? (english ? 'Open' : '已开放') : (english ? 'Closed' : '未开放')}</small>`
+    : binding ? `<small class="mc-badge">${standin
+      ? (english ? 'Via' : '代演') : (english ? 'Offline' : '代演已停用')}</small>` : ''
+  return `<button data-actor="${key}" style="--tint:${color(key)}"
       ${route ? `title="${esc(route.label + ' · ' + route.id)}"` : ''}>
     ${key ? `<img src="/shared/actors/faces/${key}.webp" alt="">` : '<b aria-hidden="true">?</b>'}
-    <span class="mc-info"><strong translate="no">${esc(name)}${binding ? `<small class="mc-badge">${standin
-      ? (english ? 'Via' : '代演') : (english ? 'Offline' : '代演已停用')}</small>` : ''}</strong>${info}</span></button>`
+    <span class="mc-info"><strong translate="no">${esc(name)}${badge}</strong>${info}</span></button>`
 }
 
-function standinPicker({ key, binding, standin, options }) {
+function standinPicker({ key, binding, standin, options, external }) {
   if (!key) return ''
   const caption = m => esc(m.label + ' · ' + m.id)
   const groups = new Map()
@@ -165,10 +190,10 @@ function standinPicker({ key, binding, standin, options }) {
     if (!groups.has(m.provider)) groups.set(m.provider, [])
     groups.get(m.provider).push(m)
   }
-  const none = english ? 'None' : '不使用代演'
+  const none = external ? (english ? 'No model' : '未绑定模型') : english ? 'None' : '不使用代演'
   const offline = (english ? 'Disabled' : '已停用') + ' · ' + esc(binding)
   return `<div class="mc-standin">
-    <label for="mc-standin">${english ? 'Stand-in' : '代演'}</label>
+    <label for="mc-standin">${external ? (english ? 'Model' : '模型') : (english ? 'Stand-in' : '代演')}</label>
     <div class="mc-picker">
       <div aria-hidden="true" translate="no">${standin ? `
         <span class="mc-source">${providerIconSvg(standin.provider)}${esc(standin.label)}
@@ -196,6 +221,22 @@ function standinPicker({ key, binding, standin, options }) {
 }
 
 function routes(row) {
+  if (row.external) {
+    const { tier, opened, standin } = row
+    const hint = !standin ? (english ? 'Choose an enabled model' : '请选择已启用的模型')
+      : !tier ? (english ? 'Usage billing unavailable' : '该模型暂不支持按量计费')
+      : tier === 'pro' ? 'Pro' : (english ? 'Basic' : '普通')
+    return `<div class="mc-models mc-public">
+      ${standinPicker(row)}
+      <div class="mc-route">
+        <b>${english ? 'Available to players' : '向玩家开放'}</b>
+        <button type="button" role="switch" data-publish="${row.key}" aria-label="${english ? 'Available to players' : '向玩家开放'}"
+          aria-checked="${opened}" ${!tier && !opened ? 'disabled' : ''}>
+          <small class="${tier && opened ? 'oc-green' : ''}">${hint}</small><i aria-hidden="true"></i>
+        </button>
+      </div>
+    </div>`
+  }
   const { key, models, all, primary } = row
   const enabled = all.filter(m => m.enabled).length
   const sortable = key && models.filter(m => m.enabled).length > 1
@@ -300,6 +341,10 @@ function priorityControls(detail, move) {
 export function mountCast(panel, summary, dialog, providers, view, traits, api) {
   panel.innerHTML = `<div class="mc-library">
     <div class="mc-tools">
+      <div class="mc-scope" role="group" aria-label="${english ? 'Audience' : '形象范围'}">
+        <button data-scope="internal">${english ? 'Internal' : '对内'}</button>
+        <button data-scope="external">${english ? 'Public' : '对外'}</button>
+      </div>
       <input type="search" aria-label="搜索形象或模型" placeholder="搜索形象或模型" autocomplete="off">
       <select aria-label="提供商"></select>
       <button type="button" class="mc-enabled"></button>
@@ -313,6 +358,20 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
   const bindings = traits.standins || {}
   input.value = view.search || ''
   let rows, visible, selected, stop, saving = null
+  let external = !!view.external
+  const remembered = view.remembered ??= {}
+  get('.mc-scope').onclick = e => {
+    const scope = e.target.closest('[data-scope]')?.dataset.scope
+    if (!scope || (scope === 'external') === external) return
+    remembered[external] = {actor:selected, search:input.value, provider:provider.value}
+    external = view.external = scope === 'external'
+    const prior = remembered[external]
+    input.value = prior?.search || ''
+    provider.value = prior?.provider || ''
+    view.actor = prior?.actor
+    selected = undefined
+    update()
+  }
   const edits = view.edits ??= new Map()
   function editCharacter(actor) {
     const preset = {personality:characters[actor].personality, setting:characters[actor].setting || ''}
@@ -425,13 +484,16 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
         (parent || matches(m.id, m.alias, m.label, m.provider, m.name)))
       const sub = row.standin
       const via = sub && (!provider.value || provider.value === sub.provider) &&
-        (parent || matches(sub.id, sub.label, sub.provider, sub.name, sub.alias, english ? 'stand-in' : '代演'))
+        (parent || matches(sub.id, sub.label, sub.provider, sub.name, sub.alias, external ? '' : english ? 'stand-in' : '代演'))
       if (models.length || via || ((row.external || !only) && row.key && !provider.value && parent)) visible.push({...row, all:row.models, models})
     }
     const num = visible.filter(row => row.key).length
     const missing = visible.find(row => !row.key)?.models.length || 0
     const total = visible.reduce((sum, row) => sum + row.models.length, 0)
-    get('.mc-summary').innerHTML = visible.length
+    const open = visible.filter(row => row.tier && row.opened).length
+    get('.mc-summary').innerHTML = external
+      ? count(num, '个形象', 'character') + ' · ' + open + (english ? ' open' : ' 个已开放')
+      : visible.length
       ? count(num, '个形象', 'character') + ' · ' + count(total, '个模型配置', 'configuration')
         + (missing ? `<button data-missing>${missing} ${english?'unmatched':'个未匹配'}</button>` : '')
       : '没有匹配的模型'
@@ -441,8 +503,12 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
   }
   function update() {
     const current = rows ? provider.value : view.provider
-    rows = catalog(summary, order, bindings)
-    const vendors = new Map(rows.flatMap(row => row.models.map(m => [m.provider, m.label])))
+    rows = catalog(summary, order, bindings, external, traits)
+    for (const tab of panel.querySelectorAll('[data-scope]')) {
+      tab.setAttribute('aria-pressed', String((tab.dataset.scope === 'external') === external))
+    }
+    const routes = external ? rows[0].options : rows.flatMap(row => row.models)
+    const vendors = new Map(routes.map(m => [m.provider, m.label]))
     provider.innerHTML = '<option value="">全部提供商</option>' + [...vendors].map(([id, name]) =>
       `<option value="${esc(id)}">${esc(name)}</option>`).join('')
     if (vendors.has(current)) provider.value = current
@@ -471,16 +537,43 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
   function lockControls() {
     const select = detail.querySelector('#mc-standin')
     if (select) select.disabled = !!saving || select.options.length === 1
+    const publish = detail.querySelector('[data-publish]')
+    if (publish) {
+      const row = rows.find(r => r.key === selected)
+      publish.disabled = !!saving || !row?.tier && !row?.opened
+    }
     for (const button of detail.querySelectorAll('[data-route],[data-grip]')) {
       button.disabled = !!saving
       if (button.dataset.route === saving || button.dataset.grip === saving) button.setAttribute('aria-busy','true')
       else button.removeAttribute('aria-busy')
     }
   }
+  async function publish(actor, route, open, focus) {
+    if (saving) return
+    saving = actor
+    lockControls()
+    try {
+      const result = await api('providers', {action:'set-public-character', actor, route, open,
+        before:traits.publicCast?.[actor] ?? null})
+      traits.publicCast = result.publicCast
+      traits.tiers = result.tiers
+      if (panel.isConnected) update()
+    } catch (error) {
+      if (selected === actor) {
+        detail.querySelector('#mc-standin').value = traits.publicCast?.[actor]?.route || ''
+        detail.querySelector('.mc-standin [role=alert]').textContent = error.message || '保存失败，请重试'
+      }
+    } finally {
+      saving = null
+      lockControls()
+      if (selected === actor && document.activeElement === document.body) detail.querySelector(focus)?.focus({preventScroll:true})
+    }
+  }
   detail.onchange = async e => {
     const select = e.target
     if (select.id !== 'mc-standin' || saving) return
     const actor = select.dataset.actorKey
+    if (external) return publish(actor, select.value, !!(traits.publicCast?.[actor]?.open && traits.tiers?.[select.value]), '#mc-standin')
     const before = bindings[actor] || ''
     saving = actor
     lockControls()
@@ -533,6 +626,11 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     save(handles[from], () => providers.setPriority(before, ordered))
   })
   detail.onclick = e => {
+    const toggle = e.target.closest('[data-publish]')
+    if (toggle) {
+      const actor = toggle.dataset.publish, entry = traits.publicCast[actor]
+      return publish(actor, entry.route, !entry.open, '[data-publish]')
+    }
     if (e.target.closest('[data-clear-filters]')) {
       input.value = provider.value = ''
       filter()

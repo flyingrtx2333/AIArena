@@ -41,6 +41,9 @@ class Hints(unittest.TestCase):
         self.assertNotIn("danger", assets.portrait_hints(['../../danger"']))
         self.assertEqual(assets.portrait_hints(["gpt-6", "gpt-6"]).count("/actors/openai.webp"), 1)
         self.assertIn("/actors/compact/mimo.webp", assets.portrait_hints(["fly|workbuddy_4080:mimo-v2.6-pro"]))
+        public = assets.portrait_hints(["xiaoyu", "xiaoyu@openai|gpt-6-luna"])
+        self.assertEqual(public.count("/actors/faces/xiaoyu.webp"), 1)
+        self.assertNotIn("openai", public)
         hints = assets.portrait_hints(["openrouter|meta/muse-ember-1.1", "upstage/solar-mini-4-5:free",
                                        "openrouter|thinkingmachines/inkling-2-mini"])
         for key in ("meta", "solar", "inkling"):

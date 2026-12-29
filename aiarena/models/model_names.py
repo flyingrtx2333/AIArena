@@ -6,6 +6,7 @@ import re
 CAST = json.loads((PUBLIC / "shared/model-names.json").read_text(encoding="utf-8"))
 FAMILIES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CAST["families"].items()]
 CHARACTERS = {name: actor for actor, row in CAST["characters"].items() for name in row["families"]}
+PUBLIC_CAST = {actor: row["publicName"] for actor, row in CAST["characters"].items() if "publicName" in row}
 
 
 def stand_in(key):
@@ -30,6 +31,8 @@ def model_id(key):
 def family(key):
     if actor := stand_in(key):
         return family(actor)
+    if key in PUBLIC_CAST:
+        return PUBLIC_CAST[key]
     name = model_id(key)
     for nickname, pattern in FAMILIES:
         if pattern.search(name):
@@ -62,7 +65,10 @@ def roster(models, *, reserved=()):
             base = CAST["locals"][ord(seat) - ord("A")]
         else:
             base = family(key)
-        options = CAST["variants"].get(base) or [p + base for p in CAST["prefixes"]]
+        if base in PUBLIC_CAST.values():
+            options = [base, *(f"{base}{n}" for n in range(2, 14))]
+        else:
+            options = CAST["variants"].get(base) or [p + base for p in CAST["prefixes"]]
         names[seat] = next(name for name in options if name.casefold() not in taken)
         taken.add(names[seat].casefold())
     return names

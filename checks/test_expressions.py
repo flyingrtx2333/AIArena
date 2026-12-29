@@ -68,6 +68,7 @@ class ExpressionTests(unittest.TestCase):
                 with (
                     patch.object(service, "token_for", return_value=""),
                     patch.object(service, "settings", return_value=opts),
+                    patch.object(service, "game_options", return_value={}),
                     patch.object(service, "chat", side_effect=[short, ('{"move":3,"aim":71,"fire":false}', {})]) as send,
                 ):
                     decision = commander._decide_seat(st, "A", "demo|test")

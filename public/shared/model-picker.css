@@ -186,3 +186,15 @@ dialog.mp-overlay:not([open]) { display: none; }
   .mp-models { padding: 8px 12px; gap: 8px; }
   .mp-card .ar-modal-head { padding: 6px 12px; }
 }
+
+.mp-list.mp-actors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 238px), 1fr));
+  align-content: start;
+  gap: 7px;
+}
+.mp-actors .mp-identity { align-self: center; margin-right: auto; }
+.mp-actors .mp-m-main > .mp-check { margin-left: 2px; }
+.mp-actors .mp-m-name { color: var(--muted); }
+.mp-actors .mp-m-btn.active .mp-m-name { color: var(--accent); }
+.mp-card .mp-actors button.mp-m-btn:disabled { opacity: .68; cursor: default; }

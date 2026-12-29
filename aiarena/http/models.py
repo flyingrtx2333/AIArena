@@ -3,6 +3,7 @@
 import gzip
 from urllib.parse import parse_qs
 
+from aiarena.billing import pricing
 from aiarena.cast import slang, voice
 from aiarena.models import catalog, characters, connections, router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
@@ -56,9 +57,18 @@ def providers(request, body):
                 slang.save(body.get("data"))
                 snapshot = slang.editor()
         return request.send(snapshot)
-    if action == "characters":
-        return request.send({"overrides": characters.overrides(), "limits": characters.LIMITS,
-                             "standins": catalog.standins()})
+    if action in ("characters", "set-public-character"):
+        with request.app.model_lock:
+            if action == "set-public-character":
+                route = body.get("route")
+                if body.get("open") and (not isinstance(route, str) or not pricing.billable(route)):
+                    raise ValueError("该模型暂不支持按量计费，无法向玩家开放")
+                catalog.set_public_actor(body.get("actor"), route, body.get("open"), body.get("before"))
+            result = {"overrides": characters.overrides(), "limits": characters.LIMITS,
+                      "standins": catalog.standins(), "publicCast": catalog.public_cast(),
+                      "tiers": {k: "pro" if pricing.premium(k) else "basic"
+                                for k in connections.labels() if pricing.billable(k)}}
+        return request.send(result)
     if action == "set-character":
         with request.app.model_lock:
             value = characters.save(body.get("actor"), body.get("profile"), body.get("before"))

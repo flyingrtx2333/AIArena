@@ -1,9 +1,9 @@
-"""The owner's primary routes determine availability. Pricing determines the tier and cost."""
+"""Public actors own their bindings. The underlying route determines tier and cost."""
 from dataclasses import dataclass
 from math import isfinite
 
 from aiarena.models.catalog import MODELS
-from aiarena.models import model_names, router_pricing
+from aiarena.models import catalog, model_names, router_pricing
 
 GAMES = {"mafia", "junqi"}
 # Reference for owner reporting only. No cash is collected in this phase.
@@ -52,36 +52,34 @@ def payer(room):
 
 
 def premium(key):
+    key = model_names.route_key(key)
     return key in OFFERS and OFFERS[key].pro
 
 
-def _native_actor(key):
-    if "|" in key and not model_names.stand_in(key):
-        return model_names.character(key)
-    return ""
-
-
-def _primaries():
-    # Same enabled order and native portraits as owner-cast.js.
-    first = {}
-    for key in MODELS.copy():
-        if actor := _native_actor(key):
-            first.setdefault(actor, key)
-    return {key: actor for actor, key in first.items()}
+def cast_routes(*, owner=False):
+    # Never substitute a brand's native route or its first available model.
+    try:
+        bindings = catalog.public_cast()
+    except (OSError, ValueError):
+        return {}
+    enabled = MODELS.copy()
+    return {f"{actor}@{item['route']}": actor for actor in model_names.PUBLIC_CAST
+            if (item := bindings.get(actor)) and item["route"] in enabled
+            and (owner or (item["open"] and billable(item["route"])))}
 
 
 def routes(room):
     if not payer(room):
         return {}
     if room["phase"] == "lobby":
-        return _primaries()
+        return cast_routes()
     if not room.get("charge"):
         return {}
-    # The persisted seat assignments are the signed-off lineup. A priority
-    # change affects future games only. A disabled seat cannot be substituted.
+    # Keep signed-off assignments (including pre-migration tables) while
+    # the original provider route remains enabled. Never switch mid-game.
     enabled = MODELS.copy()
-    return {key: actor for key in room.get("models", {}).values()
-            if key in enabled and (actor := _native_actor(key))}
+    return {key: model_names.character(key) for key in room.get("models", {}).values()
+            if "|" in key and model_names.route_key(key) in enabled}
 
 
 def menu(room, enabled, policy):
@@ -107,17 +105,14 @@ def selected(room, actor, pro):
 
 def quote(room, keys, wallet):
     keys = [k for k in keys if k and k != "local"]
-    # reserve() runs after phase changes to playing. Recheck the actual
-    # primary at debit time rather than accepting an already stale seat.
-    enabled = _primaries() if payer(room) else {}
+    # reserve() runs after the phase changes. Recheck publication at debit time.
+    enabled = cast_routes() if payer(room) else {}
     pro = any(premium(k) for k in keys)
     error = ""
     if any(k not in enabled for k in keys):
-        error = "模型已停用或首选已变化，请重新选择"
+        error = "形象已关闭或模型已变更，请重新选择"
     elif pro and not wallet["pro"]:
         error = "高级模型需要 Pro 试用资格"
-    elif any(not billable(k) for k in keys):
-        error = "所选模型暂不支持按量计费，请换一个模型"
     elif pro and wallet["trial"] < 1:
         error = "Pro 试用积分不足 1 分"
     elif keys and wallet["balance"] < 1:
@@ -126,6 +121,7 @@ def quote(room, keys, wallet):
 
 
 def billable(key):
+    key = model_names.route_key(key)
     return key.startswith("openrouter|") or bool(key in OFFERS and OFFERS[key].rates)
 
 
@@ -135,6 +131,7 @@ def tokens(row):
 
 
 def cost(key, row):
+    key = model_names.route_key(key)
     usage = row.get("usage") or {}
     billing = usage.get("billing") or row.get("billing") or {}
     receipt = billing.get("usd")

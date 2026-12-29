@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import time
 
 from .budget import day
-from aiarena.models import connections, router_pricing, usage_audit
+from aiarena.models import connections, model_names, router_pricing, usage_audit
 
 
 @contextmanager
@@ -41,7 +41,7 @@ def capture(service, room):
             service.meter_credit(room, key, entry)
 
     def record(model, row):
-        actions[model].extend((*row.get("attempts", ()), row))
+        actions[model_names.route_key(model)].extend((*row.get("attempts", ()), row))
 
     gate = connections.usage_guard.set(authorize) if live else None
     token = connections.usage_observer.set(observe)

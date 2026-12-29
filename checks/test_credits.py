@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiarena.billing import budget, metering, pricing, report, wallet
-from aiarena.models import connections
+from aiarena.models import catalog, connections, model_names
 from aiarena.rooms import service
 from checks.test_rooms import request
 
@@ -24,6 +24,9 @@ class Credits(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.file = Path(folder) / "rooms.sqlite3"
+        self.enterContext(patch.object(connections, "FILE", Path(folder) / "profiles"))
+        self.bindings = {"xiaoyu": {"route": BASIC, "open": True}, "xiaobai": {"route": PRO, "open": True}}
+        connections._write_json(catalog._public_path(), self.bindings)
         self.enterContext(patch.dict(service.MODELS, {BASIC: "private", PRO: "secret", "mock|unsafe": "blocked"}, clear=True))
         self.enterContext(patch.dict(os.environ, {"ARENA_DAILY_GIFT_LIMIT": "30000"}))
         self.enterContext(patch.object(service.Rooms, "_wake"))
@@ -52,14 +55,14 @@ class Credits(unittest.TestCase):
         return self.send("create", game=game, size=4 if game=="junqi" else 6)
 
     def choose(self, room, **kwargs):
-        return self.send("model", room, **dict({"seat":"B", "model":"hunyuan", "all":True}, **kwargs))
+        return self.send("model", room, **dict({"seat":"B", "model":"xiaoyu", "all":True}, **kwargs))
 
     def test_metered_start_snapshot_low_balance_and_exactly_once(self):
         with self.db:
             wallet.set_rules(self.db, dict(wallet.rules(self.db), welcome=1, basicRate=175), int(time.time()))
         self.account("claim")
         lobby = self.choose(self.lobby())
-        self.assertEqual(lobby["offers"]["hunyuan"]["rate"], 175)
+        self.assertEqual(lobby["offers"]["xiaoyu"]["rate"], 175)
         with self.assertRaisesRegex(ValueError, "刷新"):
             self.send("start", lobby, points=1, rateVersion=0)
         start = self.send("start", lobby, points=1)
@@ -141,7 +144,7 @@ class Credits(unittest.TestCase):
         self.account("claim")
         self.account("grant")
         table = self.choose(self.lobby())
-        game = self.send("start", self.choose(table, model="zhipu", **{"all":False}), points=1)
+        game = self.send("start", self.choose(table, model="xiaobai", **{"all":False}), points=1)
         live = self.rooms._load(game["id"])
         self.rooms.meter_credit(live, BASIC, dict(input=0,output=2000))
         self.assertEqual(self.account()["gift"], 99.5)
@@ -162,66 +165,88 @@ class Credits(unittest.TestCase):
         self.assertEqual(wallet.summary(self.db)["frozen"], .0004)
         self.assertEqual(wallet.summary(self.db)["calls"], 100)
 
-    def test_primary_precedes_price_pro_and_priority_changes(self):
+    def test_public_binding_changes_require_reselection_but_do_not_switch_live_seats(self):
         self.claim_legacy_gift()
         cheap = "tencent|glm-5.3-flash"
         router = "openrouter|z-ai/glm-5.3-flash"
-        def catalog(*keys):
-            service.MODELS.clear()
-            service.MODELS.update(dict.fromkeys(keys, "provider / private model"))
-
-        catalog("zhipu@" + BASIC, "other|glm-unpriced", cheap, PRO)
+        service.MODELS.update(dict.fromkeys([cheap, router, "zhipu@" + BASIC], "provider / private model"))
         lobby = self.lobby("junqi")
-        self.assertEqual(lobby["offers"], {"zhipu": dict(brand="zhipu", pro=False, rate=200)})
-        lobby = self.choose(lobby, model="zhipu")
-        self.assertEqual(self.rooms._load(lobby["id"])["models"]["B"], "other|glm-unpriced")
-        self.assertNotIn("glm-unpriced", str(lobby))
-        catalog(PRO, cheap, router)
-        menu = self.send("read", lobby)
-        self.assertEqual(menu["offers"], {"zhipu": dict(brand="zhipu", pro=True, rate=200)})
+        self.assertEqual(lobby["options"], {"local":"本地策略", "xiaoyu":"小雨", "xiaobai":"小白"})
+        self.assertEqual(lobby["offers"]["xiaobai"], dict(brand="xiaobai", pro=True, rate=200))
         with self.assertRaisesRegex(ValueError, "Pro"):
-            self.choose(menu, model="zhipu")
-        catalog(router, cheap, PRO)
-        lobby = self.choose(menu, model="zhipu")
-        self.assertEqual(lobby["credit"]["points"], 1)
-        self.assertEqual(set(lobby["models"].values()), {"zhipu"})
-        self.assertEqual(self.rooms._load(lobby["id"])["models"]["B"], router)
-        for private in ("openrouter", "tencent", "glm-5", "GLM-5", "private model"):
+            self.choose(lobby, model="xiaobai")
+        self.bindings["xiaobai"]["route"] = router
+        connections._write_json(catalog._public_path(), self.bindings)
+        lobby = self.choose(lobby, model="xiaobai")
+        self.assertEqual(set(lobby["models"].values()), {"xiaobai"})
+        self.assertEqual(self.rooms._load(lobby["id"])["models"]["B"], "xiaobai@" + router)
+        self.assertEqual(lobby["seats"]["B"]["name"], "小白")
+        for private in ("openrouter", "tencent", "glm-5", "GLM-5", "private model", "zhipu", "hunyuan"):
             self.assertNotIn(private, str(lobby))
-        catalog(cheap, router, PRO)
+        self.bindings["xiaobai"]["route"] = cheap
+        connections._write_json(catalog._public_path(), self.bindings)
         changed = self.send("read", lobby, seen=lobby["stamp"])
         self.assertIn("重新选择", changed["credit"]["error"])
         self.assertNotIn(changed["models"]["B"], changed["options"])
         with self.assertRaisesRegex(ValueError, "重新选择"):
             self.send("start", lobby, points=1)
         self.assertEqual(self.account()["frozen"], 0)
-        game = self.send("start", self.choose(changed, model="zhipu"), points=1)
-        catalog(PRO, router, cheap)
+        game = self.send("start", self.choose(changed, model="xiaobai"), points=1)
+        self.bindings["xiaobai"]["open"] = False
+        connections._write_json(catalog._public_path(), self.bindings)
         self.rooms.close()
         self.open()
         locked = self.rooms._load(game["id"])
-        self.assertEqual(set(service._models(locked)), {"local", cheap})
+        self.assertEqual(set(service._models(locked)), {"local", "xiaobai@" + cheap})
         self.assertEqual(self.account()["frozen"], 0)
         self.assertEqual(json.loads(self.db.execute("SELECT models FROM credit_lineups").fetchone()[0]), [cheap]*3)
         with self.assertRaises(service._RoomPause):
-            self.rooms._bot(locked, ("B", "deploy", {}), {"B": router})
-        catalog(PRO, router)
+            self.rooms._bot(locked, ("B", "deploy", {}), {"B": "xiaobai@" + router})
+        del service.MODELS[cheap]
         with self.assertRaises(service._RoomPause):
-            self.rooms._bot(locked, ("B", "deploy", {}), {"B": cheap})
+            self.rooms._bot(locked, ("B", "deploy", {}), {"B": "xiaobai@" + cheap})
 
-    def test_unpriced_primary_never_falls_through_to_a_different_route(self):
-        self.claim_legacy_gift()
+    def test_no_implicit_publication_or_fallback_for_closed_unpriced_or_invalid_entries(self):
         primary = "flyingrtx|workbuddy_4080:glm-5.3-flash"
-        with patch.dict(service.MODELS, {primary: "private", PRO: "second"}, clear=True):
-            mafia = self.choose(self.lobby(), model="zhipu")
-            self.assertEqual(mafia["credit"]["points"], 1)
-            self.send("close", mafia)
-            lobby = self.choose(self.lobby("junqi"), model="zhipu")
-            self.assertIn("按量计费", lobby["credit"]["error"])
-            with self.assertRaisesRegex(ValueError, "按量计费"):
-                self.send("start", lobby, points=1)
-            self.assertEqual(wallet.summary(self.db)["games"], 0)
-            self.assertEqual(self.account()["balance"], 300)
+        service.MODELS[primary] = "private"
+        lobby = self.choose(self.lobby())
+        self.bindings["xiaoyu"]["open"] = False
+        self.bindings["xiaobai"]["route"] = primary
+        connections._write_json(catalog._public_path(), self.bindings)
+        view = self.send("read", lobby, seen=lobby["stamp"])
+        self.assertEqual(view["offers"], {})
+        self.assertEqual(view["options"], {})
+        self.assertNotIn("xiaoyu", str(view))
+        self.assertNotIn("小雨", str(view))
+        for actor in ("xiaoyu", "xiaobai", "zhipu", "hunyuan", BASIC, "xiaoyu@" + BASIC):
+            with self.assertRaises(ValueError):
+                self.choose(view, model=actor)
+        with self.assertRaisesRegex(ValueError, "重新选择"):
+            self.send("start", view, points=1)
+        self.assertEqual(wallet.summary(self.db)["games"], 0)
+        catalog._public_path().write_text('{"deepseek": {}}')
+        self.assertEqual(pricing.cast_routes(), {})
+        catalog._public_path().unlink()
+        self.assertEqual(pricing.cast_routes(), {})
+
+    def test_distinct_actors_share_one_route_without_double_metering(self):
+        self.claim_legacy_gift()
+        self.bindings["xiaobai"]["route"] = BASIC
+        connections._write_json(catalog._public_path(), self.bindings)
+        lobby = self.choose(self.lobby())
+        lobby = self.choose(lobby, model="xiaobai", **{"all": False})
+        start = self.send("start", lobby, points=1)
+        live = self.rooms._load(start["id"])
+        self.assertEqual(start["seats"]["B"]["name"], "小白")
+        self.assertEqual(start["seats"]["C"]["name"], "小雨")
+        self.assertEqual(start["seats"]["D"]["name"], "小雨2")
+        self.assertEqual(live["state"]["_cast"]["actors"]["B"], "xiaobai")
+        self.assertEqual(model_names.route_key(live["models"]["B"]), BASIC)
+        with metering.capture(self.rooms, live) as record:
+            connections.usage_observer.get()("tencent", "hy4-flash", {"prompt_tokens":1000, "completion_tokens":100}, False)
+            record(live["models"]["B"], dict(input=1000, output=100, failed=True))
+        costs = wallet.summary(self.db)["costs"]
+        self.assertEqual([(c["model"], c["calls"], c["failed"]) for c in costs], [(BASIC, 1, 1)])
 
     def test_paid_junqi_never_substitutes_local_move(self):
         from games.junqi import ai, engine, multiplayer
@@ -284,7 +309,7 @@ class Credits(unittest.TestCase):
         self.assertNotIn("tencent|", str(r))
         self.assertNotIn("mock|", str(r))
         self.assertFalse(r["canManageModels"])
-        for model in ("zhipu", "GLM-5.4", "HY4 Flash", PRO, BASIC, "mock|unsafe", "local"):
+        for model in ("xiaobai", "GLM-5.4", "HY4 Flash", PRO, BASIC, "mock|unsafe", "local"):
             with self.assertRaises(ValueError):
                 self.choose(r, model=model)
         chosen = self.choose(r)
@@ -359,7 +384,7 @@ class Credits(unittest.TestCase):
         self.account("grant")
         with self.assertRaises(ValueError):
             self.account("grant")
-        r = self.choose(r, model="zhipu", **{"all":False})
+        r = self.choose(r, model="xiaobai", **{"all":False})
         self.assertEqual(r["credit"]["points"], 1)
         self.account("revoke")
         with self.assertRaisesRegex(ValueError, "Pro"):
@@ -466,7 +491,7 @@ class Credits(unittest.TestCase):
         self.account("claim")
         self.account("grant")
         lobby = self.choose(self.lobby("junqi"))
-        lobby = self.choose(lobby, model="zhipu", **{"all": False})
+        lobby = self.choose(lobby, model="xiaobai", **{"all": False})
         game = self.send("start", lobby, points=1)
         self.assertEqual(self.account()["gift"], 100)
         self.assertEqual(self.account()["trial"], 3000)
@@ -560,7 +585,7 @@ class Credits(unittest.TestCase):
         self.account("grant")
         active = self.send("start", self.choose(self.lobby()), points=1)
         room = self.rooms._load(active["id"])
-        lobby = self.choose(self.lobby("junqi"), model="zhipu")
+        lobby = self.choose(self.lobby("junqi"), model="xiaobai")
         ready = self.send("read", lobby)
         self.assertFalse(ready["credit"]["error"])
         self.assertNotIn("budget", ready["credit"])

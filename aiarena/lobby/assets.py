@@ -123,5 +123,6 @@ def portrait_hints(players):
         f'media="(prefers-reduced-motion: no-preference) and ({condition})" '
         f'href="/shared/actors/{prefix}{name}.webp">'
         for name in selected
-        for prefix, condition in (("compact/", "width < 1800px"), ("", "width >= 1800px"))
+        for prefix, condition in ((("faces/", "min-width: 0px"),) if name in model_names.PUBLIC_CAST
+                                  else (("compact/", "width < 1800px"), ("", "width >= 1800px")))
     )
