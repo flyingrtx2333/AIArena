@@ -235,7 +235,8 @@ OPEN_GUIDE = """
 - 开放 9 种建筑材料："石"、"木"、"灯"、"瓦"(红瓦)、"白石"、"原木"、"铜瓦"、"叶"、"樱花"。gather 可直接补充任意材料（包括料堆耗尽后就地采集）。多用白石墙+红瓦/铜瓦屋顶+原木柱+萤石灯+樱花/树叶庭院搭配，避免只堆单调方块。
 【交流与协作】
 - chat 字段保留了最近的公共聊天记录。请在 say 中真正回应队友：点名提问、赞同或提出不同意见、商量主题和选址、分工建造，不要只顾自言自语播报坐标。
-- 如果 memory 中出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，必须立刻改去陆地或换方向，不要重复提交失败坐标。"""
+- 如果 memory 中出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，必须立刻改去陆地或换方向，不要重复提交失败坐标。
+- 禁止连续 wait 或原地反复客套（不要一直说“夜深灯暖/安稳/静静陪着/安心歇着”）。一处建筑完成后，必须提出新项目或前往新地标（东侧山坡、西南林地、东南高地）建造新景观（樱花亭、灯塔、木桥、观景台、花园、小屋），或在现有建筑上增加屋顶/灯光/庭院细节。"""
 
 LIVE_RULES = {
     "free": (
@@ -290,6 +291,16 @@ def choose_seat(key, scenario, turn, state, *, publish=None, retry=False, last_e
     opts = _opts_for(provider, model, scenario, turn, lives=False, is_retry=retry, open_world=True)
     scene = _scene_payload(scenario, turn, state, open_world=True)
     content = json.dumps(scene, ensure_ascii=False, separators=(",", ":"))
+    mem = state.get("memory") or []
+    chat = state.get("chat") or []
+    last_mem = str(mem[-1].get("result", "")) if mem and isinstance(mem[-1], dict) else ""
+    platitude = any(
+        any(w in str(c.get("say", "")) for w in ("陪着", "歇着", "守着", "夜深灯暖", "风与灯"))
+        for c in chat[-3:]
+        if isinstance(c, dict)
+    )
+    if last_mem in ("休息", "停留") or platitude:
+        content += "\n【反复读提醒】你或队友上一轮已经在原地停留或重复客套，本轮禁止再选 wait，也禁止重复“安稳/陪着/歇着/守着”类套话！请立刻采取实际行动（go 去新地标 / build 建新建筑或屋顶花园 / gather 备料）并在 say 中提出具体新点子。"
     if retry and last_error:
         content += f"\n注意：上一次输出无效（{last_error}），请修正后仅返回合法 JSON 对象。"
     reply = ""

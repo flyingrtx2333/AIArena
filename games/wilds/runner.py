@@ -47,6 +47,7 @@ class WildsManager(ArcadeManager):
     default_turns = 0
 
     def __init__(self, db_path=None):
+        self._finish_after = False
         super().__init__(db_path or database_path("wilds"), game="wilds")
 
     @staticmethod
@@ -104,6 +105,17 @@ class WildsManager(ArcadeManager):
             }
         )
         events = nxt.pop("events", [])
+        with self.lock:
+            if self._finish_after:
+                self._finish_after = False
+                nxt["result"] = _finish_summary(nxt["turn"], nxt.get("site") or {})
+                self.status["running"] = False
+            elif len(nxt.get("all_turns", [])) >= 3 and all(
+                all((d or {}).get("act") == "wait" for d in turn)
+                for turn in nxt["all_turns"][-3:]
+            ):
+                self.status["running"] = False
+                self.status["error"] = "连续 3 轮全员停留，已自动暂停"
         return nxt, events
 
     def _collect_turn(self, mid, state, config):
@@ -210,6 +222,31 @@ class WildsManager(ArcadeManager):
             )
         return decisions
 
+    def _apply_finish(self, mid):
+        m = self.match_info(mid)
+        if m["result"]:
+            raise ValueError("对局已结束")
+        row = self.db.execute(
+            "SELECT state FROM frames WHERE match_id=? AND turn=?",
+            (mid, m["latest"]),
+        ).fetchone()
+        state = json.loads(row[0]) if row else {}
+        result = _finish_summary(m["latest"], state.get("site") or {})
+        state["result"] = result
+        with self.db:
+            if row:
+                self.db.execute(
+                    "UPDATE frames SET state=? WHERE match_id=? AND turn=?",
+                    (json.dumps(state, ensure_ascii=False), mid, m["latest"]),
+                )
+            self.db.execute(
+                "UPDATE matches SET winner='', result=? WHERE id=?",
+                (result, mid),
+            )
+        self.status.update(running=False, single=False, error="", streams={})
+        self._finish_after = False
+        self.lock.notify_all()
+
     def control(self, body):
         action = body.get("action")
         if action == "new":
@@ -221,6 +258,7 @@ class WildsManager(ArcadeManager):
                 seed = int(body.get("seed", int(time.time()) % 1000000))
                 if not -(2**63) <= seed < 2**63:
                     raise ValueError("种子超出范围")
+                self._finish_after = False
                 self.create(seed, raw_models, max_turns=0, **self.new_options(body))
                 self.status.update(running=True, single=False, error="", streams={})
                 self.lock.notify_all()
@@ -228,30 +266,11 @@ class WildsManager(ArcadeManager):
         if action == "finish":
             with self.lock:
                 if self.status["busy"]:
-                    raise ValueError("正在结算当前回合，请稍候")
-                mid = self.active_id()
-                m = self.match_info(mid)
-                if m["result"]:
-                    raise ValueError("对局已结束")
-                row = self.db.execute(
-                    "SELECT state FROM frames WHERE match_id=? AND turn=?",
-                    (mid, m["latest"]),
-                ).fetchone()
-                state = json.loads(row[0]) if row else {}
-                result = _finish_summary(m["latest"], state.get("site") or {})
-                state["result"] = result
-                with self.db:
-                    if row:
-                        self.db.execute(
-                            "UPDATE frames SET state=? WHERE match_id=? AND turn=?",
-                            (json.dumps(state, ensure_ascii=False), mid, m["latest"]),
-                        )
-                    self.db.execute(
-                        "UPDATE matches SET winner='', result=? WHERE id=?",
-                        (result, mid),
-                    )
-                self.status.update(running=False, single=False, error="", streams={})
-                self.lock.notify_all()
+                    self.status["running"] = False
+                    self._finish_after = True
+                    self.lock.notify_all()
+                    return
+                self._apply_finish(self.active_id())
                 return
         super().control(body)
 

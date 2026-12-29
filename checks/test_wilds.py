@@ -414,8 +414,32 @@ class Residents(unittest.TestCase):
                 )
                 self.assertIn("取材 16 块瓦", nxt2["players"][guide.PLAYERS[0]]["result"])
                 self.assertIn("前方是海面不可走", nxt2["players"][guide.PLAYERS[1]]["result"])
+                # Verify queued finish works while busy and 3 consecutive all-wait turns auto-pause.
+                mgr.status["busy"] = True
+                mgr.status["running"] = True
+                mgr.control({"action": "finish"})
+                self.assertFalse(mgr.status["running"])
+                self.assertTrue(mgr._finish_after)
+                nxt3, _ = mgr.simulate(nxt2, {name: {"act": "wait", "say": ""} for name in guide.PLAYERS})
+                self.assertIn("手动结束", nxt3["result"])
+                self.assertFalse(mgr._finish_after)
+                mgr.status.update(busy=False, running=True, error="")
+                idle = nxt2
+                for _ in range(3):
+                    idle, _ = mgr.simulate(idle, {name: {"act": "wait", "say": ""} for name in guide.PLAYERS})
+                self.assertFalse(mgr.status["running"])
+                self.assertIn("连续 3 轮全员停留", mgr.status["error"])
             finally:
                 mgr.close()
+        # Verify anti-repetition nudge triggers when recent chat repeats idle platitudes.
+        with patch.object(connections, "chat", return_value=('{"act":"wait"}', {})) as mock_chat:
+            guide.choose_seat(
+                guide.KIMI,
+                "free",
+                5,
+                self.body["state"] | {"chat": [{"turn": 4, "by": "小栎", "say": "夜深灯暖，静静陪着"}]},
+            )
+            self.assertIn("反复读提醒", mock_chat.call_args.kwargs["messages"][1]["content"])
 
     def test_metered_route(self):
         db = self.enterContext(closing(sqlite3.connect(":memory:")))

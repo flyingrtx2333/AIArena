@@ -427,9 +427,9 @@ export function spectate(world, scene, game) {
       label.textContent = '#' + activeMatch.id + ' · ' + scenarioLabel + ' · ' + stateText
       $('usageBtn').hidden = false
       $('liveToggle').textContent = t(activeRun ? '暂停' : '开始')
-      $('liveToggle').disabled = !liveNow || busy
+      $('liveToggle').disabled = !liveNow || (!activeRun && busy)
       $('liveStep').disabled = !liveNow || busy || activeRun
-      $('liveFinish').disabled = !liveNow || busy
+      $('liveFinish').disabled = !liveNow
     } else {
       dot.hidden = true
       $('usageBtn').hidden = true
@@ -457,7 +457,7 @@ export function spectate(world, scene, game) {
     $('profiles').hidden = serverMode || !extended(mode)
     if (serverMode) {
       const mKey = activeMatch?.config?.models?.[actors[0]?.name] || selectedModel
-      const mLabel = serverStatus?.models?.[mKey] || modelLabels[mKey] || mKey.split('|').pop()
+      const mLabel = shortModelName(mKey)
       const stateTag =
         targetId === serverStatus?.id && !activeMatch?.result && (serverStatus?.running || serverStatus?.busy)
           ? '实时'

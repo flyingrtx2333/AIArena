@@ -920,9 +920,18 @@ select {
   color: var(--muted);
   font-size: 12px;
   padding-left: 6px;
+  min-width: 0;
 }
 #log .row b {
   margin-right: auto;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#log .row button {
+  flex-shrink: 0;
 }
 #log #wide[aria-pressed='true'] {
   color: var(--gold);
