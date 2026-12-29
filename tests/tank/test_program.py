@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 from unittest.mock import patch
 
 from games.tank import ai, program, ricochet
@@ -31,6 +33,41 @@ class ProgrammingContract(unittest.TestCase):
         self.assertEqual(
             m.new_state(8, list("AB"), 80), ricochet.create(8, list("AB"), 80)
         )
+
+    def test_opening_uses_real_map_without_starting_a_match(self):
+        from aiarena.http import games
+
+        request = SimpleNamespace(
+            app=SimpleNamespace(sources={"tank": object.__new__(TankManager)}),
+            send=lambda data, code=200, **kw: (code, data),
+        )
+
+        def read(role, query):
+            return games.get(request, role, "tank", "opening", urlsplit("?" + query))
+
+        with patch.object(program, "check_sandbox", side_effect=AssertionError):
+            for count in (2, 4):
+                self.assertEqual(
+                    read("owner", f"count={count}&seed=-73"),
+                    (200, ricochet.create(-73, list("ABCD"[:count]), 80)),
+                )
+            for role in ("member", "spectator"):
+                self.assertEqual(read(role, "count=2&seed=4")[0], 403)
+            for query in ("", "count=1&seed=4", "count=4&seed=abc", f"count=2&seed={2**63}"):
+                self.assertEqual(read("owner", query)[0], 400)
+
+    def test_prewarm_failure_does_not_disable_real_time(self):
+        m = object.__new__(TankManager)
+        with (
+            patch.object(program, "check_sandbox", side_effect=program.BadStrategy) as warm,
+            patch("aiarena.matches.arcade.ArcadeManager._loop") as loop,
+        ):
+            m._loop()
+            warm.assert_called_once()
+            loop.assert_called_once()
+            self.assertEqual(m.new_state(4, list("AB"), 80)["turn"], 0)
+            with self.assertRaisesRegex(ValueError, "编程沙盒不可用"):
+                m.new_state(4, list("AB"), 80, decision_mode="program")
 
     def test_private_generation_never_submits_secrets(self):
         self.assertEqual(program._code("```js\n" + CODE + "\n```", ""), CODE)
@@ -67,6 +104,27 @@ class ProgramTests(unittest.TestCase):
             self.m._loop()
         self.assertFalse(self.m.status["busy"])
         return self.m.match_info(self.mid)["latest"]
+
+    def test_writing_clock_is_public_but_not_the_stream(self):
+        from aiarena.application import viewer_status
+
+        self.m.status.update(busy=True, streams={
+            "A": dict(writing_since=55, thought="private"),
+            "B": dict(writing_since=54, done=True, seconds=3.61),
+        })
+        with patch("games.tank.runner.time.monotonic", return_value=60.25):
+            raw = self.m.status_payload()
+        public = viewer_status(raw, "spectator")
+        self.assertEqual(public["streams"], {})
+        self.assertNotIn("private", json.dumps(public))
+        self.assertEqual(public["program_progress"], {
+            "A": dict(phase="writing", seconds=5.25),
+            "B": dict(phase="ready", seconds=3.61),
+        })
+        self.m.status.update(busy=False, streams={})
+        self.assertNotIn("program_progress", self.m.status_payload())
+        self.assertEqual(self.step(), 1)
+        self.assertNotIn("program_progress", self.m.status_payload())
 
     def test_generation_saved_once_and_reused_after_restart(self):
         self.assertEqual(self.step(), 1)

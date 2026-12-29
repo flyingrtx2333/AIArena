@@ -82,6 +82,36 @@ export function formatActionSummary(responseRaw) {
   }
 }
 
+const phases = { preparing: '准备中', writing: '正在编写策略', ready: '策略就绪', failed: '指令失败' }
+let nextClockTick = 0
+
+export function tickProgramClocks(now) {
+  if (now < nextClockTick) return
+  nextClockTick = now + 100
+  for (const clock of document.querySelectorAll('[data-writing-since]')) {
+    clock.textContent = Math.max(0, (now - Number(clock.dataset.writingSince)) / 1000).toFixed(1) + 's'
+  }
+}
+
+function showProgress(el, progress) {
+  const { phase, seconds } = progress
+  if (el.dataset.phase !== phase) {
+    el.dataset.phase = phase
+    el.dataset.seat = el.closest('.pilot').dataset.seat
+    el.className = 'pilot-stream program-clock'
+    el.innerHTML = `<span>${escHtml(t(phases[phase]))}</span><time></time>`
+    el._bodySig = ''
+  }
+  const clock = el.querySelector('time')
+  if (phase === 'writing') {
+    // Anchor to the reported elapsed time, independent of client clock skew.
+    if (!clock.textContent) clock.textContent = seconds.toFixed(1) + 's'
+    clock.dataset.writingSince = Math.min(Number(clock.dataset.writingSince ?? Infinity), performance.now() - seconds * 1000)
+    return
+  }
+  clock.textContent = seconds == null ? '' : seconds.toFixed(phase === 'ready' ? 2 : 1) + 's'
+}
+
 function updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving) {
   const thinkEl = card.querySelector('.pilot-think')
   if (thinkEl) {
@@ -95,6 +125,15 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live,
 
   const streamEl = card.querySelector('.pilot-stream')
   if (!streamEl) return
+  if (live && match?.config?.decision_mode === 'program') {
+    const progress = status.program_progress?.[seat]
+    if (progress) return showProgress(streamEl, progress)
+    if (!st.turn && status.running) return showProgress(streamEl, { phase: 'preparing' })
+  }
+  if (streamEl.dataset.phase) {
+    delete streamEl.dataset.phase
+    streamEl.replaceChildren()
+  }
   const isLiveStream = Boolean(live && stream && !stream.done)
   const isDoneStream = Boolean(live && stream && stream.done)
   let cls = 'pilot-stream'
@@ -102,11 +141,15 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live,
   let bodyText = ''
   const coding = match?.config?.decision_mode === 'program'
   if (coding && !stream?.failed && !last?.failed) {
-    const generating = isLiveStream && stream.thought === '正在编写策略'
-    const label = generating ? '正在编写策略' : st.turn ? '策略指令' : isDoneStream ? '策略就绪' : '策略运行中'
-    if (isLiveStream) cls += ' live'
+    const label = st.turn ? '策略指令' : isDoneStream ? '策略就绪' : '策略运行中'
+    // The last writer can finish between polls. Keep its final time visible
+    // alongside the first order even after the server has cleared the streams.
+    const completed = live && st.turn === 1 && last?.turn === 1 && Number.isFinite(last.seconds)
+    if (completed) cls += ' done'
+    else if (isLiveStream) cls += ' live'
     if (st.turn || stream) {
-      headHtml = `<span class="pilot-stream-head">${t(label)}</span>`
+      const title = completed ? `✓ ${t('策略就绪')} · ${last.seconds.toFixed(2)}s` : t(label)
+      headHtml = `<span class="pilot-stream-head">${title}</span>`
       bodyText = st.tanks[seat].plan || ''
     }
   } else if (isLiveStream) {
@@ -218,7 +261,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
     const brand = matchModelBrand(models[seat]) || matchModelBrand(label)
     const title = speak(seat)
     const stream = live && status.streams?.[seat]
-    const isThinking = Boolean(stream && !stream.done)
+    const isThinking = Boolean(stream && !stream.done && match.config.decision_mode !== 'program')
     const last = latestCall(seat)
     const actor = portraitFor(models[seat], status.models[models[seat]], i)
     const alive = t.alive || Boolean(moving && st.motion?.[0]?.[1]?.[seat])
@@ -234,7 +277,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
             : ''
     const info = [label, t.last_action, speak(t.plan), last && last.seconds + 's'].filter(Boolean).join(' · ')
     const slot = pilotSlot(st, i)
-    const key = JSON.stringify([seat, slot, label, title, radio, flag, actor, t.kills, status.spectator])
+    const key = JSON.stringify([seat, slot, st.seats.length, label, title, radio, flag, actor, t.kills, status.spectator])
     let card = list.children[i]
     if (card?._signature === key) {
       updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving)

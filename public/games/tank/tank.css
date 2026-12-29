@@ -1276,3 +1276,52 @@ body:has(.arena-shell.mini) {
 .tank-modes input:checked + span { color:#ffbd58; background:rgba(var(--accent-rgb), .15) }
 .tank-modes input:focus-visible + span { outline:2px solid var(--accent) }
 .tank-mode-note { margin:9px 0 16px; color:var(--muted); font-size:13px; line-height:1.5 }
+
+.mini .pilot-stream.program-clock {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  width: fit-content;
+  max-width: 98%;
+  flex: none;
+  padding: 5px 10px;
+  font: 700 clamp(11px, 5.6cqw, 14px)/1.3 var(--font);
+  color: #42516c;
+}
+.mini .program-clock[data-phase="writing"] { color: #164dbd; }
+.mini .program-clock[data-phase="ready"] { color: #04744c; background: #e1fff1; }
+.mini .program-clock[data-phase="ready"] span::before { content: '✓ '; }
+.mini .program-clock[data-phase="failed"] { color: #b3263b; }
+.program-clock time { font-variant-numeric: tabular-nums; }
+.program-clock time:empty { display: none; }
+@container (max-height: 230px) {
+  .mini .pilot-stream.program-clock { padding: 2px 5px; font-size: 11px; }
+  .mini .pilot:has(.program-clock) .pilot-actions { display: none; }
+}
+
+.mini.rail-collapsed:has(.program-clock) .arena-rail {
+  display: block;
+  z-index: 3;
+  align-self: start;
+  pointer-events: none;
+}
+.mini.rail-collapsed:has(.program-clock) .rail-list {
+  display: flex;
+  flex-flow: row wrap;
+  height: auto;
+  justify-content: center;
+  gap: 4px;
+}
+.mini.rail-collapsed .pilot:has(.program-clock) {
+  container-type: normal;
+  width: auto;
+}
+.mini.rail-collapsed .pilot > :not(.program-clock),
+.mini.rail-collapsed .pilot::before { display: none; }
+.mini.rail-collapsed .program-clock { max-width: none; font-size: 11px; }
+.mini.rail-collapsed .program-clock::before {
+  content: attr(data-seat);
+  color: var(--pilot);
+}
