@@ -6,7 +6,7 @@ import time
 from . import budget, pricing
 from .budget import DAY, day
 
-WELCOME = 300
+WELCOME = 100
 WEEKLY = 150
 TRIAL = pricing.PACK_POINTS
 
