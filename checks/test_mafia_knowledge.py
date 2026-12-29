@@ -70,8 +70,10 @@ class TableContext(unittest.TestCase):
         ):
             self.assertIn(value, prompt)
         self.assertNotIn("长篇闲聊", prompt)
-        self.assertNotIn("听警长的", prompt)
+        self.assertIn("[遗言] " + names[target] + "：听警长的。", prompt)
         self.assertEqual(st, before)
+        st.update(day=3)
+        self.assertNotIn("听警长的", request(st, "B"))
 
     def test_public_history_keeps_both_ballots_and_sheriff_weight(self):
         st = table(12)
@@ -79,18 +81,55 @@ class TableContext(unittest.TestCase):
         st.update(phase="day_vote", sheriff="A")
         st, _ = e.step_day_vote(st, {"C": {"target": "A"}, "D": {"target": "B"}})
         self.assertEqual(st["pk"], ["A", "B"])
+        order = e.speech_order(st)
         st["phase"] = "day_vote"
         st, _ = e.step_day_vote(st, {"D": {"target": "A"}, "C": {"target": "B"}})
         self.assertEqual(st["day"], 2)
         text = request(st, "C")
         self.assertEqual(text.count("放逐投票："), 2)
-        self.assertIn("平票辩护：" + names["A"] + "、" + names["B"], text)
+        self.assertIn("平票辩护：" + "、".join(names[s] for s in order), text)
+        self.assertIn(names["D"] + "从" + names["B"] + "改投" + names["A"], text)
         self.assertIn("今日无人出局", text)
         st.update(phase="day_vote")
         st, _ = e.step_day_vote(st, {"A": {"target": "B"}, "C": {"target": "B"}, "D": {"_missed": True}})
         text = request(st, "E")
         self.assertIn(names["B"] + " 2.5票", text)
         self.assertIn(names["D"] + "（未交票）", text)
+
+    def test_public_runoff_has_only_eligible_voters_and_recent_defenses(self):
+        st = table(6)
+        names = st["_cast"]["names"]
+        st.update(phase="day_vote")
+        st, _ = e.step_day_vote(st, {"C": {"target": "A"}, "D": {"target": "B"}})
+        first, second = e.speech_order(st)
+        line = "我要是走了，你哪还有两个结果可以比？"
+        room.resolve(st, {first: {"speech": line}})
+        prompt = request(st, second, "day_speech")
+        self.assertIn("你没有复投权", prompt)
+        self.assertIn("能复投的是" + "、".join(names[s] for s in "CDEF"), prompt)
+        self.assertIn("你说完就投票", prompt)
+        room.resolve(st, {second: {"speech": "我不同意。"}})
+        st, _ = e.step_day_vote(st, {"C": {"target": "A"}, "D": {"target": "B"}})
+        self.assertIn(names["C"] + "仍投" + names["A"], request(st, "C"))
+        self.assertIn("[你的辩护] " + names[first] + "：" + line, request(st, first))
+        self.assertIn("[辩护] " + names[first] + "：" + line, request(st, "D"))
+        st.update(day=3)
+        self.assertNotIn(line, request(st, "D"))
+
+    def test_three_alive_and_role_knowledge_use_only_public_facts(self):
+        st = table(6)
+        st.update(phase="day_speech")
+        for seat in "ABC":
+            e._kill_player(st, seat, "狼刀")
+        first = e.speech_order(st)[0]
+        system, task = messages(st, first, "day_speech")
+        self.assertIn("预言家只验阵营", system["content"])
+        self.assertIn("女巫仅持有解药时能看刀口", system["content"])
+        self.assertIn("场上只剩三人", task["content"])
+        self.assertIn("场上只剩三人", request(st, first, "day_vote"))
+        self.assertNotIn("场上只剩三人", request(st, first, "night"))
+        st["election"] = list("DE")
+        self.assertNotIn("场上只剩三人", request(st, first, "day_vote"))
 
     def test_hidden_knife_and_saved_wolf_are_indistinguishable_to_villagers(self):
         st = table()

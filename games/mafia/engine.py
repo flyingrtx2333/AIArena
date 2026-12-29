@@ -780,9 +780,11 @@ def step_day_vote(state, votes, hunter_shot=None):
         leaders = [s for s, count in counts.items() if count == max(counts.values())]
         if election or len(leaders) < len(cleaned):
             nxt.update(pk=leaders, phase="day_speech", last_speeches=[])
-            _append_log(nxt, "system", f"平票加赛 · {'、'.join(leaders)} 号依次辩护，其余玩家复投。")
-            nxt["log"][-1]["runoff"] = leaders[:]
-            events.append({"type": "pk", "seats": leaders})
+            # Vote insertion order is unrelated to the randomized speaking queue.
+            order = speech_order(nxt)
+            _append_log(nxt, "system", f"平票加赛 · {'、'.join(order)} 号依次辩护，其余有票玩家复投。")
+            nxt["log"][-1]["runoff"] = order
+            events.append({"type": "pk", "seats": order})
             return nxt, events
     if election:
         _award_badge(nxt, events, exiled or "", "再次平票" if counts else "无人投出有效票")

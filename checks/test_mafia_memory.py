@@ -32,7 +32,8 @@ class MemoryTest(unittest.TestCase):
         human = seats(st, "villager")[0]
         move = validate(st, wolf, "whisper", {"speech": "先刀谁？", "thought": "狼的私密判断", "memo": "狼的备忘"})
         room.resolve(st, {wolf: move, ally: {"speech": ""}})
-        self.assertIn("先刀谁？", request(st, ally, "night"))
+        self.assertIn("第1夜密议第1轮 · 你：先刀谁？", request(st, wolf, "night"))
+        self.assertIn(st["_cast"]["names"][wolf] + "：先刀谁？", request(st, ally, "night"))
         self.assertNotIn("先刀谁？", request(st, human))
         self.assertIn("狼的备忘", request(st, wolf, "night"))
         ballot = validate(st, wolf, "night", {"target": "pass", "thought": "空刀私密判断"})

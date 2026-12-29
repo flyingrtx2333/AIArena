@@ -145,11 +145,33 @@ class ProtocolTest(unittest.TestCase):
         whisper = spec(st, self.wolf, "whisper")
         self.assertEqual(whisper.validate({"pass": True})[0]["speech"], "")
         self.assertIsNone(whisper.validate({"pass": True, "more": True})[0])
+        self.assertIn("再谈一轮", whisper.correction("ambiguous_speech"))
+        self.assertNotIn("more", spec(st, self.wolf, "whisper", {"round": 3}).fields)
         e._kill_player(st, self.me, "放逐")
         e.begin_words(st, [self.me])
         self.assertEqual(spec(st, self.me, "farewell").validate({"pass": True})[0]["speech"], "")
         st.update(result="结束")
         self.assertEqual(spec(st, self.me, "debrief").function()["parameters"]["required"], ["speech"])
+
+    def test_workbuddy_kimi_only_uses_json_for_floor_speeches(self):
+        kimi = "flyingrtx|workbuddy_4080:kimi-k3.2-flash"
+        move, row, sent = self.act("day_speech", [
+            plain('{"speech":"我有话说","pass":true}'), plain('{"speech":"我有话说"}')
+        ], model=kimi)
+        self.assertEqual(move, {"speech": "我有话说"})
+        self.assertEqual(row["attempts"][0]["issue"], "ambiguous_speech")
+        self.assertIn("沉默", sent[1]["messages"][-1]["content"])
+        for body in sent:
+            self.assertNotIn("tools", body)
+            self.assertNotIn("说完过麦", str(body["messages"]))
+            self.assertEqual(body["response_format"], {"type": "json_object"})
+            self.assertEqual(body["reasoning_effort"], "high")
+        _, _, other = self.act("day_speech", [reply("speak", {"pass": True})],
+                               model="flyingrtx|workbuddy_4080:hy4.1-flash")
+        self.assertIn("tools", other[0])
+        self.st["phase"] = "day_vote"
+        _, _, vote = self.act("day_vote", [reply("vote", {"target": self.wolf})], model=kimi)
+        self.assertIn("tools", vote[0])
 
     def test_private_fields_are_optional_and_clipped_without_a_retry(self):
         words = "甲" * 300
