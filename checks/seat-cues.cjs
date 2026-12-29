@@ -5,8 +5,406 @@ const { junqiCue } = require('../public/games/junqi/performance.js')
 const { createBubbles } = require('../public/games/junqi/bubbles.js')
 const { perform, dialogue, turnCue, say } = require('../public/shared/actors/performance.js')
 const { createMotion } = require('../public/shared/actors/dynamics.js')
-const { gaze } = require('../public/shared/actors/gaze.js')
+const { gaze, blinkAt } = require('../public/shared/actors/gaze.js')
 const cast = require('../public/shared/actors/cast.json')
+const { publicCast } = require('../public/shared/model-names.js')
+const { publicRig, hasRig } = require('../public/shared/actors/public-rigs.js')
+const { expressionNames } = require('../public/shared/actors/expressions.js')
+
+test('long hair moves separately from the sleeve beneath it', () => {
+  const n = 72
+  for (const [key,lockX] of [['wutong',105],['moli',99],['yuelan',143]]) {
+    const {vertices,uniforms:{sizeFit:[w,h]}} = publicRig(key,1086,1448,n)
+    // Sample the front lock and the middle of the sleeve at the same height.
+    const at = x => (Math.round(245*n/h)*(n+1) + Math.round(x*n/w))*10
+    const lock = at(lockX), sleeve = at(52)
+    assert.ok(vertices[lock+3] > .5 && vertices[lock+5] < .1, key)
+    assert.ok(vertices[sleeve+3] < .1 && vertices[sleeve+5] > .5, key)
+  }
+})
+
+test('each public portrait drives its painted hair ends independently of the face and collar', () => {
+  // Landmarks sampled on the original art, including the lock below Xiaoyu's hood
+  // and the end of Nanxing's headband, not just the extra flyaway geometry.
+  const tips = {
+    xiaoyu:[100,238], xiaobai:[90,43], tangli:[43,215], qingshan:[90,53],
+    aliya:[207,305], wutong:[106,273], nanxing:[29,110], moli:[101,247],
+    shian:[204,95], zhixia:[204,111], mingchuan:[118,90], yuelan:[138,243],
+  }
+  const n = 72
+  for (const key of publicCast) {
+    const {vertices, uniforms:u} = publicRig(key,1086,1448,n)
+    const [width,height] = u.sizeFit
+    const weight = (x,y) => vertices[10*(Math.round(y*n/height)*(n+1)+Math.round(x*n/width))+4]
+    assert.ok(weight(...tips[key]) > .3, key)
+    assert.ok(weight(...u.shouldersFit) < .1, key)
+    for (const [x,y] of [u.nearIris,u.farIris,u.lips]) assert.equal(weight(x/3,y/3),0,key)
+    if (key === 'xiaobai') {
+      for (const [x,y,r,h] of [u.nearLens,u.farLens]) {
+        for (let i=0; i<32; i++) {
+          const angle = i*Math.PI/16
+          assert.equal(weight(x+r*Math.cos(angle),y+h*Math.sin(angle)),0,key)
+        }
+      }
+    }
+  }
+})
+
+test('idle wind reaches the tips on a stationary head at both 15 and 60 Hz', () => {
+  const body = { pivot:[0,0], skull:[1,0,0,0,1,0,0], root:[0,0], chest:[1,0], waist:[0,360], shoulders:[0,0] }
+  const track = (key,fps) => {
+    const m = createMotion(key)
+    const samples = []
+    for (let i=0; i<=fps*6; i++) {
+      m.advance(1/fps)
+      const {locks} = m.sample(body,i*.76/fps,1,true)
+      if (i%(fps/15) === 0) samples.push(locks)
+    }
+    return samples
+  }
+  for (const key of publicCast) {
+    const slow = track(key,15), fast = track(key,60)
+    for (const side of [0,1]) {
+      const tips = slow.map(p => p[side+2])
+      assert.ok(Math.max(...tips)-Math.min(...tips) > 30,key)
+      assert.ok(tips.every((v,i) => Math.abs(v-fast[i][side+2]) < .2),key)
+      assert.ok(tips.some((v,i) => Math.abs(v-slow[i][side]) > 8),key)
+    }
+  }
+})
+
+test('free hair has front and rear layers with closed strip ends and independent hinges', () => {
+  for (const key of publicCast) {
+    const {rear,start,count,length,vertices:v,uniforms} = publicRig(key,1086,1448,4)
+    const roots = uniforms['hairRoots[0]']
+    assert.equal(roots.length, count*4, key)
+    assert.ok(count <= 16 && roots.every(Number.isFinite), key)
+    assert.ok(rear >= 1 && count > rear, key)
+    for (let k=0; k<count; k++) {
+      const i = (start+k*length)*10
+      assert.ok(Math.hypot(v[i+4]-v[i+2],v[i+5]-v[i+3]) > 1,key)
+      for (const j of [i,i+(length-2)*10]) {
+        // Each pair must collapse to one vertex so that joining adjacent
+        // locks in a single draw does not leave a triangle across the face.
+        assert.deepEqual(v.slice(j,j+6),v.slice(j+10,j+16),key)
+        assert.equal(Math.hypot(v[j+6],v[j+7],v[j+16],v[j+17]),0,key)
+        assert.equal(v[j+9],-v[j+19],key)
+      }
+      const middle = i+10*(length/2-1)
+      assert.ok(Math.hypot(v[middle+6],v[middle+7]) > 0,key)
+      assert.equal(v[middle+6],-v[middle+16],key)
+      assert.equal(v[middle+7],-v[middle+17],key)
+    }
+  }
+})
+
+test('painted layers have independent grids and a complete one-piece fallback', () => {
+  const pieces = {
+    xiaoyu:[1,2,3], nanxing:[4,5,6,7,8,9], xiaobai:[18,19,20], qingshan:[18,21,23],
+    tangli:[12,21], aliya:[11,15,16,22], wutong:[11,14,16,17], moli:[10,15,16,23,24],
+    yuelan:[10,16,17,22], shian:[18,22,25], zhixia:[13,14,18,23,24], mingchuan:[10,15,18,20,21,22],
+  }
+  assert.deepEqual(Object.keys(pieces).sort(),[...publicCast].sort())
+  for (const [key,ids] of Object.entries(pieces)) {
+    const original = publicRig(key,1086,1448,4)
+    const rig = publicRig(key,1086,1448,4,true)
+    assert.equal(original.pieces, null)
+    assert.equal(rig.uniforms['hairRoots[0]'].length,rig.count*4)
+    for (const k of ['nearIris','farIris','lips','jaw']) assert.deepEqual(rig.uniforms[k],original.uniforms[k])
+    const {vertices:v,indices,behind} = rig.pieces
+    assert.ok(v.every(Number.isFinite) && indices.length>0)
+    assert.equal(behind%3,0,key)
+    assert.ok(behind>=0 && behind<indices.length,key)
+    const mounts = new Map()
+    for(let i=0;i<v.length;i+=10) {
+      const id=v[i+9], pin=v.slice(i+2,i+4)
+      if (!mounts.has(id)) mounts.set(id,pin)
+      assert.deepEqual(pin,mounts.get(id))
+      for(const k of [0,1,8]) assert.ok(v[i+k]>=0 && v[i+k]<=1,key)
+    }
+    assert.deepEqual([...mounts.keys()].sort((a,b)=>a-b),ids,key)
+    for(let i=0;i<indices.length;i+=3) {
+      const triangle=indices.slice(i,i+3)
+      assert.equal(i<behind,key==='wutong' && v[triangle[0]*10+9]===14,key)
+      assert.ok(triangle.every(k=>k*10<v.length && v[k*10+9]===v[triangle[0]*10+9]),key)
+    }
+  }
+})
+
+test('pendants follow their moving supports, overshoot and return to vertical', () => {
+  const channels = {
+    xiaoyu:[0], nanxing:[0,1,2,3], xiaobai:[0,2], qingshan:[3], tangli:[3], aliya:[0,1,2],
+    wutong:[0,1], moli:[0,1], yuelan:[0,1,2], shian:[2,3], mingchuan:[0,2,3], zhixia:[],
+  }
+  for (const [key,active] of Object.entries(channels)) {
+    const track = fps => {
+      const m = createMotion(key)
+      const body = {pivot:[0,0],skull:[1,0,0,0,1,0,0],root:[0,0],chest:[1,0],waist:[0,360],shoulders:[0,0]}
+      const samples = []
+      for(let i=0;i<=4*fps;i++) {
+        body.pivot[0]=body.root[0]=14*(1-Math.cos(Math.PI*Math.min(1,2*i/fps)))
+        m.advance(1/fps)
+        samples.push(m.sample(body,0,0,true).pendants)
+      }
+      return samples
+    }
+    const slow=track(15), fast=track(60)
+    for(let k=0;k<4;k++) {
+      const angles=slow.map(p=>p[k])
+      if (!active.includes(k)) {
+        assert.ok(angles.every(a=>a===0),key)
+        continue
+      }
+      assert.ok(Math.min(...angles)<-.05 && Math.max(...angles)>.05,key)
+      assert.ok(Math.abs(angles.at(-1))<.001,key)
+      assert.ok(angles.every((angle,i)=>Math.abs(angle-fast[4*i][k])<.025),key)
+    }
+  }
+})
+
+test('the public gallery previews the same breathing and head movement as the table', () => {
+  const idle = {line:dialogue(),reply:dialogue(),turn:0,start:null,rate:1,impact:0,power:.7}
+  for (const key of publicCast) {
+    const {index,energy} = publicRig(key,1086,1448,2)
+    const play = preview => {
+      const m = createMotion(key)
+      return Array.from({length:60},(_,i)=>{
+        m.advance(1/15)
+        const p = perform({...idle,preview},i*1000/15,0,cast.length+index,0,energy,m)
+        return [p.pivot,p.skull,p.locks]
+      })
+    }
+    const frames = play(true)
+    assert.deepEqual(frames,play(false),key)
+    const x = frames.map(([pivot]) => pivot[0])
+    assert.ok(Math.max(...x)-Math.min(...x) > 3,key)
+  }
+})
+
+test('public rigs have fitted eyes, fabric and separate hair geometry for every facial cue', () => {
+  assert.equal(expressionNames.length, 26)
+  assert.ok(cast.every(m => !hasRig(m.key)))
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,72)
+    assert.ok(hasRig(key) && rig.count >= 2 && rig.vertices.every(Number.isFinite), key)
+    assert.equal(rig.vertices.length,(rig.start + rig.count*rig.length)*10)
+    assert.ok(rig.uniforms.nearEdge[1] < rig.uniforms.farEdge[0])
+    const {expressionFit, smileFit, lips, nearCurve, farCurve} = rig.uniforms
+    assert.equal(expressionFit.length, 4, key)
+    assert.ok(expressionFit.every(v => Number.isFinite(v) && v > 0), key)
+    assert.equal(smileFit.length, 3, key)
+    assert.ok(smileFit.every(Number.isFinite) && smileFit.slice(1).every(v => v >= 0 && v <= 1), key)
+    assert.deepEqual(publicRig(key,543,724,2).uniforms, rig.uniforms, key)
+    for (const anchor of ['inkNear', 'inkFar', 'inkLip']) {
+      const fit = rig.uniforms[anchor]
+      assert.equal(fit.length, 4)
+      assert.ok(fit.every(n => Number.isFinite(n) && n > 0 && n < 251), key)
+    }
+    for (const side of ['near', 'far']) {
+      const [l,r] = rig.uniforms[side+'Edge']
+      const [x,y,rx,ry] = rig.uniforms[side+'Iris']
+      const [top,bottom] = rig.uniforms[side+'Curve']
+      assert.ok(l < x && x < r && top < y && y < bottom && rx > 0 && ry > 0, key)
+    }
+    assert.ok(lips[1] > Math.max(nearCurve[1], farCurve[1]) && lips[2] > Math.abs(lips[3]), key)
+    const signatures = new Set()
+    for (const expression of expressionNames) {
+      const cue = {line:dialogue(), reply:dialogue(), start:0, duration:2.25, turn:1, impact:0,
+        power:.7,rate:1,poses:[{at:0,expression,intensity:1,gesture:'nod'}]}
+      const motion = createMotion(key)
+      const pose = perform(cue,950,0,cast.length+rig.index,0,rig.energy,motion)
+      assert.ok(Object.values(pose).flat().every(Number.isFinite), key + ' ' + expression)
+      const slot = expressionNames.indexOf(expression)
+      assert.equal(pose.ink[0], slot, key)
+      assert.equal(pose.ink[2], slot, key)
+      assert.equal(pose.ink[3] > 0, slot !== 0, key)
+      assert.equal(pose.paint.length,3)
+      assert.ok(pose.paint[0] > 0 && pose.paint[0] <= 1, key)
+      signatures.add(JSON.stringify([pose.eye,pose.mood,pose.lip,pose.nuance,pose.lidFx,pose.irisFx,pose.cheekFx,pose.lipFx]))
+    }
+    assert.equal(signatures.size,expressionNames.length,key)
+  }
+})
+
+test('a blink has a faster downstroke, a shut frame at 30 Hz and a gentle reopening', () => {
+  const lids = Array.from({length:321},(_,i)=>blinkAt(i/1000))
+  assert.equal(lids[0],0)
+  assert.equal(lids.at(-1),0)
+  const shut = lids.indexOf(1)
+  const lift = lids.lastIndexOf(1)
+  assert.ok(shut > 50 && lift - shut > 1000/30)
+  assert.ok(lids.findLastIndex(v => v>0) - lift > 1.5 * shut)
+  for (let i=1;i<lids.length;i++) {
+    assert.ok(i<=lift ? lids[i]>=lids[i-1] : lids[i]<=lids[i-1])
+  }
+  assert.ok(lids[260] < .1)
+})
+
+test('every painted beat recovers on time, with fast surprise and slower reflection', () => {
+  const cue = {preview:true,line:dialogue(),reply:dialogue(),start:0,turn:0,impact:0,rate:1,power:.7,blink:0}
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,2)
+    const at = (expression,ms,duration=2.25) => perform({...cue,duration,poses:[{at:0,expression,intensity:1}]},
+      ms,0,cast.length+rig.index,0,rig.energy,createMotion(key))
+    for (const name of expressionNames) {
+      for (const ms of [0,2249]) {
+        const frame = at(name,ms)
+        assert.ok(frame.ink[1]<.001 && frame.ink[3]<.001 && Math.max(...frame.lidArt.slice(0,2))<.001,key+' '+name)
+      }
+    }
+    assert.ok(at('startle',210).ink[1] > at('ponder',210).ink[1],key)
+    assert.ok(at('startle',500).paint[0] > at('startle',1450).paint[0],key)
+    assert.ok(at('sigh',850,8).lidArt[0] > .98,key)
+    assert.equal(at('sigh',2400,8).lidArt[0],0,key)
+  }
+})
+
+test('painted speech changes width and corner lift without switching mouths mid-vowel', () => {
+  const line = dialogue('啊哦一啊')
+  line.envelope = new Float32Array(35).fill(.64)
+  const cue = {line,reply:dialogue(),turn:0,rate:1,start:0,impact:0,power:.7,expression:'neutral'}
+  for (const key of publicCast) {
+    const motion = createMotion(key)
+    const frames = Array.from({length:120},(_,i)=>{
+      motion.advance(.005)
+      return perform(cue,i*5,0,1,0,1,motion)
+    })
+    assert.equal(new Set(frames.map(p=>p.ink[2])).size,1,key)
+    const widths = frames.map(p=>p.lipMotion[0])
+    assert.ok(Math.max(...widths)-Math.min(...widths)>.3,key)
+    assert.ok(widths.slice(1).every((v,i)=>Math.abs(v-widths[i])<.05),key)
+    assert.ok(frames.every(p=>p.lip[0]===.83*line.envelope[0]),key)
+  }
+})
+
+test('interrupting a smile releases the drawing locally without holding the mouth over speech', () => {
+  const cue = {preview:true,start:0,duration:2.25,turn:0,rate:1,impact:0,power:.7,line:dialogue(),reply:dialogue(),blink:0}
+  for (const key of publicCast) {
+    const motion = createMotion(key)
+    const sample = (expression,ms,options={})=>{
+      motion.advance(1/30)
+      return perform({...cue,start:expression==='cackle'?0:934,poses:[{at:0,expression,intensity:1}],...options},
+        ms,0,1,0,1,motion)
+    }
+    const peak = sample('cackle',900)
+    const first = sample('fierce',934)
+    assert.ok(first.ink[3]>0 && first.ink[3]<peak.ink[3],key)
+    assert.ok(first.lidArt[0]>0 && first.lidArt[0]<peak.lidArt[0],key)
+    const line = dialogue('啊')
+    line.envelope = new Float32Array(10)
+    const pause = sample('fierce',967,{line,blink:1})
+    assert.deepEqual(pause.lidArt.slice(0,2),[1,1])
+    assert.equal(pause.ink[3],0,key)
+    const next = sample('fierce',1034)
+    assert.equal(next.ink[0],expressionNames.indexOf('fierce'),key)
+    assert.equal(next.ink[2],next.ink[0],key)
+    assert.equal(next.lidArt[0],0,key)
+  }
+})
+
+test('a natural blink changes only the eyelids, including during a painted expression', () => {
+  const cue = {line:dialogue(), reply:dialogue(), start:null, turn:0, rate:1, impact:0, power:.7}
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,2)
+    assert.equal(rig.uniforms.lashFit.length, 3)
+    assert.ok(rig.uniforms.lashFit.every(Number.isFinite))
+    for (const expression of expressionNames) {
+      if (expression === 'wink') continue
+      const sample = blink => perform({...cue,expression,blink},3500,0,cast.length+rig.index,0,rig.energy,createMotion(key))
+      const open = sample(0)
+      for (const blink of [.52,1]) {
+        const shut = sample(blink)
+        const alreadyClosed = ['sigh','cackle'].includes(expression) ||
+          (expression === 'relief' && ['xiaobai','tangli','qingshan','nanxing','shian'].includes(key))
+        assert.deepEqual(shut.lidArt.slice(0,2), alreadyClosed ? [1,1] : [blink,blink], key + ' ' + expression)
+        assert.equal(shut.lidArt[2], expressionNames.indexOf(alreadyClosed ? expression : 'sigh'))
+        assert.equal(shut.lidArt[3], open.lidArt[3])
+        assert.equal(shut.eye[0], Math.max(open.eye[0],blink))
+        assert.deepEqual({...shut,eye:[open.eye[0],...shut.eye.slice(1)],lidArt:open.lidArt},open,key + ' ' + expression)
+      }
+    }
+  }
+})
+
+test('a portrait nod turns the head without pushing the neck or the projection plane forward', () => {
+  const cue = {line:dialogue(),reply:dialogue(),start:0,duration:2.25,turn:0,rate:1,impact:0,power:.7}
+  for (const key of publicCast) {
+    const {index,energy} = publicRig(key,1086,1448,2)
+    const frame = (ms,gesture) => perform({...cue,poses:[{at:0,expression:'neutral',intensity:1,gesture}]},
+      ms,0,cast.length+index,0,energy,createMotion(key))
+    for (const ms of [0,120,240,450,840]) {
+      const base=frame(ms), nod=frame(ms,'nod')
+      for (const joint of ['waist','chest','root','neckFrame','pivot']) {
+        assert.deepEqual(nod[joint],base[joint],key+' '+joint)
+      }
+      assert.deepEqual(nod.headRest,base.skull,key)
+      if (ms===0 || ms===840) assert.deepEqual(nod.skull,base.skull,key)
+      if (ms===240) {
+        // The nose descends and the upper forehead advances in profile.
+        assert.ok(nod.skull[7]-base.skull[7]>.08,key)
+        assert.ok(nod.skull[3]<base.skull[3]-.02,key)
+      }
+    }
+  }
+})
+
+test('a painted wink closes the eye in the drawing once without moving the skull', () => {
+  const idle = {preview:true, line:dialogue(), reply:dialogue(), start:null, turn:0, rate:1, impact:0, power:.7}
+  const cue = {...idle, start:1000, duration:2.25, poses:[{at:0,expression:'wink',intensity:1}]}
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,2)
+    const side = ['qingshan','wutong','nanxing','shian','zhixia'].includes(key) ? 1 : 0
+    const frame = (cue,time) => perform(cue,1000+time,0,cast.length+rig.index,0,rig.energy,createMotion(key))
+    let peak = 0, duration = 0
+    for (let ms=0; ms<2250; ms+=25) {
+      const actual = frame({...cue,blink:1},ms)
+      const rest = frame(idle,ms)
+      for (const joint of ['skull','pivot','neckFrame','chest','waist','shoulders']) {
+        assert.deepEqual(actual[joint],rest[joint],key + ' ' + joint)
+      }
+      const amount = actual.lidArt[side]
+      assert.equal(actual.lidArt[1-side],0,key)
+      assert.deepEqual(actual.lidArt.slice(0,2), actual.nuance.slice(0,2), key)
+      assert.equal(actual.ink[1],0)
+      if (amount) assert.equal(actual.lidArt[2],expressionNames.indexOf('wink'))
+      if (amount > 0) duration+=25
+      if (amount === 1) peak++
+    }
+    assert.ok(peak>=5 && duration>=400 && duration<=475,key)
+    const nod = {...cue, poses:[{...cue.poses[0],gesture:'nod'}]}
+    assert.notDeepEqual(frame(nod,240).skull,frame(cue,240).skull,key)
+  }
+})
+
+test('public laughter lifts the corners before the jaw and settles in two breaths', () => {
+  const cue = {line:dialogue(), reply:dialogue(), start:0, duration:2.25, turn:1, impact:0,
+    power:.7, rate:1, poses:[{at:0, expression:'cackle', intensity:1, gesture:'back'}]}
+  const peaks = {}
+  for (const key of publicCast) {
+    const rig = publicRig(key,1086,1448,2)
+    const motion = createMotion(key)
+    const samples = Array.from({length:67}, (_,i) => {
+      motion.advance(1/30)
+      return perform(cue,i*1000/30,0,cast.length+rig.index,0,rig.energy,motion)
+    })
+    const jaw = samples.map(s => s.lip[0])
+    assert.equal(samples[0].ink[3], 0, key)
+    assert.equal(samples[9].paint[1], expressionNames.indexOf('agree'), key)
+    assert.ok(samples[9].paint[2] < .5 && samples[25].paint[2] === 1, key)
+    assert.ok(samples.slice(43).some(s => s.paint[2] === 0 && s.ink[3] > .2), key)
+    assert.ok(samples.at(-1).ink[3] === 0, key)
+    const peak = Math.max(...jaw)
+    const on = jaw.findIndex(v => v >= peak*.4)
+    assert.ok(samples[on].lip[3] > .3 && samples[on].cheekFx[1] < .3, key)
+    const breaths = jaw.flatMap((v,i) => v >= jaw[i-1] && v > jaw[i+1] ? [i] : [])
+    assert.equal(breaths.length,2,key)
+    const [first,second] = breaths
+    assert.ok(jaw[first] > jaw[second] && Math.min(...jaw.slice(first,second)) < jaw[second]*.82,key)
+    assert.ok(samples[32].cheekFx[1] > .8 && jaw.at(-1) < peak*.05, key)
+    peaks[key] = peak
+  }
+  assert.ok(peaks.xiaobai < peaks.wutong && peaks.wutong < peaks.qingshan)
+})
 
 test('studio arms keep rigid link lengths on both sides, including folded and unreachable targets', () => {
   const { solve, upperLength, foreLength } = require('../public/shared/actors/studio/arms.js')
@@ -521,6 +919,14 @@ test('a laugh does not force open the mouth during recorded silence or a comma',
   for (const t of [100, 260, 510]) assert.deepEqual(pose(cue, t).lip.slice(0, 3), [0, 0, 0])
   assert.equal(pose(cue, 200).lip[0], .83)
   assert.equal(pose(cue, 210).lip[0], .415)
+  for (const key of publicCast) {
+    const motion = createMotion(key)
+    for (const t of [100, 200, 210, 260, 510]) {
+      const p = perform(cue,t,0,1,0,1,motion)
+      assert.deepEqual(p.lip.slice(0,3),say(line,t/1000),key)
+      assert.equal(p.ink[3] > 0, p.lip[0] > 0, key)
+    }
+  }
 })
 
 test('an expression preserves voiced jaw timing through silent gaps and release', () => {
@@ -751,11 +1157,15 @@ test('hair and sleeves trail a shoulder impulse and settle independently at diff
     assert.ok(Math.abs(last.folds[0] - rest.folds[0]) < 0.01)
     return kick.folds[2]
   }
-  for (const fps of [15, 30, 60]) assert.ok(sample(fps, 'hunyuan') > sample(fps, 'stepfun'))
+  for (const fps of [15, 30, 60]) {
+    assert.ok(sample(fps, 'hunyuan') > sample(fps, 'stepfun'))
+    for (const name of publicCast) sample(fps, name)
+  }
 })
 
 test('every rig keeps rigid neck links and bounded secondary motion under rapid cue changes', () => {
-  for (const [index, meta] of cast.entries()) {
+  const rigs = publicCast.map(key => ({key, energy:publicRig(key,1086,1448,2).energy}))
+  for (const [index, meta] of [...cast,...rigs].entries()) {
     const m = createMotion(meta.key)
     const cue = { line: dialogue('哈哈，接招！'), reply: dialogue('你确定？'), impact: 0.14, power: 1, rate: 1.8 }
     for (let i = 0; i < 90; i++) {

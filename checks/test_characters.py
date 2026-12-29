@@ -67,7 +67,9 @@ class Characters(unittest.TestCase):
         for voice in voices:
             self.assertTrue(10 <= len(voice) <= 20, voice)
             self.assertNotRegex(voice, "角色设定|体面|滴水不漏|条理分明|老大哥")
-        self.assertIn("冷嘲", table.voice("openai|gpt-6-luna"))
+        self.assertEqual(table.voice("openai|gpt-6-luna"), table.voice("openai"))
+        self.assertEqual(table.voice("xiaoyu@openai|gpt-6-luna"), table.voice("xiaoyu"))
+        self.assertNotEqual(table.voice("xiaoyu"), table.voice("openai"))
         self.assertEqual(table.voice("local"), "")
 
     def test_legacy_strings_preserve_custom_and_empty_traits(self):

@@ -1,4 +1,5 @@
 import { delivery, expressionFor } from './expressions.js'
+import { blinkAt } from './gaze.js'
 
 // Reaction delay (seconds), strength of eyebrow accents, tendency to break
 // eye contact and how this character takes a boast. Each seat still has its
@@ -26,6 +27,18 @@ const styles = {
   yi:       style(.2, .86, .49, 'doubt'),
   stepfun:  style(.12, 1, .4, 'smug'),
   zhipu:    style(.23, .74, .43, 'doubt'),
+  xiaoyu:   style(.12, 1.12, .61, 'wink'),
+  xiaobai:  style(.28, .71, .36, 'doubt'),
+  tangli:   style(.11, 1.14, .24, 'fierce'),
+  qingshan: style(.18, .93, .37, 'smug'),
+  aliya:    style(.13, 1.05, .55, 'wink'),
+  wutong:   style(.24, .76, .44, 'doubt'),
+  nanxing:  style(.1, 1.08, .19, 'smug'),
+  moli:     style(.21, .89, .73, 'bashful'),
+  shian:    style(.16, .81, .32, 'fierce'),
+  zhixia:   style(.14, 1.11, .69, 'pout'),
+  mingchuan:style(.29, .68, .28, 'sigh'),
+  yuelan:   style(.25, .73, .48, 'doubt'),
 }
 
 export function temperament(name) {
@@ -151,7 +164,7 @@ export function exchange(cue, spoken, heard, style, variant) {
     : talking ? Math.max(pause, reflect) * avert : avert * ease((age - span * .63) / .26)
   const contact = turn * (1 - away) * (1 - release)
   const weight = ease(t / .13) * ease((d + .36 - t) / .17)
-  const blink = d > 1.2 && talking && variant % 2 === 0 ? pulse(t - d - .07, .063, .119) : 0
+  const blink = d > 1.2 && talking && variant % 2 === 0 ? blinkAt(t - d, .91) : 0
   const strength = line.expression === 'neutral' ? 0 : line.intensity ?? 1
   const notice = addressed ? ease((t - point) / .08) * pulse(age + .06, .12, .21) * lift * strength : 0
   return {

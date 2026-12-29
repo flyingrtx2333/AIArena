@@ -1,3 +1,5 @@
+import { publicCast } from './model-names.js'
+
 // Account presets are also the keys of the animated character sheets.
 export const avatars = [
   'baichuan', 'yi', 'cohere', 'mistral', 'meta', 'stepfun',
@@ -13,5 +15,6 @@ export function avatarStyle(id) {
   const photo = customAvatarUrl(id)
   if (photo) return `background-image:url(${photo});background-size:cover;background-position:center`
   // Small faces use a single portrait instead of the six-pose animation sheet.
-  return `background-image:url(/shared/actors/faces/${avatars.includes(id) ? id : avatars[0]}.webp);background-size:cover;background-position:center`
+  if (id === 'unassigned') return 'background-image:url(/mark.svg);background-size:70%;background-position:center;background-repeat:no-repeat'
+  return `background-image:url(/shared/actors/faces/${avatars.includes(id) || publicCast.includes(id) ? id : avatars[0]}.webp);background-size:cover;background-position:center`
 }

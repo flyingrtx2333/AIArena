@@ -3,6 +3,7 @@ import cast from './model-names.json' with { type: 'json' }
 
 export const localCast = cast.portraits
 export const characters = cast.characters
+export const publicCast = Object.keys(characters).filter(key => characters[key].publicName)
 const actors = new Map(Object.entries(characters).flatMap(([key, row]) => row.families.map(name => [name, key])))
 
 // Only the provider segment can carry the actor. Model IDs may contain @.
@@ -30,7 +31,9 @@ export function portraitModels(seats, models) {
 const families = Object.entries(cast.families).map(([alias, source]) => [alias, new RegExp(source, 'i')])
 
 export function family(key) {
-  const id = modelId(standIn(key) || key)
+  const actor = standIn(key) || key
+  if (characters[actor]?.publicName) return characters[actor].publicName
+  const id = modelId(actor)
   return families.find(([, re]) => re.test(id))?.[0] || id.match(/^[a-zA-Z\u4e00-\u9fff]{2,12}/)?.[0].toLowerCase() || '玩家'
 }
 
@@ -46,7 +49,9 @@ export function roster(models) {
   const taken = new Set()
   return Object.fromEntries(Object.entries(models).sort().map(([seat, key]) => {
     const base = key && key !== 'local' ? family(key) : cast.locals[seat.charCodeAt(0)-65]
-    const choices = cast.variants[base] || cast.prefixes.map(p => p + base)
+    const choices = publicCast.some(id => characters[id].publicName === base)
+      ? [base, ...cast.prefixes.map((_, i) => base + (i + 2))]
+      : cast.variants[base] || cast.prefixes.map(p => p + base)
     const name = choices.find(n => !taken.has(n))
     taken.add(name)
     return [seat, name]

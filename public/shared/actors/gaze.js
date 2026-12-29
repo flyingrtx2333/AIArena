@@ -8,8 +8,13 @@ const hash = n => {
   return x - Math.floor(x)
 }
 
-function blinkAt(t, span) {
-  return ease(t / (0.066 * span)) * ease((0.205 * span - t) / (0.115 * span))
+// Fast downstroke, one fully shut frame even at 30 Hz, then lift most
+// of the way before easing the last few millimetres back into the gaze.
+export function blinkAt(t, span = 1) {
+  const age = t / span
+  if (age < .088) return ease(age / .088)
+  const lift = clamp((age - .128) / .184)
+  return (1 - lift) ** 3 * (1 + 3 * lift)
 }
 
 export function gaze(t, id, focus, contact, loss, shock, danger, target) {
@@ -21,7 +26,7 @@ export function gaze(t, id, focus, contact, loss, shock, danger, target) {
   const blinkTime = local - (0.38 + 2.69 * hash(r + 4))
   const blink = Math.max(
     blinkAt(blinkTime, 0.87 + 0.3 * hash(r + 5)),
-    hash(r + 6) < 0.19 ? blinkAt(blinkTime - 0.291, 0.79) : 0,
+    hash(r + 6) < 0.19 ? blinkAt(blinkTime - 0.38, 0.84) : 0,
   )
   // Saccades land quickly, with a small corrective movement during a hold.
   // Stagger the intervals inside each slot without a jump at its boundary.

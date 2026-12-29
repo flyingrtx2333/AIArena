@@ -1,4 +1,4 @@
-import { character, localCast } from './model-names.js'
+import { character, characters, localCast, publicCast } from './model-names.js'
 import { actorURL, prepareActors, renderActors, drawActor, needsFallback } from '/shared/actors/renderer.js'
 
 // Portrait sheets in reading order: idle, thinking, cheering, attacking, hit, defeated.
@@ -14,6 +14,10 @@ function sheet(color, a = 418, b = 836, c = 418, d = 836) {
 }
 
 const portraits = {
+  unassigned: { color:'#85acde', still:'/mark.svg' },
+  ...Object.fromEntries(publicCast.map(key => [key, {
+    color:characters[key].color, still:'/shared/actors/faces/' + key + '.webp',
+  }])),
   deepseek: sheet('#70baff', 419, 831, 442, 834),
   claude: sheet('#ffa965', 432, 831, 432, 840),
   inkling: sheet('#5be1d4'),
@@ -57,7 +61,7 @@ export function warmPortraits(match, labels) {
   for (const name of new Set(names)) {
     if (!name || needsFallback(name)) continue
     const image = new Image()
-    image.src = actorURL(name)
+    image.src = portraits[name].still || actorURL(name)
   }
 }
 
@@ -71,7 +75,8 @@ function stopStage(error) {
 
 export function preparePortraits(cast, now, width, invalidate) {
   const reducedMotion = reduced.matches
-  if (useStage) {
+  const useStudio = useStage && !cast.some(a => a && portraits[a.name]?.still)
+  if (useStudio) {
     wake = invalidate
     if (!requested && !reducedMotion && cast.some(Boolean)) {
       requested = true
@@ -89,7 +94,7 @@ export function preparePortraits(cast, now, width, invalidate) {
     actor.lastSample = now
     actor.attention += (Number(actor.thinking) - actor.attention) * (1 - Math.exp(-dt / 100))
   }
-  if (stage) {
+  if (stage && useStudio) {
     try {
       const w = Math.max(16, Math.min(640, Math.ceil(width / 16) * 16))
       stage.render(reducedMotion ? [] : cast, now, w, Math.round(w * 732 / 540))
@@ -102,15 +107,16 @@ export function preparePortraits(cast, now, width, invalidate) {
       stopStage(error)
     }
   }
-  prepareActors(reducedMotion ? [] : cast.map(a => a?.name), invalidate)
+  prepareActors(reducedMotion ? [] : cast.map(a => a && a.name !== 'unassigned' ? a.name : null), invalidate)
   for (const actor of cast) {
     if (!actor) continue
     const { name } = actor
-    actor.fallback = reducedMotion || needsFallback(name)
+    actor.fallback = name === 'unassigned' || reducedMotion || needsFallback(name)
+    if (!useStudio) actor.studioRect = null
     if (actor.fallback && !portraits[name].image) {
       const image = new Image()
       image.onload = invalidate
-      image.src = '/shared/actors/poses/' + name + '.webp'
+      image.src = portraits[name].still || '/shared/actors/poses/' + name + '.webp'
       portraits[name].image = image
     }
   }
@@ -129,6 +135,15 @@ function fallbackPose({ current, thinking }) {
 
 // Old sheets stay available for reduced motion, missing assets and WebGL loss.
 function fallback(ctx, actor, width, h, top, cx) {
+  const { still, image } = portraits[actor.name]
+  if (still) {
+    if (!image?.naturalWidth) return false
+    if (actor.name === 'unassigned') width *= .6
+    width = Math.min(width, h * image.naturalWidth / image.naturalHeight)
+    const height = width * image.naturalHeight / image.naturalWidth
+    ctx.drawImage(image, cx - width / 2, top + (h - height) * .6, width, height)
+    return true
+  }
   const pose = fallbackPose(actor)
   const flip = (actor.name === 'claude') !== (actor.side === 1)
   actor = portraits[actor.name]
