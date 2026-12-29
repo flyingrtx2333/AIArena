@@ -1,9 +1,48 @@
 import XCTest
+import AVFoundation
 import JavaScriptCore
 import SpriteKit
 @testable import AIArena
 
 final class TankReplayTests: XCTestCase {
+  func testSquadAudioHasAllEightShotsAndEveryImpactRate() throws {
+    let clips = Dictionary(uniqueKeysWithValues: TankAudio.clips.map { ($0.name, $0.buffers) })
+    let fire = try XCTUnwrap(clips["fire"])
+    XCTAssertEqual(fire.count, 8)
+    XCTAssertEqual(clips["wall"]?.count, 6)
+    for index in 0..<8 {
+      let rate = TankAudio.fireRate(index)
+      let shot = try XCTUnwrap(fire[rate])
+      XCTAssertEqual(Double(shot.frameLength) * Double(rate) / shot.format.sampleRate, 0.497, accuracy: 0.002)
+    }
+    for index in 0..<5 { XCTAssertNotNil(clips["wall"]?[TankAudio.bounceRate(index)]) }
+    XCTAssertNotNil(clips["wall"]?[0.72])
+    XCTAssertNotNil(clips["destroy"]?[1])
+    XCTAssertNotNil(clips["win"]?[1])
+    for buffer in clips.values.flatMap({ $0.values }) {
+      let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+      let pcm = UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength))
+      XCTAssertTrue(pcm.contains { abs($0) > 0.01 })
+      XCTAssertTrue(pcm.allSatisfy { $0.isFinite && abs($0) <= 1 })
+    }
+  }
+
+  @MainActor func testPreparingNextPilotDataDoesNotStartItOrOverrideASeek() async throws {
+    let match = try XCTUnwrap(ArenaAPI.samples.first { $0.latest >= 3 })
+    let pilots = TankPilots(match)
+    let first = try await ArenaAPI.shared.frame(match, 1)
+    let second = try await ArenaAPI.shared.frame(match, 2)
+    let third = try await ArenaAPI.shared.frame(match, 3)
+    pilots.begin(first, duration: 0.68, live: false)
+    pilots.prepare(second)
+    XCTAssertEqual(pilots.turn, 1)
+    pilots.begin(third, duration: 0, live: false)
+    XCTAssertEqual(pilots.turn, 3)
+    pilots.prepare(second)
+    pilots.begin(second, duration: 0.68, live: false)
+    XCTAssertEqual(pilots.turn, 2)
+  }
+
   @MainActor func testMovingShellKeepsItsTrailOnlyOnContinuousPlayback() throws {
     func frame(_ n: Int, x: Int) throws -> Frame {
       let motion = (0...5).map { "[\($0),{},[[1,\"E\",\(x + $0),1]]]" }.joined(separator: ",")
@@ -85,6 +124,27 @@ final class TankReplayTests: XCTestCase {
       result: "draw", winner: nil)
   }
 
+  @MainActor func testSquadKnockoutUpdatesTheSeatWithoutAnInvisibleBanner() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let player = Playback(route: Route(match: squad, turn: 0, live: false, paused: false),
+      library: Library(defaults: defaults), api: testAPI())
+    defer { player.close() }
+    player.scene.automaticCamera = false
+    player.begin()
+    let hit = try XCTUnwrap(player.scene.onHit)
+    hit(Event(type: "kill", seat: "H", owner: "D", tick: 3, x: 3, y: 1, bounces: 0, shell_id: 1))
+    XCTAssertEqual(player.seats["H"]?.eliminated, true)
+    XCTAssertEqual(player.seats["E"]?.eliminated, false)
+    XCTAssertNil(player.hit)
+    player.scene.automaticCamera = true
+    hit(Event(type: "kill", seat: "E", owner: "C", tick: 18, x: 9, y: 5, bounces: 1, shell_id: 2))
+    XCTAssertEqual(player.hit?.seat, "E")
+    XCTAssertEqual(player.seats["E"]?.eliminated, true)
+    XCTAssertEqual(player.seats["H"]?.eliminated, true)
+  }
+
   @MainActor func testReadySquadFrameAdvancesOnFinalTickAndRespectsSingleStep() async throws {
     let name = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -103,11 +163,17 @@ final class TankReplayTests: XCTestCase {
     func runTurn(_ start: Double) {
       for tick in 0...85 { player.scene.update(start + Double(tick) / 120) }
     }
+    XCTAssertEqual(player.position.value, 1)
+    let before = library.progress[squad.key]
     runTurn(1)
     XCTAssertEqual(player.turn, 2)
+    XCTAssertEqual(player.position.value, 2)
+    XCTAssertEqual(library.progress[squad.key], before)
     XCTAssertFalse(player.loading)
     XCTAssertTrue(player.playing)
     player.pause()
+    XCTAssertEqual(player.position.value, 2)
+    XCTAssertEqual(library.progress[squad.key], 2)
     player.step()
     for _ in 0..<100 where player.loading {
       try await Task.sleep(for: .milliseconds(10))
@@ -115,8 +181,62 @@ final class TankReplayTests: XCTestCase {
     XCTAssertEqual(player.turn, 3)
     for tick in 0...130 { player.scene.update(2 + Double(tick) / 120) }
     XCTAssertEqual(player.turn, 3)
+    XCTAssertEqual(player.position.value, 3)
+    XCTAssertEqual(library.progress[squad.key], 3)
     XCTAssertFalse(player.playing)
     XCTAssertTrue(player.finishedTurn)
+  }
+
+  @MainActor func testSquadCheckpointSurvivesBackgroundAndNeverRewindsASeek() async throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let library = Library(defaults: defaults)
+    library.sound = false
+    let player = Playback(route: Route(match: squad, turn: 0, live: false, paused: false),
+      library: library, api: testAPI())
+    defer { player.close() }
+    player.begin()
+    for _ in 0..<200 where library.progress[squad.key] != 1 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(library.progress[squad.key], 1)
+    XCTAssertEqual(player.position.value, 1)
+    for tick in 0...85 { player.scene.update(1 + Double(tick) / 120) }
+    XCTAssertEqual(player.turn, 2)
+    player.background()
+    XCTAssertEqual(Library(defaults: defaults).resume(Replay(squad)), 2)
+    player.foreground()
+    try await Task.sleep(for: .milliseconds(80))
+    for tick in 0...85 { player.scene.update(2 + Double(tick) / 120) }
+    XCTAssertEqual(player.turn, 3)
+    player.seek(0)
+    try await Task.sleep(for: .milliseconds(1050))
+    XCTAssertEqual(player.position.value, 0)
+    XCTAssertFalse(player.hasPrevious)
+    XCTAssertTrue(player.hasNext)
+    XCTAssertEqual(library.progress[squad.key], 0)
+    XCTAssertEqual(library.history, [squad.key])
+  }
+
+  @MainActor func testClearedHistoryIsNotRestoredByPendingSquadSave() async throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let library = Library(defaults: defaults)
+    library.sound = false
+    let player = Playback(route: Route(match: squad, turn: 0, live: false, paused: false),
+      library: library, api: testAPI())
+    player.begin()
+    for _ in 0..<200 where player.turn == 0 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(player.turn, 1)
+    library.clearHistory()
+    player.close()
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertTrue(library.history.isEmpty)
+    XCTAssertTrue(Library(defaults: defaults).progress.isEmpty)
   }
 
   func testSquadPrefetchSkipsBufferedTurnsAndStaysWithinPairLimit() async throws {

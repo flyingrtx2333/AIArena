@@ -1,3 +1,4 @@
+import Combine
 import SpriteKit
 import SwiftUI
 
@@ -15,7 +16,12 @@ import SwiftUI
   private(set) var match: Match
   private(set) var frame: Frame?
   private(set) var hit: Event?
-  private(set) var casualties = Set<String>()
+  @Observable final class SeatStatus {
+    var eliminated = false
+    var radio: String?
+  }
+  let seats: [String: SeatStatus]
+  private(set) var hasFrame = false
   private(set) var single = false
   private(set) var playing = false
   private(set) var following = false
@@ -27,7 +33,15 @@ import SwiftUI
   var rate = 1.0
   var reduced = false
   var turn: Int { frame?.turn ?? start.turn }
-  var atEnd: Bool { match.done && turn == match.latest && finishedTurn && frame != nil }
+  // Send the latest position directly to the counter and scrubber, including
+  // views recreated after rotation. Only changes at the ends affect buttons.
+  let position: CurrentValueSubject<Int, Never>
+  private(set) var hasPrevious: Bool
+  private(set) var hasNext: Bool
+  private let archive: Replay?
+  @ObservationIgnored private var checkpoint: Task<Void, Never>?
+  @ObservationIgnored private var checkpointOwner = ""
+  var atEnd: Bool { finishedTurn && match.done && turn == match.latest && hasFrame }
   var cadence: TankCadence {
     guard playing else { return .idle }
     if !finishedTurn || turn < match.latest { return .battle }
@@ -49,6 +63,11 @@ import SwiftUI
     self.api = api
     self.start = route
     self.library = library
+    seats = route.match.seats.reduce(into: [:]) { $0[$1] = SeatStatus() }
+    position = CurrentValueSubject(route.turn)
+    hasPrevious = route.turn > 0
+    hasNext = route.turn < route.match.latest
+    archive = route.match.done && route.match.seats.count == 8 ? Replay(route.match) : nil
     let models = route.match.seats.map(route.match.model)
     seatTitles = route.match.seats.reduce(into: [:]) { titles, seat in
       titles[seat] = DuelCast.title(route.match.model(seat), seat: seat, players: models)
@@ -64,10 +83,13 @@ import SwiftUI
   func begin() {
     scene.models = match.config.models
     scene.onHit = { [weak self] event in
-      self?.hit = event
+      guard let self else { return }
+      // Only the director shows an impact banner. Publishing an invisible
+      // banner also invalidated the entire stage on the following turn.
+      if self.scene.directed { self.hit = event }
       if let seat = event.seat {
-        self?.pilots.hit(seat)
-        self?.casualties.insert(seat)
+        self.pilots.hit(seat)
+        self.seats[seat]?.eliminated = true
       }
     }
     load(start.turn, play: !start.paused && (start.turn < match.latest || following), moving: false)
@@ -75,6 +97,7 @@ import SwiftUI
 
   private func load(_ n: Int, play: Bool, moving: Bool, once: Bool = false, spotlight: Bool = false)
   {
+    flushProgress()
     single = once
     generation += 1
     let current = generation
@@ -123,6 +146,7 @@ import SwiftUI
   {
     let m = match
     if frame == nil {
+      hasFrame = true
       // Archived listings can omit team_mode. Resolve both wings before drawing the first pose.
       let resolved = TankLayout(seats: m.seats, teamMode: m.config.team_mode == true, teams: value.state.teams)
       if resolved.teams != layout.teams {
@@ -132,11 +156,17 @@ import SwiftUI
       scene.configure(resolved)
     }
     frame = value
-    hit = nil
-    casualties = moving ? [] : Set(value.kills.compactMap { $0.seat })
-    if !value.kills.isEmpty { killTurns.insert(value.turn) }
-    library.save(m, turn: value.turn)
-    finishedTurn = !moving
+    if hit != nil { hit = nil }
+    let kills = value.kills
+    for (seat, status) in seats {
+      let tank = value.state.tanks[seat]
+      let out = tank?.alive == false && !(moving && kills.contains { $0.seat == seat })
+      if status.eliminated != out { status.eliminated = out }
+      if status.radio != tank?.radio { status.radio = tank?.radio }
+    }
+    if !kills.isEmpty && !killTurns.contains(value.turn) { killTurns.insert(value.turn) }
+    updateProgress(continuous: moving && !once && playing)
+    if finishedTurn == moving { finishedTurn = !moving }
     pilots.begin(value, duration: moving ? (once ? 0.94 : 0.68) / rate : 0,
       live: following)
     scene.show(
@@ -146,6 +176,34 @@ import SwiftUI
     if playing {
       if moving { awaitAnimation() } else { advance(after: 0.28) }
     }
+  }
+
+  private func updateProgress(continuous: Bool) {
+    if position.value != turn { position.send(turn) }
+    if hasPrevious != (turn > 0) { hasPrevious = turn > 0 }
+    if hasNext != (turn < match.latest) { hasNext = turn < match.latest }
+    guard continuous, archive != nil else {
+      library.save(archive ?? Replay(match), turn: turn)
+      return
+    }
+    // Throttle instead of debouncing: fast playback must still get periodic
+    // checkpoints. An explicit transport action flushes the latest frame.
+    guard checkpoint == nil else { return }
+    checkpointOwner = library.account.ref
+    checkpoint = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+      guard !Task.isCancelled else { return }
+      self?.flushProgress()
+    }
+  }
+
+  private func flushProgress() {
+    guard let checkpoint, let archive else { return }
+    checkpoint.cancel()
+    self.checkpoint = nil
+    // Don't restore cleared history, or write into a different account.
+    guard library.account.ref == checkpointOwner, library.history.first == archive.key else { return }
+    library.save(archive, turn: turn)
   }
 
   private func awaitAnimation() {
@@ -159,6 +217,7 @@ import SwiftUI
         return
       }
       self.finishedTurn = true
+      self.flushProgress()
       if self.atEnd { self.scene.playSound("win") }
       if self.single {
         self.playing = false
@@ -193,11 +252,12 @@ import SwiftUI
       if m.done && m.id > 0 && m.seats.count == 8 {
         async let batch = api.bufferSquad(m, from: from)
         if let next = try? await api.frame(m, from, buffer: true), !Task.isCancelled {
+          self?.pilots.prepare(next)
           self?.nextFrame = next
         }
         let kills = await batch
         guard !Task.isCancelled, !kills.isEmpty else { return }
-        self?.killTurns.formUnion(kills)
+        if let self, !self.killTurns.isSuperset(of: kills) { self.killTurns.formUnion(kills) }
         return
       }
       for i in from...min(m.latest, from + 3) {
@@ -223,6 +283,7 @@ import SwiftUI
     live = status.live == m.id
     thinking = live ? Set((status.streams ?? [:]).compactMap { $0.value.done == true ? nil : $0.key }) : []
     match = m
+    hasNext = turn < m.latest
     if waiting && (turn < m.latest || m.done) { advance(after: 0) }
     if !live && !m.done {
       following = false
@@ -277,6 +338,7 @@ import SwiftUI
     load(match.latest, play: true, moving: false)
   }
   func pause() {
+    flushProgress()
     playing = false
     following = false
     pilots.freeze(!finishedTurn)
@@ -306,6 +368,8 @@ import SwiftUI
       playing = true
       pilots.freeze(false)
       scene.resume(rate: rate, sound: library.sound)
+      // Backgrounding cancels prefetch, even if the scene is mid-turn.
+      if archive != nil && nextFrame == nil { prefetch(from: turn + 1) }
       awaitAnimation()
     } else if turn == match.latest {
       if live { follow() } else { seek(0, play: true) }

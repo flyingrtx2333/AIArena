@@ -110,9 +110,10 @@ struct TankBattleView: UIViewRepresentable {
     let process = ProcessInfo.processInfo
     let fps = Float(GameRefresh.rate(maximum: screen.maximumFramesPerSecond, moving: input.cadence != .idle,
       reduceMotion: input.reduceMotion, lowPower: process.isLowPowerModeEnabled, thermal: process.thermalState))
-    let range = CAFrameRateRange(minimum: min(60, fps), maximum: fps, preferred: fps)
+    let minimum = input.cadence == .battle ? fps : min(60, fps)
+    let range = CAFrameRateRange(minimum: minimum, maximum: fps, preferred: fps)
     if link.preferredFrameRateRange != range { link.preferredFrameRateRange = range }
-    link.isPaused = input.paused
+    if link.isPaused != input.paused { link.isPaused = input.paused }
   }
 
   @objc private func tick(_ link: CADisplayLink) {

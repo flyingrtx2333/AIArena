@@ -91,17 +91,21 @@ import SwiftUI
     save(Replay(m), turn: turn)
   }
   func save(_ r: Replay, turn: Int) {
-    if history.first == r.key && progress[r.key] == turn { return }
-    history.removeAll { $0 == r.key }
-    history.insert(r.key, at: 0)
-    progress[r.key] = turn
+    let key = r.key
+    let promote = history.first != key
+    if !promote && progress[key] == turn { return }
+    if promote {
+      history.removeAll { $0 == key }
+      history.insert(key, at: 0)
+    }
+    progress[key] = turn
     if account.usesCloud {
-      savedReplays[r.key] = r
+      if savedReplays[key] != r { savedReplays[key] = r }
       queue.add(r, position: max(0, turn), at: timestamp())
       scheduleSync()
       return
     }
-    defaults.set(history, forKey: localPrefix + "played")
+    if promote { defaults.set(history, forKey: localPrefix + "played") }
     defaults.set(progress, forKey: localPrefix + "turns")
     remember(r)
   }

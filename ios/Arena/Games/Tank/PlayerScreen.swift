@@ -1,3 +1,4 @@
+import Combine
 import SpriteKit
 import SwiftUI
 
@@ -14,7 +15,7 @@ struct PlayerScreen: View {
   }
   @StateObject private var session: Session
   private var player: Playback { session.player }
-  @State private var scrubbing: Double?
+  @State private var sharing: RoundShare?
   @State private var historyOpen = false
   @State private var resume = false
   @State private var follow = false
@@ -81,6 +82,7 @@ struct PlayerScreen: View {
         calls += rows.filter { $0.id > after }
       }
     }
+    .sheet(item: $sharing) { $0 }
     .sheet(item: $historySeat, onDismiss: closePanel) { item in
       let logSeat = item.id
       DuelLog(
@@ -92,7 +94,8 @@ struct PlayerScreen: View {
       }
     }
     .onChange(of: trails) { _, v in player.scene.showTrails = v }
-    .onChange(of: player.turn) { _, _ in
+    .onChange(of: selection != nil || hitVisible ? player.turn : nil) { old, new in
+      guard old != nil && new != nil else { return }
       selection = nil
       resumeAfterFocus = false
       hitVisible = false
@@ -214,10 +217,8 @@ struct PlayerScreen: View {
     HStack(spacing: 1) {
       StageButton("chevron.left", tr("返回", "Back"), leave).accessibilityIdentifier("close")
       VStack(alignment: .leading, spacing: 0) {
-        Text("ROUND \(Int(scrubbing ?? Double(player.turn)))")
-          .font(.system(size: 16, weight: .heavy).italic())
-          .lineLimit(1).minimumScaleFactor(0.7)
-          .accessibilityLabel("\(player.turn) / \(match.latest)").accessibilityIdentifier("round")
+        RoundNumber(position: player.position, latest: match.latest)
+          .frame(width: match.latest >= 100 ? 108 : 96, height: 20, alignment: .leading)
         Text("#\(match.id)").mono(12).foregroundStyle(ink.opacity(0.76)).lineLimit(1)
           .accessibilityIdentifier("stage-match-id")
       }
@@ -234,7 +235,9 @@ struct PlayerScreen: View {
         library.bookmarks.contains(match.key) ? "bookmark.fill" : "bookmark", tr("收藏", "Bookmark")
       ) { library.toggle(match) }
       .accessibilityIdentifier("save-\(match.id)")
-      ShareLink(item: match.link(turn: player.turn), subject: Text("钢铁防线 #\(match.id)")) {
+      Button {
+        sharing = RoundShare(match: match, turn: player.turn)
+      } label: {
         Image(systemName: "square.and.arrow.up").frame(width: 35, height: 42)
       }.accessibilityIdentifier("share").accessibilityLabel(tr("分享当前回合", "Share round"))
       StageButton("rectangle.landscape.rotate", tr("旋转屏幕", "Rotate")) { rotation += 1 }
@@ -307,7 +310,7 @@ struct PlayerScreen: View {
           .accessibilityElement(children: .combine)
           .accessibilityIdentifier("tank-closeup")
           .onTapGesture { focus(seat) }
-      } else if player.loading && player.frame == nil {
+      } else if player.loading && !player.hasFrame {
         ProgressView()
       } else if player.atEnd {
         let winners = player.winners
@@ -362,7 +365,7 @@ struct PlayerScreen: View {
       StageButton("backward.frame.fill", tr("上回合", "Previous")) {
         resetFocus()
         player.seek(player.turn - 1)
-      }.disabled(player.turn == 0).accessibilityIdentifier("previous")
+      }.disabled(!player.hasPrevious).accessibilityIdentifier("previous")
       Button {
         resetFocus()
         player.playButton()
@@ -378,20 +381,13 @@ struct PlayerScreen: View {
       StageButton("forward.frame.fill", tr("下一回合", "Next")) {
         resetFocus()
         player.step()
-      }
-      .disabled(player.loading || player.turn >= match.latest).accessibilityIdentifier("next")
-      Slider(
-        value: Binding(get: { scrubbing ?? Double(player.turn) }, set: { scrubbing = $0 }),
-        in: 0...Double(max(1, match.latest)), step: 1
-      ) { editing in
-        if editing {
-          resetFocus()
-          player.pause()
-        } else if let n = scrubbing {
-          player.seek(Int(n))
-          scrubbing = nil
-        }
-      }.controlSize(.mini).tint(blue).frame(minWidth: 42).accessibilityLabel(tr("回合进度", "Timeline"))
+      }.disabled(player.loading || !player.hasNext).accessibilityIdentifier("next")
+      RoundSlider(position: player.position, latest: match.latest) {
+        resetFocus()
+        player.pause()
+      } seek: { turn in
+        player.seek(turn)
+      }.frame(minWidth: 42, maxWidth: .infinity, minHeight: 40)
       mode("video.fill", tr("导演", "Director"), automaticCamera) { automaticCamera.toggle() }
         .accessibilityIdentifier("tank-camera")
       mode("point.topleft.down.to.point.bottomright.curvepath", tr("弹道", "Trails"), trails) {
@@ -475,8 +471,20 @@ struct PlayerScreen: View {
   }
 
   private func out(_ seat: String) -> Bool {
-    player.frame?.state.tanks[seat]?.alive == false && (player.casualties.contains(seat)
-      || !(player.frame?.kills.contains { $0.seat == seat } ?? false))
+    player.seats[seat]?.eliminated == true
+  }
+
+  private struct TeamHeader: View {
+    let team: TankSide
+    let seats: [Playback.SeatStatus]
+    var body: some View {
+      HStack(spacing: 5) {
+        Text(team.title).lineLimit(1)
+        Image(systemName: "person.2.fill").font(.caption2)
+        Text("\(seats.filter { !$0.eliminated }.count)/4").monospacedDigit()
+      }
+      .font(.system(size: 12, weight: .bold)).minimumScaleFactor(0.7)
+    }
   }
 
   private func wing(_ side: Int, w: CGFloat, h: CGFloat) -> some View {
@@ -486,18 +494,12 @@ struct PlayerScreen: View {
     let height = max(1, h - header) / CGFloat(max(1, indices.count))
     return VStack(spacing: 0) {
       if let team {
-        let alive = indices.filter { !out(match.seats[$0]) }.count
-        HStack(spacing: 5) {
-          Text(team.title).lineLimit(1)
-          Image(systemName: "person.2.fill").font(.caption2)
-          Text("\(alive)/4").monospacedDigit()
-        }
-        .font(.system(size: 12, weight: .bold)).minimumScaleFactor(0.7)
-        .padding(.trailing, expand && side == 1 ? 38 : 0)
-        .frame(width: w, height: header)
-        .foregroundStyle(.white)
-        .background(Color(uiColor: TankArt.paint(team.paintKey)))
-        .accessibilityIdentifier("tank-team-" + team.rawValue)
+        TeamHeader(team: team, seats: indices.compactMap { player.seats[match.seats[$0]] })
+          .padding(.trailing, expand && side == 1 ? 38 : 0)
+          .frame(width: w, height: header)
+          .foregroundStyle(.white)
+          .background(Color(uiColor: TankArt.paint(team.paintKey)))
+          .accessibilityIdentifier("tank-team-" + team.rawValue)
       }
       ForEach(indices, id: \.self) { i in
         if match.seats.count == 8 {
@@ -517,7 +519,7 @@ struct PlayerScreen: View {
     let eliminated = out(seat)
     let won = player.winners.contains(seat)
     let status = won ? tr("胜出", "Won") : eliminated ? tr("已淘汰", "Out")
-      : waiting ? tr("思考中", "Thinking") : player.frame?.state.tanks[seat]?.radio ?? ""
+      : waiting ? tr("思考中", "Thinking") : player.seats[seat]?.radio ?? ""
     let art = min(w * 0.49, h * 1.04)
     let details = Button {
       pauseForPanel()
@@ -549,7 +551,7 @@ struct PlayerScreen: View {
           .clipped().contentShape(Rectangle())
       }.accessibilityIdentifier("tank-focus-" + seat)
         .accessibilityLabel(short(seat) + " " + tr("特写", "Focus"))
-        .disabled(player.frame == nil)
+        .disabled(!player.hasFrame)
       if !left { details }
     }
     .buttonStyle(.plain)
@@ -623,7 +625,7 @@ struct PlayerScreen: View {
         }.frame(width: w, height: artH).clipped().contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityIdentifier("tank-focus-" + seat)
         .accessibilityLabel(short(seat) + " " + tr("特写", "Focus"))
-        .disabled(player.frame == nil)
+        .disabled(!player.hasFrame)
       if footH > 0 {
         Button {
           pauseForPanel()
@@ -659,4 +661,118 @@ private struct CutInBand: Shape {
       path.closeSubpath()
     }
   }
+}
+
+// Updating these two UIKit properties does not remeasure the action bars or
+// rebuild the accessibility tree for every shot. Both subscriptions end with
+// their views, including when the battlefield expands to full screen.
+private struct RoundNumber: UIViewRepresentable {
+  let position: CurrentValueSubject<Int, Never>
+  let latest: Int
+  final class Label: UILabel {
+    var observation: AnyCancellable?
+    var latest = 0
+    func display(_ turn: Int) {
+      text = "ROUND \(turn)"
+      accessibilityLabel = "\(turn) / \(latest)"
+    }
+  }
+  func makeUIView(context: Context) -> Label {
+    let label = Label()
+    let font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .heavy)
+    label.font = font.fontDescriptor.withSymbolicTraits(.traitItalic).map { UIFont(descriptor: $0, size: 16) } ?? font
+    label.textColor = UIColor(Color(rgb: 0x171c32))
+    label.adjustsFontSizeToFitWidth = true
+    label.minimumScaleFactor = 0.7
+    label.accessibilityIdentifier = "round"
+    label.latest = latest
+    label.observation = position.sink { [weak label] in label?.display($0) }
+    return label
+  }
+  func updateUIView(_ label: Label, context: Context) {
+    if label.latest != latest {
+      label.latest = latest
+      label.display(position.value)
+    }
+  }
+}
+
+private struct RoundSlider: UIViewRepresentable {
+  let position: CurrentValueSubject<Int, Never>
+  let latest: Int
+  let begin: () -> Void
+  let seek: (Int) -> Void
+  final class Slider: UISlider {
+    var observation: AnyCancellable?
+    var control: RoundSlider?
+    private var origin: Int?
+    @objc func start() {
+      guard let control else { return }
+      origin = control.position.value
+      control.begin()
+    }
+    @objc func changed() {
+      guard let control else { return }
+      let turn = Int(value.rounded())
+      if origin == nil { // VoiceOver adjustments have no touch-down event.
+        control.begin()
+        control.seek(turn)
+      } else if control.position.value != turn {
+        control.position.send(turn)
+      }
+    }
+    @objc func finish() {
+      guard origin != nil else { return }
+      origin = nil
+      let turn = Int(value.rounded())
+      value = Float(turn)
+      control?.seek(turn)
+    }
+    @objc func cancel() {
+      guard let origin else { return }
+      self.origin = nil
+      value = Float(origin)
+      control?.position.send(origin)
+    }
+    func display(_ turn: Int) {
+      if origin == nil { value = Float(turn) }
+    }
+  }
+  func makeUIView(context: Context) -> Slider {
+    let slider = Slider()
+    slider.minimumTrackTintColor = UIColor(Color(rgb: 0x1548ff))
+    slider.accessibilityLabel = tr("回合进度", "Timeline")
+    slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    slider.maximumValue = Float(max(1, latest))
+    slider.addTarget(slider, action: #selector(Slider.start), for: .touchDown)
+    slider.addTarget(slider, action: #selector(Slider.changed), for: .valueChanged)
+    slider.addTarget(slider, action: #selector(Slider.finish), for: [.touchUpInside, .touchUpOutside])
+    slider.addTarget(slider, action: #selector(Slider.cancel), for: .touchCancel)
+    slider.observation = position.sink { [weak slider] in slider?.display($0) }
+    return slider
+  }
+  func updateUIView(_ slider: Slider, context: Context) {
+    slider.control = self
+    slider.maximumValue = Float(max(1, latest))
+    slider.display(position.value)
+  }
+  static func dismantleUIView(_ slider: Slider, coordinator: ()) {
+    slider.cancel()
+    slider.control = nil
+    slider.observation = nil
+  }
+}
+
+// Resolve the exact round once, at the instant Share is tapped.
+private struct RoundShare: UIViewControllerRepresentable, Identifiable {
+  let match: Match
+  let turn: Int
+  var id: URL { match.link(turn: turn) }
+  func makeUIViewController(context: Context) -> UIActivityViewController {
+    let config = UIActivityItemsConfiguration(objects: [id as NSURL])
+    config.metadataProvider = { key in key == .title ? "钢铁防线 #\(match.id)" : nil }
+    return UIActivityViewController(activityItemsConfiguration: config)
+  }
+  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

@@ -34,6 +34,19 @@ final class ParityTests: XCTestCase {
     XCTAssertEqual(app.staticTexts["stage-match-id"].label, "#19")
     capture("TankNumber", delay: 1)
   }
+  @MainActor func testTankScrubAndShareRound() throws {
+    let app = try enter("tank", 19, 55)
+    let slider = app.sliders["回合进度"]
+    XCTAssertTrue(slider.waitForExistence(timeout: 5))
+    slider.adjust(toNormalizedSliderPosition: 0.5)
+    let label = app.staticTexts["round"]
+    XCTAssertTrue(label.wait(for: \.label, toEqual: "28 / 56", timeout: 5), label.label)
+    app.buttons["next"].tap()
+    XCTAssertTrue(label.wait(for: \.label, toEqual: "29 / 56", timeout: 5), label.label)
+    capture("TankScrub", delay: 1)
+    app.buttons["share"].tap()
+    capture("TankShare", delay: 4)
+  }
   @MainActor func testBlockFocusReturnsToOverview() throws {
     let app = try enter("tetris", 26, 119)
     let board = app.buttons["blocks-board-A"]

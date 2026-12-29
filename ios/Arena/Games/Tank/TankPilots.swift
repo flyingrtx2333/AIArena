@@ -52,8 +52,11 @@ struct TankRig: Decodable {
     }
   }
 
-  func begin(_ frame: Frame, duration: Double, live: Bool) {
-    freeze(false)
+  // Prepare data only. Starting the rig early would reveal a hit or radio
+  // message before its turn, and would reset the current pose during a seek.
+  private var upcoming: (turn: Int, board: JSValue)?
+  func prepare(_ frame: Frame) {
+    upcoming = nil
     let state = frame.state
     guard match.seats.allSatisfy({ state.tanks[$0] != nil }) else { return }
     // tankCue needs only the initial positions and final timestamp of a motion.
@@ -75,6 +78,14 @@ struct TankRig: Decodable {
     // All seats share one JSContext. Marshal the board (often 80+ shells)
     // once per turn rather than rebuilding the same nested object eight times.
     guard let names, let board = JSValue(object: input, in: names.context) else { return }
+    upcoming = (frame.turn, board)
+  }
+
+  func begin(_ frame: Frame, duration: Double, live: Bool) {
+    freeze(false)
+    if upcoming?.turn != frame.turn { prepare(frame) }
+    guard let names, let board = upcoming?.board else { return }
+    upcoming = nil
     let start = now
     turn = frame.turn
     for pilot in actors.values {

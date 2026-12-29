@@ -126,11 +126,7 @@ final class Battlefield: SKScene {
   private func impact(_ e: Event, animate: Bool) {
     guard let x = e.x, let y = e.y else { return }
     let pos = point(x, y)
-    let mark = SKLabelNode(fontNamed: "AvenirNext-Heavy")
-    mark.text = "×"
-    mark.fontSize = 47
-    mark.fontColor = .darkGray
-    mark.verticalAlignmentMode = .center
+    let mark = SKSpriteNode(texture: Self.hitMark)
     mark.position = pos
     bursts.addChild(mark)
     guard animate else { return }
@@ -161,39 +157,64 @@ final class Battlefield: SKScene {
         ]))
     }
     flash(at: pos, color: .orange)
-    for j in 0..<10 {
-      let a = Double(j) * 2.4
+    for action in Self.smokeActions {
       let smoke = SKSpriteNode(texture: Self.smoke)
       smoke.position = pos
       smoke.alpha = 0.48
       bursts.addChild(smoke)
-      smoke.run(
-        .sequence([
-          .group([
-            .moveBy(x: 58 * cos(a), y: 58 * sin(a) + 26, duration: 0.86),
-            .scale(to: 2.4, duration: 0.86), .fadeOut(withDuration: 0.86),
-          ]), .removeFromParent(),
-        ]))
+      smoke.run(action)
     }
-    for i in 0..<32 {
-      let a = Double(i) * 2.4
-      let r = Double(85 + (i * 31) % 91)
+    for (index, action) in Self.sparkActions.enumerated() {
       let spark = SKSpriteNode(
-        color: [UIColor.yellow, .orange, .systemOrange, .darkGray][i % 4],
-        size: .init(width: 48, height: 5))
+        color: Self.sparkColors[index % Self.sparkColors.count], size: .init(width: 48, height: 5))
       spark.position = pos
-      spark.zRotation = a
+      spark.zRotation = Double(index) * 2.4
       bursts.addChild(spark)
-      let move = SKAction.moveBy(x: cos(a) * r, y: sin(a) * r, duration: 0.48)
-      move.timingMode = .easeOut
-      spark.run(.sequence([.group([move, .fadeOut(withDuration: 0.48)]), .removeFromParent()]))
+      spark.run(action)
     }
+  }
+
+  // Prepare the glyph, particle paths and textures before the first knockout.
+  // The actions have no node-specific state and can run on simultaneous hits.
+  private static let hitMark: SKTexture = {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 3
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format)
+      .image { _ in
+        let font = UIFont(name: "AvenirNext-Heavy", size: 47) ?? .systemFont(ofSize: 47, weight: .heavy)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.darkGray]
+        let glyph = "×" as NSString
+        let size = glyph.size(withAttributes: attributes)
+        glyph.draw(at: CGPoint(x: 32 - size.width / 2, y: 32 - size.height / 2), withAttributes: attributes)
+      }
+    return SKTexture(image: image)
+  }()
+  private static let sparkColors: [UIColor] = [.yellow, .orange, .systemOrange, .darkGray]
+  private static let sparkActions: [SKAction] = (0..<32).map { i in
+    let a = Double(i) * 2.4
+    let r = Double(85 + (i * 31) % 91)
+    let move = SKAction.moveBy(x: cos(a) * r, y: sin(a) * r, duration: 0.48)
+    move.timingMode = .easeOut
+    return .sequence([.group([move, .fadeOut(withDuration: 0.48)]), .removeFromParent()])
+  }
+  private static let smokeActions: [SKAction] = (0..<10).map { j in
+    let a = Double(j) * 2.4
+    let move = SKAction.moveBy(x: 58 * cos(a), y: 58 * sin(a) + 26, duration: 0.86)
+    return .sequence([
+      .group([move, .scale(to: 2.4, duration: 0.86), .fadeOut(withDuration: 0.86)]),
+      .removeFromParent(),
+    ])
   }
 
   func show(
     _ frame: Frame, animate: Bool, rate: Double, sound: Bool, reduce: Bool, step: Bool = false,
     spotlight: Bool = false, continuing: Bool = false
   ) {
+    if active == nil && !reduce {
+      _ = Self.sparkActions
+      _ = Self.smokeActions
+      SKTexture.preload(Self.fireball + Self.rings + [Self.hitMark, Self.smoke, Self.hotFlash, Self.coolFlash]) {}
+    }
     let prior = active?.turn == frame.turn - 1 ? hulls.last : nil
     let continuous = continuing && prior != nil && animate && !step && !spotlight
     hulls = HullPose.track(frame.state, previous: prior ?? [:])
@@ -232,7 +253,7 @@ final class Battlefield: SKScene {
         let p = frame.state.motion?.first?.positions[seat]
         let x = p?.first ?? tank.x
         let angle = tank.angle * .pi / 180
-        playSound("fire", x: x + 0.51 * cos(angle), rate: 0.95 + Float(id) * 0.045)
+        playSound("fire", x: x + 0.51 * cos(angle), rate: TankAudio.fireRate(id))
         if !reduce {
           flash(
             at: point(x + 0.51 * cos(angle), (p?.last ?? tank.y) + 0.51 * sin(angle)),
@@ -362,7 +383,7 @@ final class Battlefield: SKScene {
       for hit in rebounds where lastTick < hit.tick && tick >= hit.tick {
         playSound(
           "wall", x: hit.x,
-          rate: hit.expired == true ? 0.72 : 0.89 + Float((hit.id ?? 0) % 5) * 0.063)
+          rate: hit.expired == true ? 0.72 : TankAudio.bounceRate(hit.id ?? 0))
         if !reduced { flash(at: point(hit.x, hit.y), color: hit.expired == true ? .cyan : .orange) }
       }
     }
@@ -421,50 +442,133 @@ final class Battlefield: SKScene {
   }
 }
 
-// Keep all AVAudioPlayer access on one serial queue. Preparing a decoder,
-// seeking and starting playback must never block a display-link callback.
-private final class TankAudio: @unchecked Sendable {
+// A separate AVAudioPlayer per shot makes iOS finish up to eight players
+// together half a second later. Keep one mixer running for the whole volley.
+// Only the serial audio queue touches the engine, its voices and PCM buffers.
+final class TankAudio: @unchecked Sendable {
   private let queue = DispatchQueue(label: "arena.tank.audio", qos: .userInitiated)
-  private var players = [String: AVAudioPlayer]()
+  private var mixer: Mixer?
+  private var lastPlay: DispatchTime = .now()
+  private var checkingIdle = false
 
-  private func player(_ name: String, rate: Float) -> AVAudioPlayer? {
-    let key = name == "fire" ? name + String(rate) : name
-    if let cached = players[key] { return cached }
-    guard let url = Bundle.main.url(forResource: name, withExtension: "wav"),
-      let player = try? AVAudioPlayer(contentsOf: url) else { return nil }
-    player.enableRate = true
-    player.volume = name == "wall" ? 0.19 : name == "destroy" ? 0.78 : name == "win" ? 0.34 : 0.36
-    players[key] = player
-    return player
+  static func fireRate(_ index: Int) -> Float { 0.95 + Float(index) * 0.045 }
+  static func bounceRate(_ id: Int) -> Float { 0.89 + Float(id % 5) * 0.063 }
+
+  struct Clip {
+    let name: String
+    let buffers: [Float: AVAudioPCMBuffer]
+    let volume: Float
+
+    init?(_ name: String, rates: [Float], volume: Float) {
+      guard let url = Bundle.main.url(forResource: name, withExtension: "wav"),
+        let file = try? AVAudioFile(forReading: url), file.length > 0,
+        let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+        (try? file.read(into: pcm)) != nil, pcm.frameLength > 0
+      else { return nil }
+      self.name = name
+      self.volume = volume
+      var buffers: [Float: AVAudioPCMBuffer] = [:]
+      for rate in rates {
+        guard let buffer = Self.resample(pcm, rate: rate) else { return nil }
+        buffers[rate] = buffer
+      }
+      self.buffers = buffers
+    }
+
+    // All effects use mono float PCM. Bake the short variations once so
+    // switching speed needs neither a graph change nor a real-time pitch unit.
+    private static func resample(_ pcm: AVAudioPCMBuffer, rate: Float) -> AVAudioPCMBuffer? {
+      if rate == 1 { return pcm }
+      let length = AVAudioFrameCount(Float(pcm.frameLength) / rate)
+      guard pcm.format.channelCount == 1, let source = pcm.floatChannelData?[0],
+        let buffer = AVAudioPCMBuffer(pcmFormat: pcm.format, frameCapacity: length),
+        let output = buffer.floatChannelData?[0]
+      else { return nil }
+      buffer.frameLength = length
+      let last = Int(pcm.frameLength) - 1
+      for i in 0..<Int(length) {
+        let sample = Float(i) * rate
+        let j = min(last, Int(sample))
+        output[i] = source[j] + (source[min(last, j + 1)] - source[j]) * (sample - Float(j))
+      }
+      return buffer
+    }
+  }
+
+  static let clips = [
+    Clip("fire", rates: (0..<8).map(fireRate), volume: 0.36),
+    Clip("wall", rates: (0..<5).map(bounceRate) + [0.72], volume: 0.19),
+    Clip("destroy", rates: [1], volume: 0.78),
+    Clip("win", rates: [1], volume: 0.34),
+  ].compactMap { $0 }
+
+  private final class Mixer {
+    let engine = AVAudioEngine()
+    var voices = [String: [Float: (AVAudioPlayerNode, AVAudioPCMBuffer)]]()
+
+    init() {
+      let output = engine.mainMixerNode
+      for clip in TankAudio.clips {
+        let shared = AVAudioPlayerNode()
+        for (rate, buffer) in clip.buffers {
+          let node = clip.name == "fire" ? AVAudioPlayerNode() : shared
+          if node.engine == nil {
+            engine.attach(node)
+            engine.connect(node, to: output, format: buffer.format)
+            node.volume = clip.volume
+          }
+          voices[clip.name, default: [:]][rate] = (node, buffer)
+        }
+      }
+      engine.prepare()
+    }
+
+    func stop() {
+      for case let node as AVAudioPlayerNode in engine.attachedNodes { node.stop() }
+      engine.pause()
+    }
   }
 
   func prepare() {
     queue.async { [self] in
-      player("fire", rate: 0.95)?.prepareToPlay()
-      player("wall", rate: 1)?.prepareToPlay()
+      if mixer == nil { mixer = Mixer() }
     }
   }
 
   func play(_ name: String, x: Double, rate: Float) {
-    let time = CACurrentMediaTime()
+    let time = DispatchTime.now()
     queue.async { [self] in
-      guard let player = player(name, rate: rate) else { return }
-      let elapsed = CACurrentMediaTime() - time
+      guard let mixer, let (node, buffer) = mixer.voices[name]?[rate] else { return }
+      let elapsed = Double(DispatchTime.now().uptimeNanoseconds - time.uptimeNanoseconds) / 1e9
       guard elapsed < 0.15 || name == "win" || name == "destroy" else { return }
-      player.pan = Float(max(-1, min(1, (x / 12 - 0.5) * 1.35)))
-      player.rate = rate
-      player.currentTime = 0
-      if name == "win" {
-        player.play(atTime: player.deviceCurrentTime + max(0, 0.54 - elapsed))
+      if !mixer.engine.isRunning {
+        do { try mixer.engine.start() } catch { return }
+      }
+      node.pan = Float(max(-1, min(1, (x / 12 - 0.5) * 1.35)))
+      let when = name == "win" ? AVAudioTime(hostTime: mach_absolute_time()
+        + AVAudioTime.hostTime(forSeconds: max(0, 0.54 - elapsed))) : nil
+      node.scheduleBuffer(buffer, at: when, options: when == nil ? .interrupts : [])
+      if !node.isPlaying { node.play() }
+      lastPlay = time
+      if !checkingIdle { checkIdle() }
+    }
+  }
+
+  private func checkIdle() {
+    checkingIdle = true
+    queue.asyncAfter(deadline: .now() + 3) { [weak self] in
+      guard let self else { return }
+      self.checkingIdle = false
+      guard self.mixer?.engine.isRunning == true else { return }
+      if DispatchTime.now().uptimeNanoseconds - self.lastPlay.uptimeNanoseconds >= 3_000_000_000 {
+        self.mixer?.stop()
       } else {
-        player.play()
+        self.checkIdle()
       }
     }
   }
 
   func stop() {
-    queue.async { [self] in
-      for player in players.values { player.stop() }
-    }
+    queue.async { [self] in mixer?.stop() }
   }
 }
