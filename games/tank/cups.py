@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolE
 
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_names import family, program_cast, route_key
-from games.tank import cup_practice, cup_rules, physics, program, ricochet
+from games.tank import cup_drills, cup_practice, cup_rules, physics, program, ricochet
 
 
 _PARALLEL = 4
@@ -59,7 +59,7 @@ def _duel_pool():
     return ProcessPoolExecutor(max_workers=_PARALLEL, mp_context=multiprocessing.get_context("spawn"))
 
 
-def _turn(frame, scripts, raw):
+def _turn(frame, scripts, raw, *, observation=None):
     state = json.loads(zlib.decompress(frame))
     memory = state.pop("_memory", {})
     features = program.check_sandbox()
@@ -83,7 +83,10 @@ def _turn(frame, scripts, raw):
         winner = {"A": "B", "B": "A", "AB": ""}[fault]
         return None, state["turn"], winner, f"{fault} 策略执行失败", fault, raw
 
-    state, _ = ricochet.step(state, actions)
+    before = state
+    state, _ = ricochet.step(before, actions)
+    if observation is not None:
+        observation.record(before, actions, state)
     stats = json.loads(raw)
     cup_rules.accumulate(stats, state, elapsed)
     frame = _pack({**state, "_memory": memory})
@@ -385,7 +388,7 @@ class Cups:
                     for i, model, repaired, code, reports in self._authors(cid, revising):
                         if i in jobs:
                             continue
-                        revision = (code, [r["report"] for r in json.loads(reports)]) if revising else None
+                        revision = (code, cup_drills.feedback(json.loads(reports))) if revising else None
                         jobs[i] = self.writers.submit(self._prepare, cid, opening, views,
                                                       (i, model, repaired), revision)
                         jobs[i].add_done_callback(lambda _: self.wake.set())
@@ -400,7 +403,7 @@ class Cups:
         if stage in (None, "draft"):
             self._write(cid)
         elif stage == "testing":
-            cup_practice.run(self, cid, pool, _turn, _PARALLEL)
+            trial_count = cup_practice.run(self, cid, pool, _turn, _PARALLEL)
         elif stage == "revising":
             self._write(cid, revising=True)
         with self.lock, self.db:
@@ -422,7 +425,8 @@ class Cups:
                 # Only a separate owner action can cross each boundary.
                 if stage == "testing" and self.db.execute(
                         """SELECT 1 FROM cup_trials JOIN cup_players USING(cup,player)
-                           WHERE cup=? AND phase='ready' AND json_array_length(reports)<2""", (cid,)).fetchone():
+                           WHERE cup=? AND phase='ready' AND json_array_length(reports)<?""",
+                        (cid, trial_count)).fetchone():
                     return
                 if stage == "revising" and self._authors(cid, revising=True):
                     return

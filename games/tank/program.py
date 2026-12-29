@@ -220,12 +220,11 @@ def _attempt(route, task, run, repair, revision=None):
     limit = route.saved["budget"]
     messages = [{"role": "user", "content": task}]
     if revision:
-        source, reports = revision
+        source, feedback = revision
         messages.extend([
             {"role": "assistant", "content": source},
             {"role": "user", "content": (
-                "赛前试跑结果。两张练习图，对手是同一个本地陪练。每局独立，步数从每回合起点算。\n"
-                + "\n".join(reports)
+                feedback
                 + "\n根据你自己的实战表现，自行决定如何改进跨地图策略。仅此一次修改机会。"
                   "只返回完整的 function decide(g) {...}，保留原策略时原样返回。"
             )},

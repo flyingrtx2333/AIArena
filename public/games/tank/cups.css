@@ -449,3 +449,8 @@
   #cup-hall .cup-row-skip { min-height:42px }
   #cup-hall .cup-code td:has(.cup-row-skip) { min-width:36vw; white-space:normal }
 }
+
+.cup-trials[data-trial-count="6"] details[open] { grid-area:2/1/3/-1 }
+.cup-trials[data-trial-count="6"]>div:has(details[open]) .cup-trial-choice { grid-area:1/-2 }
+.cup-trials[data-trial-count="6"] details[open] summary { width:fit-content; max-width:100% }
+.cup-trials[data-trial-count="6"] details[open] .cup-trial-games { column-gap:24px }
