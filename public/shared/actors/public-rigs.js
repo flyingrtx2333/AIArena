@@ -126,6 +126,15 @@ const rigs = {
 
 export const hasRig = key => Object.hasOwn(rigs, key)
 export const rigNames = Object.keys(rigs)
+
+// Depth in stage pixels at the temples, nose bridge and chin respectively.
+// Glasses and the two eye corners should stay close to a single plane.
+const profile = {
+  xiaoyu:[13,6,3], xiaobai:[9,8,5], tangli:[14,6,3],
+  qingshan:[11,9,6], aliya:[13,7,4], wutong:[11,7,5],
+  nanxing:[12,8,4], moli:[14,5,3], shian:[10,9,5],
+  zhixia:[14,6,4], mingchuan:[10,8,6], yuelan:[12,6,4],
+}
 const ramp = (a,b,v) => {
   const t = Math.max(0, Math.min(1, (v-a)/(b-a)))
   return t*t*(3-2*t)
@@ -349,6 +358,6 @@ export function publicRig(key,width,height,n,layered=false) {
   const [inkNear,inkFar,inkLip] = rig.sheet
   return {energy, pieces, index:rigNames.indexOf(key), start, count, length, rear, vertices:new Float32Array(vertices),
     uniforms:{'hairRoots[0]':roots,lashFit:rig.lashFit,inkNear,inkFar,inkLip,nearEdge,nearCurve,nearIris,farEdge,farCurve,farIris, lips:mouth.map(x=>x*3),
-      expressionFit, smileFit:rig.smileFit, nearLens:rig.glasses?.[0] ?? [0,0,1,1], farLens:rig.glasses?.[1] ?? [0,0,1,1],
+      turnFit:profile[key], expressionFit, smileFit:rig.smileFit, nearLens:rig.glasses?.[0] ?? [0,0,1,1], farLens:rig.glasses?.[1] ?? [0,0,1,1],
       tint:rig.skin, hairTone:hair, hairEnds:ends, jaw, shouldersFit:[...shoulders,rig.glasses?1:0], sizeFit:[width,height,1.92,3]}}
 }

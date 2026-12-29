@@ -4,6 +4,7 @@ const { tankCue, councilCue } = require('../public/shared/seat-cues.js')
 const { junqiCue } = require('../public/games/junqi/performance.js')
 const { createBubbles } = require('../public/games/junqi/bubbles.js')
 const { perform, dialogue, turnCue, say } = require('../public/shared/actors/performance.js')
+const { speechPose } = require('../public/shared/actors/articulation.js')
 const { createMotion } = require('../public/shared/actors/dynamics.js')
 const { gaze, blinkAt } = require('../public/shared/actors/gaze.js')
 const cast = require('../public/shared/actors/cast.json')
@@ -71,6 +72,21 @@ test('idle wind reaches the tips on a stationary head at both 15 and 60 Hz', () 
       assert.ok(tips.some((v,i) => Math.abs(v-slow[i][side]) > 8),key)
     }
   }
+})
+
+test('idle gusts settle smoothly and replay at the same pressure after a seek', () => {
+  const body = {pivot:[0,0],skull:[1,0,0,0,1,0,0],root:[0,0],chest:[1,0],waist:[0,360],shoulders:[0,0]}
+  const motion = createMotion('tangli')
+  const pressures = []
+  for (let n=0;n<480;n++) {
+    motion.advance(1/30)
+    const phase = n/30
+    const {wind} = motion.sample(body,phase,1,true)
+    pressures.push(wind[0])
+    if (n%48===0) assert.deepEqual(wind,createMotion('tangli').sample(body,phase,1,true).wind)
+  }
+  assert.ok(Math.min(...pressures)<.3 && Math.max(...pressures)>1.1)
+  assert.ok(pressures.slice(1).every((v,i)=>Math.abs(v-pressures[i])<.04))
 })
 
 test('free hair has front and rear layers with closed strip ends and independent hinges', () => {
@@ -259,7 +275,32 @@ test('every painted beat recovers on time, with fast surprise and slower reflect
   }
 })
 
-test('painted speech changes width and corner lift without switching mouths mid-vowel', () => {
+test('speech uses the same drawing on both sides of a vowel, pause or lip press', () => {
+  const line = dialogue('啊鹅衣哦乌，别怕妈')
+  const at = (beat, u) => (beat.start+u*beat.length)*line.duration/line.span
+  const mid = line.beats.map(b=>speechPose(line,at(b,.47)))
+  assert.deepEqual(mid.map(p=>p[0]),[2,3,4,5,6,1,4,2,2])
+  assert.equal(speechPose(line,at(line.beats[2],.47),.75)[3],1)
+  assert.equal(speechPose(line,at(line.beats[3],.47),.75)[3],0)
+  // Compare effective weights, since primary and secondary swap at a join.
+  const weights = t => {
+    const [a,b,m,s] = speechPose(line,t,.5)
+    const w = Array(8).fill(0)
+    w[a]+=(1-m)*(1-s)
+    w[b]+=m*(1-s)
+    w[7]=s
+    return w
+  }
+  for (const beat of line.beats.slice(1)) {
+    const t = at(beat,0)
+    const left = weights(t-.00001), right = weights(t+.00001)
+    assert.ok(left.every((v,k)=>Math.abs(v-right[k])<.001))
+    if (beat.seal) assert.equal(right[0],1)
+  }
+  assert.deepEqual(speechPose(dialogue(),0),[1,1,0,0])
+})
+
+test('speech follows the audio clock and keeps a continuous single-drawing fallback', () => {
   const line = dialogue('啊哦一啊')
   line.envelope = new Float32Array(35).fill(.64)
   const cue = {line,reply:dialogue(),turn:0,rate:1,start:0,impact:0,power:.7,expression:'neutral'}
@@ -270,11 +311,32 @@ test('painted speech changes width and corner lift without switching mouths mid-
       return perform(cue,i*5,0,1,0,1,motion)
     })
     assert.equal(new Set(frames.map(p=>p.ink[2])).size,1,key)
+    assert.deepEqual([...new Set(frames.map(p=>p.speech[0]))],[2,5,4],key)
     const widths = frames.map(p=>p.lipMotion[0])
     assert.ok(Math.max(...widths)-Math.min(...widths)>.3,key)
     assert.ok(widths.slice(1).every((v,i)=>Math.abs(v-widths[i])<.05),key)
     assert.ok(frames.every(p=>p.lip[0]===.83*line.envelope[0]),key)
   }
+})
+
+test('each portrait has a distinct gesture and an independent bounded turn', () => {
+  const cue = {preview:true,line:dialogue(),reply:dialogue(),turn:0,start:null,rate:1,impact:0,power:.7}
+  const gestures = new Set()
+  for (const key of publicCast) {
+    const frame = changes => perform({...cue,...changes},1050,0,12,0,1,createMotion(key))
+    const rest = frame({mannerAt:0})
+    const peak = frame({mannerAt:.6})
+    assert.deepEqual(frame({mannerAt:2.25}).skull,rest.skull,key)
+    gestures.add(JSON.stringify([peak.skull,peak.shoulders]))
+    const left = frame({headAim:[-10,0]}), right = frame({headAim:[10,0]})
+    assert.deepEqual(left.headBase,right.headBase,key)
+    assert.deepEqual(left.pivot,right.pivot,key)
+    assert.ok(right.skull[6]-left.skull[6]>.30,key)
+    assert.deepEqual(right.skull,frame({headAim:[90,0]}).skull,key)
+    assert.ok(frame({headAim:[0,6]}).skull[7] > frame({headAim:[0,-6]}).skull[7]+.18,key)
+    assert.deepEqual(frame({preview:false,headAim:[10,1],mannerAt:.6}),frame({preview:false}),key)
+  }
+  assert.equal(gestures.size,publicCast.length)
 })
 
 test('interrupting a smile releases the drawing locally without holding the mouth over speech', () => {
