@@ -16,6 +16,22 @@ import XCTest
     XCTAssertNil(DuelCast.frame("gpt", tile: 16))
   }
 
+  func testScoreAndTauntChangeTogetherAtLock() {
+    let old = Field(["score": 100, "lines": 1, "taunt": "之前", "combo": 1, "garbage_sent": 0])
+    let new = Field(["score": 340, "lines": 3, "taunt": "现在", "combo": 2, "garbage_sent": 1])
+    let lane = BlockTurn.Lane(player: new, prior: old, events: [])
+    for t in [0, 0.55, 0.56, 0.8, 1.0] {
+      let shown = lane.player(at: BlockTurn.Phase(t))
+      let expected = t < 0.56 ? old : new
+      for key in ["score", "lines", "combo", "garbage_sent"] {
+        XCTAssertEqual(shown[key].int, expected[key].int)
+      }
+      XCTAssertEqual(shown["taunt"].text, expected["taunt"].text)
+    }
+    let seek = BlockTurn.Lane(player: new, prior: Field(), events: [])
+    XCTAssertEqual(seek.player(at: .falling)["score"].int, 340)
+  }
+
   func testBlockSnapshotTimingAndSeek() throws {
     let clock = RoundPlayback()
     let empty = Array(repeating: Array(repeating: 0, count: 10), count: 20)

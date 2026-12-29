@@ -11,6 +11,7 @@ import SwiftUI
     var arrived: Bool { self == .incoming || self == .settled }
   }
   struct Lane {
+    private let before, after: Field
     let grid: [[Int]]
     let move: BlockDrop?
     let clear: Field
@@ -18,6 +19,8 @@ import SwiftUI
     let canceled: Int
 
     init(player: Field, prior: Field, events: [Field]) {
+      before = prior
+      after = player
       grid = player["board"].rows.map(\.numbers)
       move = events.first { $0["type"].text == "place" }.flatMap {
         BlockDrop(prior["board"].rows.map(\.numbers), $0)
@@ -25,6 +28,11 @@ import SwiftUI
       clear = events.first { $0["type"].text == "clear" } ?? Field()
       garbage = min(20, max(0, events.first { $0["type"].text == "garbage_in" }?["count"].int ?? 0))
       canceled = BlockDrop.canceled(prior, clear)
+    }
+
+    // The server has already scored the move when the falling piece first appears.
+    func player(at phase: Phase) -> Field {
+      phase == .falling && before.exists ? before : after
     }
   }
 

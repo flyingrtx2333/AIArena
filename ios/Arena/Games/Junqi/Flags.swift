@@ -286,24 +286,18 @@ struct FlagsView: View {
     }
   }
 
-  @ViewBuilder private var reaction: some View {
-    if !s.practice && !isPlan && !enlarged && s.directed && stage.landed && !stage.complete,
-      let move = stage.move
-    {
-      let chat = s.frame["chat"].rows.first {
-        $0["turn"].int == s.position && !$0["quip"].text.isEmpty && stage.viewer.isEmpty
-      }
-      let seat = chat?["seat"].text ?? move.seat
-      let line = chat?["quip"].text ?? move.verdict
-      if chat != nil || move.combat {
-        FlagReaction(stage: stage, hit: move.hit, model: s.model(seat), title: s.name(seat),
-          line: line, tint: Color.seat(seat), pose: move.event["outcome"].text == "失利" ? 4 : 2,
-          speaking: chat != nil, playing: s.playing, speed: s.speed)
-          .padding(6).frame(
-            maxHeight: .infinity, alignment: FlagMap.points[move.route.end].y > 0 ? .top : .bottom)
-      }
-    }
+  private var reaction: FlagReaction? {
+    guard !s.practice, !isPlan, !enlarged, s.directed, stage.landed, !stage.complete,
+      let move = stage.move else { return nil }
+    let chat = stage.viewer.isEmpty ? s.frame["chat"].rows.first {
+      $0["turn"].int == s.position && !$0["quip"].text.isEmpty && s.seats.contains($0["seat"].text)
+    } : nil
+    guard chat != nil || move.combat else { return nil }
+    let seat = chat?["seat"].text ?? move.seat
+    return FlagReaction(seat: seat, line: chat?["quip"].text ?? "",
+      mood: move.reaction(for: seat) ?? .speaking)
   }
+
   private func field(_ d: CGFloat) -> some View {
     let size = enlarged ? d * 1.75 : d
     let current = board
@@ -322,13 +316,6 @@ struct FlagsView: View {
           notes: s.practice ? state["marks"] : Field()
         )
         .allowsHitTesting(false)
-        ForEach(s.seats, id: \.self) { seat in
-          FlagCommander(
-            s: s, seat: seat, size: size,
-            plan: isPlan ? (plans[seat]?.title.components(separatedBy: " · ").last ?? "暗棋") : nil
-          ) { watch(seat) }
-          .allowsHitTesting(!s.practice)
-        }
         ForEach(current.indices, id: \.self) { i in
           let p = FlagMap.points[i]
           let target = destinations.contains(i)
@@ -366,7 +353,15 @@ struct FlagsView: View {
         }
       }.frame(width: size, height: size)
         .modifier(FlagLens(stage: stage, enabled: !isPlan && !enlarged && !s.practice && s.directed))
-        .overlay { reaction.allowsHitTesting(false) }
+        .overlay {
+          ForEach(s.seats, id: \.self) { seat in
+            FlagCommander(
+              s: s, seat: seat, size: size,
+              plan: isPlan ? (plans[seat]?.title.components(separatedBy: " · ").last ?? "暗棋") : nil
+            ) { watch(seat) }
+            .allowsHitTesting(!s.practice)
+          }
+        }
     }
     .scrollDisabled(!enlarged).frame(width: d, height: d).defaultScrollAnchor(.center)
   }
@@ -415,13 +410,29 @@ struct FlagsView: View {
     return AnyView(
       VStack(spacing: 5) {
         HStack(spacing: 5) {
+          let response = reaction
+          if let response {
+            StagePortrait(model: s.model(response.seat), index: s.seats.firstIndex(of: response.seat) ?? 0,
+              cue: StageCue(mood: response.mood, line: response.line, turn: s.position),
+              playing: s.playing, speed: s.speed)
+              .frame(width: 44, height: 60)
+              .background(RadialGradient(colors: [Color.seat(response.seat).opacity(0.64), .clear],
+                center: .center, startRadius: 2, endRadius: 32))
+              .frame(width: 46, height: 42, alignment: .top).clipped()
+              .accessibilityHidden(true)
+          }
           VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.system(size: 18, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.72)
               .accessibilityIdentifier("flags-action")
-            Text(subtitle).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(
-              0.75
-            )
-            .foregroundStyle(Color(rgb: 0xd4eaff)).accessibilityIdentifier("flags-detail")
+            if let response, !response.line.isEmpty {
+              (Text(s.name(response.seat) + "  ").foregroundColor(Color.seat(response.seat))
+                + Text(response.line))
+                .font(.system(size: 12, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                .accessibilityIdentifier("flags-quip")
+            } else {
+              Text(subtitle).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
+                .foregroundStyle(Color(rgb: 0xd4eaff)).accessibilityIdentifier("flags-detail")
+            }
           }
           Spacer(minLength: 0)
           if tour || isPlan {
@@ -825,46 +836,52 @@ struct FlagsView: View {
   }
 }
 
+// Keep the four commanders outside the camera transform. The arms of the
+// cross extend 2.5 station spacings from the centre. Even a shot near an
+// edge must leave a clear square for each commander's face and name.
+struct FlagFraming {
+  let anchor: UnitPoint
+  let zoom: CGFloat
+  init(target: CGPoint, progress: Double) {
+    let step = FlagArt.scale(1) * 100
+    anchor = UnitPoint(x: 0.5 + target.x * step, y: 0.493 + target.y * step)
+    let spare = 0.493 - 0.32 - 2.5 * step
+    let reach = (max(abs(target.x), abs(target.y)) + 2.5) * step
+    zoom = 1 + min(0.24, spare / reach) * progress
+  }
+}
+
 // Keep camera ticks out of the board layout and its 129 accessible buttons.
 private struct FlagLens: ViewModifier {
   let stage: FlagDirector
   let enabled: Bool
 
-  private var closeUp: (UnitPoint, Double) {
-    guard enabled, let move = stage.move, move.combat else {
-      return (.center, 0)
-    }
-    let pt = FlagMap.points[move.route.end]
-    let u =
-      ramp(stage.elapsed, move.lead, move.hit + 0.12)
-      * (1 - ramp(stage.elapsed, move.hit + 0.47, move.resultTime))
-    return (UnitPoint(x: 0.5 + pt.x * 0.937 / 17, y: 0.493 + pt.y * 0.937 / 17), u)
-  }
-
   func body(content: Content) -> some View {
-    let lens = closeUp
-    content.scaleEffect(1 + 0.34 * lens.1, anchor: lens.0)
+    let move = enabled ? stage.move : nil
+    let shot: FlagFraming
+    if let move, move.combat {
+      let progress = ramp(stage.elapsed, move.lead, move.hit + 0.12)
+        * (1 - ramp(stage.elapsed, move.hit + 0.47, move.resultTime))
+      shot = FlagFraming(target: FlagMap.points[move.route.end], progress: progress)
+    } else {
+      shot = FlagFraming(target: .zero, progress: 0)
+    }
+    return content.scaleEffect(shot.zoom, anchor: shot.anchor)
   }
 }
 
-private struct FlagReaction: View {
-  let stage: FlagDirector
-  let hit: Double
-  let model, title, line: String
-  let tint: Color
-  let pose: Int
-  let speaking, playing: Bool
-  let speed: Double
+private struct FlagReaction {
+  let seat: String
+  let line: String
+  let mood: DuelPortrait.Mood
+}
 
-  var body: some View {
-    let elapsed = stage.elapsed - hit
-    if elapsed > 0.27 {
-      ReactionStrip(model: model, title: title, line: line, tint: tint, pose: pose,
-        progress: ramp(elapsed, 0.27, 1.1),
-        performance: StagePortrait(model: model, index: 0,
-          cue: StageCue(mood: pose == 4 ? .hit : .attack, line: speaking ? line : ""),
-          playing: playing, speed: speed))
-        .opacity(ramp(elapsed, 0.27, 0.42))
-    }
+extension FlagMove {
+  func reaction(for player: String) -> DuelPortrait.Mood? {
+    let attacking = player == seat
+    guard combat, attacking || player == event["enemy"].text else { return nil }
+    let outcome = event["outcome"].text
+    let hurt = outcome == "同归于尽" || (attacking ? outcome == "失利" : outcome != "失利")
+    return hurt ? .hit : attacking ? .attack : .block
   }
 }

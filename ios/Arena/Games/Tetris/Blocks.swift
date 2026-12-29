@@ -153,8 +153,14 @@ struct BlocksView: View {
   {
     // The previous taunt remains on screen until lock. Don't speak it again
     // while the next piece is still falling.
-    let cue = StageCue(mood: mood, line: mood == .thinking ? "" : line, turn: s.position,
+    var cue = StageCue(mood: mood, line: mood == .thinking ? "" : line, turn: s.position,
       budget: result || s.live ? 2.8 : 0.63, flipped: index % 2 == 1)
+    if phase != .falling, seats.count == 2, line.isEmpty, mood != .loss,
+      let other = seats.first(where: { $0 != seat }),
+      let heard = s.round.blocks?.lanes[other]?.player(at: phase)["taunt"].text, !heard.isEmpty
+    {
+      cue.exchange = .init(sight: CGPoint(x: 0.84, y: -0.05), heard: heard, addressed: true)
+    }
     return StagePortrait(model: s.model(seat), index: index, cue: cue,
       playing: s.playing || result, speed: s.speed)
   }
@@ -200,25 +206,22 @@ struct BlocksView: View {
   private func lane(
     _ seat: String, _ track: BlockTurn.Lane, slot: CGFloat, width: CGFloat, stride: CGFloat, wings: Bool, portraits: Bool
   ) -> some View {
-    let p = s.state["players"][seat]
-    let before = s.round.before["players"][seat]
+    let visible = track.player(at: phase)
     let clear = track.clear
     let garbage = track.garbage
     let cancel = track.canceled
-    let settled = phase != .falling || !before.exists
-    let visible = settled ? p : before
     let won = result && s.state["winner"].text == seat
     let dead = !visible["alive"].flag && (result || s.state["result"].text.isEmpty)
     let side = s.seats.firstIndex(of: seat) ?? 0
     let mood: DuelPortrait.Mood = {
       if won { return .win }
       if dead || (result && !s.state["winner"].text.isEmpty) { return .loss }
-      if !settled { return .thinking }
+      if phase == .falling { return .thinking }
       if garbage > 0 && phase.arrived { return .hit }
       if clear["garbage"].int > 0 { return .attack }
       if cancel > 0 { return .block }
       if clear.exists { return .clear }
-      if p["garbage_pending"].int > 0 { return .danger }
+      if visible["garbage_pending"].int > 0 { return .danger }
       return .idle
     }()
     let line = visible["taunt"].text
@@ -244,18 +247,22 @@ struct BlocksView: View {
           }.lineLimit(1).minimumScaleFactor(0.56).frame(maxWidth: .infinity).frame(
             height: portraits ? 36 : 29)
         }.accessibilityIdentifier("blocks-log-" + seat).accessibilityHint(tr("思考记录", "History"))
-        Text("\(p["score"].int)").font(
+        Text("\(visible["score"].int)").font(
           .system(size: portraits ? 22 : 17, weight: .bold).monospacedDigit()
         )
+        .contentTransition(.numericText(value: Double(visible["score"].int)))
+        .animation(s.playing && !s.reducedMotion ? .easeOut(duration: 0.14 / s.speed) : nil,
+          value: visible["score"].int)
+        .accessibilityIdentifier("blocks-score-" + seat)
         .foregroundStyle(won ? Color.sand : .white).frame(height: portraits ? 35 : 23)
-        board(seat, p, track, dead, width)
+        board(seat, visible, track, dead, width)
           .contentShape(Rectangle()).onTapGesture { focus = focus == seat ? "" : seat }
         HStack(spacing: 3) {
-          stat(tr("消行", "Lines"), p["lines"].int)
+          stat(tr("消行", "Lines"), visible["lines"].int)
           Spacer(minLength: 1)
-          stat(tr("攻击", "Sent"), p["garbage_sent"].int)
+          stat(tr("攻击", "Sent"), visible["garbage_sent"].int)
           Spacer(minLength: 1)
-          stat(tr("连击", "Combo"), p["combo"].int, true)
+          stat(tr("连击", "Combo"), visible["combo"].int, true)
         }.frame(height: portraits ? 31 : 24).lineLimit(1).minimumScaleFactor(0.55)
       }.frame(width: wings ? width + 12 : stride - 14)
       if wings && side == 1 { actor(seat, side, mood, line, slot - 6).frame(width: wing) }
@@ -276,7 +283,7 @@ struct BlocksView: View {
     let clear = track.clear
     let garbage = track.garbage
     let cancel = track.canceled
-    let pending = !s.state["result"].text.isEmpty ? 0 : max(0, min(20, p["garbage_pending"].int))
+    let pending = result ? 0 : max(0, min(20, p["garbage_pending"].int))
     let accent = dead ? Color.gray : (garbage > 0 && phase == .incoming ? .red : tint(seat))
     let piece = p["alive"].flag && !result ? s.state["queue"][s.position].text : ""
     return BlockMotion(s: s) { t in

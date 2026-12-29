@@ -3,6 +3,30 @@ import XCTest
 @testable import AIArena
 
 @MainActor final class FlagTests: XCTestCase {
+  func testCameraLeavesAllFourCommanderCornersClear() {
+    let arm = FlagArt.scale(1) * 250
+    for point in FlagMap.points {
+      XCTAssertEqual(FlagFraming(target: point, progress: 0).zoom, 1)
+      let shot = FlagFraming(target: point, progress: 1)
+      XCTAssertGreaterThan(shot.zoom, 1)
+      for (center, anchor) in [(0.5, shot.anchor.x), (0.493, shot.anchor.y)] {
+        let projected = anchor + (center - anchor) * shot.zoom
+        XCTAssertGreaterThanOrEqual(projected - arm * shot.zoom, 0.32 - 0.0001)
+        XCTAssertLessThanOrEqual(projected + arm * shot.zoom, 0.68 + 0.0001)
+      }
+    }
+  }
+
+  func testCombatReactionBelongsToTheCorrectCommander() throws {
+    let blast = try XCTUnwrap(move("A司令", "D炸弹", "同归于尽", "").move)
+    XCTAssertEqual(blast.reaction(for: "A"), .hit)
+    XCTAssertEqual(blast.reaction(for: "D"), .hit)
+    XCTAssertNil(blast.reaction(for: "C"))
+    let defeat = try XCTUnwrap(move("A排长", "D师长", "失利", "D师长").move)
+    XCTAssertEqual(defeat.reaction(for: "A"), .hit)
+    XCTAssertEqual(defeat.reaction(for: "D"), .block)
+  }
+
   func testImpactAtVariableRefreshRates() throws {
     for hz in [30, 60, 120] {
       let stage = move("A司令", "D师长", "攻克", "A司令")

@@ -98,16 +98,10 @@ struct FlagCommander: View {
     let picked = stage.viewer == seat && !s.practice
     let left = seat == "B" || seat == "C"
     let top = seat == "C" || seat == "D"
-    let event = state["log"][0]
-    let attacking = event["seat"].text == seat
     let reacting = stage.landed && !stage.complete && plan == nil
-    let hurt =
-      (attacking || event["enemy"].text == seat)
-      && (event["outcome"].text == "同归于尽"
-        || (attacking ? event["outcome"].text == "失利" : event["outcome"].text != "失利"))
+    let reaction = reacting ? stage.move?.reaction(for: seat) : nil
     let mood: DuelPortrait.Mood =
-      won ? .win : !alive ? .loss : reacting && hurt ? .hit : reacting && attacking ? .attack
-        : active ? .thinking : .idle
+      won ? .win : !alive ? .loss : reaction ?? (active ? .thinking : .idle)
     let model = s.practice ? (seat == "A" ? "你" : "本地电脑") : Hub.shortName(s.model(seat))
     let army = FlagMap.names[seat] ?? seat
     let status =
