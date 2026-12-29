@@ -389,6 +389,7 @@ struct ArmyRoom: View {
 
   private var header: some View {
     FlagHeaderBar(backLabel: tr("房间大厅", "Rooms hall"), onBack: onLeaveView) {
+      RoomPeopleButton()
       Button(action: toggleSound) {
         FlagHeaderPill { Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash") }
       }
@@ -610,9 +611,7 @@ struct ArmyRoom: View {
             }
             .frame(width: 38)
 
-            Button {
-              if canPick { pickingSeat = key }
-            } label: {
+            RoomSeatLabel(editable: canPick, pick: { pickingSeat = key }) {
               HStack(spacing: 10) {
                 faces.face(key, size: 38)
 
@@ -643,8 +642,6 @@ struct ArmyRoom: View {
               .frame(maxWidth: .infinity, alignment: .leading)
               .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(!canPick)
             .accessibilityIdentifier("room-seat-" + key)
 
             if host {

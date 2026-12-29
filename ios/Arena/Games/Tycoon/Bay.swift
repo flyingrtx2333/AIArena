@@ -4,13 +4,6 @@ struct BayView: View {
   let s: Spectator
   @State private var rolled = false
   @State private var focus: Int?
-  @State private var zoom = false
-  @State private var night = false
-  @State private var pan = CGSize.zero
-  @GestureState private var drag = CGSize.zero
-  private static let points = Field.load("scenery")["harbor"].rows.map {
-    CGPoint(x: $0[0].double, y: $0[1].double)
-  }
   private var displayed: Field {
     s.progress < 0.68 && s.round.before.exists ? s.round.before : s.state
   }
@@ -130,19 +123,47 @@ struct BayView: View {
     }.foregroundStyle(Color.oceanInk)
   }
   func island(_ w: CGFloat) -> some View {
-    let h = w * 0.88
-    let k = w / 9.65
-    let v = h / 9.5
-    func position(_ i: Int) -> CGPoint {
-      let p = Self.points.indices.contains(i) ? Self.points[i] : .zero
-      return CGPoint(x: w * p.x, y: h * p.y)
-    }
     let move = BayJourney(
       event: s.round.events.first ?? Field(), previous: s.round.before, size: board.count,
       time: s.progress)
+    return BayBoard(width: w, state: displayed, seats: s.seats, move: move, directed: s.directed,
+                    focus: $focus) { seat, pose in
+      Chibi(model: s.model(seat), pose: pose)
+    }.overlay { BaySettlement(s: s, journey: move).allowsHitTesting(false) }
+  }
+}
+
+enum BayMap {
+  static let points = Field.load("scenery")["harbor"].rows.map {
+    CGPoint(x: $0[0].double, y: $0[1].double)
+  }
+}
+
+struct BayBoard<Marker: View>: View {
+  let width: CGFloat
+  let state: Field
+  let seats: [String]
+  let move: BayJourney
+  let directed: Bool
+  @Binding var focus: Int?
+  var preview: [Int] = []
+  @ViewBuilder let marker: (String, Int) -> Marker
+  @State private var zoom = false
+  @State private var night = false
+  @State private var pan = CGSize.zero
+  @GestureState private var drag = CGSize.zero
+
+  var body: some View {
+    let board = state["board"].rows
+    let players = state["players"]
+    let w = width, h = w * 0.88, k = w / 9.65, v = h / 9.5
+    func position(_ i: Int) -> CGPoint {
+      let p = BayMap.points.indices.contains(i) ? BayMap.points[i] : .zero
+      return CGPoint(x: w * p.x, y: h * p.y)
+    }
     let center = move.position(position)
     let push =
-      s.directed && !zoom && !move.path.isEmpty ? 0.45 * sin(ramp(move.t, 0.1, 1) * .pi) : 0
+      directed && !zoom && !move.path.isEmpty ? 0.45 * sin(ramp(move.t, 0.1, 1) * .pi) : 0
     return ZStack {
       Image(uiImage: UIImage(named: "harbor.webp") ?? UIImage()).resizable().scaledToFill().frame(
         width: w, height: h
@@ -155,7 +176,14 @@ struct BayView: View {
           }
         }.allowsHitTesting(false)
       }
-      if !move.path.isEmpty && move.t < 1 {
+      if preview.count > 1 {
+        Canvas { ctx, _ in
+          for (start, end) in zip(preview, preview.dropFirst()) {
+            ctx.ray(position(start), position(end), .white, 6)
+            ctx.ray(position(start), position(end), .orange, 3)
+          }
+        }.allowsHitTesting(false)
+      } else if !move.path.isEmpty && move.t < 1 {
         Canvas { ctx, _ in
           for i in 1..<move.path.count {
             let a = position(move.path[i - 1])
@@ -170,6 +198,7 @@ struct BayView: View {
         let lot = board[i]
         let owner = lot["owner"].text
         let tone: Color = owner.isEmpty ? .clear : Color.seat(owner).opacity(0.55)
+        let onRoute = preview.contains(i)
         let dim = k * (i < 9 ? 0.85 : i < 28 ? 0.93 : 0.81)
         Button {
           focus = i
@@ -180,9 +209,10 @@ struct BayView: View {
           .lineLimit(1).minimumScaleFactor(0.47)
           .frame(width: dim, height: v * (i < 28 ? 0.63 : 0.45))
           .background(tone, in: RoundedRectangle(cornerRadius: 4))
+          .background(onRoute ? Color(rgb: 0xffefbd) : .clear, in: RoundedRectangle(cornerRadius: 4))
           .overlay(
             RoundedRectangle(cornerRadius: 4).stroke(
-              focus == i ? Color.orange : .clear, lineWidth: 2)
+              focus == i || onRoute ? Color.orange : .clear, lineWidth: preview.last == i ? 3 : 1.5)
           )
           .overlay(alignment: .top) {
             if !owner.isEmpty {
@@ -191,22 +221,21 @@ struct BayView: View {
             }
           }
           .contentShape(Rectangle())
-        }.position(position(i))
+        }.accessibilityIdentifier("bay-tile-\(i)").position(position(i))
       }
-      ForEach(Array(s.seats.enumerated()), id: \.element) { i, seat in
+      ForEach(seats, id: \.self) { seat in
         let p = players[seat]
         let pt = seat == move.seat && !move.path.isEmpty ? center : position(p["pos"].int)
-        let overlap = s.seats.filter { players[$0]["pos"].int == p["pos"].int }.count > 1
-        Chibi(
-          model: s.model(seat),
-          pose: !p["alive"].flag
+        let group = seats.filter { players[$0]["pos"].int == p["pos"].int }
+        let shift = CGFloat(group.firstIndex(of: seat) ?? 0) - CGFloat(group.count - 1) / 2
+        let pose = !p["alive"].flag
             ? 5
             : seat == move.seat && move.t > 0.68 && move.t < 1
               ? (move.event["fee"].int > 0 ? 4 : 2) : 0
-        )
-        .frame(width: k * 0.72, height: v * 1.12).shadow(color: .white, radius: 3)
-        .position(x: pt.x + (overlap ? CGFloat(i) * k * 0.52 : 0), y: pt.y - v * 0.77)
-        .allowsHitTesting(false)
+        marker(seat, pose)
+          .frame(width: k * 0.72, height: v * 1.12).shadow(color: .white, radius: 3)
+          .position(x: min(w - k * 0.4, max(k * 0.4, pt.x + shift * k * 0.53)), y: pt.y - v * 0.77)
+          .allowsHitTesting(false)
       }
     }.frame(width: w, height: h)
       .scaleEffect(1 + push, anchor: UnitPoint(x: center.x / max(w, 1), y: center.y / max(h, 1)))
@@ -221,7 +250,6 @@ struct BayView: View {
           pan.height = min(h * 0.42, max(-h * 0.42, pan.height + v.translation.height))
         }, including: zoom ? .all : .subviews
       )
-      .overlay { BaySettlement(s: s, journey: move).allowsHitTesting(false) }
       .overlay(alignment: .topLeading) {
         Button {
           night.toggle()

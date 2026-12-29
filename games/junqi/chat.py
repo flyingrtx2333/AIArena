@@ -63,8 +63,8 @@ def send(room, seat, body):
     text, face = body.get("text", ""), body.get("expression", "")
     if (
         not isinstance(text, str)
-        or not text.isprintable()
         or len(text) > 18
+        or not prompt_guard.printable_speech(text)
         or not isinstance(face, str)
     ):
         raise ValueError("每条最多18字")
@@ -73,10 +73,13 @@ def send(room, seat, body):
         if face not in expressions.NAMES or face == "neutral":
             raise ValueError("请选择表情")
         line.update(expression=face, intensity=1)
+    words = prompt_guard.without_joined_emoji(text)
     if text:
-        line["quip"] = social.public_quip(text, str, (), guesses=("39", "40"))
-        if not line["quip"] or prompt_guard.suspicious(text):
+        # Check the full public wording even if an emoji splits a hidden rank or coordinate.
+        checked = social.public_quip(words, str, (), guesses=("39", "40")) if words else ""
+        if (words and not checked) or prompt_guard.suspicious(text):
             raise ValueError("请换一句公开聊天，别带暗子军衔、坐标或特殊符号")
+        line["quip"] = text if words != text else checked
     elif not face:
         raise ValueError("请输入消息或选择表情")
     target = body.get("to") or None
@@ -106,7 +109,7 @@ def send(room, seat, body):
         line["to"] = target
     append(st, line)
     limits[seat] = now
-    if not text or limits.get("calls", 0) >= MAX_CALLS:
+    if not words or limits.get("calls", 0) >= MAX_CALLS:
         return
     desk, allowed = _desk(room), _models(room)
     models = {s: desk.get(s, "玩家") for s in g.SEATS}

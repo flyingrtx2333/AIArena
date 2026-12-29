@@ -53,6 +53,9 @@ struct HistoryDialog: View {
               resultsMenu
             }.frame(maxWidth: wide ? 294 : .infinity)
           }.padding(.horizontal, 12).padding(.bottom, 10)
+          if RoomReplay.games.contains(game) && library.account.signedIn {
+            RoomHistoryButton(account: library.account, game: game).padding(.horizontal, 12)
+          }
           Color.rule.frame(height: 1)
           if failed {
             Button {
@@ -103,7 +106,7 @@ struct HistoryDialog: View {
         if let current, !available.contains(where: { $0.key == current.key }) {
           available.insert(current, at: 0)
         }
-        rows = available.map { HistoryEntry($0, live: live && $0.key == current?.key) }
+        rows = available.map { library.cachedHistory($0, live: live && $0.key == current?.key) }
       }
     }
   }
@@ -215,6 +218,7 @@ struct HistoryDialog: View {
         searching = false
         choose(row)
       }.id(row.id)
+        .task(id: row.replay.timelineKey) { await library.resolveEnd(row.replay) }
     }
   }
 

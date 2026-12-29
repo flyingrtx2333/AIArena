@@ -95,8 +95,8 @@ enum LobbyFallback {
   case practice, demo, history
 
   init(_ game: Game) {
-    if game.practice { self = .practice }
-    else if game == .tiandao || game == .mystery { self = .demo }
+    if game == .tiandao || game == .mystery { self = .demo }
+    else if game.practice { self = .practice }
     else { self = .history }
   }
 
@@ -144,6 +144,9 @@ struct GameStage: View {
   private var state: String {
     if live { return tr("直播中", "LIVE") }
     if let row {
+      if library.historyState(row) == "paused" {
+        return tr("已暂停 #\(row.id)", "Paused #\(row.id)")
+      }
       if position > 0 {
         let progress = game == .mafia
           ? tr("节点 \(position)", "Node \(position)") : "\(position) / \(row.turns) \(game.unit)"
@@ -210,7 +213,7 @@ struct GameStage: View {
           Button(tr("观看演示", "Demo")) { library.launch(.sanguo) }.accessibilityIdentifier(
             "demo-sanguo")
         }
-        if game.practice && (row != nil || live) {
+        if game.practice && (row != nil || live || game == .mystery) {
           Button {
             library.launch(game, practice: true)
           } label: {
@@ -220,7 +223,7 @@ struct GameStage: View {
         Spacer(minLength: 0)
         Button {
           if historyOnly { showHistory() }
-          else { library.launch(game, replay: row, practice: game.practice && !live && row == nil) }
+          else { library.launch(game, replay: row, practice: LobbyFallback(game) == .practice && !live && row == nil) }
         } label: {
           HStack(spacing: 8) {
             Text(action)
@@ -542,7 +545,7 @@ struct ReplayList: View {
     guard showHistoryDetails, library.stage == nil, library.route == nil, mode.allows(row, in: library),
       let entry = library.historyEntries[row.key], entry.finished, !entry.live,
       entry.replay == row, entry.players.count == row.players.count,
-      (library.historyMetadata[row.key]?.state ?? "finished") == "finished"
+      library.historyState(row) == "finished"
     else { return nil }
     return entry
   }
@@ -582,6 +585,7 @@ struct ReplayList: View {
               }
             }.contentShape(Rectangle())
           }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
+            .task(id: row.timelineKey) { await library.resolveEnd(row) }
             .overlay(alignment: .topTrailing) {
               Button {
                 library.toggle(row)
@@ -599,6 +603,7 @@ struct ReplayList: View {
 }
 
 struct Lobby: View {
+  @Environment(\.scenePhase) private var phase
   @State private var tankPresentation = TankPresentation()
   @Bindable var library: Library
   @State private var query = ""
@@ -863,8 +868,12 @@ struct Lobby: View {
           filter = selected
         }
     }
-      .task(id: "\(filter?.id ?? "*")/\(library.screen)/\(retryIndex)/\(library.availableGames.count)") {
-        if library.screen == 1 { await library.loadHistory(filter) }
+      .task(id: "\(filter?.id ?? "*")/\(historyActive)/\(retryIndex)/\(library.availableGames.map(\.id))") {
+        guard historyActive else { return }
+        while !Task.isCancelled {
+          await library.loadHistory(filter)
+          do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
       }
     let rows = options.results(library, game: filter, query: query)
     if hasFilters {
@@ -970,6 +979,10 @@ struct Lobby: View {
     }
   }
 
+  private var historyActive: Bool {
+    phase == .active && library.screen == 1 && library.stage == nil && library.route == nil
+  }
+
   var body: some View {
     TabView(selection: $library.screen) {
       home.tabItem { Label(tr("竞技场", "Arena"), systemImage: "gamecontroller.fill") }.tag(0)
@@ -999,6 +1012,9 @@ struct Lobby: View {
       confirm = false
       ranking = nil
       filter = nil
+      options = ReplayOptions()
+      query = ""
+      filtersOpen = false
       history = nil
     }
     .onChange(of: library.account.isOwner) { _, _ in
@@ -1129,7 +1145,11 @@ struct Lobby: View {
         Task { await library.refresh() }
       }
     ) { route in
-      Theater(route: route, library: library).id(route.id)
+      if route.game == .mystery && route.practice {
+        MysteryPractice(library: library, book: route.book).id(route.id)
+      } else {
+        Theater(route: route, library: library).id(route.id)
+      }
     }
   }
 }
@@ -1184,14 +1204,19 @@ private struct ReplayFilterSheet: View {
     NavigationStack {
       Form {
         Section {
-          Picker(tr("游戏", "Game"), selection: $game) {
+          Picker(tr("游戏", "Game"), selection: Binding(get: { game }, set: { selected in
+            if let selected, let genre = draft.genre, !genre.contains(selected) { draft.genre = nil }
+            game = selected
+          })) {
             Text(tr("全部游戏", "All games")).tag(nil as Game?)
             ForEach(games) { item in Text(item.title).tag(Optional(item)) }
-          }
+          }.accessibilityIdentifier("filter-game")
           Picker(tr("类型", "Genre"), selection: $draft.genre) {
             Text(tr("全部类型", "All genres")).tag(nil as ReplayGenre?)
-            ForEach(ReplayGenre.allCases, id: \.self) { item in Text(item.title).tag(Optional(item)) }
-          }
+            ForEach(ReplayGenre.choices(for: games, selected: game), id: \.self) { item in
+              Text(item.title).tag(Optional(item))
+            }
+          }.accessibilityIdentifier("filter-genre")
           Picker(tr("参赛模型", "Model"), selection: $draft.model) {
             Text(tr("全部模型", "All models")).tag("")
             ForEach(Set(rows.flatMap(\.players)).union([draft.model]).subtracting([""]).sorted(), id: \.self) { model in

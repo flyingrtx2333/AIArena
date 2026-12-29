@@ -1254,7 +1254,7 @@ class Rooms:
                 if (
                     not isinstance(text, str)
                     or len(text) > prompt.get("limit", 0)
-                    or not text.isprintable()
+                    or not prompt_guard.printable_speech(text)
                     or (prompt.get("required") and not text.strip())
                 ):
                     raise ValueError("发言为空、过长或含特殊字符")

@@ -1,6 +1,36 @@
 import XCTest
 
 final class ReplayTests: XCTestCase {
+  @MainActor func testGameSelectionRemovesIncompatibleGenre() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launch()
+    let tab = app.tabBars.buttons["回放"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12))
+    tab.tap()
+    let filters = app.buttons["filters"]
+    XCTAssertTrue(filters.waitForExistence(timeout: 10))
+    filters.tap()
+    let genre = app.buttons["filter-genre"]
+    XCTAssertTrue(genre.waitForExistence(timeout: 8))
+    genre.tap()
+    app.buttons["推理"].tap()
+    app.buttons["filter-game"].tap()
+    app.buttons["俄罗斯方块"].tap()
+    genre.tap()
+    XCTAssertTrue(app.buttons["休闲"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["推理"].exists)
+    capture("TetrisChoices")
+    app.buttons["休闲"].tap()
+    app.buttons["filter-game"].tap()
+    app.buttons["四国军棋"].tap()
+    app.buttons["apply-filters"].tap()
+    XCTAssertTrue(app.buttons["重置"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["四国军棋 · 休闲"].exists)
+    capture("JunqiFilter")
+  }
+
   @MainActor func testResults() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

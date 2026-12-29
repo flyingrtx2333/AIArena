@@ -144,7 +144,7 @@ struct Theater: View {
     case .history:
       HistoryDialog(
         game: s.game, library: library, current: s.match, live: s.live,
-        concealed: !s.reveal || !s.flagsStage.viewer.isEmpty, close: closePanel
+        concealed: s.perspective != .all, close: closePanel
       ) { entry in
         let replay = entry.replay
         panel = nil
@@ -152,8 +152,7 @@ struct Theater: View {
         if replay.key == s.match?.key {
           s.seek(0, play: true)
         } else {
-          s.stop()
-          library.openHistory(entry)
+          s.switchMatch(entry)
         }
       }
     case .army:

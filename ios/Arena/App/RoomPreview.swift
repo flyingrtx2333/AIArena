@@ -2,6 +2,22 @@
   import SwiftUI
 
   // Offline UI tests. No player session, network writes or AI calls.
+  struct RoomSpeechPreview: View {
+    @State private var text = ""
+    @State private var result = ""
+
+    var body: some View {
+      let prompt = Field(["limit": 6, "required": true, "choices": ["keep": "只作陈述"]] as [String: Any])
+      VStack(alignment: .leading, spacing: 12) {
+        Text("最后申辩").font(.headline)
+        RoomActionChoices(prompt: prompt, speech: $text, busy: false) { option, line in
+          result = option + "-" + line
+        }
+        Text(result)
+      }.padding().preferredColorScheme(.dark)
+    }
+  }
+
   struct JoinRoomPreview: View {
     @State private var open = true
     @State private var selected = ""
@@ -199,7 +215,7 @@
           })
           return Field(["id": 1, "running": running, "busy": false, "spectator": false,
             "models": ["fixture|a": "Gemini", "fixture|b": "GPT"],
-            "matches": [["id": 1, "config": ["models": seats]]]])
+            "matches": [["id": 1, "result": "", "config": ["models": seats]]]])
         }, send: { body in
           guard body["id"] as? Int == 1 else { throw CancellationError() }
           if running && body["action"] as? String == "pause" { running = false; return }

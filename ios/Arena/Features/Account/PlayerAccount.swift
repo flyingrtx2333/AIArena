@@ -7,10 +7,12 @@ struct MemberError: LocalizedError {
   var errorDescription: String? { message }
   let retryAfter: TimeInterval
   let statusCode: Int?
-  init(_ message: String, retryAfter: TimeInterval = 0, statusCode: Int? = nil) {
+  let code: String
+  init(_ message: String, retryAfter: TimeInterval = 0, statusCode: Int? = nil, code: String = "") {
     self.message = message
     self.retryAfter = retryAfter
     self.statusCode = statusCode
+    self.code = code
   }
 }
 
@@ -106,6 +108,9 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     return response
   }
   var usesCloud: Bool { signedIn && !isOwner }
+  var needsFirstPassword: Bool {
+    usesCloud && profile["hasPassword"].exists && !profile["hasPassword"].flag
+  }
   var status = ""
   var syncing = false
   var loaded = false
@@ -118,6 +123,21 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 
   func post(_ path: String, _ body: [String: Any] = [:], login: Bool = false) async throws -> Field {
     try await request(path, body: body, login: login)
+  }
+
+  func roomHistory(_ game: Game) async throws -> [RoomReplay] {
+    let member = ref
+    guard signedIn, RoomReplay.games.contains(game) else { throw ArenaError.invalid }
+    let data = try await request("games/\(game.id)/status")
+    guard ref == member, data["matches"].exists else { throw ArenaError.invalid }
+    return RoomReplay.entries(game, status: data)
+  }
+
+  func roomFrame(_ replay: RoomReplay, turn: Int, member: String) async throws -> Field {
+    guard signedIn, ref == member, let path = replay.framePath(turn) else { throw ArenaError.invalid }
+    let frame = try await request(path)
+    guard ref == member, replay.accepts(frame, at: turn) else { throw ArenaError.invalid }
+    return frame
   }
 
   func ownerStatus(_ game: Game) async throws -> Field {
@@ -158,12 +178,12 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
       if path == "login" && http.statusCode == 401 {
         throw MemberError(tr("账号或密码不正确", "Incorrect username or password"))
       }
-      if login && http.statusCode == 429 {
+      if login && path != "member/password" && http.statusCode == 429 {
         throw MemberError(tr("登录尝试过于频繁，请稍后再试", "Too many attempts. Try again later."))
       }
       throw MemberError(
         result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : result["error"].text,
-        retryAfter: result["retry"].double, statusCode: http.statusCode)
+        retryAfter: result["retry"].double, statusCode: http.statusCode, code: result["code"].text)
     }
     if login {
       if path == "login" && result["setup"].flag {
@@ -220,7 +240,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
       "name": account["name"].text.isEmpty ? tr("房主", "Host") : account["name"].text,
       "username": account["username"].text,
       "avatar": account["avatar"].text.isEmpty ? "deepseek" : account["avatar"].text,
-    ]] as [String: Any])
+      "canRestoreAvatar": account["canRestoreAvatar"].flag,
+    ] as [String: Any]] as [String: Any])
   }
 
   func forget(_ library: Library) throws {
@@ -240,6 +261,7 @@ struct CloudEdit: Codable, Equatable {
   let replay: Replay
   var saved: Bool?
   var position: Int?
+  var councilEnd: Int?
   var at: Int
 }
 
@@ -248,10 +270,10 @@ struct CloudQueue: Codable {
   var clear = 0
   var empty: Bool { changes.isEmpty && clear == 0 }
 
-  mutating func add(_ replay: Replay, saved: Bool? = nil, position: Int? = nil, at: Int) {
+  mutating func add(_ replay: Replay, saved: Bool? = nil, position: Int? = nil, councilEnd: Int? = nil, at: Int) {
     // Preserve independent clocks. A seek must not overwrite a star from another device.
     changes.removeAll { $0.replay.key == replay.key && ($0.saved != nil) == (saved != nil) }
-    changes.append(CloudEdit(replay: replay, saved: saved, position: position, at: at))
+    changes.append(CloudEdit(replay: replay, saved: saved, position: position, councilEnd: councilEnd, at: at))
   }
   mutating func reset(at: Int) {
     changes.removeAll { $0.position != nil }

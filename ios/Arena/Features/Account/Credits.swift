@@ -14,6 +14,11 @@ enum ArenaCredits {
     number(value) + tr(" 积分", " credits")
   }
 
+  static func held(_ wallet: Field) -> String? {
+    let value = wallet["frozen"].double
+    return value > 0 ? tr("冻结 ", "Held ") + number(value) : nil
+  }
+
   static func rate(_ field: Field) -> String { number(field.double / 100) + "×" }
 
   static func offerLabel(_ offer: Field) -> String {
@@ -154,6 +159,10 @@ struct CreditWallet: View {
         let gift = ArenaCredits.number(wallet["gift"].double), trial = ArenaCredits.number(wallet["trial"].double)
         Text(tr("赠分 \(gift)   ·   Pro \(trial)", "Free \(gift)   ·   Pro \(trial)"))
           .font(.subheadline).foregroundStyle(Color.dim)
+        if let held = ArenaCredits.held(wallet) {
+          Label(held, systemImage: "lock.fill").font(.subheadline.monospacedDigit())
+            .foregroundStyle(Color.sand).accessibilityIdentifier("wallet-held")
+        }
         if wallet["pro"].flag {
           Text(tr("试用至 ", "Trial ends ") + Date(timeIntervalSince1970: wallet["until"].double).formatted(date: .numeric, time: .shortened))
             .font(.caption)
@@ -197,11 +206,34 @@ private extension Field {
   var sequence: Int { self["seq"].int }
 }
 
+// A response belongs only to the submitted filters. A failed refresh must
+// leave no actionable users, even when the same search is repeated.
+struct CreditResults<Filter: Equatable> {
+  private var submitted: Filter?
+  private(set) var data = Field()
+  mutating func clear() { self = Self() }
+  mutating func receive(_ response: Field, for filter: Filter) {
+    submitted = filter
+    data = response
+  }
+  func matching(_ filter: Filter) -> Field { submitted == filter ? data : Field() }
+}
+
+extension CreditResults where Filter == String {
+  func canUpdate(_ user: Field, for query: String) -> Bool {
+    let id = user["id"].text
+    return !id.isEmpty && user["credit"].exists && matching(query)["users"].rows.contains {
+      $0["id"].text == id && $0["credit"].exists && $0["credit"]["pro"].flag == user["credit"]["pro"].flag
+    }
+  }
+}
+
 struct CreditAdmin: View {
   let account: PlayerAccount
   @Environment(\.dismiss) private var dismiss
-  @State private var list = Field()
+  @State private var results = CreditResults<String>()
   @State private var query = ""
+  private var list: Field { results.matching(query) }
   @State private var pending = Field()
   @State private var confirming = false
   @State private var busy = false
@@ -209,17 +241,28 @@ struct CreditAdmin: View {
 
   private func load(_ page: Int, update: Field = Field()) async {
     guard !busy else { return }
+    guard !update.exists || results.canUpdate(update, for: query) else { return }
+    let submitted = query
     busy = true
     defer { busy = false }
     error = ""
+    results.clear()
+    pending = Field()
+    var applied = false
     do {
       if update.exists {
         _ = try await account.post("member/credits", [
           "operation": update["credit"]["pro"].flag ? "revoke" : "grant", "id": update["id"].text,
         ])
+        applied = true
       }
-      list = try await account.post("member/users", ["query": query, "page": page])
-    } catch { self.error = error.localizedDescription }
+      let response = try await account.post("member/users", ["query": submitted, "page": page])
+      if query == submitted { results.receive(response, for: submitted) }
+    } catch {
+      self.error = applied
+        ? tr("操作已生效，列表刷新失败，请重新搜索", "Change saved. Search again to refresh the list.")
+        : error.localizedDescription
+    }
   }
 
   var body: some View {
@@ -237,6 +280,12 @@ struct CreditAdmin: View {
         HStack {
           TextField(tr("昵称或邮箱", "Name or email"), text: $query)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .onChange(of: query) {
+              results.clear()
+              confirming = false
+              pending = Field()
+              error = ""
+            }
             .onSubmit { Task { await load(1) } }
           Button(tr("搜索", "Search")) { Task { await load(1) } }
         }.padding(12).plate(12)
@@ -253,14 +302,18 @@ struct CreditAdmin: View {
             Button(pro ? tr("取消试用", "Revoke") : tr("赠送 Pro", "Grant Pro")) {
               pending = user
               confirming = true
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.bordered).disabled(!results.canUpdate(user, for: query))
           }
         }
-        let page = list["page"].int
-        HStack {
-          Button(tr("上一页", "Previous")) { Task { await load(page - 1) } }.disabled(page < 2)
-          Spacer()
-          Button(tr("下一页", "Next")) { Task { await load(page + 1) } }.disabled(page * list["size"].int >= list["found"].int)
+        if list.exists && list["users"].rows.isEmpty {
+          ContentUnavailableView(tr("没有匹配的用户", "No matching users"), systemImage: "person.crop.circle.badge.questionmark")
+        } else if list["found"].int > list["size"].int {
+          let page = list["page"].int
+          HStack {
+            Button(tr("上一页", "Previous")) { Task { await load(page - 1) } }.disabled(page < 2)
+            Spacer()
+            Button(tr("下一页", "Next")) { Task { await load(page + 1) } }.disabled(page * list["size"].int >= list["found"].int)
+          }
         }
       }.padding().disabled(busy)
     }
@@ -271,7 +324,9 @@ struct CreditAdmin: View {
     .confirmationDialog(pending["name"].text + " · " + pending["email"].text, isPresented: $confirming, titleVisibility: .visible) {
       Button(pending["credit"]["pro"].flag ? tr("取消试用并收回剩余试用积分", "Revoke trial and unused credits")
         : tr("赠送 30 天 Pro 和 3000 试用积分", "Grant 30 days of Pro and 3,000 credits")) {
-        Task { await load(list["page"].int, update: pending) }
+        let user = pending
+        guard user.exists else { return }
+        Task { await load(list["page"].int, update: user) }
       }
     }
   }

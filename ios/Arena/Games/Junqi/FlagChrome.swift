@@ -543,6 +543,9 @@ struct FlagRoomCommander: View {
             .background(tint.opacity(0.16), in: Circle())
             .overlay(Circle().stroke(tint.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
             .padding(.bottom, d * 0.02)
+        } else if seatInfo["human"].flag && art == "yi" {
+          PlayerFace(avatar: art, size: d * 0.16)
+            .padding(.bottom, d * 0.015)
         } else {
           let mood: DuelPortrait.Mood = won ? .win : !alive ? .loss
             : reaction ?? (isActive ? .thinking : .idle)

@@ -11,6 +11,16 @@ def votes(targets):
 
 
 class MysteryTests(unittest.TestCase):
+    def test_human_statement_preserves_emoji_and_counts_code_points(self):
+        state = engine.create(42)
+        state["phase"] = "defend"
+        visible = engine.view(state, "A")
+        text = "字" * 153 + "👨‍👩‍👧‍👦"
+        self.assertEqual(engine.action(visible, "A", "keep", text)["text"], text)
+        for invalid in (text + "尾", "A\u200dB"):
+            with self.assertRaises(ValueError):
+                engine.action(visible, "A", "keep", invalid)
+
     def test_each_deal_has_one_solution_from_the_originals(self):
         for key, book in scripts.BOOKS.items():
             cast, answers = set(), set()

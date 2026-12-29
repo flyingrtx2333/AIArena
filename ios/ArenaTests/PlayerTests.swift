@@ -3,6 +3,66 @@ import XCTest
 @testable import AIArena
 
 final class PlayerTests: XCTestCase {
+  func testProfileRefreshMergesUntouchedFieldsAndClearsEditsOnAccountSwitch() {
+    var draft = ProfileDraft()
+    draft.merge(Field(["name": "云", "avatar": "gemini"]), ref: "first")
+    draft.name = "月"
+    draft.merge(Field(["name": "星", "avatar": "kimi"]), ref: "first")
+    XCTAssertEqual(draft.payload, ["name": "月", "avatar": "kimi"])
+    draft.avatar = "deepseek"
+    draft.merge(Field(["name": "星", "avatar": "claude"]), ref: "first")
+    XCTAssertEqual(draft.payload, ["name": "月", "avatar": "deepseek"])
+    draft.merge(Field(["name": "晨", "avatar": "gemini"]), ref: "second")
+    XCTAssertEqual(draft.name, "晨")
+    XCTAssertEqual(draft.avatar, "gemini")
+    XCTAssertFalse(draft.changed)
+  }
+
+  @MainActor func testCustomPictureBackupAndRestorationPayloads() {
+    var draft = ProfileDraft()
+    let photo = "custom-" + String(repeating: "1", count: 32)
+    draft.merge(Field(["name": "云", "avatar": photo]), ref: "owner")
+    draft.name = " 晨 "
+    XCTAssertEqual(draft.payload, ["name": "晨", "avatar": photo])
+    draft.avatar = "gemini"
+    XCTAssertEqual(draft.payload, ["name": "晨", "avatar": "preset", "preset": "gemini", "previousAvatar": photo])
+    let owner = ["username": "test", "name": "晨", "avatar": "gemini", "canRestoreAvatar": true] as [String: Any]
+    let profile = PlayerAccount.ownerIdentity(Field(["account": owner, "spectator": false] as [String: Any]))["profile"]
+    XCTAssertTrue(profile["canRestoreAvatar"].flag)
+    draft.merge(profile, ref: "owner", reset: true)
+    XCTAssertFalse(draft.canSave)
+    draft.avatar = "restore"
+    XCTAssertEqual(draft.payload, ["name": "晨", "avatar": "restore", "previousAvatar": "gemini"])
+    draft.merge(Field(["name": "晨", "avatar": photo]), ref: "owner")
+    XCTAssertEqual(draft.avatar, photo)
+  }
+
+  func testEmailAndNicknameConstraintsMatchMemberService() {
+    var draft = LoginDraft()
+    for value in ["a@.example.org", "a@foo..org", "a..b@example.org", "x@-first.org", "x@test.c",
+                  "x@" + String(repeating: "a", count: 64) + ".org",
+                  String(repeating: "a", count: 65) + "@example.org"] {
+      draft.identifier = value
+      XCTAssertFalse(draft.validEmail, value)
+      XCTAssertFalse(draft.validIdentifier, value)
+    }
+    draft.identifier = "  First.Last+trial@Ex-Ample.org "
+    XCTAssertTrue(draft.validEmail)
+    draft.identifier = "flyingrtx"
+    XCTAssertTrue(draft.validIdentifier)
+    XCTAssertFalse(draft.validEmail)
+    var edits = ProfileDraft()
+    edits.merge(Field(["name": "初始", "avatar": "gemini"]), ref: "member")
+    for value in ["   ", "_.-·", "1234567890123", "a!", "a\nb", "admin", "管理员", "待加入", "👩‍💻"] {
+      edits.name = value
+      XCTAssertFalse(edits.canSave, value)
+    }
+    for value in ["夜风", "  夜·航  ", "A 2.-_B", "123456789012"] {
+      edits.name = value
+      XCTAssertTrue(edits.canSave, value)
+    }
+  }
+
   @MainActor func testPasswordLoginRoutesByIdentifier() {
     let owner = PlayerAccount.passwordLogin(" flyingrtx\n", password: " test ")
     XCTAssertEqual(owner.path, "login")
@@ -73,6 +133,32 @@ final class PlayerTests: XCTestCase {
   }
 
   private let replay = Replay(game: "mafia", id: 6, created: 1234, turns: 9, players: ["A", "B"])
+  @MainActor func testCloudJournalEndIsSpecificToRevisionAndAccount() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var queue = CloudQueue()
+    queue.add(replay, position: 45, councilEnd: 45, at: 10)
+    let bytes = try JSONEncoder().encode(queue)
+    defaults.set(bytes, forKey: "pending.alice")
+    let library = Library(defaults: defaults)
+    library.switchLibrary(to: "alice")
+    XCTAssertTrue(library.completed(replay))
+    var meta = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(replay)) as? [String: Any])
+    meta["councilEnd"] = 45
+    library.applyCloud([Field(["replay": meta, "position": 45] as [String: Any])])
+    XCTAssertTrue(library.completed(replay))
+    XCTAssertEqual(library.resume(replay), 0)
+    let newer = Replay(game: replay.game, id: replay.id, created: replay.created, turns: 10, players: replay.players)
+    XCTAssertEqual(library.resume(newer), 45)
+    library.switchLibrary(to: "bob")
+    meta["councilEnd"] = nil
+    library.applyCloud([Field(["replay": meta, "position": 45] as [String: Any])])
+    XCTAssertEqual(library.resume(replay), 45)
+    library.rememberEnd(replay, end: 45)
+    XCTAssertTrue(library.completed(replay))
+  }
+
   func testOfflineEditsPreserveIndependentClocksAndInflightSeeks() throws {
     var queue = CloudQueue()
     queue.add(replay, saved: true, at: 100)

@@ -1,26 +1,6 @@
 import SwiftUI
 import UIKit
 
-// The room API measures Python string length and accepts single-line messages.
-// Keep the original editor contents intact, including marked text and emoji.
-struct CouncilSpeech {
-  let line: String
-  let limit: Int
-
-  init(_ text: String, limit: Int) {
-    self.limit = limit
-    line = text.replacingOccurrences(of: "\r\n", with: " ")
-      .components(separatedBy: CharacterSet.newlines.union(.init(charactersIn: "\t")))
-      .joined(separator: " ")
-  }
-
-  var count: Int { line.unicodeScalars.count }
-  var excess: Int { max(0, count - limit) }
-  func canSend(required: Bool) -> Bool {
-    excess == 0 && (!required || !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-  }
-}
-
 struct CouncilRoom: View {
   let room: Field
   let busy: Bool
@@ -67,7 +47,7 @@ struct CouncilRoom: View {
   private var host: Bool { room["owner"].flag }
   private var waiting: Bool { room["phase"].text == "lobby" }
 
-  private static let specialNames: [String: String] = [
+  static let specialNames: [String: String] = [
     "seer": "预言家",
     "witch": "女巫",
     "hunter": "猎人",
@@ -485,18 +465,19 @@ struct CouncilRoom: View {
       .buttonStyle(.plain)
       .accessibilityLabel(tr("房间大厅", "Rooms hall"))
 
-      if busy {
-        ProgressView().controlSize(.small).tint(Color.sand)
-          .accessibilityLabel(tr("同步中", "Syncing"))
-      } else {
-        Image(systemName: "moon.stars.fill").font(.system(size: 15)).foregroundStyle(Color.sand)
-      }
+      RoomPeopleButton()
 
       Text(tr("狼人杀", "Werewolf"))
         .font(.system(size: 17, weight: .heavy))
         .foregroundStyle(.white)
         .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .minimumScaleFactor(0.72)
+        .overlay(alignment: .bottom) {
+          if busy {
+            ProgressView().progressViewStyle(.linear).tint(Color.sand).offset(y: 5)
+              .accessibilityLabel(tr("同步中", "Syncing"))
+          }
+        }
 
       Spacer(minLength: 4)
 
@@ -555,7 +536,7 @@ struct CouncilRoom: View {
             .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: 0xefa19d).opacity(0.32)))
             .buttonStyle(.plain)
-        } else {
+        } else if RoomGovernance(room: room).canLeave {
           Button(tr("离开", "Leave")) { onAction("leave", [:]) }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(Color(rgb: 0xc4d5f2))
@@ -701,21 +682,21 @@ struct CouncilRoom: View {
 
       if room["lineup"].exists {
         HStack(spacing: 8) {
-          Text(lineup.counts)
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(Color.sand)
-          Spacer(minLength: 4)
-          if !lineup.specials.isEmpty {
-            Text(lineup.specials)
-              .font(.system(size: 11))
-              .foregroundStyle(Color(rgb: 0xc4d5f2))
-              .lineLimit(1)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(lineup.counts)
+              .font(.subheadline.bold())
+              .foregroundStyle(Color.sand)
+            if !lineup.specials.isEmpty {
+              Text(lineup.specials).font(.caption)
+                .foregroundStyle(Color(rgb: 0xc4d5f2))
+            }
           }
+          Spacer(minLength: 4)
+          CouncilLineupButton(room: room, busy: busy, send: onAction)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color(rgb: 0x151929).opacity(0.85), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.12)))
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
       }
 
       if host && freeSlots > 0 {
@@ -778,9 +759,7 @@ struct CouncilRoom: View {
               .foregroundStyle(key == me ? Color.ice : Color.sand.opacity(0.85))
               .frame(width: 36, alignment: .leading)
 
-            Button {
-              if host && isAI { pickingSeat = key }
-            } label: {
+            RoomSeatLabel(editable: host && isAI, pick: { pickingSeat = key }) {
               HStack(spacing: 9) {
                 faces.face(key, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
@@ -815,8 +794,6 @@ struct CouncilRoom: View {
               .frame(maxWidth: .infinity, alignment: .leading)
               .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(!(host && isAI))
             .accessibilityIdentifier("room-seat-" + key)
 
             if host {
@@ -933,7 +910,7 @@ struct CouncilRoom: View {
         Text(nightStageLabel(room["nightStage"].text))
           .font(.subheadline.bold()).foregroundStyle(Color.ice)
         Spacer()
-        speechCount(CouncilSpeech(nightDraft, limit: limit))
+        RoomSpeechCounter(message: RoomSpeech(nightDraft, limit: limit))
       }
       TextField(tr("预写发言 · 仅自己可见", "Draft a speech · Private"), text: $nightDraft, axis: .vertical)
         .focused($editing).lineLimit(2...5)
@@ -943,17 +920,6 @@ struct CouncilRoom: View {
         .contentShape(Rectangle()).onTapGesture { editing = true }
         .accessibilityIdentifier("night-draft")
     }
-  }
-
-  private func speechCount(_ message: CouncilSpeech) -> some View {
-    let excess = message.excess
-    return Text(excess > 0
-      ? tr("超出 \(excess) 字", "\(excess) over limit")
-      : "\(message.count) / \(message.limit)")
-      .font(.caption.monospacedDigit())
-      .foregroundStyle(excess > 0 ? Color(rgb: 0xffa0a3) : message.count == message.limit ? .sand : .dim)
-      .fixedSize(horizontal: true, vertical: false)
-      .accessibilityIdentifier("speech-count")
   }
 
   private func playerPanel(faces: RoomFaces) -> some View {
@@ -1022,7 +988,7 @@ struct CouncilRoom: View {
 
   @ViewBuilder private var actionPrompt: some View {
     let limit = prompt["limit"].int
-    let message = CouncilSpeech(limit > 0 ? speech : "", limit: limit)
+    let message = RoomSpeech(limit > 0 ? speech : "", limit: limit)
     let options = prompt["choices"].keys
     HStack(spacing: 8) {
       if limit > 0 {
@@ -1035,7 +1001,7 @@ struct CouncilRoom: View {
         Text(tr("剩余 \(seconds) 秒", "\(seconds)s left"))
           .font(.caption.monospacedDigit().bold()).foregroundStyle(Color.sand)
       }
-      if limit > 0 { speechCount(message) }
+      if limit > 0 { RoomSpeechCounter(message: message) }
     }
     if !prompt["hint"].text.isEmpty {
       Text(gameText(prompt["hint"].text)).font(.caption).foregroundStyle(Color(rgb: 0xc4d5f2))
@@ -1078,7 +1044,7 @@ struct CouncilRoom: View {
       .contentShape(Rectangle()).onTapGesture { editing = true }
   }
 
-  private func actionButton(_ option: String, message: CouncilSpeech, inline: Bool = false) -> some View {
+  private func actionButton(_ option: String, message: RoomSpeech, inline: Bool = false) -> some View {
     let choice = prompt["choices"][option].text
     let disabled = busy || !message.canSend(required: prompt["required"].flag)
     return Button {

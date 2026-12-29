@@ -142,6 +142,26 @@ class IdentityTest(unittest.TestCase):
         self.assertEqual(self.apply("sync", site, ref=ref, changes=[edit])["rows"],
                          [dict(replay=replay, saved=True, position=None)])
 
+    def test_mafia_sync_keeps_journal_length_across_devices_and_old_bookmarks(self):
+        self.register()
+        ref = self.apply("me")["ref"]
+        replay = dict(game="mafia", id=2, created=123456, players=["一", "二"], turns=22)
+        site = self.client()
+        self.apply("login", site, email=test_members.EMAIL, password=test_members.PASS)
+        self.apply("sync", ref=ref, changes=[dict(replay=replay, at=10, position=78, councilEnd=78)])
+        synced = dict(replay=replay | {"councilEnd": 78}, position=78, saved=False)
+        self.assertEqual(self.apply("sync", site, ref=ref)["rows"], [synced])
+        for entry in [dict(at=11, saved=True), dict(at=9, position=32, councilEnd=80)]:
+            rows = self.apply("sync", site, ref=ref, changes=[dict(replay=replay, **entry)])["rows"]
+            self.assertEqual(rows, [synced | {"saved": True}])
+        for end in (False, -1, 20, 1_000_001):
+            with self.assertRaises(ValueError):
+                self.apply("sync", ref=ref, changes=[dict(replay=replay, at=12, position=30, councilEnd=end)])
+        newer = replay | {"turns": 23}
+        self.apply("sync", ref=ref, changes=[dict(replay=newer, at=13, position=79)])
+        rows = self.apply("sync", ref=ref, changes=[dict(replay=replay, at=14, saved=False)])["rows"]
+        self.assertEqual(rows, [dict(replay=newer, position=79, saved=False)])
+
     def test_sync_and_logout(self):
         self.register()
         ref = self.apply("me")["ref"]

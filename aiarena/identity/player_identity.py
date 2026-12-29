@@ -338,18 +338,29 @@ def library(store, me, body):
                 or not all(isinstance(n, str) and len(n) <= 160 for n in people)
             ):
                 raise ValueError("对局信息有误")
-            meta = json.dumps(
-                dict(
-                    game=game,
-                    id=mid,
-                    created=created,
-                    players=people,
-                    turns=number(row["turns"], 1000000),
-                ),
-                ensure_ascii=False,
-            )
+            data = dict(game=game, id=mid, created=created, players=people,
+                        turns=number(row["turns"], 1000000))
             item = f"{game}-{mid}-{created}"
             stamp = number(entry.get("at", now), now + 300000)
+            if game == "mafia":
+                # A bookmark or an older client may omit the canonical journal length.
+                # Keep it only for the same match and revision, never roll a live match back.
+                prior = db.execute(
+                    "SELECT meta, watched_at FROM player_library WHERE player=? AND item=?",
+                    (player, item),
+                ).fetchone()
+                old = json.loads(prior["meta"]) if prior else {}
+                if "councilEnd" in entry:
+                    end = number(entry["councilEnd"], 1000000)
+                    if not end or end < data["turns"] or "position" not in entry:
+                        raise ValueError("同步数据无效")
+                    data["councilEnd"] = end
+                if old.get("turns", -1) > data["turns"]:
+                    data = old
+                elif old.get("turns") == data["turns"] and "councilEnd" in old:
+                    if "councilEnd" not in data or stamp <= prior["watched_at"]:
+                        data["councilEnd"] = old["councilEnd"]
+            meta = json.dumps(data, ensure_ascii=False)
             if "saved" in entry and type(entry["saved"]) is not bool:
                 raise ValueError("收藏状态有误")
             db.execute(

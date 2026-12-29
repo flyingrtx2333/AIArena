@@ -101,7 +101,7 @@ def action(visible, seat, choice, text=""):
     menu = prompt(visible, seat)
     if not isinstance(choice, str) or choice not in menu["choices"]:
         raise ValueError("请从可用行动中选择")
-    if not isinstance(text, str) or len(text) > menu.get("limit", 0) or not text.isprintable():
+    if not isinstance(text, str) or len(text) > menu.get("limit", 0) or not prompt_guard.printable_speech(text):
         raise ValueError("发言过长或含特殊字符")
     prompt_guard.require_text(text)
     return {"choice": choice, "text": text.strip()}

@@ -15,33 +15,45 @@ private func total(_ row: Field) -> String {
   return (row["missing"].int > 0 || row["incomplete"].int > 0 ? "≥ " : "") + yuan(row["actual"].double + row["estimate"].double)
 }
 
+struct CreditFilter: Equatable {
+  var days = 7
+  var game = ""
+  var code = ""
+  var valid: Bool { code.isEmpty || RoomCodeRequest.valid(code) }
+}
+
 struct CreditReport: View {
   let account: PlayerAccount
   @Environment(\.dismiss) private var dismiss
   @State private var section = 0
   @State private var editing = false
-  @State private var stats = Field()
+  @State private var results = CreditResults<CreditFilter>()
+  @State private var filter = CreditFilter()
+  @FocusState private var editingCode: Bool
+  private var stats: Field { results.data }
   @State private var daily = Field()
   @State private var samples = Field()
-  @State private var days = 7
-  @State private var game = ""
-  @State private var code = ""
   @State private var busy = false
   @State private var error = ""
 
   private func load(_ page: Int = 1, history: Bool = false) async {
-    guard !busy else { return }
+    guard !busy, history || section != 1 || filter.valid else { return }
     busy = true
     defer { busy = false }
     error = ""
     do {
       if history {
+        samples = Field()
         samples = try await account.post("member/credits", ["operation": "samples"])
       } else {
-        stats = try await account.post("member/credits", [
-          "operation": "summary", "days": days, "game": game, "page": page, "code": code,
+        let submitted = section == 0 ? CreditFilter() : filter
+        results.clear()
+        let response = try await account.post("member/credits", [
+          "operation": "summary", "days": submitted.days, "game": submitted.game,
+          "page": page, "code": submitted.code,
         ])
-        daily = stats["budget"]
+        results.receive(response, for: submitted)
+        daily = response["budget"]
       }
     } catch { self.error = error.localizedDescription }
   }
@@ -56,13 +68,13 @@ struct CreditReport: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           if !error.isEmpty { Text(error).foregroundStyle(.orange) }
-          if section == 0 && daily.exists {
+          if section == 0 && stats.exists && daily.exists {
             BudgetPanel(account: account, daily: $daily, giftLimit: stats["limit"].int)
             Divider()
             rules
             Divider()
             rates
-          } else if section == 1 && stats.exists {
+          } else if section == 1 {
             ledger
           } else if section == 2 && samples.exists {
             history
@@ -76,11 +88,15 @@ struct CreditReport: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       Button { Task { await load(history: section == 2) } } label: { Image(systemName: "arrow.clockwise") }
-        .accessibilityLabel(tr("刷新", "Refresh")).disabled(busy)
+        .accessibilityLabel(tr("刷新", "Refresh")).disabled(busy || (section == 1 && !filter.valid))
     }
     .task { await load() }
     .onChange(of: section) { _, current in
+      error = ""
       if current == 2 { Task { await load(history: true) } }
+      else if !stats.exists || (current == 1 && !results.matching(filter).exists) {
+        Task { await load() }
+      }
     }
     .sheet(isPresented: $editing) {
       CreditRuleEditor(account: account, rules: stats["rules"], pack: stats["packPoints"].int) {
@@ -127,27 +143,45 @@ struct CreditReport: View {
 
   @ViewBuilder private var ledger: some View {
     HStack {
-      Picker(tr("日期", "Period"), selection: $days) {
+      Picker(tr("日期", "Period"), selection: $filter.days) {
         Text(tr("今天", "Today")).tag(1)
         Text(tr("近七日", "7 days")).tag(7)
         Text(tr("近 30 日", "30 days")).tag(30)
         Text(tr("全部", "All")).tag(0)
       }
-      Picker(tr("游戏", "Game"), selection: $game) {
+      Picker(tr("游戏", "Game"), selection: $filter.game) {
         Text(tr("全部游戏", "All games")).tag("")
         Text(tr("狼人杀", "Mafia")).tag("mafia")
         Text(tr("四国军棋", "Junqi")).tag("junqi")
       }
-    }.onChange(of: days) { _, _ in Task { await load() } }
-      .onChange(of: game) { _, _ in Task { await load() } }
+    }.onChange(of: filter.days) { _, _ in Task { await load() } }
+      .onChange(of: filter.game) { _, _ in Task { await load() } }
     HStack {
-      TextField(tr("六位房间号", "6-digit room code"), text: $code)
-        .onSubmit { Task { await load() } }
-      if !code.isEmpty {
-        Button { code = ""; Task { await load() } } label: { Image(systemName: "xmark.circle") }
+      TextField(tr("六位房间号", "6-digit room code"), text: $filter.code)
+        .keyboardType(.numberPad).focused($editingCode)
+        .onChange(of: filter.code) { error = "" }
+        .onSubmit { editingCode = false; Task { await load() } }
+        .toolbar {
+          ToolbarItem(placement: .keyboard) {
+            Button(tr("完成", "Done")) { editingCode = false }
+          }
+        }
+      if !filter.code.isEmpty {
+        Button { filter.code = ""; Task { await load() } } label: { Image(systemName: "xmark.circle") }
       }
-      Button(tr("查询", "Search")) { Task { await load() } }
+      Button(tr("查询", "Search")) {
+        editingCode = false
+        Task { await load() }
+      }.disabled(!filter.valid)
     }.padding(10).plate(10)
+    if !filter.valid {
+      Text(tr("房间号须为六位数字", "Enter exactly six digits"))
+        .foregroundStyle(.orange).font(.footnote).accessibilityIdentifier("credit-invalid-code")
+    }
+    if results.matching(filter).exists { ledgerRows }
+  }
+
+  @ViewBuilder private var ledgerRows: some View {
     if stats["games"].int > 0 {
       overview
       DisclosureGroup(tr("按模型汇总", "By model")) {

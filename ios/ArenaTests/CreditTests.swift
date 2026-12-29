@@ -3,6 +3,40 @@ import XCTest
 @testable import AIArena
 
 final class CreditTests: XCTestCase {
+  func testHeldCreditsStaySeparateFromAvailableBalance() {
+    XCTAssertNil(ArenaCredits.held(Field(["balance": 120, "frozen": 0])))
+    XCTAssertNil(ArenaCredits.held(Field()))
+    let held = ArenaCredits.held(Field(["balance": 120, "frozen": 45.5]))
+    XCTAssertEqual(held, tr("冻结 ", "Held ") + ArenaCredits.number(45.5))
+  }
+
+  func testLedgerRowsBelongToExactSubmittedFilters() {
+    var results = CreditResults<CreditFilter>()
+    let original = CreditFilter(days: 7, game: "mafia", code: "")
+    results.receive(Field(["games": 11]), for: original)
+    XCTAssertEqual(results.matching(original)["games"].int, 11)
+    XCTAssertFalse(results.matching(CreditFilter(days: 7, game: "junqi")).exists)
+    XCTAssertFalse(results.matching(CreditFilter(days: 1, game: "mafia")).exists)
+    XCTAssertFalse(results.matching(CreditFilter(days: 7, game: "mafia", code: "123456")).exists)
+    results.clear()
+    XCTAssertFalse(results.matching(original).exists)
+  }
+
+  func testUserActionRequiresCurrentSuccessfulSearchAndTrialState() {
+    let row = ["id": "A", "credit": ["pro": false]] as [String: Any]
+    let user = Field(row)
+    var results = CreditResults<String>()
+    results.receive(Field(["users": [row]]), for: "first")
+    XCTAssertTrue(results.canUpdate(user, for: "first"))
+    XCTAssertFalse(results.canUpdate(user, for: "second"))
+    results.clear()
+    XCTAssertFalse(results.canUpdate(user, for: "first"))
+    let updated = ["id": "A", "credit": ["pro": true]] as [String: Any]
+    results.receive(Field(["users": [updated]]), for: "first")
+    XCTAssertFalse(results.canUpdate(user, for: "first"))
+    XCTAssertTrue(results.canUpdate(Field(updated), for: "first"))
+  }
+
   func testCreditRulesRejectInvalidUnits() {
     XCTAssertEqual(ArenaCredits.ruleValue("0", field: "welcome"), 0)
     XCTAssertEqual(ArenaCredits.ruleValue("100", field: "welcome"), 100)

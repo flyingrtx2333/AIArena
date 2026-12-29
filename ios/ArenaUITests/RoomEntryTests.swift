@@ -17,6 +17,24 @@ import XCTest
     add(item)
   }
 
+  func testRoomStatementKeepsOverflowAndSubmitsOnlyAfterCorrection() {
+    let app = start(["-offlineRoomSpeech"])
+    let editor = app.descendants(matching: .any)["room-speech"]
+    let confirm = app.buttons["只作陈述"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertFalse(confirm.isEnabled)
+    editor.tap()
+    editor.typeText("12345678")
+    XCTAssertEqual(editor.value as? String, "12345678")
+    XCTAssertFalse(confirm.isEnabled)
+    XCTAssertEqual(app.staticTexts["speech-count"].label, "超出 2 字")
+    capture("StatementOverflow")
+    editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+    XCTAssertTrue(confirm.isEnabled)
+    confirm.tap()
+    XCTAssertTrue(app.staticTexts["keep-123456"].waitForExistence(timeout: 4))
+  }
+
   func testRoomPreviewsMoveAndJoinOpensSignIn() throws {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

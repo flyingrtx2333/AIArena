@@ -38,6 +38,7 @@ struct RoomPanel: View {
   @State private var disconnected = false
   @State private var closing = ""
   @State private var closingRoom = Field()
+  @State private var removal: RoomRemoval?
   @State private var login = false
   @State private var showJoin = false
   @State private var showWatch = false
@@ -148,6 +149,13 @@ struct RoomPanel: View {
       }
     } catch {
       if token == revision && !Task.isCancelled {
+        if let denied = error as? MemberError, denied.lostRoomAccess,
+          !id.isEmpty, (payload["id"] as? String ?? id) == id {
+          resetRoom()
+          index = Field()
+          self.error = denied.localizedDescription
+          return
+        }
         disconnected = poll || error is URLError
         self.error = error.localizedDescription
       }
@@ -158,7 +166,9 @@ struct RoomPanel: View {
     let owner = account.ref
     guard !owner.isEmpty, showJoin else { throw CancellationError() }
     var body = request.payload
-    if account.isOwner && request.joining { body["name"] = account.profile["name"].text }
+    if account.isOwner && request.joining && body["name"] == nil {
+      body["name"] = account.profile["name"].text
+    }
     var result = try await account.post("rooms", body)
     try Task.checkCancellation()
     guard owner == account.ref, showJoin else { throw CancellationError() }
@@ -170,6 +180,14 @@ struct RoomPanel: View {
   }
 
   private func send(_ action: String, _ args: [String: Any] = [:]) {
+    if action == "remove" {
+      guard !busy, let target = args["seat"] as? String else { return }
+      removal = RoomRemoval(room: room, seat: target)
+      return
+    }
+    if ["reserve", "openSeats"].contains(action) && !RoomGovernance.allowsGuests(room["game"].text) {
+      return
+    }
     Task { await load(action, args) }
   }
 
@@ -179,12 +197,20 @@ struct RoomPanel: View {
     send("act", ["ticket": ticket, "choice": choice, "text": text])
   }
 
-  private func leaveView() {
+  private func resetRoom() {
     revision += 1
     speech = ""
+    closing = ""
+    closingRoom = Field()
+    removal = nil
+    pickingSeat = nil
     disconnected = false
     room = Field()
     error = ""
+  }
+
+  private func leaveView() {
+    resetRoom()
     if account.signedIn { send("index") }
   }
 
@@ -214,7 +240,10 @@ struct RoomPanel: View {
           set: { if !$0 && !id.isEmpty { leaveView() } }
         )
       ) {
-        activeRoomView
+        RoomCommunity(room: room, busy: busy, error: error, siteOwner: account.isOwner, request: roomRequest, send: send) {
+          activeRoomView
+        }
+          .id([account.ref, id, seat, room["match"].text].joined(separator: "/"))
           .safeAreaInset(edge: .top, spacing: 0) {
             LiveRoomCredits(meter: room["usageCredit"]) { send("claimCredits") }
           }
@@ -223,6 +252,25 @@ struct RoomPanel: View {
             ArenaCredits.ending(room, fallback: closePrompt),
             isPresented: closeDialog(inRoom: true), titleVisibility: .visible
           ) { closeButton(id) }
+          .alert(
+            tr("移出「\(removal?.name ?? "")」？", "Remove \(removal?.name ?? "")?"),
+            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+            presenting: removal
+          ) { target in
+            Button(tr("移出玩家", "Remove player"), role: .destructive) {
+              guard !busy, let payload = target.confirmed(in: room) else {
+                error = tr("座位已变化，请重新选择", "Seats changed. Select the player again.")
+                return
+              }
+              Task { await load("remove", payload) }
+            }
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+          } message: { target in
+            Text(tr("\(target.position) 座位将由 AI 接替。", "AI will take over \(gameText(target.position))."))
+          }
+          .onChange(of: room["ticket"].text) {
+            if removal != nil { removal = nil }
+          }
           // The hall disappears when this destination is pushed. Keep the
           // match poll on the visible screen so AI turns and refunds arrive.
           .task(id: account.ref + id + String(phase == .active)) {
@@ -238,7 +286,7 @@ struct RoomPanel: View {
         RoomWatch(name: account.profile["name"].text, request: roomRequest)
       }
       .sheet(isPresented: $showJoin) {
-        JoinRoomSheet(find: findRoom) { result in
+        JoinRoomSheet(defaultName: account.profile["name"].text, find: findRoom) { result in
           revision += 1
           error = ""
           disconnected = false
@@ -317,6 +365,10 @@ struct RoomPanel: View {
               .foregroundStyle(.orange)
           }
           .buttonStyle(.plain)
+        }
+
+        if account.signedIn {
+          RoomHistoryButton(account: account, game: .mafia)
         }
 
         if account.signedIn && !sortedRooms.isEmpty {
@@ -468,9 +520,11 @@ struct RoomPanel: View {
                   Text(gameText(r["title"].text))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color(rgb: 0xf5f5f7))
-                  Text(r["code"].text)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(rgb: 0xa8a8b4))
+                  if RoomGovernance.allowsGuests(r["game"].text) {
+                    Text(r["code"].text)
+                      .font(.system(size: 11, design: .monospaced))
+                      .foregroundStyle(Color(rgb: 0xa8a8b4))
+                  }
                 }
                 HStack(spacing: 8) {
                   if avatar.isEmpty {
@@ -653,7 +707,7 @@ struct RoomPanel: View {
           .font(.system(size: 18, weight: .bold))
           .lineLimit(1)
 
-        if !room["code"].text.isEmpty {
+        if RoomGovernance.allowsGuests(room["game"].text) && !room["code"].text.isEmpty {
           Button {
             UIPasteboard.general.string = room["code"].text
           } label: {
@@ -669,13 +723,14 @@ struct RoomPanel: View {
 
         Spacer()
 
+        RoomPeopleButton()
         if host {
           Button(tr("解散房间", "Close room")) {
             closing = room["closeVersion"].text
           }
           .font(.system(size: 13, weight: .medium))
           .foregroundStyle(Color(rgb: 0xefa19d))
-        } else {
+        } else if RoomGovernance(room: room).canLeave {
           Button(tr("离开房间", "Leave room")) {
             send("leave")
           }
@@ -735,7 +790,7 @@ struct RoomPanel: View {
         onSwap: {
           send("swap", ["seat": sKey])
         },
-        onInviteCode: waiting && !room["code"].text.isEmpty
+        onInviteCode: RoomGovernance(room: room).canInviteByCode
           ? { send("reserve", ["seat": sKey, "byCode": true]) }
           : nil
       )
@@ -765,11 +820,17 @@ struct RoomPanel: View {
     let freeSlots = keys.filter { !room["seats"][$0]["human"].flag || (room["seats"][$0]["reserved"].flag && room["seats"][$0]["byCode"].flag) }.count
     let humanWaiting = keys.contains { room["seats"][$0]["human"].flag && !room["seats"][$0]["ready"].flag }
     let pendingNonCode = keys.contains { room["seats"][$0]["reserved"].flag && !room["seats"][$0]["byCode"].flag }
-    let canFill = openByCode > 0 && keys.allSatisfy {
+    let canInvite = RoomGovernance(room: room).canInviteByCode
+    let canFill = openByCode > 0 && room["canFill"].flag && keys.allSatisfy {
       !room["seats"][$0]["human"].flag || room["seats"][$0]["ready"].flag || room["seats"][$0]["byCode"].flag
     }
 
     return VStack(alignment: .leading, spacing: 12) {
+      if room["game"].text == "mystery" {
+        MysteryBooks(current: room["script"].text, canChoose: host) { book in
+          send("script", ["script": book])
+        }.disabled(busy)
+      }
       if sizes.count > 1 && host {
         HStack(spacing: 4) {
           ForEach(sizes, id: \.self) { n in
@@ -790,7 +851,7 @@ struct RoomPanel: View {
         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
       }
 
-      if host && freeSlots > 0 {
+      if canInvite && freeSlots > 0 {
         HStack {
           HStack(spacing: 8) {
             Text(tr("房号邀请", "Room code invites"))
@@ -844,9 +905,7 @@ struct RoomPanel: View {
 
             let isAI = !player["human"].flag && !player["reserved"].flag
             let canPick = host && isAI && room["options"].keys.count > 1
-            Button {
-              if canPick { pickingSeat = key }
-            } label: {
+            RoomSeatLabel(editable: canPick, pick: { pickingSeat = key }) {
               HStack(spacing: 10) {
                 faces.face(key, size: 38)
 
@@ -877,8 +936,6 @@ struct RoomPanel: View {
               .frame(maxWidth: .infinity, alignment: .leading)
               .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(!canPick)
 
             if host {
               if player["reserved"].flag {
@@ -887,7 +944,7 @@ struct RoomPanel: View {
                 }
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color(rgb: 0xa8a8b4))
-              } else if !player["human"].flag {
+              } else if !player["human"].flag && canInvite {
                 Button(tr("开放座位", "Invite")) {
                   send("reserve", ["seat": key, "byCode": true])
                 }
@@ -897,7 +954,7 @@ struct RoomPanel: View {
                 .frame(minHeight: 30)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.18)))
-              } else if !player["host"].flag {
+              } else if player["human"].flag && !player["host"].flag {
                 Button(tr("移出", "Remove")) {
                   send("remove", ["seat": key])
                 }
@@ -963,8 +1020,10 @@ struct RoomPanel: View {
     let prompt = room["prompt"]
     let state = room["state"]
     let key = room["game"].text
+    let mystery = MysteryCase(room: room)
+    let session = room["match"].text + "/" + seat
 
-    if !state["result"].text.isEmpty && key != "sanguo" {
+    if !state["result"].text.isEmpty && key != "sanguo" && key != "mystery" {
       Text(gameText(state["result"].text)).font(.headline).bold()
     }
     if key == "sanguo" {
@@ -972,18 +1031,9 @@ struct RoomPanel: View {
         state: state, me: seat, moves: prompt["moves"],
         label: { room["seats"][$0]["name"].text }, choose: { act($0, "") })
     } else if key == "tycoon" {
-      ForEach(state["players"].keys, id: \.self) { side in
-        let p = state["players"][side]
-        HStack {
-          faces.face(side, size: 24)
-          Text(room["seats"][side]["name"].text).bold()
-          Text(gameText(state["board"][p["pos"].int]["name"].text))
-          Spacer()
-          Text(tr("现金", "Cash") + " \(p["cash"].int) · " + tr("地产", "Plots") + " \(p["plots"].int)")
-        }
-        .font(.caption)
-        .foregroundStyle(side == seat ? Color.ice : .white)
-      }
+      BayRoom(room: room, busy: busy) { act($0, "") }.id(session)
+    } else if key == "mystery" {
+      MysteryHeader(game: mystery).id(session)
     }
 
     if room["paused"].flag {
@@ -994,7 +1044,10 @@ struct RoomPanel: View {
       }
       .padding(12)
       .plate(12)
-    } else if prompt.exists && key != "sanguo" {
+    } else if prompt.exists && key == "mystery" {
+      MysteryActions(game: mystery, prompt: prompt, busy: busy, act: act)
+        .id(session + "-" + prompt["ticket"].text)
+    } else if prompt.exists && key != "sanguo" && key != "tycoon" {
       Text(gameText(prompt["title"].text)).font(.headline)
       if !prompt["hint"].text.isEmpty {
         Text(gameText(prompt["hint"].text)).foregroundStyle(Color.dim)
@@ -1004,45 +1057,13 @@ struct RoomPanel: View {
         Text(tr("剩余 \(seconds) 秒", "\(seconds) s left")).font(.caption.monospacedDigit())
           .foregroundStyle(Color.sand)
       }
-      let limit = prompt["limit"].int
-      if limit > 0 {
-        TextField(
-          prompt["text"].text.isEmpty ? tr("输入发言", "Message") : gameText(prompt["text"].text),
-          text: $speech, axis: .vertical
-        )
-        .lineLimit(1...5)
-        .padding()
-        .plate(12)
-        .onChange(of: speech) { _, value in
-          speech = String(
-            value.replacingOccurrences(of: "\n", with: " ").unicodeScalars.prefix(limit).map(
-              String.init
-            ).joined())
-        }
-        Text("\(speech.unicodeScalars.count) / \(limit)").font(.caption).foregroundStyle(Color.dim)
-      }
-      let choices = prompt["choices"]
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 128))], spacing: 8) {
-        ForEach(choices.keys.isEmpty ? [""] : choices.keys, id: \.self) { option in
-          Button {
-            act(option, speech)
-          } label: {
-            Text(
-              choices[option].text.isEmpty ? tr("确认", "Confirm") : gameText(choices[option].text)
-            )
-            .frame(maxWidth: .infinity, minHeight: 36)
-          }
-          .buttonStyle(.bordered)
-          .disabled(
-            prompt["required"].flag
-              && speech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-      }
+      RoomActionChoices(prompt: prompt, speech: $speech, busy: busy, act: act)
     }
 
-    if key != "sanguo" {
-      let log = state["log"].rows
-      let entries = key == "mafia" ? Array(log.suffix(30).reversed()) : Array(log.prefix(16))
+    if key == "mystery" {
+      MysteryRecords(game: mystery).id("records-" + session)
+    } else if key != "sanguo" {
+      let entries = state["log"].rows
       ForEach(entries.indices, id: \.self) { i in
         let event = entries[i]
         let name = room["seats"][event["seat"].text]["name"].text
@@ -1072,12 +1093,20 @@ struct RoomCodeRequest: Identifiable {
   let id = UUID()
   let code: String
   var offer: Field?
+  var nickname = ""
+  static func validNickname(_ value: String) -> Bool {
+    let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (1...12).contains(name.unicodeScalars.count)
+      && name.range(of: #"^[\p{L}\p{N}_.· -]+$"#, options: .regularExpression) != nil
+  }
   var joining: Bool { offer != nil }
   var payload: [String: String] {
     var body = ["action": joining ? "join" : "lookup", "code": code]
     if let offer {
       body["seat"] = offer["seat"].text
       body["offer"] = offer["offer"].text
+      let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !name.isEmpty { body["name"] = name }
     }
     return body
   }
@@ -1116,23 +1145,31 @@ struct RoomCodeField: View {
 }
 
 struct JoinRoomSheet: View {
+  var defaultName = ""
   let find: (RoomCodeRequest) async throws -> Field
   let enter: (Field) -> Void
   @State private var code = ""
+  @State private var nickname = ""
   @State private var offers = Field()
   @State private var pending: RoomCodeRequest?
   @State private var failure = ""
   @State private var detent: PresentationDetent = .medium
   @FocusState private var editing: Bool
+  @FocusState private var editingName: Bool
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   private var joining: Bool { pending?.joining == true }
+  private var validName: Bool {
+    RoomCodeRequest.validNickname(nickname) ||
+      (nickname.isEmpty && defaultName.isEmpty && offers["nickname"].text.isEmpty)
+  }
 
   private var input: Binding<String> {
     Binding(get: { code }, set: { value in
       let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !joining, trimmed != code else { return }
       code = trimmed
+      nickname = ""
       pending = nil
       offers = Field()
       failure = trimmed.utf8.count > 6 || !trimmed.utf8.allSatisfy { (48...57).contains($0) }
@@ -1149,14 +1186,21 @@ struct JoinRoomSheet: View {
         enter(result)
       } else if !result["choices"].rows.isEmpty {
         offers = result
-        if result["choices"].rows.count > 2 { detent = .large }
+        if nickname.isEmpty {
+          nickname = result["nickname"].text.isEmpty ? defaultName : result["nickname"].text
+        }
+        detent = .large
       } else {
         failure = tr("暂无开放座位", "No open seats")
       }
     } catch {
       guard !Task.isCancelled, pending?.id == request.id else { return }
       failure = error.localizedDescription
-      offers = Field()
+      if request.joining && failure.contains("昵称") {
+        editingName = true
+      } else {
+        offers = Field()
+      }
     }
   }
 
@@ -1197,7 +1241,7 @@ struct JoinRoomSheet: View {
           Button(tr("关闭", "Close")) { dismiss() }.disabled(joining)
         }
         ToolbarItem(placement: .keyboard) {
-          Button(tr("完成", "Done")) { editing = false }
+          Button(tr("完成", "Done")) { editing = false; editingName = false }
         }
       }
     }
@@ -1215,6 +1259,24 @@ struct JoinRoomSheet: View {
     return VStack(alignment: .leading, spacing: 14) {
       Text(gameText(offers["title"].text) + " · " + offers["host"].text)
         .font(.headline).accessibilityAddTraits(.isHeader)
+      HStack(spacing: 10) {
+        Text(tr("本局昵称", "Nickname")).font(.subheadline).foregroundStyle(Color.slate)
+        TextField(tr("输入昵称", "Nickname"), text: $nickname)
+          .focused($editingName).textInputAutocapitalization(.never).autocorrectionDisabled()
+          .submitLabel(.done).onSubmit { editingName = false }
+          .accessibilityIdentifier("join-nickname")
+          .onChange(of: nickname) { failure = "" }
+        if !nickname.isEmpty {
+          Button { nickname = ""; editingName = true } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(Color.slate).frame(width: 40, height: 44)
+          }.accessibilityLabel(tr("清空昵称", "Clear nickname"))
+        }
+      }.padding(.leading, 12).disabled(joining)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+      if !validName {
+        Text(tr("昵称限 1 至 12 个字，可用中文、字母或数字", "Use 1–12 letters or digits"))
+          .font(.footnote).foregroundStyle(.orange)
+      }
       LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
         ForEach(choices.indices, id: \.self) { i in
           let offer = choices[i]
@@ -1222,7 +1284,9 @@ struct JoinRoomSheet: View {
           let selected = pending?.offer?["seat"].text == offer["seat"].text
           Button {
             editing = false
-            pending = RoomCodeRequest(code: code, offer: offer)
+            editingName = false
+            failure = ""
+            pending = RoomCodeRequest(code: code, offer: offer, nickname: nickname)
           } label: {
             HStack(spacing: 8) {
               Image(systemName: "chair.fill").foregroundStyle(Color.ice)
@@ -1239,7 +1303,7 @@ struct JoinRoomSheet: View {
             .background(Color.ice.opacity(selected ? 0.18 : 0.07), in: RoundedRectangle(cornerRadius: 13))
             .contentShape(Rectangle())
           }
-          .buttonStyle(.plain).disabled(joining)
+          .buttonStyle(.plain).disabled(joining || !validName)
           .accessibilityLabel(tr("入座 ", "Take seat ") + position)
           .accessibilityIdentifier("join-seat-" + offer["seat"].text)
         }

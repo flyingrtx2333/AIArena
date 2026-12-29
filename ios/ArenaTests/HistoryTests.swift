@@ -42,6 +42,108 @@ final class HistoryTests: XCTestCase {
     XCTAssertEqual(ReplayRoster(replay: row, match: solo).order(singleColumn: false), Array(0..<8))
   }
 
+  @MainActor func testReplayIndexKeepsLatestRevisionAcrossIndependentRefreshes() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let library = Library(defaults: defaults)
+    func match(_ turns: Int) -> Replay {
+      Replay(game: "mafia", id: 3, created: 103, turns: turns, players: ["gemini"])
+    }
+    let old = match(12)
+    let latest = match(25)
+    library.applyHistory([.mafia: [HistoryEntry(old, live: true)]])
+    library.hub = Hub(catalog: nil, recent: [latest], live: nil, leaderboard: nil, films: [])
+    XCTAssertEqual(library.replayIndex.filter { $0.key == old.key }, [latest])
+    XCTAssertEqual(library.historyState(latest), "finished")
+    library.applyHistory([.mafia: [HistoryEntry(latest)]])
+    library.hub = Hub(catalog: nil, recent: [old], live: nil, leaderboard: nil, films: [])
+    XCTAssertEqual(library.replayIndex.filter { $0.key == old.key }, [latest])
+  }
+
+  func testNoImpossibleGameGenrePairs() {
+    XCTAssertEqual(ReplayGenre.choices(for: Game.allCases, selected: .tetris), [.casual])
+    XCTAssertEqual(ReplayGenre.choices(for: Game.allCases, selected: .junqi), [.strategy])
+    XCTAssertEqual(ReplayGenre.choices(for: [.mafia, .tetris], selected: nil), [.casual, .deduction])
+    for game in Game.allCases {
+      let choices = ReplayGenre.choices(for: Game.allCases, selected: game)
+      XCTAssertFalse(choices.isEmpty)
+      for genre in ReplayGenre.allCases {
+        XCTAssertEqual(choices.contains(genre), genre.contains(game))
+      }
+    }
+  }
+
+  private var pausedTank: Match {
+    Match(id: 222999, latest: 43, created: 203333, config: .init(
+      models: ["A": "gpt", "B": "glm"], seats: ["A", "B"]), result: nil, winner: nil)
+  }
+
+  @MainActor func testOfflineTankCardsSurviveRestartClearAndUnsave() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let original = Library(defaults: defaults)
+    original.toggle(pausedTank)
+    original.save(pausedTank, turn: 5)
+    let offline = Library(defaults: defaults)
+    offline.offline = true
+    let replay = Replay(pausedTank)
+    XCTAssertEqual(offline.saved(true), [replay])
+    XCTAssertEqual(offline.saved(false), [replay])
+    XCTAssertEqual(offline.resume(replay), 5)
+    offline.launch(.tank, replay: replay)
+    XCTAssertNil(offline.route)
+    XCTAssertNotNil(offline.message)
+    offline.clearHistory()
+    let fresh = Library(defaults: defaults)
+    XCTAssertTrue(fresh.saved(false).isEmpty)
+    XCTAssertEqual(fresh.saved(true), [replay])
+    fresh.toggle(replay)
+    XCTAssertTrue(Library(defaults: defaults).saved(true).isEmpty)
+  }
+
+  @MainActor func testLegacyTankBookmarkIsRepairedAndPausedResultStaysHidden() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set([pausedTank.key], forKey: "stars")
+    let library = Library(defaults: defaults)
+    library.apply(Snapshot(running: false, busy: false, id: pausedTank.id, matches: [pausedTank]))
+    let replay = try XCTUnwrap(library.feature(.tank))
+    XCTAssertEqual(Library(defaults: defaults).saved(true), [replay])
+    library.save(replay, turn: pausedTank.latest)
+    XCTAssertEqual(library.historyState(replay), "paused")
+    XCTAssertFalse(library.cachedHistory(replay).finished)
+    XCTAssertFalse(library.completed(replay))
+    library.apply(Snapshot(running: true, busy: false, id: pausedTank.id, matches: [pausedTank]))
+    XCTAssertTrue(library.cachedHistory(replay).live)
+    let done = Match(id: pausedTank.id, latest: pausedTank.latest, created: pausedTank.created,
+      config: pausedTank.config, result: "胜出", winner: "A")
+    library.apply(Snapshot(running: false, busy: false, id: done.id, matches: [done]))
+    XCTAssertTrue(library.cachedHistory(replay).finished)
+    XCTAssertTrue(library.completed(replay))
+  }
+
+  @MainActor func testSwitchKeepsPerspectiveForThisPlaybackOnly() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let library = Library(defaults: defaults)
+    for game in [Game.mafia, .junqi] {
+      let entries = try HistoryEntry.entries(game, status: Field(["matches": [row(2), row(1)]]))
+      let first = Spectator(StageRoute(game: game, replay: entries[0].replay), library)
+      if game == .mafia { first.reveal = false } else { first.switchArmy("C") }
+      first.switchMatch(entries[1])
+      let next = Spectator(try XCTUnwrap(library.stage), library)
+      XCTAssertEqual(next.match?.key, entries[1].id)
+      XCTAssertEqual(next.perspective, game == .mafia ? .publicCouncil : .army("C"))
+      if game == .mafia { XCTAssertFalse(next.reveal) } else { XCTAssertEqual(next.flagsStage.viewer, "C") }
+      library.openHistory(entries[0])
+      XCTAssertEqual(try XCTUnwrap(library.stage).perspective, .all)
+    }
+  }
+
   @MainActor func testSpoilersFollowTheExactWatchedMatchAndPrivateView() throws {
     let name = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

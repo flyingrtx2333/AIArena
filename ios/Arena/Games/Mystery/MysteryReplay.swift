@@ -83,9 +83,11 @@ struct MysteryReplay: View {
         }.padding(.horizontal, 12)
         VStack(alignment: .leading, spacing: 10) {
           if !state["result"].text.isEmpty {
-            let solution = state["solution"]
-            Text(state["result"].text).font(.headline).foregroundStyle(Color.sand)
-            Text(solution["question"].text + "  " + solution["answer"].text)
+            if state["solution"].exists {
+              MysterySolution(state: state, name: name)
+            } else {
+              Text(state["result"].text).font(.headline).foregroundStyle(Color.sand)
+            }
           }
           ForEach(Array(state["ballots"].rows.enumerated()), id: \.offset) { _, ballot in
             ForEach(ballot.keys, id: \.self) { voter in

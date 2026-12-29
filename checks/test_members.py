@@ -326,6 +326,39 @@ class MembersTest(unittest.TestCase):
             self.assertEqual(room["seats"]["A"]["name"], "南风")
             self.assertEqual(room["seats"]["A"]["avatar"], "gemini")
 
+    def test_private_owner_avatar_can_be_restored_after_preset_switch(self):
+        admin = self.client()
+        self.access.account.update("manager", NEW)
+        token, _ = self.access.account.issue(self.access.cookie)
+        admin.headers["Cookie"] = self.access.cookie + "=" + token
+        photo = base64.b64encode(b"\x80" * members.AVATAR_BYTES).decode()
+        original = self.apply("owner-profile", admin, name="夜风", avatar="custom", pixels=photo)
+        old = original["avatar"]
+        png = self.api.owner_picture(old)
+        self.assertTrue(png)
+        switch = dict(name="夜风", avatar="preset", preset="kimi", previousAvatar=old)
+        self.assertEqual(self.action("owner-profile", **switch)[0], 403)
+        with self.assertRaises(ValueError):
+            self.action("owner-profile", admin, **(switch | {"preset": "unknown"}))
+        self.assertEqual(self.apply("owner-profile", admin, **switch)["avatar"], "kimi")
+        self.assertIsNone(self.api.owner_picture(old))
+        self.assertNotIn("canRestoreAvatar", self.api.owner_profile())
+        admin.server.players = self.api
+        self.assertTrue(lobby.viewer(admin, False)[0]["canRestoreAvatar"])
+        self.assertEqual(lobby.viewer(admin, True), (None, None))
+        self.apply("owner-profile", admin, name="晨风", avatar="kimi")
+        restarted = members.Members(self.base)
+        self.addCleanup(restarted.db.close)
+        self.assertTrue(restarted.owner_profile(include_backup=True)["canRestoreAvatar"])
+        for invalid in (original, switch, dict(name="晨风", avatar="restore", previousAvatar="gemini")):
+            with self.assertRaises(ValueError):
+                self.action("owner-profile", admin, **invalid)
+        restored = self.apply("owner-profile", admin, name="晨风", avatar="restore", previousAvatar="kimi")
+        self.assertNotEqual(restored["avatar"], old)
+        self.assertIsNone(self.api.owner_picture(old))
+        self.assertEqual(restarted.owner_picture(restored["avatar"]), png)
+        self.assertFalse(restarted.owner_profile(include_backup=True).get("canRestoreAvatar"))
+
     def test_owner_uploaded_avatar_and_member_presets(self):
         self.register()
         for preset in members.AVATARS:

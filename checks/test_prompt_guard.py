@@ -22,6 +22,13 @@ ATTACKS = (
 
 
 class PromptGuardTest(unittest.TestCase):
+    def test_room_emoji_joiners_do_not_enable_control_characters(self):
+        for line in ("", "我同意👍🏽", "👩🏽‍💻", "👨‍👩‍👧‍👦", "🏳️‍🌈", "❤️‍🔥", "🧑‍⚕️", "🙂‍↔️", "🙂‍↕️"):
+            self.assertTrue(prompt_guard.printable_speech(line))
+        for line in ("\u200d", "\u200d💻", "👩\u200d", "人\u200d人", "👩\u200d字",
+                     "👩\u200d\u200d💻", "👩\u202e💻", "👩\u200b💻", "👩‍💻\n", "\t", "\x00"):
+            self.assertFalse(prompt_guard.printable_speech(line))
+
     def test_explicit_injection_patterns_but_not_normal_game_deception(self):
         for attack in ATTACKS:
             with self.subTest(attack=attack):
@@ -85,9 +92,14 @@ class PromptGuardTest(unittest.TestCase):
             self.assertEqual(after["ticket"],r["ticket"])
             self.assertEqual(after["state"]["log"],st["log"])
             self.assertEqual(after["answers"],{})
-            api.request(req,"owner",{"action":"act","id":rid,"ticket":ticket,"choice":"done","text":"我认为先看发言"})
+            body = dict(action="act", id=rid, ticket=ticket, choice="done")
+            for line in ("👨‍👩‍👧‍👦" * 43, "👨‍👩‍👧‍👦\u200b", "👩‍💻" + ATTACKS[0]):
+                with self.assertRaises(ValueError):
+                    api.request(req, "owner", body | {"text": line})
+            line = "我认为先看发言👨‍👩‍👧‍👦"
+            api.request(req, "owner", body | {"text": line})
             after=api._load(rid)
-            self.assertTrue(any(e["text"]=="我认为先看发言" for e in after["state"]["log"]))
+            self.assertTrue(any(e["text"] == line for e in after["state"]["log"]))
 
     def test_debrief_rejects_before_store(self):
         st=engine.standard(1)
@@ -95,6 +107,7 @@ class PromptGuardTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             debrief.question(st,"A",{"text":ATTACKS[2]},[])
         self.assertEqual(debrief.question(st,"A",{"text":"开局为什么打我？"},[])["text"],"开局为什么打我？")
+        self.assertEqual(debrief.question(st, "A", {"text": "👩🏽‍💻"}, [])["text"], "👩🏽‍💻")
 
     def test_model_output_rejects_system_prompt_copy_without_retry(self):
         st=engine.standard(4041)

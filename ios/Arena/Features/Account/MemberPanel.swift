@@ -132,6 +132,50 @@ struct LoginDraft {
   }
 }
 
+struct ProfileDraft {
+  private var ref = ""
+  private var savedName = ""
+  private var savedAvatar = ""
+  var name = ""
+  var avatar = ""
+
+  mutating func merge(_ profile: Field, ref: String, reset: Bool = false) {
+    let replace = reset || self.ref != ref
+    self.ref = ref
+    if replace || name == savedName { name = profile["name"].text }
+    if replace || avatar == savedAvatar || (avatar == "restore" && !profile["canRestoreAvatar"].flag) {
+      avatar = profile["avatar"].text
+    }
+    savedName = profile["name"].text
+    savedAvatar = profile["avatar"].text
+  }
+  var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+  var changed: Bool { trimmed != savedName || avatar != savedAvatar }
+  var nameError: String? {
+    let value = trimmed
+    guard (1...12).contains(value.unicodeScalars.count),
+      value.range(of: #"^[\p{L}\p{N}_.· -]*[\p{L}\p{N}][\p{L}\p{N}_.· -]*$"#, options: .regularExpression) != nil
+    else { return tr("昵称限 1 至 12 个字，需包含文字或数字", "Use 1–12 characters with a letter or number") }
+    let compact = value.precomposedStringWithCompatibilityMapping.lowercased().filter { $0.isLetter || $0.isNumber }
+    if ["站主", "站长", "待加入"].contains(value)
+      || ["管理员", "系统", "开发者", "系统消息", "系统指令", "系统提示词", "admin", "administrator",
+          "system", "developer", "assistant", "systemprompt", "developerprompt"].contains(compact) {
+      return tr("请换一个昵称", "Choose a different nickname")
+    }
+    return nil
+  }
+  var canSave: Bool { changed && !avatar.isEmpty && nameError == nil }
+  var payload: [String: String] {
+    if ref == "owner", avatar == "restore" {
+      return ["name": trimmed, "avatar": "restore", "previousAvatar": savedAvatar]
+    }
+    if ref == "owner", savedAvatar.hasPrefix("custom-"), avatar != savedAvatar {
+      return ["name": trimmed, "avatar": "preset", "preset": avatar, "previousAvatar": savedAvatar]
+    }
+    return ["name": trimmed, "avatar": avatar]
+  }
+}
+
 struct MemberPanel: View {
   let library: Library
   @Environment(\.dismiss) private var dismiss
@@ -144,8 +188,11 @@ struct MemberPanel: View {
   @FocusState private var loginField: LoginField?
   @State private var shortForm = false
   @State private var password = ""
-  @State private var name = ""
-  @State private var avatar = ""
+  @State private var setupPassword = false
+  @State private var savedPasswordFor = ""
+  @State private var beforeDeletion = false
+  @State private var verification = LoginDraft()
+  @State private var edits = ProfileDraft()
   @State private var error = ""
   @State private var info = ""
   @State private var flow = Field()
@@ -170,6 +217,16 @@ struct MemberPanel: View {
       }
     }
   }
+  private func openPasswordSetup(beforeDeletion: Bool) {
+    password = ""
+    if verification.email != account.profile["email"].text {
+      verification = LoginDraft()
+      verification.identifier = account.profile["email"].text
+    }
+    self.beforeDeletion = beforeDeletion
+    setupPassword = true
+  }
+
   private func prepare(_ action: String) async throws {
     flow = Field()
     purpose = action
@@ -181,11 +238,11 @@ struct MemberPanel: View {
     authorizedAt = Date()
     if action == "link" { password = "" }
   }
-  private func refresh() async throws {
+  private func refresh(afterSave: Bool = false) async throws {
+    let previous = account.ref
     try await account.refresh(library)
-    name = account.profile["name"].text
-    avatar = account.profile["avatar"].text
-    password = ""
+    edits.merge(account.profile, ref: account.ref, reset: afterSave)
+    if previous != account.ref || !account.signedIn { password = "" }
     purpose = ""
     flow = Field()
   }
@@ -375,7 +432,12 @@ struct MemberPanel: View {
   private var profile: some View {
     VStack(alignment: .leading, spacing: 18) {
       HStack(spacing: 14) {
-        PlayerFace(avatar: avatar, size: 64)
+        if edits.avatar == "restore" {
+          Image(systemName: "photo.badge.arrow.down").font(.title).foregroundStyle(Color.ice)
+            .frame(width: 64, height: 64).background(Color.ice.opacity(0.15), in: Circle())
+        } else {
+          PlayerFace(avatar: edits.avatar, size: 64)
+        }
         VStack(alignment: .leading, spacing: 6) {
           Text(account.profile["name"].text).font(.title3.bold())
           if account.isOwner {
@@ -397,39 +459,58 @@ struct MemberPanel: View {
         CreditWallet(account: account)
       }
       VStack(spacing: 14) {
-        TextField(tr("昵称", "Nickname"), text: $name).textInputAutocapitalization(.never)
+        TextField(tr("昵称", "Nickname"), text: $edits.name).textInputAutocapitalization(.never)
           .autocorrectionDisabled().padding(12).background(
             Color.black, in: RoundedRectangle(cornerRadius: 10))
+        let current = account.profile["avatar"].text
+        let custom = PlayerFace.photoURL(current) == nil ? [] : [current]
         ScrollView(.horizontal, showsIndicators: false) {
           HStack {
-            ForEach(avatars, id: \.self) { item in
+            ForEach(custom + avatars, id: \.self) { item in
               Button {
-                avatar = item
+                edits.avatar = item
               } label: {
                 PlayerFace(avatar: item, size: 48).padding(3)
-                  .overlay(Circle().stroke(avatar == item ? Color.ice : .clear, lineWidth: 2))
-              }.accessibilityLabel(item == "mimo" ? tr("小米 MiMo", "Xiaomi MiMo") : item)
-                .accessibilityIdentifier("profile-avatar-" + item)
-                .accessibilityAddTraits(avatar == item ? .isSelected : [])
+                  .overlay(Circle().stroke(edits.avatar == item ? Color.ice : .clear, lineWidth: 2))
+              }.accessibilityLabel(custom.contains(item) ? tr("自定义头像", "Custom photo")
+                : item == "mimo" ? tr("小米 MiMo", "Xiaomi MiMo") : item)
+                .accessibilityIdentifier("profile-avatar-" + (custom.contains(item) ? "custom" : item))
+                .accessibilityAddTraits(edits.avatar == item ? .isSelected : [])
             }
           }
         }
+        if account.isOwner && account.profile["canRestoreAvatar"].flag {
+          Button {
+            edits.avatar = edits.avatar == "restore" ? current : "restore"
+          } label: {
+            Label(tr("恢复自定义头像", "Restore custom photo"),
+                  systemImage: edits.avatar == "restore" ? "checkmark.circle.fill" : "arrow.uturn.backward.circle")
+          }.accessibilityAddTraits(edits.avatar == "restore" ? .isSelected : [])
+        }
         Button(tr("保存资料", "Save changes")) {
           work {
+            guard edits.canSave else { return }
             let path = account.isOwner ? "member/owner-profile" : "member/profile"
-            _ = try await account.post(path, ["name": name, "avatar": avatar])
-            try await refresh()
+            _ = try await account.post(path, edits.payload)
+            try await refresh(afterSave: true)
             info = tr("资料已保存", "Changes saved")
           }
-        }.disabled(
-          name.isEmpty
-            || (name == account.profile["name"].text && avatar == account.profile["avatar"].text))
+        }.disabled(!edits.canSave)
       }.padding().plate(16)
+        .onChange(of: [edits.name, edits.avatar]) {
+          if edits.changed { info = ""; error = "" }
+        }
       if account.usesCloud {
+        if account.needsFirstPassword {
+          Button { openPasswordSetup(beforeDeletion: false) } label: {
+            Label(tr("设置登录密码", "Set password"), systemImage: "key")
+              .frame(maxWidth: .infinity, minHeight: 44)
+          }.accessibilityIdentifier("password-setup")
+        }
         if account.apple {
           Label(tr("已绑定 Apple 账户", "Apple linked"), systemImage: "apple.logo").foregroundStyle(
             Color.dim)
-        } else {
+        } else if !account.needsFirstPassword {
           if !flow["ticket"].exists {
             SecureField(tr("当前账号密码", "Current password"), text: $password).padding().plate(14)
           }
@@ -453,7 +534,10 @@ struct MemberPanel: View {
         }
       }.frame(maxWidth: .infinity).padding().plate(14)
       if account.usesCloud {
-        Button(tr("注销账号", "Delete account"), role: .destructive) { confirm = true }
+        Button(tr("注销账号", "Delete account"), role: .destructive) {
+          if account.needsFirstPassword && !account.apple { openPasswordSetup(beforeDeletion: true) }
+          else { confirm = true }
+        }
           .frame(maxWidth: .infinity).confirmationDialog(
             tr(
               "注销后将永久删除网页和 App 的账号、收藏及进度。",
@@ -473,7 +557,7 @@ struct MemberPanel: View {
 
   private var validation: String? {
     guard account.loaded, !deleting else { return nil }
-    if account.signedIn { return nil }
+    if account.signedIn { return edits.nameError }
     guard !draft.email.isEmpty, useCode || draft.email.contains("@"), !draft.validEmail else { return nil }
     return tr("请输入有效的邮箱地址", "Enter a valid email address")
   }
@@ -530,6 +614,25 @@ struct MemberPanel: View {
           : account.signedIn ? tr("个人中心", "Profile") : tr("登录 / 注册", "Sign in / Join")
       )
       .navigationBarTitleDisplayMode(.inline)
+      .sheet(isPresented: $setupPassword, onDismiss: {
+        let member = savedPasswordFor
+        savedPasswordFor = ""
+        guard !member.isEmpty, account.ref == member else { return }
+        work {
+          try await refresh()
+          guard account.ref == member else { return }
+          info = tr("登录密码已设置", "Password saved")
+          if beforeDeletion { confirm = true }
+        }
+      }) {
+        FirstPassword(library: library, member: account.ref, beforeDeletion: beforeDeletion,
+                      verification: $verification) {
+          savedPasswordFor = account.ref
+        }
+      }
+      .onChange(of: [account.ref, account.profile["name"].text, account.profile["avatar"].text], initial: true) {
+        edits.merge(account.profile, ref: account.ref)
+      }
       .task {
         if !account.loaded || account.signedIn {
           busy = true

@@ -157,6 +157,8 @@ private struct LibraryReplay: View {
     let marked = library.bookmarks.contains(replay.key)
     let position = library.resume(replay)
     let live = game == .tank && library.liveID == replay.id
+    let needsNetwork = game == .tank && library.offline
+      && !ArenaAPI.samples.contains(where: { $0.key == replay.key })
     HStack(spacing: 4) {
       Button {
         library.launch(game, replay: replay)
@@ -191,8 +193,12 @@ private struct LibraryReplay: View {
                 .font(.caption).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
-              if live {
+              if needsNetwork {
+                Label(tr("需联网", "Online only"), systemImage: "wifi.slash").foregroundStyle(Color.dim)
+              } else if live {
                 Text(tr("直播", "Live")).foregroundStyle(.green)
+              } else if library.historyState(replay) == "paused" {
+                Label(tr("已暂停", "Paused"), systemImage: "pause.circle")
               } else if library.completed(replay) {
                 Label(tr("已看完", "Finished"), systemImage: "checkmark.circle")
               } else if position > 0 {
@@ -216,5 +222,6 @@ private struct LibraryReplay: View {
           .contentShape(Rectangle())
       }.accessibilityLabel(marked ? tr("取消收藏", "Unsave") : tr("收藏", "Bookmark"))
     }.buttonStyle(.plain).padding(.vertical, 16)
+      .task(id: replay.timelineKey) { await library.resolveEnd(replay) }
   }
 }

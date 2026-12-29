@@ -4,6 +4,54 @@ import XCTest
 @testable import AIArena
 
 final class PageInteractionTests: XCTestCase {
+  func testMysteryFilesAreSeatBoundAndSolutionRequiresFinalState() {
+    let players = ["A": ["name": "云"], "B": ["name": "风"]]
+    var state: [String: Any] = [
+      "phase": "inspect", "script": "rail", "players": players,
+      "mine": ["secret": "我的线索", "hand": ["行李": "车票"]] as [String: Any],
+      "roles": ["B": ["secret": "他人信息"]], "solution": ["culprit": "B"],
+      "log": (1...27).reversed().map { ["text": String($0)] },
+    ]
+    func game(_ seat: String, finished: Bool = false) -> MysteryCase {
+      MysteryCase(room: Field(["me": seat, "seats": ["A": ["human": true], "B": ["human": false]],
+                               "phase": finished ? "finished" : "playing", "state": state] as [String: Any]))
+    }
+    XCTAssertEqual(game("A").mine["hand"]["行李"].text, "车票")
+    XCTAssertFalse(game("").mine.exists)
+    XCTAssertFalse(game("B").mine.exists)
+    XCTAssertEqual(game("A").book, .rail)
+    XCTAssertFalse(game("A").solution.exists)
+    XCTAssertEqual(game("A").log.count, 27)
+    XCTAssertEqual(game("A").log.last?["text"].text, "1")
+    state.removeValue(forKey: "mine")
+    state["phase"] = "done"
+    state["result"] = "真凶落网"
+    XCTAssertFalse(game("A").solution.exists)
+    XCTAssertFalse(game("A", finished: true).mine.exists)
+    XCTAssertEqual(game("A", finished: true).solution["culprit"].text, "B")
+  }
+
+  func testBayMapIncludesBothRingsAndAllBridgeLandings() {
+    let points = BayMap.points
+    XCTAssertEqual(points.count, 44)
+    XCTAssertTrue(points.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
+    for (start, end) in [(4, 30), (18, 38), (34, 11), (42, 25)] {
+      let event = Field(["seat": "A", "pos": end, "path": [start, end]] as [String: Any])
+      let movement = BayJourney(event: event, previous: Field(), size: points.count, time: 1)
+      XCTAssertEqual(movement.path, [start, end])
+      XCTAssertEqual(movement.position { points[$0] }.x, points[end].x, accuracy: 0.00001)
+      XCTAssertEqual(movement.position { points[$0] }.y, points[end].y, accuracy: 0.00001)
+    }
+  }
+
+  func testRoutesGroupByPathWithoutDroppingActions() {
+    let routes = ["A": ["path": [4, 5]], "B": ["path": [4, 5]], "E": ["path": [4, 30]]]
+    let prompt = Field(["routes": routes, "choices": ["A": "路过", "B": "购买", "E": "过桥"]] as [String: Any])
+    let groups = BayRoute.groups(prompt)
+    XCTAssertEqual(groups.map { $0.actions }, [["A", "B"], ["E"]])
+    XCTAssertEqual(groups.last?.path, [4, 30])
+  }
+
   func testRoomCodeRequiresExactlySixAsciiDigits() {
     XCTAssertTrue(RoomCodeRequest.valid("001234"))
     for invalid in ["", "12345", "1234567", "12a3456", "123 456", "１２３４５６"] {
@@ -13,16 +61,16 @@ final class PageInteractionTests: XCTestCase {
 
   func testSpeechLimitPreservesTheFullDraftAndCountsServerCodePoints() {
     let original = String(repeating: "字", count: 299) + "👍🏽尾"
-    let long = CouncilSpeech(original, limit: 300)
+    let long = RoomSpeech(original, limit: 300)
     XCTAssertEqual(long.line, original)
     XCTAssertEqual(long.excess, 2)
     XCTAssertFalse(long.canSend(required: false))
-    let exact = CouncilSpeech(String(repeating: "字", count: 298) + "👍🏽", limit: 300)
+    let exact = RoomSpeech(String(repeating: "字", count: 298) + "👍🏽", limit: 300)
     XCTAssertTrue(exact.canSend(required: true))
     XCTAssertEqual(exact.excess, 0)
-    XCTAssertEqual(CouncilSpeech("甲\r\n乙\t丙", limit: 5).line, "甲 乙 丙")
-    XCTAssertFalse(CouncilSpeech(" \n ", limit: 6).canSend(required: true))
-    XCTAssertTrue(CouncilSpeech("", limit: 6).canSend(required: false))
+    XCTAssertEqual(RoomSpeech("甲\r\n乙\t丙", limit: 5).line, "甲 乙 丙")
+    XCTAssertFalse(RoomSpeech(" \n ", limit: 6).canSend(required: true))
+    XCTAssertTrue(RoomSpeech("", limit: 6).canSend(required: false))
   }
 
   func testSeatUsesItsOwnRoomAndOffer() {

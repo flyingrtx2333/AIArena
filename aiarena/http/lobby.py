@@ -155,7 +155,7 @@ def viewer(request, anonymous):
     if member:
         account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
     elif account and not account["setup"]:
-        account.update(request.server.players.owner_profile() or {})
+        account.update(request.server.players.owner_profile(include_backup=True) or {})
     return account, member
 
 

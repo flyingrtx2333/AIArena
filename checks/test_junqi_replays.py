@@ -153,6 +153,18 @@ class JunqiReplays(unittest.TestCase):
         saved = self.api.request(self.req, "owner", dict(query, seq=seq, replay=mid))[0]
         self.assertEqual(saved["response"]["choices"][0]["message"]["content"], command)
 
+    def test_human_joined_emoji_preserves_public_chat_restrictions(self):
+        from games.junqi import chat
+        game = self.play(3)
+        next(game)
+        key = rooms._hash(self.room["capture"])
+        for text in ("军👨‍👩‍👧‍👦长", "坐👩‍💻标", "A\u200dB", "👨‍👩‍👧‍👦" * 3):
+            with self.assertRaises(ValueError):
+                chat.send(self.room, "A", {"markGame": key, "text": text})
+        for side, text in (("A", "👨‍👩‍👧‍👦"), ("B", "稳住👩🏽‍💻")):
+            chat.send(self.room, side, {"markGame": key, "text": text})
+            self.assertEqual(self.room["state"]["_talk"][-1]["quip"], text)
+
     def test_table_chat_replay_and_piece_reference(self):
         from games.junqi import chat
         game = self.play(3)

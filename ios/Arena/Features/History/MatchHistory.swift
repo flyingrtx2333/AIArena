@@ -70,6 +70,12 @@ struct HistoryIndex {
 
 enum ReplayGenre: String, CaseIterable {
   case strategy, action, casual, deduction
+  static func choices(for games: [Game], selected: Game?) -> [Self] {
+    allCases.filter { genre in
+      if let selected { return genre.contains(selected) }
+      return games.contains { genre.contains($0) }
+    }
+  }
   var title: String {
     switch self {
     case .strategy: tr("策略", "Strategy")
@@ -162,7 +168,7 @@ struct HistoryEntry: Identifiable {
     return filtered
   }
 
-  init(_ replay: Replay, row: Field = Field(), live: Bool = false) {
+  init(_ replay: Replay, row: Field = Field(), live: Bool = false, paused: Bool = false) {
     self.replay = replay
     let game = replay.kind
     self.live = live
@@ -177,7 +183,7 @@ struct HistoryEntry: Identifiable {
       ? true : nil
     winningTeam = teamMode == true ? TankLayout(seats: seats, teamMode: true).winningSide(Array(winners)) : nil
     if !row.exists {
-      result = live ? "" : tr("已完赛", "Finished")
+      result = live || paused ? "" : tr("已完赛", "Finished")
     } else if game == .starorbit {
       result = row["result"]["reason"].text
     } else {
@@ -317,6 +323,16 @@ struct HistoryEntry: Identifiable {
 
 extension Library {
   func historyState(_ replay: Replay) -> String {
+    if replay.kind == .tank, let match = matches.first(where: { $0.key == replay.key }),
+      match.latest >= replay.turns {
+      if match.done { return "finished" }
+      return liveID == match.id ? "live" : "paused"
+    }
+    // The hub only lists completed games. A matching final revision supersedes
+    // a live or paused archive entry left behind by an earlier poll.
+    if replay.kind != .tank, hub.recent.contains(where: { $0.key == replay.key && $0.turns >= replay.turns }) {
+      return "finished"
+    }
     let info = historyMetadata[replay.key]
     if let status = info?.status { return status }
     if let entry = historyEntries[replay.key] {
@@ -326,7 +342,16 @@ extension Library {
     return info?.state ?? "finished"
   }
 
-  func openHistory(_ row: HistoryEntry, continuing: Bool = false) {
+  func cachedHistory(_ replay: Replay, live: Bool = false) -> HistoryEntry {
+    let state = live ? "live" : historyState(replay)
+    if let cached = historyEntries[replay.key], cached.replay == replay,
+      cached.finished == (state == "finished"), cached.live == (state == "live") {
+      return cached
+    }
+    return HistoryEntry(replay, live: state == "live", paused: state == "paused")
+  }
+
+  func openHistory(_ row: HistoryEntry, continuing: Bool = false, perspective: ReplayPerspective = .all) {
     guard let game = row.replay.kind, row.replay.turns > 0 || row.canFollowLive else { return }
     guard canOpen(game) else { return }
     if game == .tank {
@@ -336,7 +361,7 @@ extension Library {
     } else {
       select(game)
       stage = StageRoute(game: game, replay: row.replay, start: continuing ? resume(row.replay) : 0,
-        followLive: row.canFollowLive)
+        followLive: row.canFollowLive, perspective: perspective)
     }
   }
 }

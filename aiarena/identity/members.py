@@ -158,17 +158,27 @@ class Members:
         self.db.execute("DELETE FROM apple_flows WHERE expires<=?", (now,))
         self.db.execute("DELETE FROM player_passes WHERE expires<=?", (now,))
 
-    def owner_profile(self):
+    def owner_profile(self, *, include_backup=False):
         """Only the owner's chosen in-game identity, never the login name."""
         with self.lock:
             row = self.db.execute(
                 "SELECT name,avatar FROM owner_profile WHERE singleton=1"
             ).fetchone()
-        return dict(row) if row else None
+            if not row:
+                return None
+            profile = dict(row)
+            if include_backup and row["avatar"] in AVATARS:
+                profile["canRestoreAvatar"] = bool(
+                    self.db.execute("SELECT 1 FROM owner_picture").fetchone()
+                )
+            return profile
 
     def owner_picture(self, picture_id):
         with self.lock:
-            row = self.db.execute("SELECT png FROM owner_picture WHERE id=?", (picture_id,)).fetchone()
+            row = self.db.execute(
+                "SELECT png FROM owner_picture JOIN owner_profile USING(singleton) WHERE id=? AND avatar=id",
+                (picture_id,),
+            ).fetchone()
         return row["png"] if row else None
 
     def room_avatars(self, accounts):
@@ -197,12 +207,28 @@ class Members:
             if png:
                 face = "custom-" + secrets.token_hex(16)
                 self.db.execute("INSERT OR REPLACE INTO owner_picture VALUES(1,?,?)", (face, png))
-            elif face in AVATARS:
-                self.db.execute("DELETE FROM owner_picture")
-            elif not isinstance(face, str) or not self.db.execute(
-                "SELECT 1 FROM owner_picture WHERE id=?", (face,)
-            ).fetchone():
-                raise ValueError("请选择头像")
+            else:
+                current = self.owner_profile()
+                active = current and current["avatar"]
+                if face in ("preset", "restore"):
+                    # Older servers reject these commands instead of deleting the photo.
+                    if not active or active != body.get("previousAvatar"):
+                        raise ValueError("头像已更新，请刷新后重试")
+                    if face == "preset":
+                        face = avatar(body.get("preset"))
+                    else:
+                        face = "custom-" + secrets.token_hex(16)
+                        if active not in AVATARS or not self.db.execute(
+                            "UPDATE owner_picture SET id=?", (face,)
+                        ).rowcount:
+                            raise ValueError("没有可恢复的头像")
+                elif face in AVATARS:
+                    # Old clients explicitly replace an active upload. A later
+                    # nickname edit on a preset must not discard a private backup.
+                    if active and active not in AVATARS:
+                        self.db.execute("DELETE FROM owner_picture")
+                elif not isinstance(face, str) or face != active or not self.owner_picture(face):
+                    raise ValueError("请选择头像")
             self.db.execute("INSERT OR REPLACE INTO owner_profile VALUES(1,?,?)", (name, face))
         return {"name": name, "avatar": face}
 

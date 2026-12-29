@@ -25,7 +25,7 @@ def append(db, mid, message):
 
 def question(state, seat, body, history):
     text = body.get("text")
-    if not isinstance(text, str) or not text.strip() or len(text) > 260 or not text.isprintable():
+    if not isinstance(text, str) or not text.strip() or len(text) > 260 or not prompt_guard.printable_speech(text):
         raise ValueError("请输入 1 至 260 字")
     prompt_guard.require_text(text)
     if len(history) >= 120:

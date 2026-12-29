@@ -36,7 +36,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     self == .mafia ? tr("阶段", "phases") : self == .junqi ? tr("步", "moves") : tr("回合", "rounds")
   }
   var isPlayerGame: Bool { self == .junqi || self == .mafia || self == .tank || self == .tetris }
-  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .sanguo }
+  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .sanguo || self == .mystery }
   func apiPath(_ endpoint: String) -> String { "/api/games/\(id)/" + endpoint }
   var path: String { tr("", "/en") + "/games/" + id }
   func url(number: Int? = nil, turn: Int = 0, practice: Bool = false, demo: Bool = false) -> URL {
@@ -58,7 +58,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
       }
       c.queryItems = parts
     } else if practice && self.practice {
-      c.query = "play"
+      c.query = self == .mystery ? "demo=1" : "play"
     } else if demo && self == .tiandao {
       c.query = "demo=1"
     }
@@ -83,6 +83,7 @@ struct Replay: Codable, Identifiable, Hashable {
   var kind: Game? { Game(rawValue: game) }
   // Build 1 used unprefixed keys for Tank Arena.
   var key: String { (kind == .tank ? "" : game + "-") + "\(id)-\(created)" }
+  var timelineKey: String { "\(key)-\(turns)" }
   init(game: String, id: Int, created: Int, turns: Int, players: [String]) {
     self.game = game
     self.id = id
@@ -233,8 +234,13 @@ struct Hub: Decodable {
   }
 }
 
+enum ReplayPerspective: Equatable {
+  case all, publicCouncil, army(String)
+}
+
 struct StageRoute: Identifiable {
   let id = UUID()
+  var book: MysteryBook?
   let game: Game?
   let replay: Replay?
   let movie: Highlight?
@@ -243,9 +249,10 @@ struct StageRoute: Identifiable {
   let demo: Bool
   let paused: Bool
   let followLive: Bool
+  let perspective: ReplayPerspective
   init(
     game: Game, replay: Replay? = nil, practice: Bool = false, demo: Bool = false, start: Int = 0,
-    paused: Bool = false, followLive: Bool = false
+    paused: Bool = false, followLive: Bool = false, perspective: ReplayPerspective = .all
   ) {
     self.game = game
     self.replay = replay
@@ -255,6 +262,7 @@ struct StageRoute: Identifiable {
     self.demo = demo
     self.paused = paused
     self.followLive = followLive
+    self.perspective = perspective
   }
   init(movie: Highlight) {
     self.movie = movie
@@ -265,6 +273,7 @@ struct StageRoute: Identifiable {
     demo = false
     paused = false
     followLive = false
+    perspective = .all
   }
 }
 
@@ -278,6 +287,7 @@ func gameText(_ value: String) -> String {
 
 struct GameLink {
   let game: Game
+  let book: MysteryBook?
   let match: Int?
   let position: Int
   let practice, demo, paused: Bool
@@ -289,12 +299,25 @@ struct GameLink {
     var params = [String: String]()
     let key = g == .mafia ? "node" : "turn"
     for item in items {
-      guard ["match", key, "paused", "replay", "play", "demo"].contains(item.name),
+      guard ["match", key, "paused", "replay", "play", "demo"].contains(item.name)
+          || g == .mystery && ["script", "practice"].contains(item.name),
         params[item.name] == nil
       else { return nil }
       params[item.name] = item.value ?? ""
     }
     game = g
+    book = params["script"].flatMap(MysteryBook.init(rawValue:))
+    if g == .mystery && !params.isEmpty && params["match"] == nil {
+      guard Set(params.keys).isSubset(of: ["script", "demo", "play", "practice"]),
+        params["script"] == nil || book != nil, params.count - (book == nil ? 0 : 1) <= 1 else { return nil }
+      practice = true
+      demo = false
+      match = nil
+      position = 0
+      paused = false
+      return
+    }
+    guard params["script"] == nil, params["practice"] == nil else { return nil }
     practice = params["play"] != nil
     demo = params["demo"] != nil
     guard !practice || g.practice && items.count == 1, !demo || g == .tiandao && items.count == 1

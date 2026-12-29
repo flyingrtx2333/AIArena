@@ -11,6 +11,8 @@ import SwiftUI
           OwnerMatchPreview()
         } else if CommandLine.arguments.contains("-offlineJoinRoom") {
           JoinRoomPreview()
+        } else if CommandLine.arguments.contains("-offlineRoomSpeech") {
+          RoomSpeechPreview()
         } else if CommandLine.arguments.contains("-offlineArmyRoom") {
           RoomPreview()
         } else if CommandLine.arguments.contains("-offlineCouncilRoom") {

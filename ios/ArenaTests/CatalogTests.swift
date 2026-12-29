@@ -66,7 +66,7 @@ final class CatalogTests: XCTestCase {
   @MainActor func testPublicCatalogAndArtwork() throws {
     XCTAssertEqual(Game.allCases.count, 10)
     XCTAssertEqual(Game.mafia.title, tr("狼人杀", "Werewolf"))
-    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .sanguo])
+    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .sanguo, .mystery])
     for g in Game.allCases {
       XCTAssertEqual(Game.from(g.url()), g)
       XCTAssertNotNil(UIImage(named: "stage-" + g.id + ".webp"))

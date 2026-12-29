@@ -3,8 +3,13 @@ import SwiftUI
 @MainActor @Observable final class Library {
   private let defaults: UserDefaults
   private var ends: [String: Int]
+  private var syncedEnds: [String: Int] = [:]
+  private func councilEnd(_ replay: Replay) -> Int? {
+    guard replay.kind == .mafia else { return nil }
+    return ends[replay.timelineKey] ?? syncedEnds[replay.timelineKey]
+  }
   func rememberEnd(_ replay: Replay, end: Int) {
-    let key = replay.key + "-\(replay.turns)"
+    let key = replay.timelineKey
     guard replay.kind == .mafia, end > 0, ends[key] != end else { return }
     ends[key] = end
     defaults.set(ends, forKey: "councilEnds")
@@ -12,9 +17,10 @@ import SwiftUI
   // Existing installs and progress received from another device may only know
   // the saved node. Resolve the end once from the same public journal as playback.
   func resolveEnd(_ replay: Replay?) async {
-    guard let replay, replay.kind == .mafia, !isLive(.mafia),
-      (progress[replay.key] ?? 0) > 0, (1...5000).contains(replay.turns),
-      ends[replay.key + "-\(replay.turns)"] == nil
+    // There is at least one node per phase. A smaller position cannot be at the end.
+    guard let replay, replay.kind == .mafia, historyState(replay) == "finished",
+      (progress[replay.key] ?? 0) >= replay.turns, (1...5000).contains(replay.turns),
+      councilEnd(replay) == nil
     else { return }
     guard
       let frame = try? await MatchService.shared.read(
@@ -26,12 +32,11 @@ import SwiftUI
     rememberEnd(replay, end: timeline.count - 1)
   }
   func completed(_ replay: Replay) -> Bool {
-    (progress[replay.key] ?? 0) > 0 && resume(replay) == 0
+    (progress[replay.key] ?? 0) > 0 && resume(replay) == 0 && historyState(replay) == "finished"
   }
   func resume(_ replay: Replay) -> Int {
     let pos = progress[replay.key] ?? 0
-    let end =
-      replay.kind == .mafia ? ends[replay.key + "-\(replay.turns)"] ?? Int.max : replay.turns
+    let end = replay.kind == .mafia ? councilEnd(replay) ?? Int.max : replay.turns
     return pos > 0 && pos < end ? pos : 0
   }
   let account = PlayerAccount()
@@ -43,6 +48,7 @@ import SwiftUI
   var offline = false
   var route: Route?
   var stage: StageRoute?
+  var mysterySession: MysteryPracticeSession?
   var hub = Hub.initial
   var availableGames: [Game] {
     hub.games.filter { account.isOwner || $0.isPlayerGame }
@@ -101,7 +107,7 @@ import SwiftUI
     progress[key] = turn
     if account.usesCloud {
       if savedReplays[key] != r { savedReplays[key] = r }
-      queue.add(r, position: max(0, turn), at: timestamp())
+      queue.add(r, position: max(0, turn), councilEnd: councilEnd(r), at: timestamp())
       scheduleSync()
       return
     }
@@ -110,7 +116,6 @@ import SwiftUI
     remember(r)
   }
   private func remember(_ r: Replay) {
-    guard r.kind != .tank else { return }
     let keep = bookmarks.contains(r.key) || history.contains(r.key)
     if keep && savedReplays[r.key] == r { return }
     savedReplays[r.key] = keep ? r : nil
@@ -137,8 +142,10 @@ import SwiftUI
   private var localPrefix = ""
   private var queueKey: String { "pending." + account.ref }
   func switchLibrary(to ref: String) {
+    mysterySession = nil
     flush?.cancel()
     flush = nil
+    syncedEnds = [:]
     if localPrefix == "owner." || ref == "owner" {
       hub = .initial
       matches = ArenaAPI.samples
@@ -175,6 +182,7 @@ import SwiftUI
     for change in queue.changes {
       let key = change.replay.key
       savedReplays[key] = change.replay
+      if let end = change.councilEnd { syncedEnds[change.replay.timelineKey] = end }
       if change.saved == true { bookmarks.insert(key) }
       if let n = change.position {
         history.insert(key, at: 0)
@@ -225,6 +233,7 @@ import SwiftUI
     var turns: [String: Int] = [:]
     var recent: [String] = []
     var replays: [String: Replay] = [:]
+    var timelines: [String: Int] = [:]
     for row in rows {
       let m = row["replay"]
       let r = Replay(
@@ -236,9 +245,14 @@ import SwiftUI
       if row["position"].exists {
         recent.append(r.key)
         turns[r.key] = row["position"].int
+        let end = m["councilEnd"].int
+        if r.kind == .mafia, end > 0, end >= r.turns, end <= 1_000_000 {
+          timelines[r.timelineKey] = end
+        }
       }
     }
     savedReplays = replays
+    syncedEnds = timelines
     history = recent
     bookmarks = stars
     progress = turns
@@ -249,6 +263,21 @@ import SwiftUI
     }
     liveID = snapshot.live
     offline = false
+    // Older guest and owner libraries kept only tank keys. Backfill their cards once online.
+    if !account.usesCloud, !bookmarks.isEmpty || !history.isEmpty {
+      let keep = bookmarks.union(history)
+      var changed = false
+      for match in matches where keep.contains(match.key) {
+        let row = Replay(match)
+        if savedReplays[row.key] != row {
+          savedReplays[row.key] = row
+          changed = true
+        }
+      }
+      if changed {
+        defaults.set(try? JSONEncoder().encode(savedReplays), forKey: localPrefix + "savedReplays")
+      }
+    }
   }
   func refresh() async {
     await refreshHub()
@@ -286,9 +315,16 @@ import SwiftUI
   var incompleteHistory = false
 
   var replayIndex: [Replay] {
-    var seen = Set<String>()
     let rows = availableGames.flatMap { archives[$0] ?? [] } + allReplays
-    return rows.filter { seen.insert($0.key).inserted }.sorted { $0.created > $1.created }
+    // A hub refresh and the detailed history request may complete in either order.
+    var newest = [String: Replay]()
+    for row in rows {
+      if let existing = newest[row.key], existing.turns >= row.turns { continue }
+      newest[row.key] = row
+    }
+    return newest.values.sorted {
+      $0.created == $1.created ? $0.key < $1.key : $0.created > $1.created
+    }
   }
   func loadHistory(_ filter: Game?) async {
     let token = UUID()
@@ -331,7 +367,7 @@ import SwiftUI
       }
     }
   }
-  private func applyHistory(_ loaded: [Game: [HistoryEntry]]) {
+  func applyHistory(_ loaded: [Game: [HistoryEntry]]) {
     guard !loaded.isEmpty else { return }
     var entries = historyEntries.filter { _, row in
       guard let game = row.replay.kind else { return true }
@@ -380,7 +416,7 @@ import SwiftUI
     }
     return rows.first
   }
-  func launch(_ game: Game, replay: Replay? = nil, practice: Bool = false) {
+  func launch(_ game: Game, replay: Replay? = nil, practice: Bool = false, book: MysteryBook? = nil) {
     guard canOpen(game) else { return }
     guard replay == nil || replay?.kind == game else {
       message = tr("该游戏暂未开放", "Game unavailable")
@@ -391,16 +427,19 @@ import SwiftUI
       guard let item = replay ?? feature(.tank),
         let m = matches.first(where: { $0.key == item.key })
       else {
-        message = tr("回放不可用", "Replay unavailable")
+        message = offline ? tr("此回放需要联网观看", "Connect to watch this replay")
+          : tr("回放不可用", "Replay unavailable")
         return
       }
       open(m)
       return
     }
     let start = replay.map(resume) ?? 0
-    stage = StageRoute(
+    var destination = StageRoute(
       game: game, replay: replay, practice: practice, demo: replay == nil && !isLive(game),
       start: start, followLive: replay.map { historyState($0) == "live" } ?? false)
+    destination.book = book
+    stage = destination
   }
   func open(_ m: Match, turn: Int? = nil, paused: Bool = false) {
     guard canOpen(.tank) else { return }
@@ -441,7 +480,7 @@ import SwiftUI
         stage = nil
         screen = 0
         select(link.game)
-        if link.practice || link.demo { launch(link.game, practice: link.practice) }
+        if link.practice || link.demo { launch(link.game, practice: link.practice, book: link.book) }
       }
       return
     }

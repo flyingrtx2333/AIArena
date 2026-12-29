@@ -6,6 +6,7 @@ struct OwnerMatch {
   var choices = [String: String]()
   var program = true
   var teams = false
+  var book: MysteryBook = .fog
   let seed = Int.random(in: 1...2_147_483_647)
 
   init(_ game: Game) {
@@ -35,11 +36,18 @@ struct OwnerMatch {
     return keys
   }
 
+  static func unfinished(_ id: Int, status: Field) -> Bool {
+    guard let match = status["matches"].rows.first(where: { $0["id"].int == id }),
+      match.keys.contains("result") else { return false }
+    // Star Orbit publishes null while playing and an object when settled.
+    let result = match["result"]
+    return !result.exists || result.stringValue == ""
+  }
+
   static func restore(_ id: Int, status: Field) -> [String: Any]? {
     guard id > 0, status["id"].int == id, status["spectator"].exists, !status["spectator"].flag,
       status["running"].exists, !status["running"].flag, status["busy"].exists, !status["busy"].flag,
-      let current = status["matches"].rows.first(where: { $0["id"].int == id }),
-      current["result"].text.isEmpty else { return nil }
+      unfinished(id, status: status) else { return nil }
     return ["action": "play", "id": id]
   }
 
@@ -57,6 +65,7 @@ struct OwnerMatch {
       result["models"] = models
       result["count"] = count
     }
+    if game == .mystery { result["script"] = book.rawValue }
     if game == .tank {
       result["decision_mode"] = program ? "program" : "realtime"
       result["team_mode"] = count == 8 && teams
@@ -81,6 +90,12 @@ struct OwnerMatchSheet: View {
   private var options: [String] { draft.options(status) }
   private var running: Bool { status["running"].flag }
   private var blocked: Bool { running || status["busy"].flag }
+  private func reloadStatus() async throws {
+    status = try await load()
+    if let pausedID, status["id"].int != pausedID || running || !OwnerMatch.unfinished(pausedID, status: status) {
+      self.pausedID = nil
+    }
+  }
 
   private func modelLabel(_ key: String) -> String {
     if key == "local" { return tr("本地", "Local") }
@@ -95,7 +110,7 @@ struct OwnerMatchSheet: View {
     working = true
     defer { working = false }
     do {
-      status = try await load()
+      try await reloadStatus()
       let current = status["matches"].rows.first { $0["id"].int == status["id"].int }
       for seat in draft.seats where draft.choices[seat] == nil {
         let key = current?["config"]["models"][seat].text ?? ""
@@ -114,9 +129,8 @@ struct OwnerMatchSheet: View {
     working = true
     defer { working = false }
     do {
-      status = try await load()
+      try await reloadStatus()
       guard let body = OwnerMatch.restore(id, status: status) else {
-        if status["id"].int != id || status["running"].flag { pausedID = nil }
         throw MemberError(status["busy"].flag
           ? tr("原局仍在结算，请稍后重试", "The match is still resolving. Try again shortly.")
           : tr("对局状态已变化，请刷新", "Match changed. Refresh to check its status."))
@@ -133,14 +147,14 @@ struct OwnerMatchSheet: View {
     defer { working = false }
     do {
       let previous = status
-      status = try await load()
+      try await reloadStatus()
       guard previous["id"].int == status["id"].int, previous["running"].flag == running else {
         throw MemberError(tr("当前对局已变化，请重新确认", "Match changed. Check again."))
       }
       if running {
         try await send(["action": "pause", "id": status["id"].int])
         pausedID = status["id"].int
-        status = try await load()
+        try await reloadStatus()
       } else {
         guard let body = draft.body(status) else {
           throw MemberError(tr("请检查对局状态和席位", "Check match status and seats."))
@@ -175,6 +189,13 @@ struct OwnerMatchSheet: View {
           }
         } else {
           Section(draft.game.title) {
+            if draft.game == .mystery {
+              Picker(tr("剧本", "Script"), selection: $draft.book) {
+                ForEach(MysteryBook.allCases, id: \.self) { book in
+                  Text(book.title).tag(book)
+                }
+              }
+            }
             if draft.counts.count > 1 {
               Picker(tr("人数", "Players"), selection: $draft.count) {
                 ForEach(draft.counts, id: \.self) { Text(String($0)).tag($0) }
@@ -236,9 +257,6 @@ struct OwnerMatchSheet: View {
         Button(tr("恢复原局并退出", "Resume and exit")) { Task { await restore(id) } }
         Button(tr("保留暂停并退出", "Keep paused and exit")) { dismiss() }
         Button(tr("继续设置", "Keep editing"), role: .cancel) {}
-      }
-      .onChange(of: status["id"].int) { _, id in
-        if let pausedID, pausedID != id { self.pausedID = nil }
       }
       .alert(error, isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
         Button(tr("好", "OK")) { error = "" }

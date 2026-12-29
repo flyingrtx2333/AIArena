@@ -24,7 +24,8 @@ struct RoomFaces {
       }
     }
     var taken = Set(portraits.values)
-    let guests = ["baichuan", "yi", "stepfun", "cohere", "mistral", "meta"]
+    // A missing photo in an archive needs a stage portrait. Yi only has a logo.
+    let guests = ["baichuan", "stepfun", "cohere", "mistral", "meta"]
     let pool = guests + Self.local
     for (i, key) in keys.enumerated() where portraits[key] == nil && !seats[key]["reserved"].flag {
       let choices = seats[key]["human"].flag ? guests : Self.local
@@ -48,6 +49,20 @@ struct RoomFaces {
       Image(systemName: "person.badge.plus").foregroundStyle(Color.dim)
         .frame(width: size, height: size).background(Color.ice.opacity(0.1), in: Circle())
         .accessibilityHidden(true)
+    }
+  }
+}
+
+struct RoomSeatLabel<Content: View>: View {
+  let editable: Bool
+  let pick: () -> Void
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    if editable {
+      Button(action: pick, label: content).buttonStyle(.plain)
+    } else {
+      content().accessibilityElement(children: .combine)
     }
   }
 }

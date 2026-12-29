@@ -253,7 +253,24 @@ import Observation
     self.library = library
     game = route.game ?? .tank
     match = route.replay
-    if game == .junqi && route.practice { flagsStage.watch(as: "A") }
+    if game == .mafia { reveal = route.perspective != .publicCouncil }
+    if game == .junqi {
+      if route.practice { flagsStage.watch(as: "A") }
+      else if case .army(let seat) = route.perspective { flagsStage.watch(as: seat) }
+    }
+  }
+
+  var perspective: ReplayPerspective {
+    if game == .mafia && !reveal { return .publicCouncil }
+    if game == .junqi && !flagsStage.viewer.isEmpty { return .army(flagsStage.viewer) }
+    return .all
+  }
+
+  func switchMatch(_ entry: HistoryEntry) {
+    guard entry.replay.kind == game else { return }
+    let view = perspective
+    stop()
+    library.openHistory(entry, perspective: view)
   }
   private func run(_ action: @escaping @MainActor () async throws -> Void) {
     job?.cancel()

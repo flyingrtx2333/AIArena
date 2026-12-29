@@ -39,6 +39,28 @@ def suspicious(text, *, nickname=False):
                 or nickname and _NAME.fullmatch(compact))
 
 
+# Match the complete group, including variation selectors and skin tones.
+_PICTURE = r"[\u2194\u2195\u2600-\u27bf\u2b1b\U0001f300-\U0001faff]\ufe0f?[\U0001f3fb-\U0001f3ff]?"
+_JOINED = re.compile(_PICTURE + "(?:\u200d" + _PICTURE + ")+")
+
+
+def without_joined_emoji(text):
+    def strip(match):
+        # Unassigned characters and modifiers on their own cannot be pictograph bases.
+        # The horizontal head shake ends with ↔, a math symbol rather than So.
+        if all(part[0] == "↔" or unicodedata.category(part[0]) == "So"
+               for part in match[0].split("\u200d")):
+            return ""
+        return match[0]
+
+    return _JOINED.sub(strip, text) if "\u200d" in text else text
+
+
+def printable_speech(text):
+    """Allow emoji joiners without accepting standalone format or control characters."""
+    return without_joined_emoji(text).isprintable()
+
+
 def require_text(text):
     if suspicious(text):
         log.warning("Prompt guard blocked game input")

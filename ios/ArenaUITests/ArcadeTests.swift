@@ -790,6 +790,41 @@ final class ArcadeTests: XCTestCase {
     play.tap()
   }
 
+  @MainActor func testKeepCouncilPublicWhenSwitchingMatches() {
+    let app = openCouncil(6, results: "all")
+    app.buttons["council-reveal"].tap()
+    XCTAssertTrue(app.staticTexts["公开视角"].waitForExistence(timeout: 6))
+    app.buttons["stage-history"].tap()
+    let search = app.textFields["history-query"]
+    XCTAssertTrue(search.waitForExistence(timeout: 6))
+    search.tap()
+    search.typeText("#5\n")
+    let next = app.buttons["history-play-5"]
+    XCTAssertTrue(next.waitForExistence(timeout: 18))
+    next.tap()
+    XCTAssertTrue(app.staticTexts["stage-match-id"].wait(for: \.label, toEqual: "#5", timeout: 20))
+    XCTAssertTrue(app.staticTexts["公开视角"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["含密语"].exists)
+    capture("PublicAfterSwitch")
+  }
+
+  @MainActor func testKeepArmyWhenSwitchingMatches() throws {
+    let app = openFlags()
+    app.buttons["flags-view"].tap()
+    app.buttons["南军视角"].tap()
+    app.buttons["stage-history"].tap()
+    XCTAssertTrue(app.buttons["history-play-2"].waitForExistence(timeout: 20))
+    let next = app.buttons.matching(NSPredicate(
+      format: "identifier BEGINSWITH 'history-play-' AND identifier != 'history-play-2'"
+    )).firstMatch
+    try XCTSkipUnless(next.waitForExistence(timeout: 5), "No second public army replay")
+    let number = String(next.identifier.dropFirst("history-play-".count))
+    next.tap()
+    XCTAssertTrue(app.staticTexts["#\(number)"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.buttons["flags-view"].wait(for: \.label, toEqual: "南军视角", timeout: 8))
+    capture("ArmyAfterSwitch")
+  }
+
   @MainActor func testFlagsDialogs() {
     let app = openFlags()
     app.buttons["flags-view"].tap()
