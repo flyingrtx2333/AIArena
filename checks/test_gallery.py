@@ -660,12 +660,18 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(code, 200)
         rid = json.loads(raw)["id"]
         _, headers, body = self.request("/rooms", cookie=cookie, headers={"Accept-Encoding": "gzip"})
-        self.assertEqual(headers["Cache-Control"], "private, no-store")
+        self.assertEqual(headers["Cache-Control"], "private, no-cache, must-revalidate")
+        self.assertNotIn("X-Accel-Expires", headers)
         html = gzip.decompress(body)
         self.assertIn(api.encode(), html)
+        self.assertNotIn(self.credentials["username"].encode(), html)
+        self.assertNotIn(cookie.encode(), html)
         self.assertNotIn(rid.encode(), html)
         self.assertNotIn(api.encode(), self.request("/rooms")[2])
-        self.assertNotIn(api.encode(), self.request("/rooms?id=" + rid, cookie=cookie)[2])
+        _, headers, invitation = self.request("/rooms?id=" + rid, cookie=cookie)
+        self.assertEqual(headers["Cache-Control"], "private, no-store")
+        self.assertNotIn(api.encode(), invitation)
+        self.assertEqual(self.request("/history", cookie=cookie)[1]["Cache-Control"], "private, no-store")
         self.assertIn(api.encode(), self.request("/rooms", cookie="__Host-arena_room_test=1")[2])
         code, headers, raw = self.request(api + "?action=close&id=" + rid, cookie=cookie)
         self.assertEqual(code, 200)
@@ -694,6 +700,40 @@ class ViewerHTTP(unittest.TestCase):
             self.assertLess(len(data), len(raw))
             self.assertEqual(gzip.decompress(data), raw)
         self.assertFalse(json.loads(self.request("/api/rooms/index")[2])["rooms"])
+
+    def test_list_restores_share_one_private_viewer(self):
+        self.start("arena.example")
+        cookie = self.provision()
+        _, _, raw = self.request("/api/rooms", {"action": "create", "game": "mafia", "size": 8,
+                                                "name": "Host"}, cookie=cookie)
+        rid = json.loads(raw)["id"]
+        path = "/api/rooms/index?navigation=1"
+        for prefix in ("", "/en", "/zh-hant"):
+            html = self.request(prefix + "/rooms", cookie=cookie)[2]
+            self.assertIn(path.encode(), html)
+            self.assertNotIn(b"/api/hub/navigation", html)
+            self.assertNotIn(rid.encode(), html)
+            self.assertNotIn(path.encode(), self.request(prefix + "/rooms")[2])
+        self.assertEqual(self.request(path, cookie=cookie, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertNotIn("navigation", json.loads(self.request("/api/rooms/index", cookie=cookie)[2]))
+        for token in (cookie, "", "__Host-arena=expired", "__Host-arena_room_test=1"):
+            expected = json.loads(self.request("/api/hub/navigation", cookie=token)[2])
+            _, headers, raw = self.request(path, cookie=token)
+            self.assertIn("no-store", headers["Cache-Control"])
+            self.assertNotIn("X-Accel-Expires", headers)
+            data = json.loads(raw)
+            self.assertEqual(data.pop("navigation"), expected)
+            self.assertEqual(data, json.loads(self.request("/api/rooms/index", cookie=token)[2]))
+            self.assertEqual([r["id"] for r in data["rooms"]], [rid] if token == cookie else [])
+            for route in ("/history?game=tetris&q=gpt", "/zh-hant/history"):
+                _, headers, raw = self.request(route, cookie=token, headers={"X-Arena-Fragment": "restore"})
+                self.assertEqual(headers["Cache-Control"], "private, no-store")
+                self.assertNotIn("X-Accel-Expires", headers)
+                restored = json.loads(raw)
+                self.assertEqual(restored["navigation"], expected)
+                self.assertEqual(restored["private"], bool(token))
+                fragment = self.request(route, cookie=token, headers={"X-Arena-Fragment": "results"})[2]
+                self.assertEqual(restored["results"].encode(), fragment)
 
     def test_unreleased_game_routes_and_catalog(self):
         self.start("arena.example")

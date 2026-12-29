@@ -5,6 +5,8 @@ import time
 
 from aiarena.rooms.service import GameUnavailable, RoomAccessError
 
+from . import lobby
+
 
 _DENIALS = {
     "room_unavailable": "房间已解散或过期",
@@ -35,14 +37,14 @@ def room_records(request, game, role, mid=None, turn=None, *, review=False):
     return request.app.private_rooms.room_history(game, request, actor, mid, turn, review=review)
 
 
-def action(request, role, body):
+def action(request, role, body, *, with_navigation=False):
     started = time.monotonic()
-    access = request.server.access
-    player = (
-        request.server.players.owner_profile()
-        if role == "owner"
-        else request.server.players.profile(access, request)
-    )
+    if with_navigation:
+        account, player = lobby.viewer(request, request.anonymous(role))
+    elif role == "owner":
+        player = request.server.players.owner_profile()
+    else:
+        player = request.server.players.profile(request.server.access, request)
     try:
         result, cookie = request.app.private_rooms.request(
             request, role, body, player, avatars_for=request.server.players.room_avatars
@@ -53,6 +55,8 @@ def action(request, role, body):
         return deny(request, exc.code, body.get("action"))
     except PermissionError:
         return deny(request, "forbidden", body.get("action"))
+    if with_navigation:
+        result["navigation"] = lobby.navigation(request, role, account)
     # Compress the private list and complete seat views in transit only.
     # Lobby invitations and small unchanged polls keep their existing path.
     operation = body.get("action")

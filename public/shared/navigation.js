@@ -1,4 +1,4 @@
-import { account } from './account.js'
+import { account, refreshCreditBadge } from './account.js'
 import { cloudModelCount } from './model-text.js'
 import { t } from './locale.js'
 
@@ -178,10 +178,10 @@ export function mountNavigation(data, updateMotion = () => {}) {
 const guest = byId('guest-navigation')
 export const guestNavigation = guest && JSON.parse(guest.textContent)
 
-export function startNavigation() {
-  const initial = guestNavigation
+export function startNavigation(preloaded) {
+  const initial = preloaded ?? (guestNavigation
     ? Promise.resolve({ ...guestNavigation, spectator: true, models: {} })
-    : loadSummary('navigation')
+    : loadSummary('navigation'))
   return initial.then(data => {
     mountNavigation(data)
     return data
@@ -208,6 +208,55 @@ window.addEventListener('keydown', event => {
   input.select()
 })
 
+// Only opt in pages that can rebuild all private content from one fresh response.
+let restore
+export function restoreList(read, apply) {
+  let pending
+  let privateView = !guestNavigation || guestNavigation.privateRooms
+  let masked = []
+  window.addEventListener('pagehide', event => {
+    pending?.abort()
+    if (!event.persisted) return
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close()
+    leaderboard.hidden = true
+    if (privateView || document.querySelector('#room-list .hall-row, #results [data-match*="--"]')) {
+      // Hide before freezing so Back cannot briefly expose the previous account.
+      document.body.inert = true
+      masked = document.querySelectorAll('#account, #model-count-pill, #hall-mine, #room-last, #room-quick, #results, .hub-search')
+      for (const node of masked) node.style.visibility = 'hidden'
+    }
+  })
+  restore = async () => {
+    pending?.abort()
+    const controller = pending = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
+    try {
+      const data = await read(signal)
+      if (controller.signal.aborted) return
+      const next = data.navigation
+      if (!summary || !next || next.spectator !== summary.spectator || next.can_login !== summary.can_login ||
+          JSON.stringify(next.account ?? null) !== JSON.stringify(summary.account ?? null)) {
+        return location.reload()
+      }
+      apply(data)
+      privateView = Boolean(data.private || next.account || data.rooms?.length)
+      Object.assign(summary, next)
+      updateModelPill()
+      if (next.account?.member) refreshCreditBadge()
+      leaderboardLoad = null
+      delete summary.leaderboard
+      delete summary.ranked
+      for (const node of masked) node.style.removeProperty('visibility')
+      masked = []
+      document.body.inert = false
+    } catch {
+      if (!controller.signal.aborted && document.body.inert) location.reload()
+    }
+  }
+}
+
 window.addEventListener('pageshow', event => {
-  if (event.persisted) location.reload()
+  if (!event.persisted) return
+  if (restore) restore()
+  else location.reload()
 })

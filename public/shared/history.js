@@ -3,7 +3,24 @@ import { games } from './game-icons.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
 
 // The search form, timestamps and model logos do not depend on the account.
-import('./navigation.js').then(({ startNavigation }) => startNavigation()).catch(() => {
+import('./navigation.js').then(({ startNavigation, restoreList }) => {
+  restoreList(async signal => {
+    cancel()
+    requested = null
+    const href = location.href
+    const response = await fetch(href, {
+      headers: { 'X-Arena-Fragment': 'restore' }, cache: 'no-store', signal,
+    })
+    if (!response.ok) throw Error(response.status)
+    return { ...await response.json(), href }
+  }, data => {
+    // A newer filter or search takes precedence over a background restore.
+    if (pending || location.href !== data.href) return
+    replaceResults(parseResults(data.results))
+    followLive()
+  })
+  return startNavigation()
+}).catch(() => {
   const account = document.getElementById('account')
   account.removeAttribute('aria-busy')
   account.hidden = false
@@ -142,6 +159,21 @@ function urlForSearch() {
   else url.searchParams.delete('q')
   return url
 }
+function parseResults(html) {
+  const page = document.createElement('template')
+  page.innerHTML = html
+  const results = page.content.querySelector('#results')
+  if (!results) throw Error('Missing results')
+  return results
+}
+
+function replaceResults(results) {
+  const match = document.activeElement?.closest('#results .record')?.querySelector('[data-match]')?.dataset.match
+  document.getElementById('results').replaceWith(results)
+  decorate(results)
+  if (match) results.querySelector('[data-match="' + CSS.escape(match) + '"]')?.closest('a')?.focus({ preventScroll: true })
+}
+
 async function refresh(url = urlForSearch(), mode = 'replace', focusKey) {
   cancel()
   const request = new AbortController()
@@ -166,10 +198,7 @@ async function refresh(url = urlForSearch(), mode = 'replace', focusKey) {
     if (!response.ok) throw Error(response.status)
     const html = await response.text()
     if (request.signal.aborted) return
-    const page = document.createElement('template')
-    page.innerHTML = html
-    const results = page.content.querySelector('#results')
-    if (!results) throw Error('Missing results')
+    const results = parseResults(html)
     if (quiet && (list.querySelector('details[open]') || document.activeElement === search)) return
     if (quiet && url.searchParams.get('status') !== 'live') {
       // Refresh just the live rows, keeping keyboard focus and tab scroll intact.
@@ -185,9 +214,7 @@ async function refresh(url = urlForSearch(), mode = 'replace', focusKey) {
       }
       return
     }
-    const match = document.activeElement.closest('#results .record')?.querySelector('[data-match]')?.dataset.match
-    list.replaceWith(results)
-    decorate(results)
+    replaceResults(results)
     if (mode === 'push') {
       // Keep the current game only if it belongs to the selected category.
       if (!results.querySelector('[data-filter][aria-current]').dataset.filter) url.searchParams.delete('game')
@@ -197,7 +224,6 @@ async function refresh(url = urlForSearch(), mode = 'replace', focusKey) {
         results.querySelector('[data-filter][aria-current]')
       current.focus({ preventScroll: true })
     } else if (mode === 'replace') history.replaceState(null, '', url)
-    else if (quiet && match) results.querySelector('[data-match="' + CSS.escape(match) + '"]')?.closest('a')?.focus({ preventScroll: true })
   } catch (error) {
     if (!request.signal.aborted && !quiet) {
       list.removeAttribute('aria-busy')

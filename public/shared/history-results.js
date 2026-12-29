@@ -3,10 +3,6 @@ import { t, english } from './locale.js'
 
 const tr = (zh, en) => english ? en : zh
 let mode = 'auto'
-try { mode = localStorage.getItem('arena.results') || mode } catch {}
-window.addEventListener('pageshow', event => {
-  if (event.persisted) document.querySelector('.result-mode')?.dispatchEvent(new Event('change'))
-})
 const originals = new WeakMap()
 
 function stats(game, p, rank, culprit) {
@@ -67,6 +63,7 @@ function reveal(lineup, game, match) {
 }
 
 export function setupResults(root, modelIcons) {
+  try { mode = localStorage.getItem('arena.results') || mode } catch {}
   const columns = root.querySelector('.columns')
   if (!columns) return
   const picker = document.createElement('select')

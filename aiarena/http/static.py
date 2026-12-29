@@ -59,7 +59,12 @@ def sitemap(request):
 
 def history(request, role, page, url):
     anonymous = request.anonymous(role)
-    actor = None if anonymous else rooms_api.room_actor(request, role)
+    fragment = request.headers.get("X-Arena-Fragment")
+    if fragment == "restore":
+        account, member = lobby.viewer(request, anonymous)
+        actor = "owner" if role == "owner" else member["id"] if member else None
+    else:
+        actor = None if anonymous else rooms_api.room_actor(request, role)
 
     def history_matches(game, *, limit=None):
         flags = request.app.sources[game].status
@@ -69,9 +74,14 @@ def history(request, role, page, url):
         records = request.app.private_rooms.room_history(game, request, actor)
         return public.with_private(history_store.private_matches(game, records)) if records else public
 
-    if request.headers.get("X-Arena-Fragment") == "results":
+    if fragment in ("results", "restore"):
         content = arena_pages.history_content(page[0], url.query, history_matches,
                                               fragment=True, spectator=role != "owner")
+        if fragment == "restore":
+            return request.send(
+                dict(results=content, navigation=lobby.navigation(request, role, account), private=not anonymous),
+                cache="private, no-store", compress=True,
+            )
         return request.send(
             content.encode(),
             mime="text/html; charset=utf-8",
@@ -100,6 +110,10 @@ def history(request, role, page, url):
 def render(request, role, page, url):
     if page[1] == "/rooms":
         anonymous = request.anonymous(role)
+        # The plain signed-in shell contains no account or room records. A browser
+        # may restore its layout, but must revalidate HTTP loads. The index and
+        # all private history stay no-store, as do invites and direct actions.
+        shell = not anonymous and not url.query
         return request.send(
             arena_pages.render(
                 *page,
@@ -111,7 +125,7 @@ def render(request, role, page, url):
                 save_data=request.headers.get("Save-Data") == "on",
             ),
             mime="text/html; charset=utf-8",
-            cache="private, no-store",
+            cache="private, no-cache, must-revalidate" if shell else "private, no-store",
             compress=True,
             snapshot=anonymous and not url.query,
             edge_ttl=GUEST_SHELL_TTL if anonymous else 0,

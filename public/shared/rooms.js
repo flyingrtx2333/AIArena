@@ -1,6 +1,6 @@
 import { initialRoomIndex, roomRequest as rooms } from './room-api.js'
 import { avatarStyle } from './avatars.js'
-import { guestNavigation, revealCovers, startNavigation } from './navigation.js'
+import { guestNavigation, loadSummary, restoreList, revealCovers, startNavigation } from './navigation.js'
 import { english, localPath, t } from './locale.js'
 import { games as icons } from './game-icons.js'
 import { escHtml as esc } from './model-text.js'
@@ -189,6 +189,7 @@ function roomTime(seconds) {
 
 function renderRooms(list) {
   const choose = params.get('choose')
+  if (choose) $('hall-mine-title').textContent = t('我的房间')
   if (choose && list.some(r => r.game === choose)) {
     list = list.filter(r => r.game === choose)
     $('hall-mine-title').innerHTML = t('选择要返回的房间') + ' <a href="' + localPath('/rooms#lobby') + '">' + t('全部房间') + '</a>'
@@ -278,6 +279,8 @@ function renderGames(index) {
 function render(index) {
   renderRooms(index.rooms)
   if (!$('room-games').childElementCount) renderGames(index)
+  $('room-last')?.remove()
+  $('room-quick')?.remove()
   const recent = Object.entries(index.previous || {}).filter(([key]) => index.games[key])
   if (recent.length) {
     const bar = document.createElement('div')
@@ -302,7 +305,7 @@ function render(index) {
     }
   }
   revealCovers($('room-games'))
-  $('hall-create').querySelector('.room-loading').remove()
+  $('hall-create').querySelector('.room-loading')?.remove()
   $('hall-create').removeAttribute('aria-busy')
   $('room-games').onclick = event => {
     const button = event.target.closest('button[data-game]')
@@ -332,8 +335,23 @@ async function createRoom(button, index, quick) {
   }
 }
 
+function completeHall(index, summary) {
+  if (summary?.account?.avatar) {
+    for (const face of $('room-list').querySelectorAll('[data-own-avatar]')) {
+      face.style.cssText = avatarStyle(summary.account.avatar)
+      face.textContent = ''
+    }
+  }
+  if (!index.owner && summary?.can_login) {
+    for (const button of $('room-games').querySelectorAll('button')) button.disabled = false
+  }
+}
+
 async function openHall() {
-  const navigation = startNavigation()
+  const preload = $('room-index') && initialRoomIndex()
+  // Older servers return only the index. Keep account access on an index error too.
+  const navigation = startNavigation(preload?.then(index => index.navigation, () => null)
+    .then(data => data || loadSummary('navigation')))
   let message = ''
   if (params.has('id')) {
     try {
@@ -345,7 +363,7 @@ async function openHall() {
   }
   const index = guestNavigation?.games
     ? { owner: false, rooms: [], games: guestNavigation.games }
-    : await initialRoomIndex()
+    : await (preload || initialRoomIndex())
   const game = params.get('game') || hash.get('create')
   // A signed-in host must always be able to reach the creation controls.
   if (!index.owner && index.rooms.length === 1 && index.rooms[0].phase === 'playing' && !location.hash && !location.search)
@@ -358,24 +376,23 @@ async function openHall() {
   status.textContent = message
   status.hidden = !message
   const summary = await navigation
-  // Older servers omit the host avatar. Never block the room list on account data.
-  if (summary?.account?.avatar) {
-    for (const face of $('room-list').querySelectorAll('[data-own-avatar]')) {
-      face.style.cssText = avatarStyle(summary.account.avatar)
-      face.textContent = ''
-    }
-  }
-  if (!index.owner && summary?.can_login) {
-    for (const button of $('room-games').querySelectorAll('button')) button.disabled = false
-  }
+  completeHall(index, summary)
   if (!summary && !index.owner && !message) {
     status.innerHTML = `<a href="">${t('未连接')} · ${t('重新加载')}</a>`
     status.hidden = false
   }
 }
 
-window.addEventListener('pageshow', event => {
-  if (event.persisted) location.reload()
+restoreList(async signal => {
+  const response = await fetch('/api/rooms/index?navigation=1', { cache: 'no-store', signal })
+  if (!response.ok) throw Error(response.status)
+  return response.json()
+}, index => {
+  // A restored page must never replay an invite, quick start or create action.
+  render(index)
+  completeHall(index, index.navigation)
+  $('hall-create').hidden = false
+  status.hidden = true
 })
 
 openHall().catch(() => {

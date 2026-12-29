@@ -719,10 +719,14 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         "<!--locale-->", _switch(lang, _page_path(route, match, page))
     )
     if "<!--navigation-data-->" in template:
-        nav = (f'<script type="application/json" id="guest-navigation">{_json(guest)}</script>'
-               if guest is not None else '<link rel="preload" as="fetch" crossorigin href="/api/hub/navigation">')
         if route == "/rooms" and "id" not in params and not (guest and "games" in guest):
-            nav = '<link id="room-index" rel="preload" as="fetch" crossorigin href="/api/rooms/index">' + nav
+            nav = '<link id="room-index" rel="preload" as="fetch" crossorigin href="/api/rooms/index?navigation=1">'
+        elif guest is not None:
+            if route == "/history" and not public_history:
+                guest = dict(guest, privateRooms=True)
+            nav = f'<script type="application/json" id="guest-navigation">{_json(guest)}</script>'
+        else:
+            nav = '<link rel="preload" as="fetch" crossorigin href="/api/hub/navigation">'
         template = template.replace("<!--navigation-data-->", nav)
     if shell_route == "/watch":
         return finish(_watch(template, film, films, lang, discussion))

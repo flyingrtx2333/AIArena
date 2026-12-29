@@ -7,6 +7,17 @@ function hold() {
   return { wait, release }
 }
 
+// Playwright disables the back/forward cache by default. Drive its two
+// persisted events explicitly, including the interval before revalidation.
+async function restore(page, selector) {
+  return page.evaluate(selector => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    const visibility = getComputedStyle(document.querySelector(selector)).visibility
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    return visibility
+  }, selector)
+}
+
 async function checkPublicPages(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' })
   page.setDefaultTimeout(6000)
@@ -73,6 +84,13 @@ async function checkPublicPages(browser, origin) {
     await page.waitForURL(url => url.searchParams.get('game') === 'tank')
     assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),
       { q: 'latest', status: 'paused', category: 'action', game: 'tank' })
+    const filtered = page.url()
+    await page.waitForSelector('#btn-leaderboard:enabled')
+    const restored = page.waitForResponse(r => r.url() === filtered && r.request().headers()['x-arena-fragment'] === 'restore')
+    assert.equal(await restore(page, '#results'), 'visible')
+    await restored
+    assert.equal(page.url(), filtered)
+    assert.equal(await page.inputValue('#search'), 'latest')
     await page.click('.refine .reset')
     await page.waitForURL('**/history')
     assert.equal(await page.inputValue('#search'), '')
@@ -191,11 +209,13 @@ module.exports = async function checkLoading(browser, origin) {
     })
     await page.route('**/api/films/covers/' + film.cover, route => route.fulfill(image))
     const roomRequests = []
-    await page.route(/\/api\/rooms(?:\/index)?$/, async route => {
-      roomRequests.push(new URL(route.request().url()).pathname)
+    await page.route(/\/api\/rooms(?:\/index(?:\?navigation=1)?)?$/, async route => {
+      const url = new URL(route.request().url())
+      roomRequests.push(url.pathname + url.search)
       if (summary.account.member) await rooms.wait
       const room = { game: 'mafia', title: '狼人杀', phase: 'lobby', host: true }
-      await route.fulfill({json: {rooms: [1,2,3].map(id => ({...room, id})), games: {mafia: {title: room.title, sizes: [6,8]}}}})
+      await route.fulfill({json: {rooms: [1,2,3].map(id => ({...room, id})), games: {mafia: {title: room.title, sizes: [6,8]}},
+        navigation: url.search ? summary : undefined}})
     })
 
     await page.goto(origin + '/history')
@@ -271,16 +291,22 @@ module.exports = async function checkLoading(browser, origin) {
     summary.account = { ...owner, member: true, created: 1700000000, devices: 1, email: 'test@example.test' }
     summary.spectator = true
     roomRequests.length = 0
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === '/api/hub/navigation') roomRequests.push('/api/hub/navigation')
+    })
     await page.goto(origin + '/rooms#lobby')
     await page.waitForSelector('.room-loading .ar-skeleton')
     await page.click('#join-room')
     await page.click('#join-dialog .dismiss')
     rooms.release()
     await page.waitForSelector('#room-list a')
-    assert.deepEqual(roomRequests, ['/api/rooms/index'])
-    assert.equal(await page.isVisible('#account'), false)
-    navigation.release()
     await page.waitForSelector('#account:visible')
+    assert.deepEqual(roomRequests, ['/api/rooms/index?navigation=1'])
+    navigation.release()
+    assert.equal(await restore(page, '#hall-mine'), 'hidden')
+    await page.waitForSelector('#room-list a')
+    assert.deepEqual(roomRequests, Array(2).fill('/api/rooms/index?navigation=1'))
+    assert.equal(await page.evaluate(() => document.body.inert), false)
     const waiting = hold()
     delayed.push(waiting)
     await page.route('**/api/rooms', async route => { await waiting.wait; await route.fallback() })

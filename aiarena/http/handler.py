@@ -30,7 +30,7 @@ class HTTP(ResponseHandler):
                 "Origin" in self.headers and not access.same_origin(self)
             ):
                 return self.send({}, 403)
-            return rooms.action(self, role, {"action": "index"})
+            return rooms.action(self, role, {"action": "index"}, with_navigation=url.query == "navigation=1")
         if raw_path == "/api/voice":
             game = parse_qs(url.query).get("game", [""])[0]
             return self.send(voice.availability(self, game), cache="no-store")

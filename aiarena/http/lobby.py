@@ -147,38 +147,47 @@ def get(request, role, name, url):
     return request.send({}, 404)
 
 
-def summary(request, role, name):
+def viewer(request, anonymous):
+    """Resolve the private membership and its public-facing account together."""
+    if anonymous:
+        return None, None
     access = request.server.access
-    anonymous = request.anonymous(role)
-    account = None if anonymous else access.profile(request)
-    member = None if anonymous or account else request.server.players.profile(access, request)
+    account = access.profile(request)
+    member = None if account else request.server.players.profile(access, request)
     if member:
         account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
     elif account and not account["setup"]:
         account.update(request.server.players.owner_profile() or {})
-    can_host = role == "owner" or bool(member)
+    return account, member
+
+
+def navigation(request, role, account):
+    # No game locks, archives, leaderboards, film catalog or room history.
     catalog = CATALOG if role == "owner" else PLAYER_CATALOG
-    if name == "api/hub/navigation":
-        # No game locks, archives, leaderboards, film catalog or room history.
-        catalog = [
+    return dict(
+        account=account,
+        spectator=role != "owner",
+        can_login=request.server.access.audience(request) == "login",
+        canCreateRooms=role == "owner" or bool(account and account.get("member")),
+        roomGames=list(rooms.GAMES if role == "owner" else player_games(rooms.GAMES)),
+        mailReady=bool(request.server.players.mail.config),
+        catalog=[
             {k: g[k] for k in ("id", "title", "route", "status") if k in g}
             for g in catalog
             if g["id"] in request.app.sources
-        ]
-        return request.send(
-            dict(
-                account=account,
-                spectator=role != "owner",
-                can_login=access.audience(request) == "login",
-                canCreateRooms=can_host,
-                roomGames=list(rooms.GAMES if role == "owner" else player_games(rooms.GAMES)),
-                mailReady=bool(request.server.players.mail.config),
-                catalog=catalog,
-                models=MODELS.copy() if role == "owner" else {},
-                profiles=connections.public() if role == "owner" else {},
-            ),
-            compress=True,
-        )
+        ],
+        models=MODELS.copy() if role == "owner" else {},
+        profiles=connections.public() if role == "owner" else {},
+    )
+
+
+def summary(request, role, name):
+    anonymous = request.anonymous(role)
+    account, member = viewer(request, anonymous)
+    if name == "api/hub/navigation":
+        return request.send(navigation(request, role, account), compress=True)
+    can_host = role == "owner" or bool(member)
+    catalog = CATALOG if role == "owner" else PLAYER_CATALOG
     archives, live, board, timings = request.app.lobby_summary(guest=anonymous)
     started = time.monotonic()
     shared = lobby_shared(request, role, live)

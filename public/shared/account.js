@@ -180,6 +180,12 @@ function smtpPanel({ settings: s, today, recent }) {
   </div>`
 }
 
+export function refreshCreditBadge() {
+  api('member/credits', {}).then(w => {
+    if (!$('login').open) creditBadge($('account'), w)
+  }).catch(() => {})
+}
+
 export function account(summary, loadNavigation) {
   const button = $('account'),
     dialog = $('login'),
@@ -211,7 +217,7 @@ export function account(summary, loadNavigation) {
   updateIdentity()
   if (profile?.member) {
     dialog.classList.add('member-center')
-    api('member/credits', {}).then(w => { if (!dialog.open) creditBadge(button, w) }).catch(() => {})
+    refreshCreditBadge()
   }
   if (ownerView) {
     dialog.classList.add('owner-center')
