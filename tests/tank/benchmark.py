@@ -3,7 +3,7 @@
 import statistics
 import time
 
-from games.tank import physics, radar, ricochet
+from games.tank import physics, prompts, ricochet
 from games.tank.bots import solver
 
 
@@ -36,8 +36,7 @@ def timings(fn, repeats=11):
 def benchmark():
     state = melee()
     for label, fn in [
-        ("observe x4", lambda: [radar.observe(state, s) for s in state["seats"]]),
-        ("return_arcs x4", lambda: [radar.return_arcs(state, s, 31) for s in state["seats"]]),
+        ("prompt x4", lambda: [prompts.build_prompts(state, s) for s in state["seats"]]),
         ("turn_options x1", lambda: solver.turn_options(state)),
     ]:
         samples = timings(fn)

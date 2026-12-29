@@ -32,46 +32,23 @@ class InterceptionTests(unittest.TestCase):
             orders = dict.fromkeys(state["seats"], STAY)
             _, events = ricochet.step(state, dict(orders, A=SHOOT, B=enemy))
             self.assertEqual([(e["seat"], e["tick"]) for e in events], [(target, at)])
-        warning = ricochet.action_warning(state, "A", SHOOT)
         self.assertEqual(state, saved)
-        self.assertIn("自伤预警", warning)
-        self.assertIn("未被拦截", warning)
-        self.assertIn(f"第{tick}/80步", warning)
-        return warning
 
     def test_old_shell_after_apparent_win(self):
         state = duel()
         state.update(serial=1, shells=[returning(1.27, 4)])
-        self.assertIn("旧弹", self.assert_conditional_hit(state, 38))
+        self.assert_conditional_hit(state, 38)
 
     def test_fresh_round_rebounds_if_target_dodges(self):
         state = duel()
         state["walls"].append([4, 2, 4, 6])
-        self.assertIn("(3.92,4.00)反弹", self.assert_conditional_hit(state, 65))
+        self.assert_conditional_hit(state, 65)
 
     def test_interception_without_early_win(self):
         state = ricochet.create(1, list("ABCD"), 80)
         state["walls"] = duel()["walls"] + [[4, 2, 4, 6]]
         state["tanks"].update(duel()["tanks"])
         self.assert_conditional_hit(state, 65)
-
-    def test_safe_shot_does_not_trigger_review(self):
-        self.assertEqual(ricochet.action_warning(duel(), "A", SHOOT), "")
-
-    def test_model_can_revise_after_conditional_warning(self):
-        state = duel()
-        state["walls"].append([4, 2, 4, 6])
-        replies = [(json.dumps(dict(fire=fire, aim=0, move=-1)), {}) for fire in (True, False)]
-        rows = []
-        with (patch.object(ai.connections, "token_for", return_value=""),
-              patch.object(ai.connections, "chat", side_effect=replies) as chat):
-            result = ai._decide_seat(state, "A", "demo|test",
-                                     on_attempt=lambda _, row: rows.append(row))
-        self.assertEqual(chat.call_count, 2)
-        warning = json.loads(rows[0]["response"])["action_warning"]
-        self.assertIn("第65/80步", warning)
-        self.assertIn(warning, chat.call_args.kwargs["messages"][-1]["content"])
-        self.assertFalse(result["action"]["fire"])
 
 
 class LiveRules(unittest.TestCase):
@@ -124,4 +101,4 @@ class SavedOrders(unittest.TestCase):
             self.assertEqual(chat.call_count, 2)
         row = next(c for c in manager.calls(mid) if c["seat"] == "A")
         self.assertEqual((row["model"], row["cast_model"]), ("demo|new", replacement))
-        self.assertNotIn("A", manager._pending(mid, 1, {"A": original}))
+        self.assertNotIn("A", manager._resume_calls(mid, 1, {"A": original})[0])

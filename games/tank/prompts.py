@@ -4,13 +4,11 @@ import math
 import re
 
 from aiarena.cast import expressions
-from games.tank import radar
 from games.tank.physics import (
     HIT_R,
     MOVE_DIST,
     SHELL_R,
     TANK_R,
-    arena_obstacles,
     bearing,
     heading,
     reach,
@@ -19,7 +17,7 @@ from games.tank.physics import (
 
 _ROLE = "你操控一辆坦克，目标击毁对手并存活。到回合上限仍有多辆车存活则平局。直接出招。"
 _RULES = (
-    "一击淘汰。各车从起点同时开火，车弹同步移动。炮弹可跨回合飞行，碰墙反弹可自伤，车遇墙滑行。"
+    "一击淘汰。各车从起点同时开火，车弹同步移动。炮弹跨回合保持原速，反弹前不伤发射者，反弹后可自伤，车遇墙滑行。"
     "左上原点，右0°下90°左180°上270°顺时针。"
 )
 _CONTROLS = "移动角move与炮口角aim独立，均为0至359的整数，move=-1原地。fire决定是否开火。"
@@ -56,22 +54,43 @@ def direct_action(args):
     }
 
 
-def _wall_map(walls):
-    """Group collinear segments without closing gaps or dropping outer walls."""
-    horizontal, vertical = {}, {}
-    for x, y, u, v in walls:
+def _ascii_map(st):
+    """Draw walls on tile edges. Four seats can share a cell without hiding a wall."""
+    width, height = st["width"], st["height"]
+    grid = [[" "] * (width * 5 + 1) for _ in range(height * 2 + 1)]
+    for x, y, u, v in st["walls"]:
+        left, right = sorted((5 * x, 5 * u))
+        top, bottom = sorted((2 * y, 2 * v))
         if y == v:
-            horizontal.setdefault(y, []).append((min(x, u), max(x, u)))
+            for i in range(left, right + 1):
+                grid[top][i] = "+" if i % 5 == 0 else "-"
         else:
-            vertical.setdefault(x, []).append((min(y, v), max(y, v)))
+            for j in range(top, bottom + 1):
+                grid[j][left] = "+" if j % 2 == 0 else "|"
 
-    def spans(groups):
-        return " ".join(
-            f"{axis}[" + ",".join(f"{lo}-{hi}" for lo, hi in sorted(parts)) + "]"
-            for axis, parts in sorted(groups.items())
-        ) or "无"
+    cells = {}
+    for seat, tank in st["tanks"].items():
+        if tank["alive"]:
+            cell = int(tank["x"]), int(tank["y"])
+            cells[cell] = cells.get(cell, "") + seat
+    for (x, y), seats in cells.items():
+        grid[2 * y + 1][5 * x + 1:5 * x + 5] = seats.center(4)
 
-    return f"横墙段 y[x范围] {spans(horizontal)}\n竖墙段 x[y范围] {spans(vertical)}"
+    lines = ["y\\x " + "".join(f"{i:<5}" for i in range(width + 1)).rstrip()]
+    for j, row in enumerate(grid):
+        label = f"{j // 2:>3} " if j % 2 == 0 else "    "
+        lines.append(label + "".join(row).rstrip())
+    return "\n".join(lines)
+
+
+def _shells(shells):
+    if not shells:
+        return "无在途弹"
+    lines = ["在途弹 车#弹号 x,y vx,vy(格/回合) 已反弹次数"]
+    for b in shells:
+        lines.append(f"{b['owner']}#{b['id']} {b['x']:.3f},{b['y']:.3f} "
+                     f"{b['vx']:.3f},{b['vy']:.3f} {b['bounces']}")
+    return "\n".join(lines)
 
 
 def _screened(a, b, walls):
@@ -124,24 +143,23 @@ def turn_report(frame):
     return f"第{frame['turn']}回合 " + " | ".join(parts)
 
 
-def build_prompts(st, seat, *, protocol="tool", scan=None, arena=None):
-    """Every model and retry sees the same battlefield for a given seat."""
+def build_prompts(st, seat, *, protocol="tool"):
+    """Every model and retry sees the same public battlefield for a given seat."""
     me = st["tanks"][seat]
-    arena = arena or arena_obstacles(st)
-    scan = scan or radar.observe(st, seat, arena=arena)
     limit = st.get("max_bounces")
     bounce_rule = "反弹不限" if limit is None else f"最多反弹{limit}次"
     lines = [
         f"场地{st['width']}×{st['height']}，每回合移动{MOVE_DIST}，{bounce_rule}",
         f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
-        _wall_map(st["walls"]),
+        "【ASCII 地图】横向x，纵向y。- 和 | 是墙，+ 是墙端或接点，字母标所在格，坐标以数值为准。",
+        _ascii_map(st),
     ]
     if st.get("recent_report"):
         lines.append("【已结算战报】起点→终点，#弹号@开火角\n" + st["recent_report"])
     lines.extend((
         f"【对局程序·第{st['turn'] + 1}回合】上限{st['max_turns']}，新弹速度{shell_speed(st):g}",
-        f"我({seat}) {me['x']:.2f},{me['y']:.2f}{_motion(me)} "
-        f"炮口{me['angle']}° {radar.clearance(st, seat, arena=arena)}",
+        f"我({seat}) {me['x']:.3f},{me['y']:.3f}{_motion(me)} "
+        f"炮口{me['angle']}°",
     ))
     for s, t in st["tanks"].items():
         if s == seat or not t["alive"]:
@@ -156,12 +174,9 @@ def build_prompts(st, seat, *, protocol="tool", scan=None, arena=None):
                 change = f"（上轮{'拉近' if before > gap else '拉远'}{abs(before - gap):.2f}）"
         out_of_range = "，本回合新弹够不到" if gap > reach(st) else ""
         sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
-        lines.append(f"敌({s}) {t['x']:.2f},{t['y']:.2f}{_motion(t)} 炮口{t['angle']}° "
+        lines.append(f"敌({s}) {t['x']:.3f},{t['y']:.3f}{_motion(t)} 炮口{t['angle']}° "
                      f"相距{gap:.2f}{change} 我看敌方位{bearing(dx, dy)}° 车心连线{sight}{out_of_range}")
-    arcs = radar.return_arcs(st, seat, None, arena=arena)
-    if arcs:
-        lines.append(f"原地开火时，aim={arcs}°会反弹回自己(未计拦截，移动后范围会变)")
-    lines.append(scan.describe())
+    lines.append(_shells(st["shells"]))
     return JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT, "\n".join(lines)
 
 
@@ -184,25 +199,6 @@ def repair_hint(tools):
     return repair + "move 为 -1 或 0 至 359 的整数，aim 为 0 至 359 的整数，fire 为布尔值。"
 
 
-def review_hint(warning, previous, reviews):
-    if not warning or not reviews:
-        return warning
-    prior = ""
-    if previous:
-        move, aim = previous
-        shot = "停火" if aim is None else f"aim={aim}°开火"
-        prior = f"上次已预警move={-1 if move is None else move}、{shot}。"
-    return f"最后一次复核。{prior}{warning}"
-
-
-def resume_notice(warning, interruption):
-    return f"\n【对局程序】继续同一回合。{warning}{interruption}只提交最终动作。"
-
-
-def retry_notice(warning, truncated):
+def retry_notice(truncated):
     reason = "被截断" if truncated else "为空"
-    return f"\n【对局程序】{warning}上次回复{reason}，直接提交动作即可。"
-
-
-def confirm_hint(warning):
-    return warning + "请核对风险，重新提交一次最终动作。"
+    return f"\n【对局程序】上次回复{reason}，直接提交动作即可。"
