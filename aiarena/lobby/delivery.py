@@ -18,7 +18,7 @@ ROOT = assets.ROOT
 PACK = ROOT.parent / "tools/web/pack.cjs"
 SCRIPT = re.compile(r'<script type="module" src="(/[\w./-]+\.js)"')
 STYLE = re.compile(r'<link rel="stylesheet" href="(/[\w./-]+\.css)"\s*/?>')
-NAV_DIALOGS = ("/shared/arena.css", "/shared/account.css")
+NAV_DIALOGS = ("/shared/arena-controls.css", "/shared/account.css")
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,7 @@ def prepare_page(template, data, sheets):
     if groups[0] == NAV_DIALOGS:
         css = sheets[NAV_DIALOGS]
         # Paint the navigation and first screen without waiting for the
-        # shared game shell, account dialogs and model editor.
+        # account dialogs and model editor.
         critical = data["files"][sheets[groups[1]]]
         style = (f'<link rel="stylesheet" href="{css}" media="print" id="arena-dialogs">'
                  f'<style>{critical}</style>')
@@ -114,7 +114,7 @@ def style_groups(template):
     styles = tuple(STYLE.findall(template))
     if "/shared/navigation.css" in styles:
         critical = tuple(path for path in styles if path not in NAV_DIALOGS)
-        return NAV_DIALOGS, ("/shared/base.css", *critical)
+        return NAV_DIALOGS, critical
     # Keep the shared game shell cacheable when switching games.
     if styles[:1] == ("/shared/arena.css",) and len(styles) > 1:
         return styles[:1], styles[1:]

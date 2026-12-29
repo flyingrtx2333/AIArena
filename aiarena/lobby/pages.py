@@ -336,7 +336,20 @@ def _switch(lang, route):
         </button><div id="arena-languages" popover="auto" translate="no">{"".join(links)}</div>"""
 
 
-def _lobby_games(template, lang, spectator):
+def _game_preview(key, save_data):
+    base = f"/game-previews/{key}"
+    if save_data:
+        source = f'src="{base}-128.webp"'
+    else:
+        width = 576 if key == "mystery" else 288
+        # Lazy images use their laid-out width. Older browsers use the grid breakpoints.
+        source = (f'src="{base}.webp" srcset="{base}-128.webp 128w, {base}-224.webp 224w, '
+                  f'{base}.webp {width}w" sizes="auto, (max-width: 720px) 24vw, (max-width: 1079px) 11vw, 7.3vw"')
+    return (f'<img {source} alt="" width="288" height="180" '
+            'loading="lazy" decoding="async" fetchpriority="low">')
+
+
+def _lobby_games(template, lang, spectator, save_data):
     """Render the curated switcher and a crawlable directory, with featured games first."""
     def label(text):
         return escape(EN.get(text, text) if lang == "en" else text)
@@ -362,8 +375,7 @@ def _lobby_games(template, lang, spectator):
             badge = f'<small>{label(reason)}</small>'
         cards.append(
             f'<a data-game="{key}" {action}><span class="game-art">'
-            f'<img src="/game-previews/{key}.webp" alt="" width="288" height="180" '
-            f'loading="lazy" decoding="async" fetchpriority="low">{badge}</span>{title}</a>'
+            f'{_game_preview(key, save_data)}{badge}</span>{title}</a>'
         )
     return template.replace("<!--featured-->", "".join(tabs)).replace("<!--directory-->", "".join(cards))
 
@@ -421,8 +433,9 @@ ROOM_COVER_SIZES = ("(max-width: 620px) min(36vw, 158px), "
 
 
 def _room_cover(game, *, preload=False, save_data=False):
-    src = f"/shared/compact/room-{game}.webp"
-    srcset = f"{src} 480w, /shared/room-{game}.webp 840w"
+    small = f"/shared/compact/room-{game}-240.webp"
+    src = small if save_data else f"/shared/compact/room-{game}.webp"
+    srcset = f"{small} 240w, {src} 480w, /shared/room-{game}.webp 840w"
     if preload:
         return (f'<link id="cover-{game}" rel="preload" as="image" href="{src}" '
                 f'imagesrcset="{srcset}" imagesizes="{ROOM_COVER_SIZES}" fetchpriority="low">')
@@ -687,7 +700,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         template = template.replace('class="hub-search"', 'class="hub-search" id="history-query"', 1)
         return finish(template.replace("<!--history-->", content))
     if route == "/":
-        template = _lobby_games(template, lang, spectator)
+        template = _lobby_games(template, lang, spectator, save_data)
         if home is not None:
             rows, films, payload = home
             template = template.replace("<!--summary-->", "")

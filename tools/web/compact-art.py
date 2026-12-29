@@ -10,6 +10,14 @@ def encode(source, target, size, quality):
          str(source), "-o", str(target)], check=True)
 
 
+def encode_previews(folder):
+    for source in sorted(folder.glob("*.webp")):
+        if source.stem.endswith(("-128", "-224")):
+            continue
+        for width in (128, 224):
+            encode(source, source.with_stem(f"{source.stem}-{width}"), (width, 0), 84)
+
+
 def encode_sprites(folder):
     for source in sorted(folder.glob("*.webp")):
         info = check_output(["webpinfo", str(source)], text=True)
@@ -19,8 +27,11 @@ def encode_sprites(folder):
 
 if __name__ == "__main__":
     games = Path(__file__).resolve().parents[2] / "public/games"
+    encode_previews(games.parent / "game-previews")
     for source in sorted((games.parent / "shared").glob("room-*.webp")):
-        encode(source, source.parent / "compact" / source.name, (480, 0), 84)
+        compact = source.parent / "compact"
+        encode(source, compact / f"{source.stem}-240.webp", (240, 0), 84)
+        encode(source, compact / source.name, (480, 0), 84)
     encode_sprites(games / "bubble/cast")
     encode(games / "strike/harbor.png", games / "strike/harbor.webp", (0, 810), 89)
     encode(games / "tycoon/tiles.webp", games / "tycoon/compact/tiles.webp", (768, 768), 88)

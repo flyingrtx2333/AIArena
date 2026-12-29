@@ -266,7 +266,7 @@ function renderGames(index) {
     const label = index.owner ? '新建房间' : '登录后创建'
     // Reuse the preload's exact selection, including on high-density displays.
     const cover = $('cover-' + game) || document.querySelector(`link[href="/shared/room-${game}.webp"]`)
-    const src = cover?.href || `/shared/compact/room-${game}.webp`
+    const src = cover?.href || `/shared/compact/room-${game}-240.webp`
     const responsive = cover?.imageSrcset ? `srcset="${cover.imageSrcset}" sizes="${cover.imageSizes}"` : ''
     const body = `<img ${responsive} src="${src}" alt="" width="840" height="496">
       <span class="room-caption"><strong>${esc(t(info.title))}</strong>

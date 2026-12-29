@@ -19,9 +19,9 @@ async function checkPublicPages(browser, origin) {
       await script.wait
       await r.continue()
     })
-    await page.goto(origin + '/', { waitUntil: 'commit' })
+    await page.goto(origin + '/#game=tetris', { waitUntil: 'commit' })
     await page.waitForSelector('#scene-loading')
-    assert.equal(await page.getAttribute('#all-games [data-game=starorbit]', 'href'), '/games/starorbit')
+    assert.equal(await page.getAttribute('#all-games [data-game=tank]', 'href'), '/games/tank')
     await page.waitForFunction(() => getComputedStyle(document.querySelector('#scene-loading'), '::after').animationName !== 'none')
     const title = page.locator('#hero-title')
     const initial = await title.boundingBox()
@@ -78,8 +78,8 @@ async function checkPublicPages(browser, origin) {
     assert.equal(await page.inputValue('#search'), '')
     assert.equal(await page.locator('.refine .selected').count(), 0)
     await page.mouse.move(0, 0) // Keep the pointer off the next page's animated covers.
-    await page.route('**/shared/**/room-mafia.webp', async r => { await cover.wait; await r.continue() })
-    await page.route('**/shared/**/room-junqi.webp', r => r.fulfill({ status: 404 }))
+    await page.route('**/shared/**/room-mafia-240.webp', async r => { await cover.wait; await r.continue() })
+    await page.route('**/shared/**/room-junqi-240.webp', r => r.fulfill({ status: 404 }))
     await page.route(/\/(?:shared\/rooms|_assets\/app-[A-Z0-9]+)\.js$/, async r => {
       await hall.wait
       await r.continue()
@@ -100,7 +100,7 @@ async function checkPublicPages(browser, origin) {
     const before = await img.boundingBox()
     cover.release()
     await page.waitForSelector('#room-games .cover-pending', { state: 'detached' })
-    assert.match(await img.evaluate(el => el.currentSrc), /\/compact\/room-mafia\.webp$/)
+    assert.match(await img.evaluate(el => el.currentSrc), /\/compact\/room-mafia-240\.webp$/)
     assert.deepEqual(await img.boundingBox(), before)
     // Without a server preview, a failed catalog request must leave a usable retry.
     await page.route(origin + '/', async route => {

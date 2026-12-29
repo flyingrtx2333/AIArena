@@ -264,6 +264,18 @@ class ArenaPages(unittest.TestCase):
         self.assertIn("<title>狼人杀 · ", self.page("/games/mafia"))
         self.assertIn("<title>Werewolf – ", self.page("/en/games/mafia"))
 
+    def test_responsive_game_previews(self):
+        for lang in ("zh-CN", "en"):
+            lobby = pages.render(lang, "/", "", self.fetch).decode()
+            compact = pages.render(lang, "/", "", self.fetch, save_data=True).decode()
+            for game in pages.CATALOG:
+                base = f'/game-previews/{game["id"]}'
+                self.assertIn(f'src="{base}.webp" srcset="{base}-128.webp 128w, {base}-224.webp 224w, ', lobby)
+                self.assertIn(f'src="{base}-128.webp" alt=""', compact)
+                self.assertNotIn(f'{base}-224.webp', compact)
+                for size in (128, 224):
+                    self.assertTrue((pages.ROOT / f"{base[1:]}-{size}.webp").is_file())
+
     def test_directory_and_legacy_links(self):
         self.assertEqual(pages.page_for("/index.html"), ("zh-CN", "/games/starorbit"))
         self.assertEqual(

@@ -233,6 +233,20 @@ class Packed(unittest.TestCase):
         self.assertIsNone(self.bundle.lookup("/_assets/../games/strike/game.js"))
         self.assertIsNone(self.bundle.lookup("/_assets/private.json"))
 
+    def test_lobby_controls_exclude_game_shell_and_match_dialogs(self):
+        for route in ("/", "/history", "/rooms", "/watch"):
+            html, _ = self.bundle.prepare(route)
+            css = self.bundle.lookup(re.search(r'<link rel="stylesheet" href="([^"]+)"', html)[1])
+            self.assertIn(b".ar-modal-card", css)
+            self.assertIn(b".pm-vendors", css)
+            self.assertIn(b".seat-mini-btn", css)
+            for selector in (b".arena-shell", b"#matches-modal", b"#shared-usage-modal"):
+                self.assertNotIn(selector, css, route)
+        html, _ = self.bundle.prepare("/games/mafia")
+        css = self.bundle.lookup(delivery.STYLE.findall(html)[0])
+        for selector in (b".ar-modal-card", b".arena-shell", b"#matches-modal", b"#shared-usage-modal"):
+            self.assertIn(selector, css)
+
     def test_public_navigation_leaves_the_model_editor_lazy(self):
         for route in ("/", "/history", "/rooms", "/watch"):
             with self.subTest(route=route):
@@ -287,14 +301,19 @@ class Packed(unittest.TestCase):
             return pages.render("zh-CN", "/rooms", query, lambda *args: [],
                                 delivery=self.bundle, **options).decode()
 
-        html = render()
-        covers = re.findall(r'as="image" href="/shared/compact/room-(\w+)\.webp"', html)
+        pattern = r'as="image" href="/shared/compact/room-(\w+)\.webp"'
+        self.assertCountEqual(re.findall(pattern, render()), set(pages.ROOM_GAMES) & set(pages.PLAYER_GAMES))
+        html = render(spectator=False)
+        covers = re.findall(pattern, html)
         self.assertCountEqual(covers, pages.ROOM_GAMES)
         for game in covers:
             original = assets.ROOT / f"shared/room-{game}.webp"
             compact = original.parent / "compact" / original.name
+            small = compact.with_stem(f"{compact.stem}-240")
+            self.assertLess(small.stat().st_size, compact.stat().st_size)
             self.assertLess(compact.stat().st_size, original.stat().st_size)
-            self.assertIn(f'imagesrcset="/shared/compact/{original.name} 480w, /shared/{original.name} 840w"', html)
+            self.assertIn(f'imagesrcset="/shared/compact/{small.name} 240w, /shared/compact/{original.name} 480w, '
+                          f'/shared/{original.name} 840w"', html)
         for markup in (render("game=mafia"), render("id=abc"), render(save_data=True)):
             self.assertNotIn('as="image" href="/shared/compact/room-', markup)
 
