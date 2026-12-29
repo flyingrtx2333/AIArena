@@ -68,7 +68,7 @@ class Recall(unittest.TestCase):
         self.assertEqual(st, recorded)
         req.assert_called_once()
         data = req.call_args.args[1]
-        self.assertIn("第48步吃过玩家", str(data))
+        self.assertIn("第48步吃过队友玩家", str(data))
         self.assertIn("已亮旗", str(data))
         self.assertIn("63", str(data))
         self.assertIn("怎么打呢", str(data))
@@ -114,9 +114,8 @@ class Recall(unittest.TestCase):
         src, moves = next(iter(g.moves(st).items()))
         st, _ = g.step(st, {st["active"]: [src, next(iter(moves))]})
         data = prompt(st, q)
-        self.assertEqual(data["提问时那手"]["进攻方"], "玩家")
-        latest = data["当前最新一手"]
-        self.assertEqual(latest.get("进攻方", latest.get("出手")), "敌甲")
+        self.assertTrue(data["提问时那手"].startswith("第1步队友玩家"))
+        self.assertTrue(data["当前最新一手"].startswith("第2步对手敌甲"))
 
     def test_legacy_encounters_recover_public_roles_for_chat_and_reactions(self):
         st = scenario({})
@@ -133,8 +132,8 @@ class Recall(unittest.TestCase):
         q = message(st, "还敢嘴吗", seat="B")
         prior = prompt(st, q)["此前交锋"]
         self.assertEqual(prior["步"], 77)
-        self.assertEqual(prior["进攻方"], "队友")
-        self.assertEqual(prior["胜方"], "敌甲")
+        self.assertEqual(prior["进攻方"], "你")
+        self.assertEqual(prior["胜方"], "对手敌甲")
         self.assertNotIn("送了", str(prior))
         now = dict(turn=82, seat="B", enemy="C", outcome="失利", reveal=[], out={})
         data = {}
@@ -142,7 +141,7 @@ class Recall(unittest.TestCase):
         self.assertEqual(data["记忆中的交锋（非当前）"], prior)
         self.assertIsInstance(entry["result"], str)
         social.persona.update(book, now, "C", NAMES, MODELS, st["_journal"])
-        self.assertEqual(book["encounters"][0]["result"], prior)
+        self.assertEqual(book["encounters"][0]["result"]["胜方"], "敌甲")
         self.assertEqual(book["encounters"][1]["result"]["胜方"], "队友")
         self.assertNotIn("送了", str(book))
         # If the journal was trimmed, never guess who attacked.
@@ -161,7 +160,7 @@ class Recall(unittest.TestCase):
         data = prompt(st, q)
         self.assertIn("接应", str(data))
         self.assertIn("回防拦截", str(data))
-        self.assertIn("敌乙在玩家家", str(data))
+        self.assertIn("对手敌乙在队友玩家家", str(data))
         for forbidden in ("军长", "司令", "师长", "旅长", "暗号", "秘密约定"):
             self.assertNotIn(forbidden, str(data))
         st["board"][19] = "D军长"
@@ -209,8 +208,8 @@ class Recall(unittest.TestCase):
         self.assertEqual(len(rows), 12)
         self.assertEqual(rows[0][-1], "窗口第一条")
         self.assertEqual(rows[-2][-1], 1)
-        self.assertEqual(rows[-1], [0, "玩家", "队友", "翻旧账"])
-        self.assertEqual(data["引用原话"], [0, "队友", "窗口外的原话"])
+        self.assertEqual(rows[-1], [0, "队友玩家", "你", "翻旧账"])
+        self.assertEqual(data["引用原话"], [0, "你", "窗口外的原话"])
 
     def test_transcript_only_includes_public_fields_and_quotes_by_position(self):
         st = g.create(0)
@@ -221,12 +220,11 @@ class Recall(unittest.TestCase):
         q = message(st, "我看到你都冒汗了", quote="t3")
         data = prompt(st, q)
         self.assertEqual(data[recall.TRANSCRIPT], [
-            [0, "玩家", "全桌", "谁能阻我？我要打败GPT"],
-            [0, "玩家", "全桌", "（开怀）"],
-            [0, "队友", "玩家", "先别笑（心虚）", 1],
-            [0, "玩家", "队友", "我看到你都冒汗了", 3],
+            [0, "队友玩家", "全桌", "谁能阻我？我要打败GPT"],
+            [0, "你", "队友玩家", "先别笑（心虚）", 1],
+            [0, "队友玩家", "你", "我看到你都冒汗了", 2],
         ])
-        self.assertEqual(data["引用原话"], [0, "队友", "先别笑（心虚）"])
+        self.assertEqual(data["引用原话"], [0, "你", "先别笑（心虚）"])
         self.assertNotIn("私有", str(data))
 
     def test_only_social_receives_typed_signals(self):

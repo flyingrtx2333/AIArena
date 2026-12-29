@@ -3,6 +3,40 @@
 from games.junqi import engine as g
 
 
+def perspective(seat, names):
+    return {
+        s: "你" if s == seat else ("队友" if s in g.team(seat) else "对手") + name
+        for s, name in names.items()
+    }
+
+
+def owner(event):
+    return g.SEATS[event["path"][-1] // 30] if event.get("hq") else ""
+
+
+def threat(now, seat):
+    """Opponent who just beat our side or threatened our headquarters."""
+    team = g.team(seat)
+    if now.get("hq") in ("gate", "miss") and owner(now) in team:
+        return now["seat"]
+    if now["outcome"] in ("攻克", "夺旗") and now["enemy"] in team:
+        return now["seat"]
+    if now["outcome"] == "失利" and now["seat"] in team:
+        return now["enemy"]
+    return ""
+
+
+def recalled(result, seat, names):
+    """Label a saved public result for the reader without changing the book."""
+    labels = perspective(seat, names)
+    lookup = {name: labels[s] for s, name in names.items()}
+    actors = {"进攻方", "防守方", "胜方", "败方", "夺旗方", "被夺旗方"}
+    return {
+        key: lookup.get(value, value) if key in actors else value
+        for key, value in result.items()
+    }
+
+
 def role(now, seat, names):
     a, b = now["seat"], now["enemy"]
     if not b:
@@ -56,8 +90,17 @@ def past_result(entry, seat, names, journal):
 
 def focus(data, now, seat, names, models, memory, parent, journal=()):
     """Pick at most one earlier encounter. A direct question takes precedence."""
-    if now["reveal"] or now["out"] or now.get("hq") or data.get("终局"):
+
+    def forget(side):
+        data.pop("对" + names[side] + "的印象", None)
+        data.pop("对" + perspective(seat, names)[side] + "的印象", None)
+
+    special = now["reveal"] or now["out"] or now.get("hq") or data.get("终局")
+    if now["enemy"] or special:
         data.pop("上一刻心情", None)
+    if opponent := threat(now, seat):
+        forget(opponent)
+    if special:
         return
     if not now["enemy"] or seat not in (now["seat"], now["enemy"]):
         return
@@ -76,9 +119,8 @@ def focus(data, now, seat, names, models, memory, parent, journal=()):
         and now["path"][-1] % 30 >= 20
     ):
         data["你刚排除的可能"] = "那颗不是雷"
-    data.pop("上一刻心情", None)
     if lost:
-        data.pop("对" + names[other] + "的印象", None)
+        forget(other)
     if parent or any(
         k in data
         for k in (
@@ -108,11 +150,18 @@ def focus(data, now, seat, names, models, memory, parent, journal=()):
             and e["won"] != ((seat == now["seat"]) == (now["outcome"] == "攻克"))
         ):
             if result := past_result(e, seat, names, journal):
-                data["记忆中的交锋（非当前）"] = result
+                data["记忆中的交锋（非当前）"] = recalled(result, seat, names)
         break
 
 
 def update(memory, now, seat, names, models, journal=()):
+    # Forget contradicted cues even for a silent observer, so the next quiet
+    # move cannot bring back the same stale impression.
+    if now["enemy"] or now.get("hq") or now["out"] or now["reveal"]:
+        memory.pop("mood", None)
+    if (opponent := threat(now, seat)) and opponent in memory.get("people", {}):
+        memory["people"] = memory["people"].copy()
+        del memory["people"][opponent]
     if not now["enemy"] or seat not in (now["seat"], now["enemy"]):
         return
     other = now["enemy"] if now["seat"] == seat else now["seat"]

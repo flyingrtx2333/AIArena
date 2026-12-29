@@ -130,11 +130,9 @@ def _answer(st, models, target, question):
     recent = table.timeline(st)
     data = social.direct_context(st, target, models, names, question, recent)
     cmd, cost = social.request(models[target], data, {}, direct=True)
-    line = expressions.public(cmd)
+    line = social.public_face(cmd, st, target)
     if line:
         line["intensity"] = 1
-    if line.get("expression") == "neutral":
-        line.clear()
     text = social.public_speech(
         cmd,
         speak,

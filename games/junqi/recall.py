@@ -59,8 +59,8 @@ def transcript(data, history, names):
     """Number only visible messages in the window, keeping full history for _thread."""
     recent = []
     for line in reversed(history):
-        if text := _speech(line):
-            recent.append((line, text))
+        if line.get("quip", "").strip():
+            recent.append((line, _speech(line)))
             if len(recent) == CHAT_WINDOW:
                 break
     rows, indices = [], {}
@@ -84,7 +84,7 @@ def _thread(data, history, question, seat, names):
         past.append(row)
     by_id = {key(r): r for r in past}
     parent = by_id.get(question.get("quote"))
-    if parent:
+    if parent and parent.get("quip"):
         data["引用原话"] = [parent["turn"], names[parent["seat"]], _speech(parent)]
     shared = [
         r
@@ -260,8 +260,12 @@ def recent_encounter(state, seat, sender, models):
 def direct(state, seat, models, names, question, history):
     sender = question["seat"]
     ally = sender in g.team(seat)
+    raw_names = names
+    names = persona.perspective(seat, raw_names)
     data = {
-        "你": names[seat],
+        "你": raw_names[seat],
+        "队友": next(raw_names[s] for s in g.team(seat) if s != seat),
+        "对手": [raw_names[s] for s in g.SEATS if s not in g.team(seat)],
         "习惯": table.voice(models[seat]),
         "对方": names[sender],
         "关系": "队友" if ally else "对手",
@@ -275,16 +279,21 @@ def direct(state, seat, models, names, question, history):
     intel = INTEL.search(topic) or asking
     book = state.get("_books", {}).get(seat, {})
     social = book.get("social", {}) if book.get("owner") == models[seat] else {}
-    if social.get("mood") and state["turn"] - social.get("turn", 0) <= 12:
+    now = state["log"][0] if state["log"] else None
+    if (not now or not (now["enemy"] or now.get("hq"))) and (
+        social.get("mood") and state["turn"] - social.get("turn", 0) <= 12
+    ):
         data["心情"] = social["mood"]
     impression = social.get("people", {}).get(sender, {})
-    if impression.get("model") == models[sender]:
+    if impression.get("model") == models[sender] and (
+        not now or persona.threat(now, seat) != sender
+    ):
         data["对他的旧印象，非事实"] = impression["note"]
     if not (intel or link or PIECE.search(topic) or FOLLOW.search(topic)):
         e = recent_encounter(state, seat, sender, models)
         if e and e["turn"] < state["turn"]:
-            if result := persona.past_result(e, seat, names, state.get("_journal", ())):
-                data["此前交锋"] = result
+            if result := persona.past_result(e, seat, raw_names, state.get("_journal", ())):
+                data["此前交锋"] = persona.recalled(result, seat, raw_names)
         return data
 
     view = memory.project(state, seat, models[seat])

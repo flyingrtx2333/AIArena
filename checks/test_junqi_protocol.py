@@ -137,17 +137,14 @@ class Menu(TestCase):
         data, parent, _ = social.context(after, "B", MODELS, [utterance], NAMES)
         self.assertIsNone(parent)
         self.assertNotIn("刚才点名对你说", data)
-        self.assertEqual(data.pop(recall.TRANSCRIPT), [[1, "Kimi", "混元四", "快看我这边"]])
+        self.assertEqual(data.pop(recall.TRANSCRIPT), [[1, "对手Kimi", "对手混元四", "快看我这边"]])
         self.assertNotIn(utterance["quip"], str(data))
         battle = data["本步结果"]
-        self.assertEqual(battle["进攻方"], "Kimi")
-        self.assertEqual(battle["你的身份"], "防守方")
-        self.assertEqual(battle["进攻棋子"], "阵亡")
-        self.assertEqual(battle["防守棋子"], "阵亡")
-        self.assertNotIn("胜方", battle)
+        self.assertIn("对手Kimi和你互换，各损失一子", battle)
+        self.assertNotIn("占优", battle)
         self.assertNotIn("交换中的未知", data)
         self.assertNotIn("接话", data)
-        self.assertEqual(battle["司令阵亡亮旗"], ["Kimi", "Gemini"])
+        self.assertIn("对手Kimi、你司令阵亡亮旗", battle)
 
     def test_joint_attack_is_a_public_event_not_a_private_order(self):
         older = {
@@ -259,7 +256,7 @@ class Menu(TestCase):
             data = {}
             persona.focus(data, later, "A", NAMES, models, book, parent)
             if remember:
-                self.assertEqual(data["记忆中的交锋（非当前）"], stored)
+                self.assertEqual(data["记忆中的交锋（非当前）"]["胜方"], "对手Gemini")
             self.assertEqual("记忆中的交锋（非当前）" in data, remember)
         for i in range(10):
             persona.update(book, dict(now, turn=8 + i), "A", NAMES, MODELS)

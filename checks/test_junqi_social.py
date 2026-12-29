@@ -64,8 +64,8 @@ class Reactions(unittest.TestCase):
 
     def test_cues_follow_the_speakers_side_of_the_public_move(self):
         for defender, expected in (
-            ("B排长", ("win", "lose", "banter")),
-            ("B司令", ("lose", "win", "banter")),
+            ("B排长", ("win", "lose", "win")),
+            ("B司令", ("lose", "win", "lose")),
             ("B旅长", ("banter", "banter", "banter")),
         ):
             st, _ = g.step(scenario({1: defender}), {"A": (0, 1)})
@@ -73,12 +73,12 @@ class Reactions(unittest.TestCase):
                 with self.subTest(defender=defender, seat=seat):
                     data, _, _ = social.context(st, seat, LINEUP, [], g.NAMES)
                     expected_words = slang.sample(
-                        mood, game="junqi", seed=f"1:{seat}:0", k=3
+                        mood, game="junqi", seed=f"1:{seat}:0", k=3, game_only=mood == "lose"
                     )
                     self.assertEqual(data["词风参考"], expected_words)
         st, _ = g.step(scenario({51: "A师长", 56: "B排长", 58: "B旗"}), {"A": (51, 56)})
         self.assertEqual(social._mood(st, "A"), "lose")
-        self.assertEqual(social._mood(st, "B"), "banter")
+        self.assertEqual(social._mood(st, "B"), "lose")
         self.assertEqual(
             social._mood(dict(st, result="联军胜", winner="A,C"), "C"), "win"
         )
@@ -89,15 +89,77 @@ class Reactions(unittest.TestCase):
                 scenario({51: "A师长", 56: "B" + rank, 58: "B旗"}), {"A": (51, 56)}
             )
             data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
-            self.assertEqual(social._direct_mood(st, "B", "A", LINEUP), "banter")
+            self.assertEqual(social._direct_mood(st, "B", "A", LINEUP), "lose")
             self.assertEqual(
-                data["词风参考"], slang.sample("banter", game="junqi", seed="1:B:0")
+                data["词风参考"], slang.sample("lose", game="junqi", game_only=True, seed="1:B:0")
             )
             self.assertNotIn("连胜那颗", data)
             if rank == "排长":
-                self.assertEqual(data["本步结果"]["后果"], "进攻子永锁假本部")
+                self.assertIn("进攻子永锁假本部", data["本步结果"])
             else:
-                self.assertNotIn("后果", data["本步结果"])
+                self.assertNotIn("永锁", data["本步结果"])
+
+    def test_teammate_in_trouble_overrides_stale_mood_on_both_chat_paths(self):
+        names = dict(zip(g.SEATS, ("MiniMax", "Kimi", "Gemini", "玩家")))
+        protective = set(slang.load()["games"]["junqi"]["lose"])
+        self.assertFalse(protective & {"敢不敢碰", "还在嘴硬", "我有说法吧"})
+        for pieces, move, report in (
+            ({20: "B营长"}, (20, 21), "对手Kimi行军，已贴住队友MiniMax本部"),
+            ({20: "B营长", 21: "A排长"}, (20, 21), "对手Kimi吃掉队友MiniMax一子，已贴住"),
+            ({1: "B司令"}, (1, 0), "对手Kimi吃掉队友MiniMax一子（我方吃亏"),
+        ):
+            st = scenario(pieces)
+            st.update(active="B", turn=10)
+            old = {
+                "mood": "幸灾乐祸", "turn": 1,
+                "people": {"B": {"model": LINEUP["B"], "turn": 1, "note": "送分童子"}},
+            }
+            st["_books"] = {"C": {"owner": LINEUP["C"], "social": old}}
+            chat.append(st, {"seat": "A", "to": "C", "quip": "还在乐，看我白给了？"})
+            st, _ = g.step(st, {"B": move})
+            data, _, _ = social.context(st, "C", LINEUP, [], names)
+            self.assertIn(report, data["本步结果"])
+            self.assertIn("本步未亮旗", data["本步结果"])
+            self.assertEqual(data["刚才点名对你说"][0], "队友MiniMax")
+            for sender in ("A", "B"):
+                question = dict(seat=sender, to="C", turn=11, quip="还敢说吗")
+                direct = social.direct_context(st, "C", LINEUP, names, question, [])
+                for prompt in (data, direct):
+                    self.assertNotRegex(str(prompt), "幸灾乐祸|送分童子")
+                    self.assertTrue(set(prompt["词风参考"]) <= protective)
+                    self.assertEqual(len(prompt["词风参考"]), 3)
+            self.chat.return_value = reply(
+                speech="还得是你啊", expression="laugh", mood="幸灾乐祸"
+            )
+            scene, _ = social.perform(st, LINEUP)
+            self.assertFalse(any(r["seat"] == "C" for r in scene["lines"]))
+            self.assertNotRegex(str(scene["updates"]["C"]), "幸灾乐祸|送分童子")
+            self.assertEqual(old["people"]["B"]["note"], "送分童子")
+            self.chat.return_value = reply(speech="现在慌了？", expression="smug")
+            line, _ = chat._answer(st, LINEUP, "C", st["_talk"][-1])
+            self.assertFalse(line)
+            self.assertEqual(social.public_face({"expression": "smug"}, st, "B"),
+                             {"expression": "smug"})
+
+    def test_teammate_failed_attack_drops_the_winning_defenders_impression(self):
+        st, _ = g.step(scenario({1: "B司令"}), {"A": (0, 1)})
+        data = {"上一刻心情": "得意", "对西的印象": "送分童子"}
+        social.persona.focus(data, st["log"][0], "C", g.NAMES, LINEUP, {}, None)
+        self.assertFalse(data)
+        self.assertEqual(social._mood(st, "C"), "lose")
+
+    def test_reveal_guard_includes_this_turn_and_only_two_previous_moves(self):
+        st = g.create(0)
+        st["turn"] = 10
+        for age in (None, 0, 1, 2, 3):
+            st["log"] = [
+                dict(turn=10-i, seat="B", enemy="", outcome="行军",
+                     reveal=["A"] if age == i else [])
+                for i in range(4)
+            ]
+            for text in ("还真敢亮啊", "怎么就亮旗了", "你亮了？"):
+                line = social.public_speech({"speech": text}, str, st, "C", (), [])
+                self.assertEqual(line, text if age in (0, 1, 2) else "")
 
     def test_hot_edit_changes_only_user_cues_and_filters_the_second_speaker(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
@@ -109,6 +171,7 @@ class Reactions(unittest.TestCase):
                 "lose": ["不亏", "失算"],
                 "banter": [],
             },
+            "games": {"junqi": {"lose": ["不亏", "失算"]}},
             "banned": [],
             "cooldown_groups": [["扯平", "不亏"]],
         }
@@ -165,7 +228,7 @@ class Reactions(unittest.TestCase):
             scene, _ = social.perform(st, LINEUP, human=human)
         self.assertEqual(
             [(c.args[0], c.kwargs["k"]) for c in sample.call_args_list],
-            [("lose", 2), ("banter", 1)],
+            [("lose", 3)],
         )
         for call in sample.call_args_list:
             self.assertIn("手滑了吗", call.kwargs["exclude"])
@@ -183,13 +246,13 @@ class Reactions(unittest.TestCase):
         ):
             st, _ = g.step(scenario({1: defender}), {"A": (0, 1)})
             st["turn"] = 2
-            st["log"].insert(0, dict(st["log"][0], turn=2, seat="D", enemy="C"))
+            st["log"].insert(0, dict(st["log"][0], turn=2, seat="D", enemy="C", outcome="同归于尽"))
             question = {"seat": "A", "turn": 2, "to": "B", "quip": "还敢嘴？"}
             data = social.direct_context(st, "B", LINEUP, g.NAMES, question, [])
             words = data["词风参考"]
             self.assertEqual(len(set(words)), 3)
             self.assertTrue(set(words[:2]) <= pools[mood])
-            self.assertIn(words[2], pools["banter"])
+            self.assertIn(words[2], pools["lose" if mood == "lose" else "banter"])
             self.assertEqual(social._direct_mood(st, "B", "D", LINEUP), "team")
             st["turn"] = 14
             self.assertEqual(social._direct_mood(st, "B", "A", LINEUP), "banter")
@@ -235,10 +298,10 @@ class Reactions(unittest.TestCase):
         models = {**LINEUP, "A": "玩家", "D": "玩家"}
         data, parent, _ = social.context(st, "C", models, [], g.NAMES)
         self.assertEqual(parent["id"], "t1")
-        self.assertEqual(data["刚才点名对你说"], ["东", "黑子说话"])
+        self.assertEqual(data["刚才点名对你说"], ["对手东", "黑子说话"])
         rows = data.pop(recall.TRANSCRIPT)
-        self.assertEqual(rows[1:8], [[10, "西", "南", "别替我答"]] * 7)
-        self.assertEqual(rows[-2:], [[10, "西", "全桌", "来了"], [10, "西", "全桌", "坐等"]])
+        self.assertEqual(rows[1:8], [[10, "对手西", "队友南", "别替我答"]] * 7)
+        self.assertEqual(rows[-2:], [[10, "对手西", "全桌", "来了"], [10, "对手西", "全桌", "坐等"]])
         self.assertNotIn("别替我答", str(data))
         self.assertFalse({"当面说给你", "口气", "接话", "此刻"} & data.keys())
         self.chat.return_value = reply(speech="你先别跑。", to="")
@@ -277,15 +340,13 @@ class Reactions(unittest.TestCase):
         for seat in ("B", "A", "C"):
             data, _, _ = social.context(st, seat, LINEUP, [], names)
             battle = data["本步结果"]
-            self.assertEqual(battle["步"], 77)
-            self.assertEqual(battle["进攻方"], "MiniMax")
-            self.assertEqual(battle["防守方"], "玩家")
-            self.assertEqual(battle["败方"], "MiniMax")
-            self.assertEqual(battle["胜方"], "玩家")
-            self.assertEqual(battle["进攻棋子"], "阵亡")
-            self.assertEqual(battle["防守棋子"], "存活")
+            expected = {
+                "B": "你进攻对手玩家失败，你损失一子，对手玩家守子存活（我方吃亏",
+                "A": "对手MiniMax进攻你失败，对手MiniMax损失一子，你守子存活（我方占优",
+                "C": "对手MiniMax进攻队友玩家失败，对手MiniMax损失一子，队友玩家守子存活（我方占优",
+            }
+            self.assertIn(expected[seat], battle)
             if seat == "B":
-                self.assertEqual(battle["你的结果"], "战败，损失一枚棋子")
                 self.assertEqual(data[private], "排长")
             else:
                 self.assertNotIn(private, data)
@@ -296,15 +357,18 @@ class Reactions(unittest.TestCase):
                 self.assertNotIn("你的结果", battle)
                 self.assertFalse(book)
             else:
-                self.assertEqual(book["encounters"][0]["result"], battle)
+                stored = book["encounters"][0]["result"]
+                self.assertEqual(stored["步"], 77)
+                self.assertEqual(stored["败方"], "MiniMax")
+                self.assertEqual(stored["胜方"], "玩家")
                 self.assertNotIn("排长", str(book))
                 self.assertNotIn("旅长", str(book))
 
     def test_bomb_capture_does_not_assume_a_surviving_attacker(self):
         st, _ = g.step(scenario({51: "A炸弹"}), {"A": (51, 56)})
         data, _, _ = social.context(st, "A", LINEUP, [], g.NAMES)
-        self.assertEqual(data["本步结果"]["被夺旗方"], "西")
-        self.assertNotIn("进攻棋子", data["本步结果"])
+        self.assertIn("你夺走对手西的真旗", data["本步结果"])
+        self.assertNotIn("存活", data["本步结果"])
         self.assertEqual(data["仅你知道的本步损失，禁止明说"], "炸弹")
         other, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
         self.assertNotIn("炸弹", str(other))
@@ -314,8 +378,7 @@ class Reactions(unittest.TestCase):
         chat.append(st, {"seat": "B", "to": "C", "quip": "看到了吗"})
         st, _ = g.step(st, {"A": (0, 1)})
         data, parent, _ = social.context(st, "C", LINEUP, [], g.NAMES)
-        self.assertEqual(data["本步结果"]["胜方"], "南")
-        self.assertEqual(data["本步结果"]["败方"], "西")
+        self.assertIn("队友南吃掉对手西一子（我方占优", data["本步结果"])
         self.assertNotIn("你的身份", data["本步结果"])
         self.assertNotIn("刚刚", data)
         self.assertEqual(parent["quip"], "看到了吗")
@@ -480,11 +543,10 @@ class Reactions(unittest.TestCase):
         st["_journal"] = [[1, "A", 2, 31, "B", "失利"], [2, "B", 31, 34, "", "行军"]]
         st["turn"] = 2
         st, _ = g.step(st, {"A": [0, 34]})
-        for s, role in (("A", "进攻方"), ("B", "防守方")):
+        for s, report in (("A", "你吃掉对手西一子"), ("B", "对手南吃掉你一子")):
             data, _, _ = social.context(st, s, LINEUP, [], g.NAMES)
             self.assertIn("这颗被反吃", data["旧账"])
-            self.assertEqual(data["本步结果"]["你的身份"], role)
-            self.assertEqual(data["本步结果"]["胜方"], "南")
+            self.assertIn(report, data["本步结果"])
         self.assertIsNone(social.previous_capture(st["_journal"], "B", 34, "A"))
 
     def test_expired_impression_and_uninvolved_seat_do_not_direct_the_reply(self):
@@ -557,7 +619,7 @@ class Reactions(unittest.TestCase):
         self.assertIn("亲手", data["转折"])
         self.assertIn("差点就吃了", str(data))
         theirs, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
-        self.assertEqual(theirs.pop(recall.TRANSCRIPT), [[1, "西", "南", "差点就吃了"]])
+        self.assertEqual(theirs.pop(recall.TRANSCRIPT), [[1, "你", "对手南", "差点就吃了"]])
         self.assertNotIn("差点就吃了", str(theirs))
 
     def test_gate_rescue_hears_the_ally_and_not_a_premade_line(self):

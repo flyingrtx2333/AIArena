@@ -164,12 +164,14 @@ def _cooling(patterns, lines):
     return [p for p in patterns if any(p.search(line) for line in lines)]
 
 
-def sample(mood, *, game="", exclude=(), seed=0, k=3):
+def sample(mood, *, game="", exclude=(), seed=0, k=3, game_only=False):
     """Draw distinct cues without changing game RNG or relying on Python hash order."""
     data, banned, patterns = _current()
     # Team banter includes general jokes, never the reverse.
     moods = ("banter", "team") if mood == "team" else (mood,)
     pools = (data["pools"], data.get("games", {}).get(game, {}))
+    if game_only:
+        moods, pools = (mood,), (pools[1],)
     recent = _lines(exclude)
     cooling = _cooling(patterns, recent)
     choices = {}

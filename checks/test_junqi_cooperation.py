@@ -46,9 +46,8 @@ class Conversation(unittest.TestCase):
             [-1, "B", 5, 6, "C", "失利"],
         ]
         data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
-        self.assertEqual(data["本步结果"]["胜方"], "西")
-        self.assertEqual(data["本步结果"]["你的身份"], "防守方")
-        self.assertEqual(data["本步结果"]["防守棋子"], "存活")
+        self.assertIn("对手南进攻你失败，对手南损失一子，你守子存活", data["本步结果"])
+        self.assertIn("我方占优", data["本步结果"])
         self.assertNotIn("近几轮你损失了几枚", data)
 
     def test_missing_the_flag_overrides_ordinary_win_or_loss(self):
@@ -56,7 +55,7 @@ class Conversation(unittest.TestCase):
         st, _ = g.step(st, {"A": (51, 56)})
         for side, note in (("A", "扑空"), ("B", "保住")):
             context, _, _ = social.context(st, side, LINEUP, [], g.NAMES)
-            self.assertIn(note, context["本步结果"]["试旗结果"])
+            self.assertIn(note, context["本步结果"])
             self.assertNotIn("你赢了这次", str(context))
 
     def test_first_speaker_can_redirect_reply_to_teammate(self):
@@ -102,12 +101,12 @@ class Conversation(unittest.TestCase):
             "1": {"wins": 3, "losses": {"D": ["师长"], "B": ["排长", "工兵"]}}
         }
         data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
-        self.assertEqual(data["连胜那颗"], ["南", 3, 2])
+        self.assertEqual(data["连胜那颗"], ["对手南", 3, 2])
         self.assertNotIn("没死的这颗", data)
         self.assertNotIn("同一枚进攻子", data)
         self.assertNotIn("师长", str(data))
         other, _, _ = social.context(st, "D", LINEUP, [], g.NAMES)
-        self.assertEqual(other["本步结果"]["败方"], "西")
+        self.assertIn("对手南吃掉队友西一子", other["本步结果"])
         self.assertNotIn("你的结果", other["本步结果"])
         self.assertNotIn("连胜那颗", other)
         self.assertTrue(social.stale("手确实挺快。", [], ["行，手是真快。"]))
