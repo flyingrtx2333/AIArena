@@ -135,8 +135,14 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     field.tap()
     field.typeText("mafia")
-    XCTAssertTrue(app.buttons["replay-mafia-6"].waitForExistence(timeout: 6))
-    XCTAssertFalse(app.buttons["replay-junqi-2"].exists)
+    // ReplayList only renders nearby rows. New matches push older games off screen.
+    let matches = app.buttons.matching(NSPredicate(format: "identifier MATCHES 'replay-.+-[0-9]+'"))
+    XCTAssertTrue(matches.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'replay-mafia-'")
+    ).firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(matches.allElementsBoundByIndex.allSatisfy { $0.identifier.hasPrefix("replay-mafia-") })
+    field.typeText(" #6")
+    XCTAssertTrue(app.buttons["replay-mafia-6"].waitForExistence(timeout: 8))
     if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
     if app.keyboards.firstMatch.exists { field.typeText("\n") }
     capture("Search")
