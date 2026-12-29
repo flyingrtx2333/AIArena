@@ -224,7 +224,6 @@ struct FlagSpotlight: View {
   let progress: String
   var detail = ""
   var portraitModel: String?
-  var pose = 0
   var headlineID: String?
   var detailID: String?
   var compact = false
@@ -259,7 +258,8 @@ struct FlagSpotlight: View {
               .padding(.trailing, 8)
               .padding(.bottom, 8)
             } else {
-              Portrait(model: model, pose: pose, flip: seat == "A" || seat == "B")
+              StagePortrait(model: model, index: 0,
+                cue: StageCue(mood: isMyTurn ? .thinking : .idle, flipped: seat == "A" || seat == "B"))
                 .frame(width: compact ? 84 : 104, height: compact ? 92 : 114)
                 .offset(x: 4, y: 6)
                 .mask(
@@ -472,6 +472,8 @@ struct FlagRoomCommander: View {
   var thinkingStarted: TimeInterval?
   var deployLabel: String?
   var quip: String?
+  var playing = true
+  var reaction: DuelPortrait.Mood?
   var orientation = FlagOrientation()
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var glow = false
@@ -533,7 +535,11 @@ struct FlagRoomCommander: View {
             .overlay(Circle().stroke(tint.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
             .padding(.bottom, d * 0.02)
         } else {
-          Portrait(model: art, pose: won ? 4 : !alive ? 5 : isActive ? 1 : 0, flip: !left)
+          let mood: DuelPortrait.Mood = won ? .win : !alive ? .loss
+            : reaction ?? (isActive ? .thinking : .idle)
+          StagePortrait(model: art, index: ["A", "B", "C", "D"].firstIndex(of: seat) ?? 0,
+            cue: StageCue(mood: mood, line: quip ?? "", flipped: !left),
+            playing: playing && !isWaiting)
             .frame(width: d * 0.185, height: d * 0.2)
         }
       }

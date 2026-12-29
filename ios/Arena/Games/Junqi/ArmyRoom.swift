@@ -91,6 +91,14 @@ struct ArmyRoom: View {
     if dep["started"][side].exists || side == seat { return tr("布阵中", "Setup") }
     return tr("待布阵", "Waiting")
   }
+  private func reaction(for side: String) -> DuelPortrait.Mood? {
+    guard stage.landed, !stage.complete, let move = stage.move, move.combat else { return nil }
+    let outcome = move.event["outcome"].text
+    if side == move.seat { return outcome == "攻克" ? .attack : .hit }
+    if side == move.event["enemy"].text { return outcome == "失利" ? .block : .hit }
+    return nil
+  }
+
   private func latestQuip(for side: String) -> String? {
     guard !waiting, !deploying else { return nil }
     let turn = state["turn"].int
@@ -354,12 +362,7 @@ struct ArmyRoom: View {
       stage.receive(frame, seat: seat, animate: scene == .active && !room["paused"].flag)
     }
     .task(id: "\(stage.after["turn"].int)-\(sound)-\(reduce)") {
-      var last = ProcessInfo.processInfo.systemUptime
-      while !Task.isCancelled && !stage.complete {
-        do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        let seconds = now - last
-        last = now
+      await GameFrameClock.run(while: { !stage.complete }, reduced: { reduce }) { seconds in
         let cues = stage.advance(min(0.08, seconds) * (reduce ? 3 : 1.35))
         if sound && scene == .active {
           for cue in cues { stage.play(cue, on: audio, orientation: orientation) }
@@ -458,7 +461,8 @@ struct ArmyRoom: View {
             isMyTurn: sideMyTurn,
             thinkingStarted: sideThinking ? thinkingStart : nil,
             deployLabel: deployStatus(for: side),
-            quip: latestQuip(for: side), orientation: orientation
+            quip: latestQuip(for: side), playing: !room["paused"].flag,
+            reaction: reaction(for: side), orientation: orientation
           )
         }
         if !waiting { FlagEffects(stage: stage, orientation: orientation) }

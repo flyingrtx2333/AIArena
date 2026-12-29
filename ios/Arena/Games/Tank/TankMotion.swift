@@ -141,6 +141,7 @@ final class BattleTank: SKNode {
   let hull = SKNode()
   let cannon = SKNode()
   private var tracks = [SKSpriteNode]()
+  private var lastWheel: Double?
   init(seat: String, model: String) {
     super.init()
     zPosition = 4
@@ -202,6 +203,8 @@ final class BattleTank: SKNode {
     hull.zRotation = -pose.angle
     cannon.zRotation = -aim
     cannon.position = CGPoint(x: -cos(aim) * recoil * 8, y: sin(aim) * recoil * 8)
+    guard lastWheel != pose.wheel else { return }
+    lastWheel = pose.wheel
     for (i, tread) in tracks.enumerated() {
       tread.position.x =
         -25
@@ -212,61 +215,98 @@ final class BattleTank: SKNode {
   required init?(coder: NSCoder) { fatalError() }
 }
 
+// Each shell used to rebuild two vector paths per display refresh. Rasterize the
+// head and taper once, then update the dashed path only on a new simulation sample.
 final class TrackedShot: SKNode {
-  private let head = SKShapeNode(circleOfRadius: 10.6)
-  private let streak = SKShapeNode()
+  private static let taper: SKTexture = {
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 32)).image { renderer in
+      let c = renderer.cgContext
+      c.move(to: .zero)
+      c.addLine(to: CGPoint(x: 128, y: 16))
+      c.addLine(to: CGPoint(x: 0, y: 32))
+      c.closePath()
+      c.setFillColor(UIColor.white.cgColor)
+      c.fillPath()
+    }
+    return SKTexture(image: image)
+  }()
+  private static let heads = ["A", "B", "C", "D", "*"].map { seat in
+    let color = seat == "*" ? UIColor.orange : TankArt.paint(seat)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 4
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 36, height: 36), format: format)
+      .image { renderer in
+        let c = renderer.cgContext
+        let circle = CGRect(x: 7, y: 7, width: 22, height: 22)
+        c.setFillColor(UIColor.black.withAlphaComponent(0.30).cgColor)
+        c.fillEllipse(in: circle.offsetBy(dx: 1, dy: 5))
+        c.setShadow(offset: .zero, blur: 2, color: color.cgColor)
+        c.setFillColor(color.cgColor)
+        c.fillEllipse(in: circle)
+        c.setFillColor(UIColor.white.cgColor)
+        c.fillEllipse(in: CGRect(x: 12, y: 11, width: 6, height: 6))
+      }
+    return SKTexture(image: image)
+  }
+  private let head = SKSpriteNode()
+  private let streak = SKSpriteNode(texture: TrackedShot.taper)
   private let guide = SKShapeNode()
   private let paint: UIColor
+  private let seatIndex: Int
+  private var tail: CGPoint?
+  var sampleIndex: Int?
+  private(set) var long = false
+  private(set) var gold = false
+
   init(seat: String) {
     paint = TankArt.paint(seat)
+    seatIndex = ["A", "B", "C", "D"].firstIndex(of: seat) ?? 3
     super.init()
     zPosition = 3
-    guide.lineWidth = 3
     guide.lineCap = .round
     addChild(guide)
-    streak.lineWidth = 0
+    streak.anchorPoint = CGPoint(x: 0, y: 0.5)
+    streak.colorBlendFactor = 1
+    streak.alpha = 0.63
+    streak.size = CGSize(width: 1, height: 12)
     addChild(streak)
-    head.strokeColor = paint.withAlphaComponent(0.9)
-    head.lineWidth = 1.3
-    head.glowWidth = 1.5
-    let shadow = SKShapeNode(circleOfRadius: 10.5)
-    shadow.lineWidth = 0
-    shadow.fillColor = UIColor.black.withAlphaComponent(0.30)
-    shadow.position = CGPoint(x: 1, y: -5)
-    shadow.zPosition = -1
-    head.addChild(shadow)
+    head.size = CGSize(width: 36, height: 36)
     addChild(head)
-    let glint = SKShapeNode(circleOfRadius: 3)
-    glint.position = CGPoint(x: -3, y: 4)
-    glint.fillColor = .white
-    head.addChild(glint)
   }
-  func draw(_ p: CGPoint, history: [CGPoint], long: Bool, gold: Bool) {
+
+  func updateTrail(index: Int, long: Bool, gold: Bool, reduced: Bool, point: (Int) -> CGPoint?) {
     let color = gold ? UIColor.orange : paint
-    head.position = p
-    head.fillColor = color
-    guide.isHidden = !long
-    streak.isHidden = history.isEmpty
-    guard let tail = history.prefix(5).last else {
-      guide.isHidden = true
-      return
-    }
-    let path = CGMutablePath()
-    let angle = atan2(tail.y - p.y, tail.x - p.x)
-    path.move(to: p.shifted(6 * sin(angle), -6 * cos(angle)))
-    path.addLine(to: tail)
-    path.addLine(to: p.shifted(-6 * sin(angle), 6 * cos(angle)))
-    path.closeSubpath()
-    streak.path = path
-    streak.fillColor = color.withAlphaComponent(0.63)
-    if long {
-      let route = CGMutablePath()
-      route.move(to: p)
-      for q in history { route.addLine(to: q) }
-      guide.path = route.copy(dashingWithPhase: 0, lengths: [14, 12])
+    if sampleIndex == nil || self.gold != gold {
+      head.texture = Self.heads[gold ? 4 : seatIndex]
+      streak.color = color
       guide.lineWidth = gold ? 6.5 : 3
       guide.strokeColor = color.withAlphaComponent(gold ? 0.96 : 0.46)
     }
+    self.gold = gold
+    self.long = long
+    sampleIndex = index
+    streak.isHidden = reduced
+    guide.isHidden = !long
+    tail = nil
+    guard !reduced, let start = point(index) else { return }
+    tail = start
+    let path = long ? CGMutablePath() : nil
+    path?.move(to: start)
+    for step in stride(from: index - 1, through: max(0, index - (long ? 13 : 4)), by: -1) {
+      guard let p = point(step) else { break }
+      if step >= index - 4 { tail = p }
+      path?.addLine(to: p)
+    }
+    if let path { guide.path = path.copy(dashingWithPhase: 0, lengths: [14, 12]) }
+  }
+
+  func move(to p: CGPoint) {
+    head.position = p
+    guard let tail else { return }
+    let dx = tail.x - p.x, dy = tail.y - p.y
+    streak.position = p
+    streak.zRotation = atan2(dy, dx)
+    streak.xScale = hypot(dx, dy)
   }
   required init?(coder: NSCoder) { fatalError() }
 }

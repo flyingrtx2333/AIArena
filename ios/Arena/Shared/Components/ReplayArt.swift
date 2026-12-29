@@ -55,9 +55,12 @@ struct ReactionStrip: View {
   let tint: Color
   let pose: Int
   let progress: Double
+  var performance: StagePortrait?
   var body: some View {
     HStack(spacing: 7) {
-      Portrait(model: model, pose: pose).frame(width: 63, height: 95)
+      Group {
+        if let performance { performance } else { Portrait(model: model, pose: pose) }
+      }.frame(width: 63, height: 95)
         .offset(y: 4 - 4 * sin(progress * .pi)).frame(height: 61, alignment: .top).clipped()
       VStack(alignment: .leading, spacing: 3) {
         Text(title).font(.caption.bold()).foregroundStyle(tint).lineLimit(1)

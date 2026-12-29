@@ -102,6 +102,7 @@ struct CouncilFocus: View {
   let member: CouncilScene.Member
   let manual: Bool
   let playing: Bool
+  var speed = 1.0
   let close: () -> Void
   let switchSeat: (Int) -> Void
   let details: () -> Void
@@ -196,10 +197,11 @@ struct CouncilFocus: View {
   private func actor(_ p: CouncilScene.Member, _ item: CouncilDecision, main: Bool, playing: Bool)
     -> some View
   {
-    DuelPortrait(
-      model: p.actor, index: main ? 0 : 1, mood: main ? item.mood : .idle,
-      talking: main && item.speaking, active: playing
-    )
+    let cue = StageCue(mood: main ? item.mood : .idle,
+      line: main && item.speaking ? item.reason : "", turn: scene.beat.cutoff,
+      budget: max(0.5, scene.beat.duration - scene.beat.cueTime - 0.25), flipped: !main)
+    return StagePortrait(model: p.actor, index: scene.people.firstIndex { $0.id == p.id } ?? 0,
+      cue: cue, playing: playing, speed: speed)
     .mask(
       LinearGradient(
         colors: [.white, .white, .white, .white, .clear], startPoint: .top, endPoint: .bottom)

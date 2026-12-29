@@ -18,6 +18,7 @@ struct RoundCue: Equatable {
   private(set) var before = Field()
   private(set) var events = [Field]()
   private(set) var progress = 1.0
+  private(set) var blocks: BlockTurn?
   private(set) var duration = 1.0
   private(set) var film = false
   private(set) var cues = [RoundCue]()
@@ -141,12 +142,18 @@ struct RoundCue: Equatable {
     }
     cues = sounds.sorted { $0.time < $1.time }
     progress = animate ? 0 : 1
+    if game == .tetris {
+      blocks = BlockTurn(state: state, previous: previous, events: events, progress: progress)
+    } else if blocks != nil {
+      blocks = nil
+    }
   }
 
   func advance(_ seconds: Double) -> [RoundCue] {
     guard seconds > 0, !complete else { return [] }
     let old = progress
     progress = min(1, old + seconds / duration)
+    blocks?.advance(to: progress)
     return cues.filter { old < $0.time && $0.time <= progress }
   }
 }

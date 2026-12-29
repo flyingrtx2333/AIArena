@@ -1,8 +1,61 @@
 import SwiftUI
 
+// Decode the recorded boards and work out the paths once per turn, including
+// seats outside the current focus. A seek replaces the entire snapshot.
+@MainActor @Observable final class BlockTurn {
+  enum Phase {
+    case falling, locked, incoming, settled
+    init(_ progress: Double) {
+      self = progress < 0.56 ? .falling : progress < 0.8 ? .locked : progress < 1 ? .incoming : .settled
+    }
+    var arrived: Bool { self == .incoming || self == .settled }
+  }
+  struct Lane {
+    let grid: [[Int]]
+    let move: BlockDrop?
+    let clear: Field
+    let garbage: Int
+    let canceled: Int
+
+    init(player: Field, prior: Field, events: [Field]) {
+      grid = player["board"].rows.map(\.numbers)
+      move = events.first { $0["type"].text == "place" }.flatMap {
+        BlockDrop(prior["board"].rows.map(\.numbers), $0)
+      }
+      clear = events.first { $0["type"].text == "clear" } ?? Field()
+      garbage = min(20, max(0, events.first { $0["type"].text == "garbage_in" }?["count"].int ?? 0))
+      canceled = BlockDrop.canceled(prior, clear)
+    }
+  }
+
+  let lanes: [String: Lane]
+  let attacks: [Field]
+  let hasGarbage: Bool
+  private(set) var phase: Phase
+
+  init(state: Field, previous: Field, events: [Field], progress: Double) {
+    let grouped = Dictionary(grouping: events) { $0["seat"].text }
+    var seats = [String: Lane]()
+    for seat in state["seats"].strings {
+      seats[seat] = Lane(player: state["players"][seat], prior: previous["players"][seat],
+        events: grouped[seat] ?? [])
+    }
+    lanes = seats
+    attacks = events.filter { $0["type"].text == "clear" && $0["garbage"].int > 0 }
+    hasGarbage = events.contains { $0["type"].text == "garbage_in" }
+    phase = Phase(progress)
+  }
+
+  func advance(to progress: Double) {
+    let next = Phase(progress)
+    if next != phase { phase = next }
+  }
+}
+
 // Rebuild only animation cells. The recorded board always wins at the end,
 // including garbage pushed by other seats on the same turn.
 struct BlockDrop {
+  static let colors = [0, 0x22d3ee, 0xfacc15, 0xc084fc, 0x4ade80, 0xfb7185, 0x60a5fa, 0xfb923c, 0x64748b]
   static let rotations = Field.load("rotations")
   let grid: [[Int]]
   let cells: [[Int]]
@@ -57,59 +110,40 @@ struct BlockDrop {
     let power = [0, 0, 1, 2, 4][lines] + (clear["combo"].int >= 2 ? 1 : 0)
     return min(max(0, before["garbage_pending"].int), power)
   }
+  static func tile(_ ctx: inout GraphicsContext, _ k: Double, _ x: Double, _ y: Double, _ c: Int, _ alpha: Double = 1) {
+    guard colors.indices.contains(c), c > 0 else { return }
+    let r = CGRect(x: x * k, y: y * k, width: k, height: k).insetBy(dx: 0.5, dy: 0.5)
+    let fill = Color(rgb: colors[c])
+    let path = Path(roundedRect: r, cornerRadius: k * 0.085)
+    ctx.fill(
+      path,
+      with: .linearGradient(
+        Gradient(colors: [fill.opacity(alpha), fill.opacity(0.56 * alpha)]), startPoint: r.origin,
+        endPoint: CGPoint(x: r.maxX, y: r.maxY)))
+    ctx.stroke(path, with: .color(fill.opacity(alpha)), lineWidth: k * 0.034)
+    let a = CGPoint(x: r.minX + k * 0.06, y: r.minY + k * 0.06)
+    ctx.ray(a, a.shifted(k * 0.74, 0), .white.opacity(0.52 * alpha), k * 0.05)
+    ctx.ray(a, a.shifted(0, k * 0.7), .white.opacity(0.52 * alpha), k * 0.05)
+    ctx.ray(
+      a.shifted(k * 0.08, k * 0.72), a.shifted(k * 0.71, k * 0.72), .white.opacity(0.15 * alpha),
+      k * 0.07)
+  }
+
   static func paint(
     _ ctx: inout GraphicsContext, size: CGSize, grid: [[Int]], move: BlockDrop?,
-    colors: [Int], tint: Color, t: Double, garbage: Int, current: String = ""
+    t: Double, garbage: Int, push: Double, current: String
   ) {
     let k = min(size.width / 10, size.height / 20)
-    let lock = sin(ramp(t, 0.56, 0.72) * .pi)
-    let push = 1 - pow(1 - min(1, max(0, (t - 0.8) / 0.2)), 3)
-    let shake = garbage > 0 ? sin(push * .pi * 5) * (1 - push) * 4.5 : 0
-    ctx.clip(to: Path(CGRect(origin: .zero, size: size)))
-    ctx.translateBy(x: shake, y: lock * k * 0.15)
-    func tile(_ x: Double, _ y: Double, _ c: Int, _ alpha: Double = 1) {
-      guard colors.indices.contains(c), c > 0 else { return }
-      let r = CGRect(x: x * k, y: y * k, width: k, height: k).insetBy(dx: 0.5, dy: 0.5)
-      let fill = Color(rgb: colors[c])
-      let path = Path(roundedRect: r, cornerRadius: k * 0.085)
-      ctx.fill(
-        path,
-        with: .linearGradient(
-          Gradient(colors: [fill.opacity(alpha), fill.opacity(0.56 * alpha)]), startPoint: r.origin,
-          endPoint: CGPoint(x: r.maxX, y: r.maxY)))
-      ctx.stroke(path, with: .color(fill.opacity(alpha)), lineWidth: k * 0.034)
-      let a = CGPoint(x: r.minX + k * 0.06, y: r.minY + k * 0.06)
-      ctx.ray(a, a.shifted(k * 0.74, 0), .white.opacity(0.52 * alpha), k * 0.05)
-      ctx.ray(a, a.shifted(0, k * 0.7), .white.opacity(0.52 * alpha), k * 0.05)
-      ctx.ray(
-        a.shifted(k * 0.08, k * 0.72), a.shifted(k * 0.71, k * 0.72), .white.opacity(0.15 * alpha),
-        k * 0.07)
-    }
-    for i in 0...10 {
-      ctx.ray(
-        CGPoint(x: Double(i) * k, y: 0), CGPoint(x: Double(i) * k, y: 20 * k), tint.opacity(0.12),
-        0.6)
-    }
-    for i in 0...20 {
-      ctx.ray(
-        CGPoint(x: 0, y: Double(i) * k), CGPoint(x: 10 * k, y: Double(i) * k), tint.opacity(0.12),
-        0.6)
-    }
     if let m = move, t < 0.8 {
       let slide = 1 - pow(1 - min(t / 0.34, 1), 3)
       let fall = pow(min(1, max(0, (t - 0.34) / 0.22)), 2)
 
-      func landed(_ x: Int, _ y: Int, _ color: Int) {
-        tile(Double(x), Double(y), color)
-      }
-      for (y, row) in m.grid.enumerated() {
-        for (x, c) in row.enumerated() where c > 0 { landed(x, y, c) }
-      }
+      let spawnY = -Double(m.cells.map { $0[1] }.min() ?? 0)
       for (i, cell) in m.cells.enumerated() {
         let x = m.column + cell[0]
         let y = m.landing + cell[1]
         if t >= 0.56 {
-          landed(x, y, m.color)
+          tile(&ctx, k, Double(x), Double(y), m.color)
           ctx.fill(
             Path(CGRect(x: Double(x) * k + 1, y: Double(y) * k + 1, width: k - 2, height: k - 2)),
             with: .color(.white.opacity(0.72 * (1 - ramp(t, 0.56, 0.68)))))
@@ -118,7 +152,6 @@ struct BlockDrop {
         let shape = slide < 0.45 ? m.spawn[i] : cell
         let sx = m.color == 2 ? 4.0 : 3.0
         let dx = sx + (Double(m.column) - sx) * slide + Double(shape[0])
-        let spawnY = -Double(m.cells.map { $0[1] }.min() ?? 0)
         let start = (m.color == 1 ? 0.0 : 1.0) * (1 - slide) + spawnY * slide
         let dy = start + (Double(m.landing) - start) * fall + Double(shape[1])
         let ghost = Path(
@@ -135,7 +168,7 @@ struct BlockDrop {
               Gradient(colors: [.clear, hue.opacity(0.4)]), startPoint: CGPoint(x: 0, y: top),
               endPoint: CGPoint(x: 0, y: dy * k)))
         }
-        tile(dx, dy, m.color)
+        tile(&ctx, k, dx, dy, m.color)
       }
       for row in m.cleared where t >= 0.56 {
         let shrink = 1 - ramp(t, 0.65, 0.80)
@@ -146,11 +179,6 @@ struct BlockDrop {
           with: .color((t < 0.632 ? Color.white : Color(rgb: 0xfacc15)).opacity(0.95 * shrink)))
       }
     } else {
-      for (y, row) in grid.enumerated() {
-        for (x, c) in row.enumerated() where c > 0 {
-          tile(Double(x), Double(y) + (1 - push) * Double(garbage), c)
-        }
-      }
       if garbage > 0 && t < 1 {
         let strip = Path(
           CGRect(
@@ -173,9 +201,44 @@ struct BlockDrop {
             ctx.halo(
               CGPoint(x: (x + 0.5) * k, y: (y + 0.5) * k), k * 1.1,
               Color(rgb: colors[id]).opacity(0.55))
-            tile(x, y, id)
+            tile(&ctx, k, x, y, id)
           }
         }
+      }
+    }
+  }
+}
+
+// Only the four moving cells and effects are redrawn at display cadence.
+// The recorded stack is composited as a unit during a shake or garbage push.
+struct BlockStack: View, Equatable {
+  let grid: [[Int]]
+  var body: some View {
+    Canvas { ctx, size in
+      let k = min(size.width / 10, size.height / 20)
+      for (y, row) in grid.enumerated() {
+        for (x, c) in row.enumerated() where c > 0 {
+          BlockDrop.tile(&ctx, k, Double(x), Double(y), c)
+        }
+      }
+    }
+  }
+}
+
+struct BlockGrid: View, Equatable {
+  let tint: Color
+  var body: some View {
+    Canvas { ctx, size in
+      let k = min(size.width / 10, size.height / 20)
+      for i in 0...10 {
+        ctx.ray(
+          CGPoint(x: Double(i) * k, y: 0), CGPoint(x: Double(i) * k, y: 20 * k), tint.opacity(0.12),
+          0.6)
+      }
+      for i in 0...20 {
+        ctx.ray(
+          CGPoint(x: 0, y: Double(i) * k), CGPoint(x: 10 * k, y: Double(i) * k), tint.opacity(0.12),
+          0.6)
       }
     }
   }

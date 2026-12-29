@@ -1,8 +1,137 @@
 import XCTest
 import QuartzCore
+import SwiftUI
 @testable import AIArena
 
 final class TankPilotTests: XCTestCase {
+  @MainActor func testMovingActorKeepsItsDrawableUntilResized() async throws {
+    _ = try await TankGPU.shared.assets("openai")
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let host = UIHostingController(rootView: StagePortrait(model: "openai", index: 0,
+      cue: StageCue(mood: .speaking, line: "现在轮到我说。")).frame(width: 72, height: 98))
+    window.rootViewController = host
+    window.isHidden = false
+    defer { window.isHidden = true }
+    func surface(_ node: UIView) -> TankPortraitSurface? {
+      if let view = node as? TankPortraitSurface { return view }
+      for subview in node.subviews {
+        if let view = surface(subview) { return view }
+      }
+      return nil
+    }
+    for _ in 0..<100 where surface(host.view)?.bounds.isEmpty != false {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let portrait = try XCTUnwrap(surface(host.view))
+    let container = try XCTUnwrap(portrait.superview)
+    let layer = try XCTUnwrap(portrait.layer as? CAMetalLayer)
+    let original = layer.drawableSize
+    let frame = container.bounds.size
+    XCTAssertGreaterThan(original.width, 0)
+    for i in 0..<10 {
+      container.bounds.size.height = frame.height + CGFloat(i % 2) / portrait.traitCollection.displayScale
+      container.layoutIfNeeded()
+      portrait.layoutIfNeeded()
+      XCTAssertEqual(layer.drawableSize, original)
+    }
+    container.bounds.size = CGSize(width: frame.width * 2, height: frame.height * 2)
+    container.layoutIfNeeded()
+    portrait.layoutIfNeeded()
+    XCTAssertGreaterThan(layer.drawableSize.width, original.width * 1.9)
+  }
+
+  @MainActor func testStageActorMouthAndEyesMoveBetweenPoses() async throws {
+    let assets = try await TankGPU.shared.assets("openai")
+    let actor = try XCTUnwrap(StageActor(key: "openai", index: 0, assets: assets))
+    let rig = try XCTUnwrap(TankRig.bundled)
+    let lip = try XCTUnwrap(rig.offsets["lip"])
+    let eye = try XCTUnwrap(rig.offsets["eye"])
+    let head = try XCTUnwrap(rig.offsets["skull"])
+    let cue = StageCue(mood: .speaking, line: "我想先听听你的理由，接下来再决定。", turn: 4)
+    var mouths = Set<Float>()
+    var looks = Set<Float>()
+    var tilts = Set<Float>()
+    for i in 0..<120 {
+      // SwiftUI can deliver the same configuration again while the camera moves.
+      actor.apply(cue, playing: true)
+      actor.advance(to: Double(i) / 120, speed: 1)
+      let data = try XCTUnwrap(actor.pilot.sample(actor.time, thinking: false))
+      data.withUnsafeBytes {
+        let pose = $0.bindMemory(to: Float.self)
+        mouths.insert(pose[lip])
+        looks.insert(pose[eye + 1])
+        tilts.insert(pose[head + 1])
+      }
+    }
+    XCTAssertGreaterThan(mouths.count, 30)
+    XCTAssertGreaterThan(looks.count, 60)
+    XCTAssertGreaterThan(tilts.count, 60)
+    actor.pause()
+    let before = actor.time
+    actor.advance(to: 28, speed: 2)
+    XCTAssertEqual(actor.time, before)
+    actor.advance(to: 28.01, speed: 2)
+    XCTAssertEqual(actor.time - before, 20, accuracy: 0.001)
+  }
+
+  @MainActor func testStageActorsKeepSeparateExpressionsWhenPaused() async throws {
+    let assets = try await TankGPU.shared.assets("gemini")
+    let first = try XCTUnwrap(StageActor(key: "gemini", index: 0, assets: assets))
+    let other = try XCTUnwrap(StageActor(key: "gemini", index: 1, assets: assets))
+    let idle = StageCue(mood: .idle)
+    first.apply(idle, playing: false)
+    other.apply(idle, playing: false)
+    let prior = try XCTUnwrap(first.pilot.sample(0, thinking: false))
+    let untouched = try XCTUnwrap(other.pilot.sample(0, thinking: false))
+    first.apply(StageCue(mood: .loss), playing: false)
+    XCTAssertNotEqual(first.pilot.sample(0, thinking: false), prior)
+    XCTAssertEqual(other.pilot.sample(0, thinking: false), untouched)
+    XCTAssertEqual(other.cue, idle)
+  }
+
+  @MainActor func testCachedPortraitMountsWhenFrameArrivesLater() async throws {
+    let match = try XCTUnwrap(ArenaAPI.samples.first { $0.id == 19 })
+    let cast = TankPilots(match)
+    let pilot = try XCTUnwrap(cast.actors["A"])
+    _ = try await TankGPU.shared.assets(pilot.key)
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let host = UIHostingController(rootView: TankPortrait(pilots: cast, seat: "A",
+      model: match.model("A"), index: 0, mood: .idle, thinking: false))
+    window.rootViewController = host
+    window.isHidden = false
+    defer { window.isHidden = true }
+    // A reused texture can be ready well before a network replay arrives.
+    try await Task.sleep(for: .milliseconds(250))
+    XCTAssertEqual(cast.surfaces.count, 0)
+    let frame = try await ArenaAPI.shared.frame(match, 40)
+    cast.begin(frame, duration: 0, live: false)
+    for _ in 0..<100 where cast.surfaces.count == 0 { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertEqual(cast.surfaces.allObjects.map(\.seat), ["A"])
+  }
+
+  func testRefreshRateFollowsDisplayAndSystemLimits() {
+    XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool, true)
+    func fps(_ maximum: Int, moving: Bool = true, reduced: Bool = false,
+      lowPower: Bool = false, thermal: ProcessInfo.ThermalState = .nominal) -> Int {
+      GameRefresh.rate(maximum: maximum, moving: moving, reduceMotion: reduced,
+        lowPower: lowPower, thermal: thermal)
+    }
+    XCTAssertEqual(fps(120), 120)
+    XCTAssertEqual(fps(60), 60)
+    XCTAssertEqual(fps(120, lowPower: true), 60)
+    XCTAssertEqual(fps(120, thermal: .serious), 60)
+    XCTAssertEqual(fps(120, thermal: .critical), 30)
+    XCTAssertEqual(fps(120, moving: false), 30)
+    XCTAssertEqual(fps(120, reduced: true), 30)
+    for hz in [30, 60, 80, 120] {
+      var clock = TankClock()
+      for _ in 0..<(hz / 2) { clock.advance(1 / Double(hz), rate: 1) }
+      XCTAssertEqual(clock.fraction, 0.5 / 0.68, accuracy: 1e-8)
+    }
+  }
+
   @MainActor func testLiveExpressionsAndContinuousMotion() async throws {
     let match = try XCTUnwrap(ArenaAPI.samples.first { $0.id == 13 })
     let cast = TankPilots(match)
@@ -18,6 +147,7 @@ final class TankPilotTests: XCTestCase {
       let a = try XCTUnwrap(cast.sample(seat, thinking: false))
       XCTAssertEqual(a.count, rig.stride * 4)
       XCTAssertTrue(a.withUnsafeBytes { $0.bindMemory(to: Float.self).allSatisfy(\.isFinite) })
+      XCTAssertEqual(a, actor.sample(CACurrentMediaTime() * 1000 + 50, thinking: false, reduced: true))
       try await Task.sleep(for: .milliseconds(38))
       XCTAssertNotEqual(a, cast.sample(seat, thinking: true))
     }

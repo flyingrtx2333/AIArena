@@ -226,9 +226,10 @@ struct PlayerScreen: View {
   private var battlefield: some View {
     ZStack {
       TankBattleView(
-        scene: player.scene, isPaused: phase != .active,
-        preferredFramesPerSecond: !player.playing && player.finishedTurn && selection == nil
-          ? 15 : (reduce ? 30 : 60)
+        scene: player.scene, pilots: player.pilots, paused: phase != .active,
+        moving: selection != nil || hitVisible
+          || (player.playing && (!player.finishedTurn || player.turn < match.latest)),
+        reduceMotion: reduce
       )
       .clipShape(RoundedRectangle(cornerRadius: 13))
       .accessibilityLabel(tr("坦克战场", "Battlefield"))
@@ -422,8 +423,7 @@ struct PlayerScreen: View {
     }
   }
 
-  // Preserve the SKView and the two wings across rotation. Reparenting an
-  // SKScene during the transition can detach it from the newly presented view.
+  // Preserve the battlefield and both wings across rotation.
   private func stage(wide: Bool) -> some View {
     GeometryReader { geo in
       let w = max(1, geo.size.width)
@@ -560,28 +560,5 @@ private struct CutInBand: Shape {
       path.addLine(to: CGPoint(x: rect.minX - dx / 2, y: rect.maxY))
       path.closeSubpath()
     }
-  }
-}
-
-
-// SwiftUI can resize the presentation several times while the phone rotates.
-// Keep SpriteKit attached even when a paused replay hasn't advanced a tick yet.
-private struct TankBattleView: UIViewRepresentable {
-  let scene: Battlefield
-  let isPaused: Bool
-  let preferredFramesPerSecond: Int
-  func makeUIView(context: Context) -> SKView {
-    let view = SKView()
-    view.isUserInteractionEnabled = false
-    view.backgroundColor = scene.backgroundColor
-    return view
-  }
-  func updateUIView(_ view: SKView, context: Context) {
-    if view.scene !== scene { view.presentScene(scene) }
-    view.preferredFramesPerSecond = preferredFramesPerSecond
-    view.isPaused = isPaused
-  }
-  static func dismantleUIView(_ view: SKView, coordinator: ()) {
-    view.presentScene(nil)
   }
 }

@@ -1,9 +1,80 @@
 import AVFoundation
+import UIKit
 import XCTest
 
 @testable import AIArena
 
 @MainActor final class RoundPlaybackTests: XCTestCase {
+  func testDuelExpressionsStayInsideOneTile() throws {
+    let sheet = try XCTUnwrap(UIImage(named: "duel-openai.webp")?.cgImage)
+    for tile in 0..<16 {
+      let image = try XCTUnwrap(DuelCast.frame("gpt", tile: tile)?.cgImage)
+      XCTAssertEqual(image.width, sheet.width / 4)
+      XCTAssertEqual(image.height, sheet.height / 4)
+    }
+    XCTAssertNil(DuelCast.frame("gpt", tile: -1))
+    XCTAssertNil(DuelCast.frame("gpt", tile: 16))
+  }
+
+  func testBlockSnapshotTimingAndSeek() throws {
+    let clock = RoundPlayback()
+    let empty = Array(repeating: Array(repeating: 0, count: 10), count: 20)
+    var final = empty
+    final[19][9] = 8
+    let previous = Field(["players": ["A": ["board": empty]]])
+    let state: [String: Any] = ["seats": ["A", "B"], "players": ["A": ["board": final]]]
+    let events: [[String: Any]] = [
+      ["seat": "A", "type": "place", "piece": "I", "rot": 0, "x": 6],
+      ["seat": "B", "type": "clear", "garbage": 2, "target": "A"],
+      ["seat": "A", "type": "garbage_in", "count": 2],
+    ]
+    let frame = Field(["state": state, "events": events] as [String: Any])
+    for hz in [30, 60, 120] {
+      clock.load(.tetris, previous: previous, frame: frame, film: false, animate: true)
+      let turn = try XCTUnwrap(clock.blocks)
+      let move = try XCTUnwrap(turn.lanes["A"]?.move)
+      XCTAssertEqual(move.cells.map { move.landing + $0[1] }, [19, 19, 19, 19])
+      XCTAssertEqual(turn.lanes["A"]?.grid, final)
+      XCTAssertEqual(turn.lanes["A"]?.garbage, 2)
+      XCTAssertEqual(turn.attacks.count, 1)
+      XCTAssertNil(turn.lanes["B"]?.move)
+      XCTAssertEqual(turn.phase, .falling)
+      var sounds = [RoundCue]()
+      for _ in 0...hz {
+        sounds += clock.advance(1 / Double(hz))
+        XCTAssertTrue(clock.blocks === turn)
+        XCTAssertEqual(turn.phase != .falling, clock.progress >= 0.56)
+        XCTAssertEqual(turn.phase.arrived, clock.progress >= 0.8)
+      }
+      XCTAssertEqual(turn.phase, .settled)
+      XCTAssertEqual(sounds, clock.cues)
+      clock.load(.tetris, previous: Field(), frame: Field(["state": state]), film: false, animate: false)
+      XCTAssertFalse(clock.blocks === turn)
+      XCTAssertEqual(clock.blocks?.phase, .settled)
+      XCTAssertNil(clock.blocks?.lanes["A"]?.move)
+      XCTAssertEqual(clock.blocks?.lanes["A"]?.garbage, 0)
+    }
+    clock.load(.bubble, previous: Field(), frame: Field(), film: false, animate: false)
+    XCTAssertNil(clock.blocks)
+  }
+
+  func testFrameClockStopsWithItsTask() async throws {
+    var ticks = 0
+    let task = Task { @MainActor in
+      await GameFrameClock.run(while: { true }, reduced: { false }) { delta in
+        XCTAssertGreaterThan(delta, 0)
+        ticks += 1
+      }
+    }
+    for _ in 0..<100 where ticks < 2 { try await Task.sleep(for: .milliseconds(20)) }
+    task.cancel()
+    await task.value
+    let stopped = ticks
+    XCTAssertGreaterThanOrEqual(stopped, 2)
+    try await Task.sleep(for: .milliseconds(70))
+    XCTAssertEqual(ticks, stopped)
+  }
+
   func testFourSeatsShareTimingWithoutDuplicateSound() {
     let clock = RoundPlayback()
     let events: [[String: Any]] = [

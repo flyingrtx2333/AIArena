@@ -211,7 +211,7 @@ struct CouncilRoom: View {
     // Never interrupt the human player with an automatic cutaway during their prompt!
     guard !waiting, !prompt.exists, automaticCamera, !reduceMotion, director.landed,
       !director.stillFrame, !director.complete, dismissedShot != director.shotID,
-      director.elapsed >= director.beat.cueTime + 0.25,
+      director.reactionReady,
       ![.phase, .dawn, .dusk, .finish, .opening].contains(director.beat.kind)
     else { return nil }
     if director.beat.kind == .tally {
@@ -378,16 +378,13 @@ struct CouncilRoom: View {
       }
       if soundOn { audio.update(director, speed: 1) } else { audio.stop() }
       guard !director.stillFrame else { return }
-      var last = ProcessInfo.processInfo.systemUptime
       let shot = director.shotID
-      while !Task.isCancelled && !director.complete && shot == director.shotID {
-        do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-        guard shot == director.shotID else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if let cue = director.advance(seconds: min(0.09, now - last)), soundOn {
+      await GameFrameClock.run(
+        while: { !director.complete && shot == director.shotID }, reduced: { reduceMotion }
+      ) { elapsed in
+        if let cue = director.advance(seconds: min(0.09, elapsed)), soundOn {
           audio.impact(cue, on: director.beat)
         }
-        last = now
       }
     }
     .onDisappear { audio.stop() }
@@ -501,7 +498,7 @@ struct CouncilRoom: View {
           scene: scene,
           director: director,
           auto: !waiting && automaticCamera && !reduceMotion && dismissedShot != director.shotID,
-          reduce: reduceMotion
+          reduce: reduceMotion, playing: !waiting && !room["paused"].flag && !director.complete
         ) { seat in
           let p = seats[seat]
           let isAI = !p["human"].flag && !p["reserved"].flag

@@ -9,6 +9,8 @@ final class Battlefield: SKScene {
   private var shells = [Int: TrackedShot]()
   private var hulls = [[String: HullPose]]()
   private var trace = [[Int: Shot]]()
+  private var sampleIndex = 0
+  private var kills: [Event] = []
   private var clock = TankClock()
   private var spotlight = false
   private var lastWall = -Double.infinity
@@ -37,7 +39,7 @@ final class Battlefield: SKScene {
         clock.age = nil
         lens.setScale(1)
         lens.position = center
-      } else if let e = active?.kills.first, let last = active?.state.motion?.last,
+      } else if let e = kills.first, let last = active?.state.motion?.last,
         clock.fraction < (e.tick ?? 0) / max(1, last.tick)
       {
         clock.stop = (e.tick ?? 0) / max(1, last.tick)
@@ -208,6 +210,9 @@ final class Battlefield: SKScene {
     self.spotlight = spotlight
     manual = nil
     active = frame
+    kills = frame.kills
+    sampleIndex = 0
+    for shot in shells.values { shot.sampleIndex = nil }
     rebounds = frame.state.impacts ?? Ricochet.infer(frame.state.motion ?? [])
     bursts.isPaused = false
     bursts.speed = rate
@@ -215,7 +220,7 @@ final class Battlefield: SKScene {
     reduced = reduce
     audio(sound)
     clock = TankClock(fraction: animate ? 0 : 1, duration: step ? 0.94 : 0.68)
-    if animate, directed, let kill = frame.kills.first, let last = frame.state.motion?.last {
+    if animate, directed, let kill = kills.first, let last = frame.state.motion?.last {
       clock.stop = min(1, max(0, (kill.tick ?? 0) / max(1, last.tick)))
     }
     startTime = nil
@@ -305,7 +310,7 @@ final class Battlefield: SKScene {
     let state = frame.state
     let samples = state.motion ?? []
     let tick = fraction * (samples.last?.tick ?? 0)
-    if directed, clock.zoom > 1, let e = frame.kills.first, let x = e.x, let y = e.y {
+    if directed, clock.zoom > 1, let e = kills.first, let x = e.x, let y = e.y {
       let shake = 11 * max(0, 1 - (clock.age ?? 1) / 0.42)
       lens.setScale(1 / clock.zoom)
       lens.position = center.toward(point(x, y), (clock.zoom - 1) / 1.1).shifted(
@@ -322,7 +327,11 @@ final class Battlefield: SKScene {
         if !reduced { flash(at: point(hit.x, hit.y), color: hit.expired == true ? .cyan : .orange) }
       }
     }
-    let i = samples.lastIndex { $0.tick <= tick } ?? 0
+    // A seek installs a new frame. Within a frame SpriteKit can only move forward.
+    while sampleIndex + 1 < samples.count && samples[sampleIndex + 1].tick <= tick {
+      sampleIndex += 1
+    }
+    let i = sampleIndex
     let a = samples.isEmpty ? nil : samples[i]
     let b = samples.isEmpty ? nil : samples[min(i + 1, samples.count - 1)]
     let begin = a?.tick ?? 0
@@ -347,27 +356,25 @@ final class Battlefield: SKScene {
         (!reduced && tank.fired != false) ? sin(.pi * min(1, fraction * clock.duration / 0.155)) : 0
       node.orient(hull, aim: aim, recoil: recoil)
     }
-    var used = Set<Int>()
+    let zoomed = clock.zoom > 1.2
+    let long = !reduced && (showTrails || zoomed)
     for shot in a?.shots ?? [] {
-      used.insert(shot.id)
       let target = trace.indices.contains(i + 1) ? trace[i + 1][shot.id] : nil
       let node = projectile(shot)
       let pos = point(mix(shot.x, target?.x), mix(shot.y, target?.y))
-      let long = !reduced && (showTrails || clock.zoom > 1.2)
-      var history = [CGPoint]()
-      if !reduced {
-        for step in stride(from: i, through: max(0, i - (long ? 13 : 4)), by: -1) {
-          guard let prev = trace[step][shot.id] else { break }
-          history.append(point(prev.x, prev.y))
+      let gold = zoomed && kills.contains { $0.shell_id == shot.id }
+      if node.sampleIndex != i || node.long != long || node.gold != gold {
+        node.updateTrail(index: i, long: long, gold: gold, reduced: reduced) { step in
+          guard let prev = trace[step][shot.id] else { return nil }
+          return point(prev.x, prev.y)
         }
       }
-      let highlight = clock.zoom > 1.2 && frame.kills.contains { $0.shell_id == shot.id }
-      node.draw(pos, history: history, long: long, gold: highlight)
+      node.move(to: pos)
     }
-    for id in shells.keys.filter({ !used.contains($0) }) {
+    for id in shells.keys.filter({ trace.isEmpty || trace[i][$0] == nil }) {
       shells.removeValue(forKey: id)?.removeFromParent()
     }
-    for e in frame.kills where lastTick < (e.tick ?? 0) && tick >= (e.tick ?? 0) {
+    for e in kills where lastTick < (e.tick ?? 0) && tick >= (e.tick ?? 0) {
       impact(e, animate: animated)
     }
     lastTick = tick

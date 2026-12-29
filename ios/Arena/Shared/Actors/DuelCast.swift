@@ -1,6 +1,24 @@
 import SwiftUI
 
 enum DuelCast {
+  // Animating an offset across the full sheet briefly exposes adjacent poses.
+  // Cache a single crop per expression for both the table and its close-up.
+  static func frame(_ model: String, tile: Int) -> UIImage? {
+    guard (0..<16).contains(tile) else { return nil }
+    let key = "duel-frame-\(model)-\(tile)" as NSString
+    if let image = Cast.cache.object(forKey: key) { return image }
+    guard let brand = Cast.brand(model), let sheet = UIImage(named: "duel-\(brand).webp")?.cgImage
+    else { return nil }
+    let w = sheet.width / 4
+    let h = sheet.height / 4
+    let rect = CGRect(x: tile % 4 * w, y: tile / 4 * h, width: w, height: h)
+    guard let crop = sheet.cropping(to: rect) else { return nil }
+    let image = UIImage(cgImage: crop)
+    Cast.cache.setObject(image, forKey: key)
+    return image
+  }
+
+
   static func name(_ model: String) -> String {
     let key = Cast.brand(model) ?? ""
     return [
@@ -48,9 +66,8 @@ struct DuelPortrait: View {
   var active = true
   @Environment(\.accessibilityReduceMotion) private var reduce
   @Environment(\.scenePhase) private var phase
-  private var brand: String {
-    if model == "local" { return ["deepseek", "grok", "openai", "gemini"][index % 4] }
-    return Cast.brand(model) ?? ""
+  private var actor: String {
+    model == "local" ? ["deepseek", "grok", "openai", "gemini"][index % 4] : model
   }
   private func tile(_ time: Double) -> Int {
     guard active && !reduce else { return mood.rawValue }
@@ -67,16 +84,23 @@ struct DuelPortrait: View {
       let h = max(0, min(geo.size.height, geo.size.width * 369 / 272))
       let w = h * 272 / 369
       let still = reduce || !active || phase != .active
-      if let sheet = UIImage(named: "duel-\(brand).webp") {
-        TimelineView(.periodic(from: .now, by: still ? 3600 : 1 / 15.0)) { clock in
+      if let pose = DuelCast.frame(actor, tile: mood.rawValue) {
+        // Only sample the sprite sheet for speech and blinks. Interpolate the
+        // breathing transform independently, even while a pose is held.
+        let hold = still || (mood != .idle && (!talking || [.loss, .hit, .win].contains(mood)))
+        TimelineView(.animation(minimumInterval: 1 / 15.0, paused: hold)) { clock in
           let time = clock.date.timeIntervalSinceReferenceDate
           let n = tile(time)
-          Image(uiImage: sheet).resizable().frame(width: 4 * w, height: 4 * h)
-            .offset(x: -CGFloat(n % 4) * w, y: -CGFloat(n / 4) * h)
-            .frame(width: w, height: h, alignment: .topLeading).clipped()
+          Image(uiImage: DuelCast.frame(actor, tile: n) ?? pose)
+            .resizable().frame(width: w, height: h)
             .scaleEffect(x: index % 2 == 1 ? -1 : 1, y: 1)
-            .offset(y: still ? 0 : h * 0.007 * sin(time * 2.1 + Double(index)))
+            .transaction { $0.animation = nil }
         }.frame(width: w, height: h)
+          .phaseAnimator(still ? [0.0] : [-1.0, 1.0]) { portrait, step in
+            portrait.offset(y: h * 0.007 * step * (index.isMultiple(of: 2) ? 1 : -1))
+          } animation: { _ in
+            .easeInOut(duration: .pi / 2.1)
+          }
           .position(x: geo.size.width / 2, y: geo.size.height - h / 2)
       } else {
         Portrait(model: model, pose: mood == .loss ? 5 : mood == .win ? 2 : 0)

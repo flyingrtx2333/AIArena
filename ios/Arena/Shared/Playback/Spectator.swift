@@ -66,17 +66,16 @@ import Observation
     for cue in flagsStage.advance(min(0.09, delta) * speed) { effect(cue) }
   }
   func runFlagClock() async {
-    var prev = ProcessInfo.processInfo.systemUptime
     var polling = 0.0
-    while !Task.isCancelled && playing {
-      do { try await Task.sleep(for: .milliseconds(flagsStage.complete ? 65 : 16)) } catch {
-        return
-      }
-      let now = ProcessInfo.processInfo.systemUptime
-      let delta = now - prev
-      prev = now
-      guard playing, !busy, !suspended else { continue }
-      if library.sound {
+    var scoreKey: (Int, FlagPhase, Bool, String)?
+    var music = ""
+    await GameFrameClock.run(while: { playing }, reduced: { reducedMotion },
+      idle: { busy || suspended || (flagsStage.complete && live && position == last) }
+    ) { delta in
+      guard !busy, !suspended else { return }
+      let key = (position, flagsStage.phase, flagsStage.landed, flagsStage.viewer)
+      if library.sound, scoreKey.map({ $0 != key }) ?? true {
+        scoreKey = key
         let state = flagsStage.state
         let siege =
           seats.contains {
@@ -85,8 +84,9 @@ import Observation
           || state["turn"].int >= state["max_turns"].int * 3 / 4
         let theme =
           flagsStage.phase != .play ? "flags-council" : siege ? "flags-siege" : "flags-strategy"
-        audio.score(state["result"].text.isEmpty ? theme : "")
+        music = state["result"].text.isEmpty ? theme : ""
       }
+      if library.sound { audio.score(music) }
       if !flagsStage.complete {
         advanceFlags(delta)
       } else if flagsStage.single || (position == last && !live) {
@@ -105,15 +105,11 @@ import Observation
   }
 
   func runRoundClock() async {
-    var lastTime = ProcessInfo.processInfo.systemUptime
     var polling = 0.0
     var tail = 0.0
-    while !Task.isCancelled && playing {
-      do { try await Task.sleep(for: .milliseconds(round.complete ? 50 : 16)) } catch { return }
-      let now = ProcessInfo.processInfo.systemUptime
-      let delta = min(0.22, now - lastTime)
-      lastTime = now
-      guard playing, !busy, ready, !suspended else { continue }
+    func step(_ elapsed: Double) {
+      guard playing, !busy, ready, !suspended else { return }
+      let delta = min(0.22, elapsed)
       if !round.complete {
         tail = 0
         let rate = round.film && directed ? min(2, speed) : speed
@@ -132,6 +128,18 @@ import Observation
           polling = 0
           tick()
         }
+      }
+    }
+    if game == .tetris {
+      await GameFrameClock.run(while: { playing }, reduced: { reducedMotion },
+        idle: { busy || suspended || (round.complete && live && position == last) }, step: step)
+    } else {
+      var lastTime = ProcessInfo.processInfo.systemUptime
+      while !Task.isCancelled && playing {
+        do { try await Task.sleep(for: .milliseconds(round.complete ? 50 : 16)) } catch { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        step(now - lastTime)
+        lastTime = now
       }
     }
   }
@@ -188,16 +196,12 @@ import Observation
   }
   func runCouncilClock() async {
     director.resume()
-    var previous = ProcessInfo.processInfo.systemUptime
     var polling = 0.0
-    while playing && !Task.isCancelled {
-      do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
-      let now = ProcessInfo.processInfo.systemUptime
-      // Include render time on slow frames. A long interruption still must
-      // leave enough frames to see the next impact instead of skipping it.
-      let delta = min(0.45, now - previous)
-      previous = now
-      guard playing, !busy, !suspended, ready else { continue }
+    await GameFrameClock.run(while: { playing }, reduced: { reducedMotion },
+      idle: { busy || suspended || (director.complete && live && position == last) }
+    ) { elapsed in
+      guard !busy, !suspended, ready else { return }
+      let delta = min(0.45, elapsed)
       if !director.complete {
         if library.sound { councilAudio.update(director, speed: speed) }
         // Even at 4×, leave enough time for the short host cue to finish.
@@ -565,13 +569,12 @@ import Observation
     }
   }
   private func finishFlagAnimation() async throws {
-    var prev = ProcessInfo.processInfo.systemUptime
-    while !flagsStage.complete {
-      try await Task.sleep(for: .milliseconds(16))
-      let now = ProcessInfo.processInfo.systemUptime
-      if !suspended { advanceFlags(now - prev) }
-      prev = now
+    await GameFrameClock.run(while: { !flagsStage.complete }, reduced: { reducedMotion },
+      idle: { suspended }
+    ) { delta in
+      if !suspended { advanceFlags(delta) }
     }
+    try Task.checkCancellation()
   }
   private func playFlags(_ frames: [Field]) async throws {
     for next in frames {

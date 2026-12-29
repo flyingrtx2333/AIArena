@@ -61,11 +61,7 @@ struct CouncilShot {
     self.p = p
     let side: Double = count > 8 ? 119 : 158
     size = side
-    var points = [String: CGPoint]()
-    for (i, member) in scene.people.enumerated() {
-      let a = (Double(i) - 0.5) * 2 * Double.pi / Double(count) - Double.pi / 2
-      points[member.id] = CGPoint(x: 500 + cos(a) * 385, y: 510 + sin(a) * 315)
-    }
+    let points = scene.positions
     positions = points
     let source = points[b.source] ?? Self.center
     let dest = points[b.target] ?? source
@@ -97,17 +93,21 @@ struct CouncilStage: View {
   let director: CouncilDirector
   let auto: Bool
   let reduce: Bool
+  let playing: Bool
+  var speed = 1.0
   let inspect: (String) -> Void
   var body: some View {
+    let hall = Image(uiImage: UIImage(named: "hall.webp") ?? UIImage())
     GeometryReader { geo in
       let w = geo.size.width
       let h = geo.size.height
       let d = min(w, h)
-      let shot = CouncilShot(scene: scene, progress: director.progress, auto: auto, reduce: reduce)
+      let progress = reduce && !scene.beat.transition ? 0 : director.progress
+      let shot = CouncilShot(scene: scene, progress: progress, auto: auto, reduce: reduce)
       let voting = scene.beat.kind.ballot || scene.beat.kind == .tally
       let day = scene.isDay && !voting
       ZStack {
-        Image(uiImage: UIImage(named: "hall.webp") ?? UIImage()).resizable().scaledToFill()
+        hall.resizable().scaledToFill()
           .saturation(day ? 0.22 : 1)
           .hueRotation(.degrees(voting ? 102 : 0))
           .brightness(day ? 0.12 : 0)
@@ -121,6 +121,30 @@ struct CouncilStage: View {
           ctx.translateBy(x: (size.width - d) / 2, y: (size.height - d) / 2)
           ctx.scaleBy(x: d / 1000, y: d / 1000)
           shot.draw(&ctx)
+        }
+        .allowsHitTesting(false)
+        // Keep the actors between the table and the labels/projectiles.
+        // Use the same projection as the hit targets, including the speaker lift.
+        ForEach(scene.people) { member in
+          if let point = shot.positions[member.id] {
+            let seat = shot.appearance(member)
+            let pos = shot.screen(point.moved(0, seat.lift))
+            let height = 1.12 * shot.size * (1 + 0.09 * shot.focus) * shot.scale * d / 1000
+            if seat.opacity > 0 {
+              StagePortrait(model: member.actor,
+                index: scene.people.firstIndex { $0.id == member.id } ?? 0, cue: seat.cue,
+                playing: playing && seat.alive, speed: speed)
+                .frame(width: height * 540 / 732, height: height)
+                .saturation(seat.alive ? 1 : 0)
+                .opacity(seat.opacity)
+                .position(x: w / 2 + (pos.x - 500) * d / 1000, y: h / 2 + (pos.y - 500) * d / 1000)
+            }
+          }
+        }
+        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { ctx, size in
+          ctx.translateBy(x: (size.width - d) / 2, y: (size.height - d) / 2)
+          ctx.scaleBy(x: d / 1000, y: d / 1000)
+          shot.foreground(&ctx)
         }
         .allowsHitTesting(false)
         ForEach(scene.people) { member in
@@ -143,7 +167,7 @@ struct CouncilStage: View {
         if scene.beat.transition && !director.stillFrame {
           CouncilSky(shot: shot).allowsHitTesting(false)
         }
-        if !scene.beat.transition || director.stillFrame || director.progress > 0.55 {
+        if !scene.beat.transition || director.stillFrame || progress > 0.55 {
           VStack {
             HStack(spacing: 5) {
               let daylight = scene.beat.transition ? scene.beat.kind == .dawn : scene.isDay
@@ -228,6 +252,13 @@ extension CouncilShot {
       seal(&backdrop, CGPoint(x: 220, y: 415), 310, alpha: 0.8)
     }
     if let m = scene.person(beat.source) { seat(&world, m) }
+  }
+
+  func foreground(_ context: inout GraphicsContext) {
+    var wide = context
+    wide.translateBy(x: offset.x, y: offset.y)
+    wide.scaleBy(x: scale, y: scale)
+    wide.opacity = 1 - Self.smooth(0, 0.65, focus)
     if focus < 0.6 { ritual(&wide) }
     if focus < 0.34 {
       for m in scene.people { seatLabel(&wide, m) }
@@ -285,8 +316,13 @@ extension CouncilShot {
       }
     }
   }
-  func seat(_ ctx: inout GraphicsContext, _ m: CouncilScene.Member) {
-    guard let at = positions[m.id] else { return }
+  struct Appearance {
+    let cue: StageCue
+    let lift, opacity: Double
+    let alive, active: Bool
+  }
+
+  func appearance(_ m: CouncilScene.Member) -> Appearance {
     let speaker = m.id == beat.source
     let recipient =
       beat.targets.contains(m.id) && (scene.landed || beat.kind != .dawn && beat.kind != .tally)
@@ -294,34 +330,39 @@ extension CouncilShot {
     let alive =
       m.alive || (recipient && hitTime < 0.24)
       || (speaker && [.hunter, .farewell, .badge].contains(beat.kind))
-    var c = ctx
-    if !alive { c.addFilter(.saturation(0)) }
-    c.opacity *= alive ? (active || beat.source.isEmpty ? 1 : 0.72) : 0.35
-    let pos = at.moved(0, speaker ? -speakerLift : 0)
-    if active && alive && focus < 0.85 {
-      glow(&c, pos, size * 0.9, ink, 0.38)
-      let ring = Path(
-        ellipseIn: CGRect(
-          x: pos.x - size * 0.55, y: pos.y + size * 0.34, width: size * 1.1, height: size * 0.26))
-      c.stroke(ring, with: .color(tint), lineWidth: 4)
-    }
-    let reaction =
-      recipient && scene.landed && [.wolf, .poison, .hunter, .tally, .dawn].contains(beat.kind)
-    let pose: Int
+    let reaction = recipient && scene.landed && [.wolf, .poison, .hunter, .tally, .dawn].contains(beat.kind)
+    let speaking = speaker && scene.landed && [.speech, .farewell].contains(beat.kind)
+    let mood: DuelPortrait.Mood
     if !alive || (speaker && beat.kind == .farewell) {
-      pose = 5
+      mood = .loss
     } else if reaction {
-      pose = 4
-    } else if speaker && [.speech, .proposal, .seer, .hold].contains(beat.kind) {
-      pose = 1
+      mood = .hit
+    } else if speaker {
+      mood = speaking ? .speaking : .thinking
     } else if recipient && beat.kind == .heal && scene.landed {
-      pose = 2
+      mood = .clear
     } else {
-      pose = 0
+      mood = .idle
     }
-    let side = size * (1 + 0.09 * focus)
-    portrait(&c, m, pose, at: pos, size: side)
+    let fade = speaker ? 1 : 1 - Self.smooth(0, 0.65, focus)
+    let opacity = alive ? (active || beat.source.isEmpty ? 1.0 : 0.72) : 0.35
+    let cue = StageCue(mood: mood, line: speaking ? beat.text : "", turn: beat.cutoff,
+      budget: beat.duration - beat.cueTime)
+    return Appearance(cue: cue, lift: speaker ? -speakerLift : 0, opacity: fade * opacity,
+      alive: alive, active: active)
   }
+
+  private func seat(_ ctx: inout GraphicsContext, _ m: CouncilScene.Member) {
+    let seat = appearance(m)
+    guard seat.active, seat.alive, focus < 0.85, let at = positions[m.id] else { return }
+    let pos = at.moved(0, seat.lift)
+    glow(&ctx, pos, size * 0.9, ink, 0.38)
+    let ring = Path(
+      ellipseIn: CGRect(
+        x: pos.x - size * 0.55, y: pos.y + size * 0.34, width: size * 1.1, height: size * 0.26))
+    ctx.stroke(ring, with: .color(tint), lineWidth: 4)
+  }
+
   private var speakerLift: Double {
     (6 + (reduced ? 0 : 3 * sin(p * Double.pi * 5))) * (1 - focus)
   }
@@ -358,21 +399,7 @@ extension CouncilShot {
     size: Double
   ) {
     let tile = [0, 4, 12, 8, 10, 13][pose]
-    let key = "council-\(m.actor)-\(tile)" as NSString
-    var image = Cast.cache.object(forKey: key)
-    if image == nil, let brand = Cast.brand(m.actor),
-      let sheet = UIImage(named: "duel-\(brand).webp")?.cgImage
-    {
-      let w = sheet.width / 4
-      let h = sheet.height / 4
-      if let part = sheet.cropping(
-        to: CGRect(x: (tile % 4) * w, y: (tile / 4) * h, width: w, height: h))
-      {
-        let art = UIImage(cgImage: part)
-        Cast.cache.setObject(art, forKey: key)
-        image = art
-      }
-    }
+    let image = DuelCast.frame(m.actor, tile: tile)
     if let img = image ?? Cast.portrait(m.actor, pose) {
       let w = size * 1.12 * img.size.width / img.size.height
       ctx.draw(

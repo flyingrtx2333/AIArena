@@ -19,6 +19,18 @@ function makePilot(key, index) {
       const action = duration ? {duration,start,replay,destructionTimes:impacts} : null
       cue = tankCue(state,state.seats[index],action ? start : null,action,names)
     },
+    // Non-tank views supply the visible reaction and line only. Leave the
+    // motion integrator running when an expression or speaker changes.
+    act(mood, text, turn, start, budget, flipped) {
+      uniforms.camera[3] = flipped ? -1 : 1
+      const effect = ['attack','clear','hit','block'].includes(mood) ? mood : ''
+      const outcome = mood === 'win' || mood === 'loss' ? mood : ''
+      cue = {
+        start, turn, effect, outcome, impact:0, rate:1, power:1,
+        danger:mood === 'danger', reaction:mood === 'block' ? 'wink' : '',
+        line:dialogue(text, budget), reply:dialogue(), speechStart:start,
+      }
+    },
     hit(seat, now) { impacts.set(seat, now) },
     sample(now, thinking) {
       const dt = Math.min(.1, Math.max(0, (now - (last ?? now)) / 1000))

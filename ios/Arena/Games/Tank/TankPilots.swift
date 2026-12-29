@@ -1,5 +1,5 @@
 import JavaScriptCore
-import MetalKit
+import Metal
 import SwiftUI
 
 // Generated from the shared web rig by ios/Tools/pack_tank_actors.cjs. The script
@@ -12,12 +12,14 @@ struct TankRig: Decodable {
 }
 
 @MainActor final class TankPilots {
+  let surfaces = NSHashTable<TankPortraitSurface>.weakObjects()
   private let match: Match
   private let names: [String: String]
   private(set) var actors = [String: TankPilot]()
   private var stoppedAt: Double?
   private var offset = 0.0
-  private var now: Double { ((stoppedAt ?? CACurrentMediaTime()) - offset) * 1000 }
+  private var now: Double { time(at: CACurrentMediaTime()) }
+  func time(at seconds: Double) -> Double { ((stoppedAt ?? seconds) - offset) * 1000 }
   private(set) var turn: Int?
 
   init(_ match: Match) {
@@ -69,13 +71,15 @@ struct TankRig: Decodable {
     turn = frame.turn
     for pilot in actors.values {
       pilot.script.invokeMethod("begin", withArguments: [input, names, start, duration * 1000, !live])
-      pilot.ready = true
+      if !pilot.ready { pilot.ready = true }
+      pilot.invalidatePose()
     }
   }
 
   func hit(_ seat: String) {
     let instant = now
     for pilot in actors.values where pilot.ready {
+      pilot.invalidatePose()
       pilot.script.invokeMethod("hit", withArguments: [seat, instant])
     }
   }
@@ -85,12 +89,15 @@ struct TankRig: Decodable {
   }
 }
 
-@MainActor final class TankPilot {
+@MainActor @Observable final class TankPilot {
   let key: String
   let script: JSValue
   let stride: Int
   let noBack: Bool
+  // The texture may come from cache before the first replay frame. Only readiness
+  // should invalidate SwiftUI. Per-frame pose updates stay inside the render loop.
   var ready = false
+  @ObservationIgnored private var cachedPose: (time: Double, thinking: Bool, data: Data)?
   init(key: String, script: JSValue, stride: Int) {
     self.key = key
     self.script = script
@@ -98,7 +105,13 @@ struct TankRig: Decodable {
     noBack = script.forProperty("noBack").toBool()
   }
 
-  func sample(_ time: Double, thinking: Bool) -> Data? {
+  func invalidatePose() { cachedPose = nil }
+
+  func sample(_ time: Double, thinking: Bool, reduced: Bool = false) -> Data? {
+    // A close-up and its seat share one simulation step on the same display tick.
+    if let cachedPose, (reduced || cachedPose.time == time) && cachedPose.thinking == thinking {
+      return cachedPose.data
+    }
     guard ready, let value = script.invokeMethod("sample", withArguments: [time, thinking]),
       value.isObject, let context = value.context.jsGlobalContextRef,
       let array = JSValueToObject(context, value.jsValueRef, nil),
@@ -106,7 +119,9 @@ struct TankRig: Decodable {
       let bytes = JSObjectGetTypedArrayBytesPtr(context, array, nil)
     else { return nil }
     // The typed-array pointer is valid only until the next call to JavaScriptCore.
-    return Data(bytes: bytes, count: stride * 4)
+    let data = Data(bytes: bytes, count: stride * 4)
+    cachedPose = (time, thinking, data)
+    return data
   }
 }
 
@@ -117,14 +132,12 @@ actor TankGPU {
   private let device = MTLCreateSystemDefaultDevice()
   private var pipelines = [String: MTLRenderPipelineState]()
   private var indices: MTLBuffer?
-  private var queue: MTLCommandQueue?
   private let textures = NSCache<NSString, AnyObject>()
 
   struct Assets {
     let pipeline: MTLRenderPipelineState
     let atlas: MTLTexture
     let grid: MTLBuffer
-    let queue: MTLCommandQueue
   }
 
   func assets(_ key: String) throws -> Assets {
@@ -154,9 +167,8 @@ actor TankGPU {
         }
       }
       indices = device.makeBuffer(bytes: mesh, length: mesh.count * 2)
-      queue = device.makeCommandQueue()
     }
-    guard let grid = indices, let queue, let pipeline = pipelines[variant] else {
+    guard let grid = indices, let pipeline = pipelines[variant] else {
       throw ArenaError.invalid
     }
     let atlas: MTLTexture
@@ -182,7 +194,7 @@ actor TankGPU {
       textures.setObject(texture, forKey: key as NSString)
       atlas = texture
     }
-    return Assets(pipeline: pipeline, atlas: atlas, grid: grid, queue: queue)
+    return Assets(pipeline: pipeline, atlas: atlas, grid: grid)
   }
 }
 
@@ -193,16 +205,13 @@ struct TankPortrait: View {
   let index: Int
   let mood: DuelPortrait.Mood
   let thinking: Bool
-  @Environment(\.scenePhase) private var phase
-  @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var assets: TankGPU.Assets?
 
   var body: some View {
     let pilot = pilots.actors[seat]
     ZStack {
       if let assets, let pilot, pilot.ready {
-        TankCanvas(assets: assets, pilots: pilots, seat: seat, thinking: thinking,
-          noBack: pilot.noBack, paused: phase != .active || reduce)
+        TankCanvas(assets: assets, pilots: pilots, seat: seat, thinking: thinking)
           .aspectRatio(540 / 732, contentMode: .fit)
       } else {
         DuelPortrait(model: model, index: index, mood: mood, active: false)
@@ -220,74 +229,5 @@ struct TankPortrait: View {
       }
     }
     .allowsHitTesting(false).accessibilityHidden(true)
-  }
-}
-
-private struct TankCanvas: UIViewRepresentable {
-  let assets: TankGPU.Assets
-  let pilots: TankPilots
-  let seat: String
-  let thinking: Bool
-  let noBack: Bool
-  let paused: Bool
-
-  func makeCoordinator() -> Renderer { Renderer(self) }
-  func makeUIView(context: Context) -> MTKView {
-    let view = MTKView(frame: .zero, device: assets.atlas.device)
-    view.autoResizeDrawable = false
-    view.isOpaque = false
-    view.layer.isOpaque = false
-    view.backgroundColor = .clear
-    view.clearColor = MTLClearColorMake(0, 0, 0, 0)
-    view.preferredFramesPerSecond = 30
-    view.delegate = context.coordinator
-    return view
-  }
-  func updateUIView(_ view: MTKView, context: Context) {
-    context.coordinator.input = self
-    view.isPaused = paused
-    view.enableSetNeedsDisplay = paused
-    if paused { view.setNeedsDisplay() }
-  }
-  static func dismantleUIView(_ view: MTKView, coordinator: Renderer) {
-    view.isPaused = true
-    view.delegate = nil
-  }
-
-  @MainActor final class Renderer: NSObject, MTKViewDelegate {
-    var input: TankCanvas
-    init(_ input: TankCanvas) { self.input = input }
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
-    func draw(in view: MTKView) {
-      let assets = input.assets
-      guard let window = view.window, view.bounds.width > 0, view.bounds.height > 0 else { return }
-      // MTKView is created before it has a screen. Size the actual drawable in
-      // physical pixels, including after a rotation or a close-up resize.
-      let scale = window.traitCollection.displayScale
-      let width = min(1024, max(1, ceil(view.bounds.width * scale * 1.12)))
-      let size = CGSize(width: width, height: ceil(width * view.bounds.height / view.bounds.width))
-      if view.drawableSize != size { view.drawableSize = size }
-      guard let data = input.pilots.sample(input.seat, thinking: input.thinking),
-        let command = assets.queue.makeCommandBuffer(),
-        let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-        let encoder = command.makeRenderCommandEncoder(descriptor: pass)
-      else { return }
-      encoder.setRenderPipelineState(assets.pipeline)
-      encoder.setFragmentTexture(assets.atlas, index: 0)
-      data.withUnsafeBytes { bytes in
-        encoder.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 0)
-        encoder.setFragmentBytes(bytes.baseAddress!, length: bytes.count, index: 0)
-      }
-      for layer in (input.noBack ? 1 : 0)...2 {
-        var part = Int32(layer)
-        encoder.setFragmentBytes(&part, length: 4, index: 1)
-        encoder.drawIndexedPrimitives(type: .triangle, indexCount: assets.grid.length / 2,
-          indexType: .uint16, indexBuffer: assets.grid, indexBufferOffset: 0,
-          instanceCount: 1, baseVertex: 0, baseInstance: layer)
-      }
-      encoder.endEncoding()
-      command.present(drawable)
-      command.commit()
-    }
   }
 }

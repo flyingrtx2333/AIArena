@@ -35,6 +35,57 @@ import XCTest
     return s
   }
 
+  func testOnlyTheVisibleSpeakerGetsTheLandedLine() throws {
+    let message = "我先说说昨天的投票。"
+    let s = stage([["type": "speech", "seat": "D", "text": message]], phase: "day_speech")
+    func lines(_ player: Spectator) -> [String: String] {
+      let scene = CouncilScene(player)
+      let shot = CouncilShot(scene: scene, progress: player.director.progress, auto: true, reduce: false)
+      return Dictionary(uniqueKeysWithValues: scene.people.compactMap { person in
+        let cue = shot.appearance(person).cue
+        return cue.line.isEmpty ? nil : (person.id, cue.line)
+      })
+    }
+    XCTAssertTrue(lines(s).isEmpty)
+    _ = s.director.advance(seconds: s.director.beat.cueTime + 0.01)
+    XCTAssertEqual(lines(s), ["D": message])
+    let hidden = stage([
+      ["type": "whisper", "seat": "A", "secret": true, "text": message]
+    ], playing: false, reveal: false)
+    XCTAssertTrue(lines(hidden).isEmpty)
+  }
+
+  func testReactionTimingAcrossShotsAndReplay() {
+    let director = CouncilDirector()
+    let first = CouncilBeat(.wolf, "袭击", source: "A", targets: ["B"], cutoff: 1)
+    let second = CouncilBeat(.speech, "发言", source: "C", cutoff: 2)
+    director.playLive([first, second])
+    XCTAssertFalse(director.reactionReady)
+    XCTAssertFalse(director.complete)
+    var cues = [String]()
+    for _ in 0..<Int(first.duration * 120) {
+      if let cue = director.advance(seconds: 1.0 / 120) { cues.append(cue) }
+      if director.beat.kind == .wolf {
+        XCTAssertEqual(director.reactionReady, director.elapsed >= first.cueTime + 0.25)
+        XCTAssertFalse(director.complete)
+      }
+    }
+    if director.beat.kind == .wolf { _ = director.advance(seconds: 0.01) }
+    XCTAssertEqual(cues.count, 1)
+    XCTAssertEqual(director.beat.kind, .speech)
+    XCTAssertFalse(director.reactionReady)
+    _ = director.advance(seconds: second.cueTime + 0.26)
+    XCTAssertTrue(director.reactionReady)
+    _ = director.advance(seconds: second.duration)
+    XCTAssertTrue(director.complete)
+    director.replay()
+    XCTAssertFalse(director.reactionReady || director.complete)
+    director.playLive([first], still: true)
+    XCTAssertTrue(director.reactionReady)
+    director.resume()
+    XCTAssertFalse(director.reactionReady || director.complete)
+  }
+
   func testSeatKeepsActorAndNameAfterReplacement() throws {
     let s = stage([])
     s.match = Replay(game: "mafia", id: 1, created: 123, turns: 2, players: ["gemini", "gemini"])

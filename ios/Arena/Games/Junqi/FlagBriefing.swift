@@ -105,8 +105,9 @@ struct FlagCommander: View {
       (attacking || event["enemy"].text == seat)
       && (event["outcome"].text == "同归于尽"
         || (attacking ? event["outcome"].text == "失利" : event["outcome"].text != "失利"))
-    let pose =
-      won ? 4 : !alive ? 5 : reacting && hurt ? 3 : reacting && attacking ? 2 : active ? 1 : 0
+    let mood: DuelPortrait.Mood =
+      won ? .win : !alive ? .loss : reacting && hurt ? .hit : reacting && attacking ? .attack
+        : active ? .thinking : .idle
     let model = s.practice ? (seat == "A" ? "你" : "本地电脑") : Hub.shortName(s.model(seat))
     let army = FlagMap.names[seat] ?? seat
     let status =
@@ -117,7 +118,9 @@ struct FlagCommander: View {
     let d = size
     Button(action: choose) {
       VStack(spacing: 0) {
-        Portrait(model: s.model(seat), pose: pose, flip: !left)
+        StagePortrait(model: s.model(seat), index: s.seats.firstIndex(of: seat) ?? 0,
+          cue: StageCue(mood: mood, turn: state["turn"].int, flipped: !left),
+          playing: s.playing || s.practice, speed: s.speed)
           .frame(width: d * 0.195, height: d * 0.211)
           .opacity(alive ? 1 : 0.4)
           .background(

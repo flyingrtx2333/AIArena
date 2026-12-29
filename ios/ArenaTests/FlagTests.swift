@@ -3,6 +3,21 @@ import XCTest
 @testable import AIArena
 
 @MainActor final class FlagTests: XCTestCase {
+  func testImpactAtVariableRefreshRates() throws {
+    for hz in [30, 60, 120] {
+      let stage = move("A司令", "D师长", "攻克", "A司令")
+      let hit = try XCTUnwrap(stage.move?.hit)
+      var cues = [String]()
+      for i in 0..<(hz * 8) where !stage.complete {
+        let interval = i.isMultiple(of: 21) ? 2.0 : 1.0
+        cues += stage.advance(interval / Double(hz))
+        XCTAssertEqual(stage.landed, stage.elapsed >= hit)
+      }
+      XCTAssertTrue(stage.complete)
+      XCTAssertEqual(cues, ["slide", "capture"])
+    }
+  }
+
   func testPrivateNoteFollowsOnlyItsHiddenPiece() throws {
     let first = Field(["board": ["B?", "A排长", "B?"], "markHints": [:],
                        "marks": ["0": ["ranks": ["地雷", "炸弹"]]]])

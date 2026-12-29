@@ -325,7 +325,17 @@ struct CouncilBeat {
 @MainActor @Observable final class CouncilDirector {
   private(set) var beat = CouncilBeat(.opening, "黑夜行动", night: true)
   private(set) var shotID = 0
-  private(set) var elapsed = 0.0
+  // The room and journal observe these boundaries. Only the stage needs every tick.
+  private(set) var reactionReady = false
+  private(set) var complete = false
+  private(set) var elapsed = 0.0 {
+    didSet {
+      let ready = elapsed >= beat.cueTime + 0.25
+      let done = remaining.isEmpty && elapsed >= beat.duration
+      if ready != reactionReady { reactionReady = ready }
+      if done != complete { complete = done }
+    }
+  }
   private(set) var landed = false
   private(set) var cutoff = 0
   private(set) var before = Field()
@@ -334,7 +344,6 @@ struct CouncilBeat {
   private(set) var stillFrame = false
   private var script = [CouncilBeat]()
   var progress: Double { min(1, elapsed / beat.duration) }
-  var complete: Bool { remaining.isEmpty && elapsed >= beat.duration }
   func load(
     log: [Field], nodes: [CouncilNode], index: Int, before: Field, after: Field, reveal: Bool,
     playing: Bool

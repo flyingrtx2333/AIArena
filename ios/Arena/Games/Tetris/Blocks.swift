@@ -20,11 +20,11 @@ struct BlocksView: View {
   }
   @State private var panel: Panel?
   @State private var resume = false
-  let colors = [0, 0x22d3ee, 0xfacc15, 0xc084fc, 0x4ade80, 0xfb7185, 0x60a5fa, 0xfb923c, 0x64748b]
   private var seats: [String] { focus.isEmpty ? s.seats : [focus] }
+  private var phase: BlockTurn.Phase { s.reducedMotion ? .settled : s.round.blocks?.phase ?? .settled }
   private var result: Bool {
     !s.state["result"].text.isEmpty
-      && s.progress >= (s.round.events.contains { $0["type"].text == "garbage_in" } ? 0.8 : 0.56)
+      && (s.round.blocks?.hasGarbage == true ? phase.arrived : phase != .falling)
   }
   private func tint(_ seat: String) -> Color {
     Color(rgb: ["A": 0x4bd4ff, "B": 0xff8068, "C": 0xb094ff, "D": 0x4ee4b1][seat] ?? 0x4bd4ff)
@@ -57,14 +57,19 @@ struct BlocksView: View {
             let row = i / cols
             let count = min(cols, seats.count - row * cols)
             let x = g.size.width / 2 + (CGFloat(col) - CGFloat(count - 1) / 2) * stride
-            lane(seat, slot: slot, width: width, stride: stride, wings: wings, portraits: portraits)
-              .frame(width: stride, height: slot)
-              .position(x: x, y: (CGFloat(row) + 0.5) * slot)
+            if let track = s.round.blocks?.lanes[seat] {
+              lane(seat, track, slot: slot, width: width, stride: stride, wings: wings, portraits: portraits)
+                .frame(width: stride, height: slot)
+                .position(x: x, y: (CGFloat(row) + 0.5) * slot)
+            }
           }
-          if focus.isEmpty && !s.reducedMotion {
-            attack(
-              cols: cols, slot: slot, stride: stride, width: width, portraits: portraits,
-              wings: wings)
+          if focus.isEmpty && !s.reducedMotion, let attacks = s.round.blocks?.attacks,
+            !attacks.isEmpty, phase != .falling && phase != .settled
+          {
+            BlockMotion(s: s) { time in
+              attack(attacks, time: time, cols: cols, slot: slot, stride: stride,
+                width: width, portraits: portraits, wings: wings)
+            }
           }
         }
       }
@@ -121,7 +126,7 @@ struct BlocksView: View {
                 ctx.fill(
                   Path(
                     roundedRect: CGRect(x: c[0] * 6, y: c[1] * 6, width: 5, height: 5),
-                    cornerRadius: 1), with: .color(Color(rgb: colors[id])))
+                    cornerRadius: 1), with: .color(Color(rgb: BlockDrop.colors[id])))
               }
             }.frame(width: 23, height: 13)
           }
@@ -143,11 +148,21 @@ struct BlocksView: View {
     }.font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.65).padding(.horizontal, 12)
   }
 
+  private func player(_ seat: String, _ index: Int, _ mood: DuelPortrait.Mood, _ line: String)
+    -> some View
+  {
+    // The previous taunt remains on screen until lock. Don't speak it again
+    // while the next piece is still falling.
+    let cue = StageCue(mood: mood, line: mood == .thinking ? "" : line, turn: s.position,
+      budget: result || s.live ? 2.8 : 0.63, flipped: index % 2 == 1)
+    return StagePortrait(model: s.model(seat), index: index, cue: cue,
+      playing: s.playing || result, speed: s.speed)
+  }
+
   @ViewBuilder private func actor(
     _ seat: String, _ i: Int, _ mood: DuelPortrait.Mood, _ line: String, _ h: CGFloat
   ) -> some View {
     let talk = !line.isEmpty
-    let lift: CGFloat = s.directed && mood == .clear ? -6 * sin(ramp(s.progress, 0.56, 1) * .pi) : 0
     VStack(spacing: 0) {
       ZStack(alignment: .bottom) {
         if talk {
@@ -164,36 +179,33 @@ struct BlocksView: View {
           }
         }
       }.frame(height: min(36, h * 0.26)).padding(.bottom, 5)
-      DuelPortrait(
-        model: s.model(seat), index: i, mood: mood, talking: talk,
-        active: s.playing || s.round.complete
-      )
-      .background(
-        RadialGradient(
-          colors: [tint(seat).opacity(0.16), .clear], center: .center, startRadius: 0,
-          endRadius: h * 0.49)
-      )
-      .mask(
-        LinearGradient(
-          colors: [.white, .white, .clear], startPoint: UnitPoint(x: 0.5, y: 0.76),
-          endPoint: .bottom)
-      )
-      .offset(y: lift)
+      player(seat, i, mood, line)
+        .frame(maxWidth: .infinity)
+        .background {
+          GeometryReader { bounds in
+            RadialGradient(
+              colors: [tint(seat).opacity(0.16), .clear], center: .center, startRadius: 0,
+              endRadius: min(bounds.size.width, bounds.size.height) * 0.5)
+          }
+        }
+        .mask(
+          LinearGradient(
+            colors: [.white, .white, .clear], startPoint: UnitPoint(x: 0.5, y: 0.76),
+            endPoint: .bottom)
+        )
+        .modifier(BlockLift(s: s, enabled: s.directed && mood == .clear))
     }.frame(height: max(20, h))
   }
 
   private func lane(
-    _ seat: String, slot: CGFloat, width: CGFloat, stride: CGFloat, wings: Bool, portraits: Bool
+    _ seat: String, _ track: BlockTurn.Lane, slot: CGFloat, width: CGFloat, stride: CGFloat, wings: Bool, portraits: Bool
   ) -> some View {
-    let t = s.progress
     let p = s.state["players"][seat]
     let before = s.round.before["players"][seat]
-    let events = s.round.events.filter { $0["seat"].text == seat }
-    let clear = events.first { $0["type"].text == "clear" } ?? Field()
-    let garbage = min(
-      20, max(0, events.first { $0["type"].text == "garbage_in" }?["count"].int ?? 0))
-    let cancel = BlockDrop.canceled(before, clear)
-    let settled = t >= 0.56 || !before.exists
+    let clear = track.clear
+    let garbage = track.garbage
+    let cancel = track.canceled
+    let settled = phase != .falling || !before.exists
     let visible = settled ? p : before
     let won = result && s.state["winner"].text == seat
     let dead = !visible["alive"].flag && (result || s.state["result"].text.isEmpty)
@@ -202,7 +214,7 @@ struct BlocksView: View {
       if won { return .win }
       if dead || (result && !s.state["winner"].text.isEmpty) { return .loss }
       if !settled { return .thinking }
-      if garbage > 0 && t >= 0.8 { return .hit }
+      if garbage > 0 && phase.arrived { return .hit }
       if clear["garbage"].int > 0 { return .attack }
       if cancel > 0 { return .block }
       if clear.exists { return .clear }
@@ -220,7 +232,7 @@ struct BlocksView: View {
         } label: {
           HStack(spacing: 5) {
             if s.seats.count > 2 {
-              DuelPortrait(model: s.model(seat), index: side, mood: mood).frame(
+              player(seat, side, mood, line).frame(
                 width: 28, height: 38
               ).frame(height: 28, alignment: .top).clipped()
             } else {
@@ -236,7 +248,7 @@ struct BlocksView: View {
           .system(size: portraits ? 22 : 17, weight: .bold).monospacedDigit()
         )
         .foregroundStyle(won ? Color.sand : .white).frame(height: portraits ? 35 : 23)
-        board(seat, p, before, events, clear, garbage, cancel, dead, width)
+        board(seat, p, track, dead, width)
           .contentShape(Rectangle()).onTapGesture { focus = focus == seat ? "" : seat }
         HStack(spacing: 3) {
           stat(tr("消行", "Lines"), p["lines"].int)
@@ -259,22 +271,31 @@ struct BlocksView: View {
   }
 
   private func board(
-    _ seat: String, _ p: Field, _ prior: Field, _ events: [Field], _ clear: Field, _ garbage: Int,
-    _ cancel: Int, _ dead: Bool, _ width: CGFloat
+    _ seat: String, _ p: Field, _ track: BlockTurn.Lane, _ dead: Bool, _ width: CGFloat
   ) -> some View {
-    let grid = p["board"].rows.map(\.numbers)
-    let t = s.progress
+    let clear = track.clear
+    let garbage = track.garbage
+    let cancel = track.canceled
     let pending = !s.state["result"].text.isEmpty ? 0 : max(0, min(20, p["garbage_pending"].int))
-    let accent = dead ? Color.gray : (garbage > 0 && t >= 0.8 && t < 1 ? .red : tint(seat))
+    let accent = dead ? Color.gray : (garbage > 0 && phase == .incoming ? .red : tint(seat))
     let piece = p["alive"].flag && !result ? s.state["queue"][s.position].text : ""
-    let move = events.first { $0["type"].text == "place" }.flatMap {
-      BlockDrop(prior["board"].rows.map(\.numbers), $0)
-    }
-    return Canvas { ctx, size in
-      BlockDrop.paint(
-        &ctx, size: size, grid: grid, move: move, colors: colors, tint: accent, t: t,
-        garbage: garbage, current: piece)
-    }.frame(width: width, height: width * 2)
+    return BlockMotion(s: s) { t in
+      let push = 1 - pow(1 - min(1, max(0, (t - 0.8) / 0.2)), 3)
+      let shake = garbage > 0 ? sin(push * .pi * 5) * (1 - push) * 4.5 : 0
+      let lock = sin(ramp(t, 0.56, 0.72) * .pi)
+      let prior = t < 0.8 ? track.move?.grid : nil
+      ZStack {
+        BlockGrid(tint: accent).equatable()
+        BlockStack(grid: prior ?? track.grid).equatable()
+          .offset(y: prior == nil ? (1 - push) * Double(garbage) * width / 10 : 0)
+        Canvas { ctx, size in
+          BlockDrop.paint(
+            &ctx, size: size, grid: track.grid, move: track.move, t: t,
+            garbage: garbage, push: push, current: piece)
+        }
+      }
+      .offset(x: shake, y: lock * width * 0.015)
+    }.frame(width: width, height: width * 2).clipped()
       .background(
         LinearGradient(
           colors: [accent.opacity(0.09), accent.opacity(0.025)], startPoint: .top, endPoint: .bottom
@@ -308,21 +329,25 @@ struct BlocksView: View {
               Text(tr("第 \(p["ko_turn"].int) 回合", "Turn \(p["ko_turn"].int)")).font(.caption)
             }
           }
-        } else if t >= 0.56 && t < 0.88 && clear.exists {
-          VStack(spacing: 3) {
-            let n = clear["lines"].int
-            let combo = clear["combo"].int
-            let title = ["", "单消", "双消!", "三连消!!", "四连消！"][min(4, max(0, n))]
-            callout(
-              tr(title, "\(n) lines") + (combo >= 2 ? " ×\(combo)" + tr("连", "") : ""),
-              n == 4 ? .yellow : .cyan)
-            if cancel > 0 { callout(tr("抵消 \(cancel) 行", "Blocked \(cancel)"), .green) }
-          }.offset(y: -width * 0.24 - 22 * ramp(t, 0.56, 0.88))
-        } else if garbage > 0 && t >= 0.78 && t < 1 {
-          callout(tr("干扰 +\(garbage) 行", "Incoming +\(garbage)"), .red).offset(
-            y: width * 0.44 - 16 * ramp(t, 0.78, 1))
-        } else if pending > 0 && t >= 1 {
-          callout(tr("待压 +\(pending)", "Pending +\(pending)"), .orange)
+        } else if clear.exists || garbage > 0 || pending > 0 {
+          BlockMotion(s: s) { t in
+            if t >= 0.56 && t < 0.88 && clear.exists {
+              VStack(spacing: 3) {
+                let n = clear["lines"].int
+                let combo = clear["combo"].int
+                let title = ["", "单消", "双消!", "三连消!!", "四连消！"][min(4, max(0, n))]
+                callout(
+                  tr(title, "\(n) lines") + (combo >= 2 ? " ×\(combo)" + tr("连", "") : ""),
+                  n == 4 ? .yellow : .cyan)
+                if cancel > 0 { callout(tr("抵消 \(cancel) 行", "Blocked \(cancel)"), .green) }
+              }.offset(y: -width * 0.24 - 22 * ramp(t, 0.56, 0.88))
+            } else if garbage > 0 && t >= 0.78 && t < 1 {
+              callout(tr("干扰 +\(garbage) 行", "Incoming +\(garbage)"), .red).offset(
+                y: width * 0.44 - 16 * ramp(t, 0.78, 1))
+            } else if pending > 0 && t >= 1 {
+              callout(tr("待压 +\(pending)", "Pending +\(pending)"), .orange)
+            }
+          }
         }
       }
   }
@@ -331,12 +356,12 @@ struct BlocksView: View {
       .background(.black.opacity(0.86), in: Capsule()).overlay(Capsule().stroke(color.opacity(0.7)))
   }
   private func attack(
-    cols: Int, slot: CGFloat, stride: CGFloat, width: CGFloat, portraits: Bool, wings: Bool
+    _ attacks: [Field], time: Double, cols: Int, slot: CGFloat, stride: CGFloat, width: CGFloat, portraits: Bool, wings: Bool
   ) -> some View {
-    let phase = min(1, max(0, (s.progress - 0.56) / 0.36))
+    let phase = min(1, max(0, (time - 0.56) / 0.36))
     let t = 1 - pow(1 - phase, 3)
     return Canvas { ctx, size in
-      guard phase > 0 && s.progress < 0.95 else { return }
+      guard phase > 0 && time < 0.95 else { return }
       func point(_ i: Int) -> CGPoint {
         let col = i % cols
         let row = i / cols
@@ -346,7 +371,7 @@ struct BlocksView: View {
           x: size.width / 2 + (CGFloat(col) - CGFloat(count - 1) / 2) * dx,
           y: CGFloat(row) * slot + (portraits ? slot - 31 - width : slot / 2 + 14))
       }
-      for e in s.round.events where e["type"].text == "clear" && e["garbage"].int > 0 {
+      for e in attacks {
         guard let a = seats.firstIndex(of: e["seat"].text),
           let b = seats.firstIndex(of: e["target"].text)
         else { continue }
@@ -376,5 +401,22 @@ struct BlocksView: View {
             .yellow), at: CGPoint(x: badge.midX, y: badge.midY))
       }
     }.allowsHitTesting(false)
+  }
+}
+
+// Keep high-frequency observation inside the animated layers. The scores,
+// portraits and controls depend only on the turn and discrete phase changes.
+private struct BlockMotion<Content: View>: View {
+  let s: Spectator
+  @ViewBuilder let content: (Double) -> Content
+
+  var body: some View { content(s.progress) }
+}
+
+private struct BlockLift: ViewModifier {
+  let s: Spectator
+  let enabled: Bool
+  func body(content: Content) -> some View {
+    content.offset(y: enabled ? -6 * sin(ramp(s.progress, 0.56, 1) * .pi) : 0)
   }
 }

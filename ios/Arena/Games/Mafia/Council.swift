@@ -22,6 +22,16 @@ struct CouncilScene {
   let beat: CouncilBeat
   let landed: Bool
   let people: [Member]
+  let positions: [String: CGPoint]
+
+  private static func positions(for seats: [String]) -> [String: CGPoint] {
+    var points = [String: CGPoint]()
+    for (index, seat) in seats.enumerated() {
+      let angle = (Double(index) - 0.5) * 2 * Double.pi / Double(seats.count) - Double.pi / 2
+      points[seat] = CGPoint(x: 500 + cos(angle) * 385, y: 510 + sin(angle) * 315)
+    }
+    return points
+  }
   let votes: [Ballot]
   let lines: [Field]
   @MainActor init(_ s: Spectator) {
@@ -40,6 +50,7 @@ struct CouncilScene {
       ?? previousSheriff
     let revealed = turnRecords.first { $0["type"].text == "fool" }?["seat"].text
     let alive = Set(seats.filter(s.councilAlive))
+    positions = Self.positions(for: seats)
     people = seats.enumerated().map { i, seat in
       let p = s.councilPlayers[seat]
       let known = s.reveal || atEnd || p["revealed"].flag || seat == revealed
@@ -93,6 +104,7 @@ struct CouncilScene {
       0xa7d7ff, 0xff9284, 0xb9a1ff, 0x83e5c3, 0xffce6f, 0x97adff, 0xffabd6, 0xc4a1fa,
       0x86e3ed, 0xc9f47e, 0xf0ac6f, 0xf2859d,
     ]
+    positions = Self.positions(for: keys)
     people = keys.enumerated().map { i, key in
       let info = seats[key]
       let p = state["players"][key]
@@ -219,7 +231,7 @@ struct CouncilView: View {
     if let pinned { return scene.person(pinned) }
     let d = s.director
     guard automaticCamera, !reduceMotion, s.speed < 4, scene.landed,
-      dismissedShot != d.shotID, d.stillFrame || d.elapsed >= scene.beat.cueTime + 0.25,
+      dismissedShot != d.shotID, d.stillFrame || d.reactionReady,
       ![.phase, .dawn, .dusk, .finish, .opening].contains(scene.beat.kind)
     else { return nil }
     if scene.beat.kind == .tally {
@@ -255,7 +267,7 @@ struct CouncilView: View {
               scene: scene, director: s.director,
               auto: automaticCamera && s.speed < 4 && !reduceMotion
                 && dismissedShot != s.director.shotID,
-              reduce: reduceMotion, inspect: manual
+              reduce: reduceMotion, playing: s.playing, speed: s.speed, inspect: manual
             )
             .overlay(alignment: .topTrailing) {
               if s.reveal && !end && (!scene.beat.transition || s.director.stillFrame) {
@@ -265,7 +277,7 @@ struct CouncilView: View {
           }
           if let actor {
             CouncilFocus(
-              scene: scene, member: actor, manual: pinned != nil, playing: s.playing, close: back,
+              scene: scene, member: actor, manual: pinned != nil, playing: s.playing, speed: s.speed, close: back,
               switchSeat: { delta in
                 guard let i = scene.people.firstIndex(where: { $0.id == actor.id }) else { return }
                 let n = scene.people.count
