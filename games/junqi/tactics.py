@@ -226,7 +226,7 @@ class Position(Board):
         self.reserves = {
             i: n
             for i, n in view.get("inactive", {}).items()
-            if n >= 5 and i in self.legal
+            if n >= 5 and i in self.legal and board[i][1:] != "旅长"
         }
         self.redeploy = {}
         for src, idle in self.reserves.items():

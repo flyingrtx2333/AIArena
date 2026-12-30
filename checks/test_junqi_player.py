@@ -552,12 +552,15 @@ class FollowThrough(unittest.TestCase):
             pos = Board(memory.project(state, "A", MODELS["A"]))
             menu = pos.menu()
             review = player.move_event(pos, menu, [])["上次决定与实盘"]
-            self.assertEqual(review["原计划"], "私有下一手")
-            self.assertEqual(review["原设想"], [2, 3])
             if capture:
+                self.assertNotIn("原设想", review)
+                self.assertNotIn("原计划", review)
                 self.assertNotIn("当前合法编号", review)
-                self.assertIn("已离场", review["现在"])
+                self.assertEqual(review["行动子现状"], "已折损")
+                self.assertIn("私有下一手", str(player._recall(pos.view, None, None)))
             else:
+                self.assertEqual(review["原计划"], "私有下一手")
+                self.assertEqual(review["原设想"], [2, 3])
                 self.assertEqual(
                     list(menu.values())[review["当前合法编号"] - 1][:2], (1, 2)
                 )

@@ -59,6 +59,8 @@ def store(state, seat, model, plan, patch=()):
         elif key in TRAITS:
             book[key] = value
     state["_books"] = {**books, seat: book}
+    if plan:
+        book["plan_as_of"] = state["turn"]
     g.remember(state, seat, plan)
 
 
@@ -82,6 +84,15 @@ def follow_piece(board, journal, turn, link):
 def objectives(state, seat, model):
     book = state.get("_books", {}).get(seat, {})
     return book.get("intent", {}) if book.get("owner") == model else {}
+
+
+def objective_cutoff(state, seat):
+    """Private objectives date from the board seen BEFORE the deciding move."""
+    knockout = max((p.get("ko_turn") or 0 for p in state["players"].values()), default=0)
+    loss = max((n for n, rank in state.get("_losses", {}).get(seat, ()) if rank in g.RANKS[-4:]), default=0)
+    turns = [r[0] for r in state.get("_journal", ()) if r[1] == seat]
+    # Four completed personal turns without renewal. No guessed text matching.
+    return max(knockout, loss, turns[-4] if len(turns) >= 4 else 0)
 
 
 def project(state, seat, model):
@@ -138,6 +149,20 @@ def project(state, seat, model):
             view["plan"] = ""
     view["journal"] = state.get("_journal", [])
     view["losses"] = dict(state.get("_losses", {}).get(seat, []))
+    cutoff = objective_cutoff(state, seat)
+    if cutoff:
+        current = view.get("intent", {})
+        archived = {k: v for k, v in current.items()
+                    if k in ("goal", "concern") and v["as_of"] < cutoff}
+        if archived:
+            view["archived"] = archived
+            view["intent"] = {k: v for k, v in current.items() if k not in archived}
+        observed = audit["turn"] - 1 if audit else book.get("plan_as_of", 0)
+        if observed < cutoff:
+            view["plan"] = ""
+        if history and history[-1]["步"] <= cutoff:
+            view.pop("study", None)
+            view["prior_obsolete"] = True
     return view
 
 

@@ -56,6 +56,9 @@ def snapshot(state, seat, models, *, planning=False, history=None):
             "我说": words,
             "此后我实际走过的步数": _actions_since(state, seat, when),
         }
+        if gone := [labels[s] for s, p in state["players"].items()
+                    if (p.get("ko_turn") or 0) > when]:
+            shared["跟进中的原话"]["此后出局"] = gone
     return Agent(who, shared, exchanges)
 
 
@@ -184,6 +187,7 @@ def _recall(view, end, agent):
         end = view["turn"]
     return {
         **history,
+        **({"已归档": intent.personal(view["archived"])} if view.get("archived") else {}),
         "当时已结算的决定": [
             r for r in view.get("decisions", ()) if end - 10 < r["步"] <= end
         ],
@@ -207,6 +211,9 @@ def _review(pos, menu):
     review = {"上次落子": prior["实际走法"], "结算": last[1], "行动子现状": last[2]}
     if prior.get("行动子"):
         review["行动子"] = prior["行动子"]
+    if view.get("prior_obsolete"):
+        review["旧计划"] = "局面已变，归档可查"
+        return review
     if prior.get("当时理由"):
         review["当时理由（可能有误）"] = prior["当时理由"]
     if prior.get("当时计划"):
@@ -214,7 +221,6 @@ def _review(pos, menu):
     if "预想下一手" not in prior:
         return review
     src, dst = prior["预想下一手"]
-    review["原设想"] = [src, dst]
     if prior.get("当时可达") is False:
         review["上手结算时"] = "当时走不到，需等局面变化"
     if not prior["起格有我子"]:
@@ -225,6 +231,7 @@ def _review(pos, menu):
     if now is None:
         review["现在"] = "原棋子已离场或记录不全"
         return review
+    review["原设想"] = [src, dst]
     review["现在起格"] = now + 1
     labels = table.labels_for(pos.seat)
     review["终格地点"] = facts.location(dst - 1, labels)
@@ -438,8 +445,13 @@ def move_event(pos, menu, conversation, agent=None, *, sim=None):
         },
     }
     event.update(facts.public_position(g.view(view, None), pos.seat, table.labels_for(pos.seat)))
-    if "公开夺旗机会" in event or any(e.get("out") or e.get("reveal") for e in view["log"][:4]):
-        event["局势变化"] = "此前目标或承诺可能已失效，以当前局面为准"
+    if gone := [f"{g.NAMES[s]}军已清盘（原阵地{i * 30 + 1}至{i * 30 + 30}）"
+                for i, s in enumerate(g.SEATS) if s not in live]:
+        event["已出局"] = gone
+    if idle := {facts.own_piece(pos, i) + str(i + 1): n
+                for i, n in sorted(view.get("inactive", {}).items())
+                if n >= 4 and pos.legal.get(i)}:
+        event["距上次移动或防守的本军手数"] = idle
     addressed = [
         r for r in conversation if 0 <= view["turn"] - r[0] <= len(g.SEATS) and table.ally_mention(r)
     ]
@@ -472,6 +484,7 @@ MOVE = (
         "合法行动按棋子起格分组，编号=终格，战果从我看。字母跟随同一子。"
         "〔东5〕指落子若存活，下家东5可吃或兑，未标不保证安全。"
         "箭头两侧各格均相通，若能动、若为工兵是条件。历史效果只看当时线路。"
+        "可达格数按走前、走后列，假定盘面不再变。"
         "试走从实盘开始，暗子独立分支，不联算数量、后续亮旗或困毙。先手指我再走前能出手。"
         '可直接落子。比较用{"tool":"compare","moves":[1,2]}。'
         '提交如{"tool":"play","move":1,"reason":"我想引他出来，让队友腾个手。"}。'

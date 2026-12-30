@@ -5,7 +5,7 @@ survivor and narrow on movement and combat. Joint army counts are not searched.
 """
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
 from aiarena.agents import Rejected
@@ -32,6 +32,11 @@ class Piece:
             + self.tag
         )
 
+    def condition(self, mobile):
+        if mobile == self.ranks:
+            return ""
+        return "若为工兵" if mobile == ("工兵",) else "若能动"
+
 
 def _combat(ranks, target):
     groups = defaultdict(set)
@@ -57,8 +62,19 @@ class Variation:
     # future move must never turn an opponent's hidden flag into a public one.
     visible_flags: frozenset[int] = frozenset()
 
+    # Only the root has a real play history. A trial never writes to it.
+    previous: dict = field(default_factory=dict)
+
     @classmethod
     def start(cls, view):
+        previous = {}
+        for _, actor, src, dst, defender, outcome, *_ in view.get("journal", ()):
+            if actor == view["active"]:
+                previous.pop(src, None)
+                if outcome in ("行军", "攻克"):
+                    previous[dst] = src
+            elif defender == view["active"] and outcome != "失利":
+                previous.pop(dst, None)
         return cls(
             {
                 i: Piece(p[0], possible(view, i), view.get("piece_tags", {}).get(i, ""))
@@ -74,6 +90,7 @@ class Variation:
                 if (piece := view["board"][i])[1:] == "旗"
                 and (piece[0] == view["active"] or view["players"][piece[0]]["revealed"])
             ),
+            previous,
         )
 
     def _routes(self, *, active):
@@ -85,19 +102,23 @@ class Variation:
         for i, p in self.pieces.items():
             if (p.side == self.active) != active:
                 continue
-            mobile = tuple(r for r in p.ranks if r not in STILL)
-            if not mobile or i in g.HQ:
-                continue
-            regular = g.destinations(board, i)
-            for dst, path in regular.items():
-                routes[i, dst] = (path, mobile)
-            if "工兵" in mobile:
-                board[i] = p.side + "工兵"
-                for dst, path in g.destinations(board, i).items():
-                    if dst not in regular or len(mobile) == 1:
-                        routes[i, dst] = (path, ("工兵",))
-                board[i] = p.side + "?"
+            for dst, route in self._paths(board, i, p).items():
+                routes[i, dst] = route
         return routes
+
+    @staticmethod
+    def _paths(board, i, p):
+        mobile = tuple(r for r in p.ranks if r not in STILL)
+        if not mobile or i in g.HQ:
+            return {}
+        paths = {dst: (path, mobile) for dst, path in g.destinations(board, i).items()}
+        if "工兵" in mobile:
+            board[i] = p.side + "工兵"
+            for dst, path in g.destinations(board, i).items():
+                if dst not in paths or len(mobile) == 1:
+                    paths[dst] = (path, ("工兵",))
+            board[i] = p.side + "?"
+        return paths
 
     @cached_property
     def active_routes(self):
@@ -112,10 +133,7 @@ class Variation:
     def _actor(self, src, dst):
         _, ranks = self.routes[src, dst]
         p = self.pieces[src]
-        cond = (
-            "" if ranks == p.ranks else ("若为工兵" if ranks == ("工兵",) else "若能动")
-        )
-        return p.label + cond
+        return p.label + p.condition(ranks)
 
     def line(self, src, dst):
         path, ranks = self.routes[src, dst]
@@ -129,31 +147,35 @@ class Variation:
             )
         return self._actor(src, dst) + "→".join(str(i + 1) for i in path) + result
 
+    def _conditional(self, a, b):
+        return self.routes[a, b][1] == ("工兵",) and self.pieces[a].ranks != ("工兵",)
+
     def exchanges(self, pairs):
         """Group equal conditions and results without dropping any endpoints."""
         groups = defaultdict(lambda: defaultdict(list))
         for a, b in sorted(pairs):
             target = self.pieces[b]
             outcomes = _combat(self.routes[a, b][1], target)
-            key = (
-                self._actor(a, b)
-                + "攻"
-                + target.label
-                + " "
-                + "/".join(_outcome(*k) for k in outcomes)
-            )
-            groups[key][a + 1].append(b + 1)
+            conditional = self._conditional(a, b)
+            actor = g.NAMES[self.pieces[a].side] if conditional else self._actor(a, b)
+            result = "/".join(_outcome(*k) for k in outcomes)
+            key = f"{actor}攻{target.label} {result}"
+            groups[conditional, key][a + 1].append(b + 1)
         # Only combine sources with the EXACT same destinations. Combining
         # partially overlapping lists would invent attacks across a blockage.
         packed = {}
-        for condition, routes in groups.items():
+        speculative = {}
+        for (conditional, condition), routes in groups.items():
             sources = defaultdict(list)
             for src, targets in routes.items():
                 sources[tuple(targets)].append(src)
-            packed[condition] = [
+            bucket = speculative if conditional else packed
+            bucket[condition] = [
                 "、".join(map(str, starts)) + "→" + "、".join(map(str, ends))
                 for ends, starts in sources.items()
             ]
+        if speculative:
+            packed["仅若为工兵"] = speculative
         return packed
 
     @cached_property
@@ -166,11 +188,7 @@ class Variation:
             (a, b)
             for a, b in self.contacts
             if self.pieces[a].side == side
-            and (
-                inferred_turns
-                or self.routes[a, b][1] != ("工兵",)
-                or self.pieces[a].ranks == ("工兵",)
-            )
+            and (inferred_turns or not self._conditional(a, b))
         )
 
     def choices(self, *, empty=True):
@@ -193,6 +211,8 @@ class Variation:
                 empty[self._actor(a, b)].append(b + 1)
             elif b == i and not p:
                 empty[self._actor(a, b)].append(a + 1)
+        contacts = sorted(pair for pair in self.contacts if i in pair)
+        bends = [pair for pair in contacts if self._conditional(*pair)]
         return {
             "格": square,
             "占子": p.label if p else "空",
@@ -202,8 +222,9 @@ class Variation:
             "候选": facts.symbols(p.ranks) if p else "",
             "从此可达空格" if p else "可来此的起格": dict(empty),
             "交战路径": [
-                self.line(a, b) for a, b in sorted(self.contacts) if i in (a, b)
+                self.line(a, b) for a, b in contacts if not self._conditional(a, b)
             ],
+            **(self.exchanges(bends) if bends else {}),
         }
 
     def _next(self, pieces, live, combat):
@@ -352,6 +373,53 @@ class Variation:
         if self.flag_lines or nxt.flag_lines:
             result["走后仍可直接夺旗（按轮序，若局面不变）"] = nxt.flag_lines or "无"
 
+    @cached_property
+    def gate_guards(self):
+        """Direct replies if an enemy occupied the front of a visible flag.
+
+        Replace only the gate occupant. A friendly blocker at the gate cannot
+        counter itself. Unknown defenders retain their movement conditions.
+        """
+        guards = {}
+        for flag in sorted(self.visible_flags):
+            if flag not in self.pieces or self.pieces[flag].ranks != ("旗",):
+                continue
+            side = self.pieces[flag].side
+            gate = flag - 5
+            board = [""] * len(g.POINTS)
+            for i, p in self.pieces.items():
+                board[i] = p.side + "?"
+            board[gate] = next(s for s in g.SEATS if s not in g.team(side)) + "?"
+            direct = defaultdict(list)
+            for i, p in sorted(self.pieces.items()):
+                if i == gate or p.side != side:
+                    continue
+                route = self._paths(board, i, p).get(gate)
+                if route:
+                    direct[p.label + p.condition(route[1])].append(str(i + 1))
+            guards[gate + 1] = [key + "、".join(ids) for key, ids in direct.items()]
+        return guards
+
+    def _effects(self, nxt, src, dst, outcome):
+        self._flag_status(nxt, outcome)
+        self._ally_changes(nxt, outcome)
+        changed = {
+            str(gate): [before, nxt.gate_guards[gate]]
+            for gate, before in self.gate_guards.items()
+            if gate in nxt.gate_guards and before != nxt.gate_guards[gate]
+        }
+        if changed:
+            outcome["旗前格若被敌占守军可回击（前后）"] = changed
+        if dst not in nxt.pieces or nxt.pieces[dst].side != self.active:
+            return
+        before = sum(a == src for a, _ in self.active_routes)
+        exits = sorted(b + 1 for a, b in nxt.routes if a == dst)
+        outcome["可达格数"] = [before, len(exits)]
+        if len(exits) <= 2:
+            outcome["走后可达"] = exits
+            if exits == [src + 1]:
+                outcome["唯一出口"] = "原起点"
+
     def compare(self, number, src, dst):
         """One independent candidate. All branches start from the same view."""
         side = self.active
@@ -364,6 +432,8 @@ class Variation:
             "走": self.pieces[src].label + square(src) + "→" + square(dst),
             "分支": [],
         }
+        if self.previous.get(src) == dst:
+            item["同子返回上次起点"] = True
         if src in g.CAMPS:
             item["原地可能被吃或兑"] = "营内免攻"
         elif original:
@@ -373,8 +443,7 @@ class Variation:
             item["分支"].append(outcome)
             if not nxt:
                 continue
-            self._flag_status(nxt, outcome)
-            self._ally_changes(nxt, outcome)
+            self._effects(nxt, src, dst, outcome)
             after = {(a, b) for a, b in nxt.risks if nxt.pieces[b].side in friends}
             if dst in nxt.pieces and nxt.pieces[dst].side == side:
                 counter = {a for a, b in after if b == dst}
@@ -418,8 +487,7 @@ class Variation:
         result = []
         for nxt, event in self.step(src, dst):
             if nxt:
-                self._flag_status(nxt, event)
-                self._ally_changes(nxt, event)
+                self._effects(nxt, src, dst, event)
                 event["下家可攻含未变线路"] = nxt.attacks(nxt.active)
                 event["其余军的落点交战线"] = nxt.exchanges(
                     (a, b)
@@ -439,7 +507,10 @@ class Variation:
             result.append(
                 {k: v for k, v in event.items() if v or k == "下家可攻含未变线路"}
             )
-        return {"编号": move, "分支": result}
+        item = {"编号": move, "分支": result}
+        if self.previous.get(src) == dst:
+            item["同子返回上次起点"] = True
+        return item
 
     def analyze(self, moves, *, continuations=False, empty=True):
         branches = [(self, [])]

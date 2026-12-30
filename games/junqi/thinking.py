@@ -6,7 +6,7 @@ import time
 
 from aiarena.agents import intent
 from aiarena.models import connections
-from games.junqi import ai, engine, player, room_usage
+from games.junqi import ai, engine, memory, player, room_usage
 
 _slots = threading.BoundedSemaphore(2)
 
@@ -28,6 +28,7 @@ def candidate(state):
         and records
         and book.get("study")
         and records[-1]["步"] == state["turn"] - 1
+        and records[-1]["步"] > memory.objective_cutoff(state, seat)
         and book.get("reviewed") != state["turn"]
     ):
         return seat

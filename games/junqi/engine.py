@@ -291,7 +291,7 @@ def command_view(state, seat):
     waiting = {
         i
         for i, p in enumerate(state["board"])
-        if p.startswith(seat) and p[1:] in ("司令", "军长", "师长") and i not in HQ
+        if p.startswith(seat) and p[1:] in ("司令", "军长", "师长", "旅长") and i not in HQ
     }
     inactive = {}
     turns = 0
