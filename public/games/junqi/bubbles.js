@@ -37,7 +37,7 @@ export function createBubbles(root) {
     if (next < Infinity) timer = setTimeout(paint, Math.ceil(next - now))
   }
 
-  return (gameId, state, messages, live) => {
+  function render(gameId, state, messages, live, deferred) {
     const reset = turn == null || gameId !== match || state.turn < turn ||
       state.phase === 'lobby' || state.phase === 'deploy'
     if (reset) {
@@ -51,7 +51,7 @@ export function createBubbles(root) {
     for (const row of messages ?? moveLines(state.log)) {
       if (row.turn > state.turn) continue
       const key = row.id || `${row.turn}:${row.seat}`
-      if (seen.has(key)) latest.delete(row.seat)
+      if (seen.has(key) || deferred?.has(key)) latest.delete(row.seat)
       else latest.set(row.seat, row)
       seen.add(key)
     }
@@ -59,7 +59,7 @@ export function createBubbles(root) {
     // a replay should not play all the dialogue from the skipped turns.
     const since = reset ? state.turn : live ? turn : Math.max(turn, state.turn - 1)
     for (const [seat, row] of latest) {
-      if (row.turn < since) continue
+      if (row.turn < since || active.get(seat)?.until === Infinity) continue
       if (!row.quip) {
         active.delete(seat)
         continue
@@ -71,4 +71,17 @@ export function createBubbles(root) {
     turn = state.turn
     paint()
   }
+
+  // A spoken line belongs to the audio source, even across board updates.
+  render.speak = (row, signal) => {
+    const line = { text: row.quip, until: Infinity }
+    active.set(row.seat, line)
+    paint()
+    signal.addEventListener('abort', () => {
+      if (active.get(row.seat) !== line) return
+      active.delete(row.seat)
+      paint()
+    }, { once: true })
+  }
+  return render
 }

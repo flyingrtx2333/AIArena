@@ -243,7 +243,7 @@ const table = createTable({
     if (editing) frame.board = st.board
     else if (!old?.prompt?.legal || old.prompt.ticket !== next.prompt?.ticket) selected = null
     st = frame
-    sound.dialogue(next, messageKey)
+    sound.dialogue(next, messageKey, stage.speak)
     lastRound = []
     setup = !!next.prompt?.formations
     legal = next.prompt?.legal || {}
@@ -478,6 +478,7 @@ function render(speak = false) {
       : table.data?.deployment ? { ...table.data.deployment, paused: table.data.paused } : null,
     speak,
     human ? st.chat : replayPlayers ? chatRows : null,
+    human ? sound.deferred : null,
   )
   const acting = !topic && !replayOpening && !setup && !st.result && !table.data?.paused &&
     st.phase !== 'deploy' && st.active

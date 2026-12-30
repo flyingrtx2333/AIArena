@@ -183,6 +183,7 @@ export function createSound() {
   // Read only new public messages. A late reply can be inserted before a
   // newer message, so compare IDs rather than advancing a list offset.
   let match, seen = new Set(), pending = [], reading, speaking
+  const deferred = new Set()
   function stopDialogue() {
     pending = []
     reading?.abort()
@@ -190,11 +191,12 @@ export function createSound() {
     status.hidden = true
   }
 
-  function dialogue(room, key) {
+  function dialogue(room, key, onSpeech) {
     roomVoice.hidden = !room.canVoice
     const lines = room.state?.chat || []
     if (match !== room.match || roomVoice.hidden) {
       stopDialogue()
+      deferred.clear()
       match = room.match
       seen = new Set(lines.map(key))
       paint()
@@ -205,20 +207,22 @@ export function createSound() {
       if (seen.has(message)) continue
       seen.add(message)
       if (!line.quip || room.seats[line.seat]?.human !== false || !ready() || !voiced()) continue
-      pending.push({ action: 'room_voice', id: room.id, match, message })
+      pending.push({ line, onSpeech, request: { action: 'room_voice', id: room.id, match, message } })
     }
     pending = pending.slice(-4)
+    for (const { request } of pending) deferred.add(request.message)
     if (!reading && pending.length) readLines()
   }
 
   async function readLines() {
     while (pending.length && ready() && voiced()) {
+      const { line, request, onSpeech } = pending.shift()
       const job = reading = new AbortController()
       const timer = setTimeout(() => job.abort(), 12000)
       try {
         const response = await fetch('/api/rooms', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(pending.shift()), signal: job.signal,
+          body: JSON.stringify(request), signal: job.signal,
         })
         if (!response.ok || !response.headers.get('content-type')?.startsWith('application/octet-stream'))
           throw Error('语音暂不可用')
@@ -233,8 +237,19 @@ export function createSound() {
         speaking.connect(speechBus)
         status.hidden = true
         await new Promise(resolve => {
-          speaking.onended = resolve
-          speaking.start()
+          // currentTime runs ahead of the speakers. Use the audible playhead
+          // for both the avatar and the lifetime of its speech bubble.
+          const latency = ctx.outputLatency || 0
+          const start = ctx.currentTime
+          const seconds = () => ctx.currentTime - start - latency
+          speaking.onended = () => setTimeout(resolve, Math.max(0, audio.duration - seconds()) * 1000)
+          speaking.start(start)
+          const show = setTimeout(() => onSpeech(line, audio, seconds, job.signal), latency * 1000)
+          job.signal.addEventListener('abort', () => {
+            clearTimeout(show)
+            speaking.onended = null
+            resolve()
+          }, { once: true })
         })
       } catch {
         if (!job.signal.aborted) {
@@ -243,6 +258,7 @@ export function createSound() {
         }
       } finally {
         clearTimeout(timer)
+        job.abort()
         reading = speaking = null
       }
     }
@@ -429,5 +445,5 @@ export function createSound() {
       duck(delay)
     } else if (impact && gain === 1) duck(impact === 'blast' ? 0.35 : 0.16)
   }
-  return { music, travel, land, cue, clear, duck, dialogue }
+  return { music, travel, land, cue, clear, duck, dialogue, deferred }
 }

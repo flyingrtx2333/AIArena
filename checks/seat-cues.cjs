@@ -746,6 +746,31 @@ test('Junqi direct reply survives a move and never falls back to the old combat 
   assert.equal(seats.D.textContent, '')
 })
 
+test('Junqi voiced bubbles follow playback across turns, queued replies and mute', t => {
+  const { seats, render, tick } = bubbleFixture(t)
+  const rows = [{ turn: 8, seat: 'D', quip: '我来了' }, { turn: 8, seat: 'A', id: 't1', quip: '好' }]
+  const show = turn => render('room', { turn }, rows, true, new Set(['8:D', 't2']))
+  show(8)
+  assert.equal(seats.D.hidden, true)
+  assert.equal(seats.A.textContent, '好')
+  const first = new AbortController()
+  render.speak(rows[0], first.signal)
+  rows.push({ turn: 9, seat: 'D', id: 't2', quip: '到了' })
+  tick(9000)
+  show(9)
+  assert.equal(seats.D.textContent, '我来了')
+  first.abort()
+  assert.equal(seats.D.hidden, true)
+  const next = new AbortController()
+  render.speak(rows[2], next.signal)
+  rows.push({ turn: 9, seat: 'D', id: 't3', expression: 'wink' })
+  show(9)
+  assert.equal(seats.D.textContent, '到了')
+  next.abort()
+  show(9)
+  assert.equal(seats.D.hidden, true)
+})
+
 test('Junqi bubbles expire without polling, renew on distinct IDs and survive DOM replacement', t => {
   const { seats, render, tick } = bubbleFixture(t)
   const rows = [{ turn: 0, seat: 'A', id: 't1', quip: '好' }, { turn: 0, seat: 'D', id: 't2', quip: '长'.repeat(30) }]

@@ -1,5 +1,5 @@
 import { dialogue } from '/shared/actors/performance.js'
-import { voice } from '../../shared/voice.js'
+import { envelope, voice } from '../../shared/voice.js'
 import { BRAND_META, brandSvg } from '../../logos.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { avatarStyle } from '/shared/avatars.js'
@@ -87,6 +87,25 @@ export function createCast(root, onPick) {
   const gallery = $('cast-list')
   let picking, stamp, match, turn, updateBoard
   let voices = new Map()
+  let cast = [], speaking
+
+  function bindSpeech() {
+    const actor = cast.find(a => a.seat === speaking.seat)
+    if (actor) actor.current.audio = speaking
+  }
+
+  function speak(row, buffer, seconds, signal) {
+    const line = dialogue(row.quip, buffer.duration, row)
+    line.duration = buffer.duration
+    line.envelope = envelope(buffer.getChannelData(0))
+    speaking = { seat: row.seat, own: { line, seconds }, signal }
+    bindSpeech()
+    bubbles.speak(row, signal)
+    signal.addEventListener('abort', () => {
+      for (const a of cast) if (a.current.audio === speaking) delete a.current.audio
+      speaking = null
+    }, { once: true })
+  }
 
   // The shared renderer has one WebGL surface. Switch it to the foreground
   // picker while a modal covers the board and restore the seats on close.
@@ -165,7 +184,7 @@ export function createCast(root, onPick) {
     if (timers.length) clock = setTimeout(tick, 500)
   }
 
-  function render(st, people, setup, human, perspective, gameId, deployment, speak, messages) {
+  function render(st, people, setup, human, perspective, gameId, deployment, speak, messages, deferred) {
     const lead = human && spotlight(st, people, setup)
     const next = JSON.stringify([people, setup, human])
     if (next !== stamp) {
@@ -198,7 +217,7 @@ export function createCast(root, onPick) {
       if (focus) root.querySelector(`[data-side="${focus}"] button`)?.focus({ preventScroll: true })
     }
     const facing = Object.fromEntries(people.map(({ s, corner }) => [s, positions[corner || s]]))
-    bubbles(gameId, st, setup ? [] : messages, human)
+    bubbles(gameId, st, setup ? [] : messages, human, deferred)
     const live = new Map()
     for (const row of messages || []) {
       if (row.turn !== st.turn) continue
@@ -288,21 +307,25 @@ export function createCast(root, onPick) {
     voices = incoming
     updateBoard = () => {
       const key = gameId + ':' + st.turn
-      const cast = animate(seats, key, (s, now) => {
+      cast = animate(seats, key, (s, now) => {
         const cue = junqiCue(st, s, landed || reacting.has(s) ? now : null, facing)
         if (reacting.has(s)) Object.assign(cue, { effect: '', impact: 0, celebrate: false, reaction: '' })
         const msg = live.get(s)
-        if (msg) {
+        if (deferred?.has(msg?.id || st.turn + ':' + s)) {
+          cue.line = idleCue().line
+          cue.expression = null
+        } else if (msg) {
           if (reacting.has(s) || landed) cue.start = now
           cue.line = dialogue(msg.quip, 2.6, msg)
           cue.expression = msg.expression ? { name: msg.expression, strength: msg.intensity } : null
         }
         return cue
       })
+      if (speaking) bindSpeech()
       if (landed && (human || speak)) voice.play(key, cast)
       else if (reacting.size) voice.play(key + ':reply', cast.filter(a => reacting.has(a.seat)))
     }
     if (!panel.open && $('new-modal').hidden) updateBoard()
   }
-  return { open, render, preview, indicate, resume: () => updateBoard?.() }
+  return { open, render, preview, indicate, speak, resume: () => updateBoard?.() }
 }
