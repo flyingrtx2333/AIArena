@@ -40,6 +40,44 @@ class Practice(CupFixture):
     def receipts(self):
         return list(self.manager.db.execute("SELECT receipt FROM cup_players ORDER BY player"))
 
+    def test_validation_pairs_both_versions_and_freezes_only_selected_receipts(self):
+        self.trial()
+        originals = self.receipts()
+        self.chat.return_value = (CODE + " // changed", USAGE)
+        self.act("cup_revise", players=[0,1])
+        self.run_phase("review")
+        revised = self.receipts()
+        self.assertNotIn("验证图", self.chat.call_args.kwargs["messages"][-1]["content"])
+        self.act("cup_trial", mode="validation")
+        self.restart()
+        with patch.object(cup_practice, "_play", wraps=cup_practice._play) as games:
+            self.run_phase("review")
+        self.assertEqual(games.call_count, 12)
+        self.assertEqual(self.receipts(), revised)
+        for p in self.data()["players"]:
+            reports = p["trial"]["validation"]
+            self.assertEqual(len(reports), 6)
+            for j in range(0,6,2):
+                self.assertEqual(reports[j], reports[j+1])
+            self.assertEqual(len({r["seed"] for r in reports}), 3)
+            self.assertFalse({r["seed"] for r in reports} & {r["seed"] for r in p["trial"]["reports"]})
+            self.assertNotIn("selected", p["trial"])
+        self.assertNotIn("selected", json.dumps(self.data(False)))
+        self.assertNotIn('"report"', json.dumps(self.data(False)))
+        with self.assertRaises(ValueError):
+            self.act("cup_trial", mode="validation")
+        for bad in ([0,0], [0,9], [False], "0", [0,2**80]):
+            with self.assertRaises(ValueError):
+                self.act("cup_start", drafts=bad)
+            self.assertEqual(self.receipts(), revised)
+        self.act("cup_start", drafts=[0])
+        self.restart()
+        self.assertEqual(self.receipts(), [originals[0], revised[1]])
+        self.assertEqual([p["trial"]["selected"] for p in self.data()["players"]], ["draft","revision"])
+        self.cups._run(self.cid,self.pool)
+        self.assertEqual(self.data()["done"], 2)
+        self.assertEqual(self.chat.call_count, 4)
+
     @unittest.skipUnless(HAS_JS, "Needs tank sandbox")
     def test_live_trial_turns_and_queued_players_with_one_real_worker(self):
         self.drafts()

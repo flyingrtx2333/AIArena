@@ -66,6 +66,8 @@ def _turn(frame, scripts, raw, *, observation=None):
 
     def decide(seat):
         view = features(state, seat)
+        if observation is not None and seat == observation.seat and "moves" in view:
+            observation.exits = sum(not move["oldHit"] for move in view["moves"])
         view["memory"] = memory.get(seat, {})
         start = time.perf_counter()
         action = program.execute(scripts[seat], view, sandbox=sandboxes.get(seat))
@@ -439,9 +441,9 @@ class Cups:
                 if cup_practice.after_revision(self.db, cid):
                     stage = "retesting"
                     row = (stage,)
-        if stage in ("testing", "retesting"):
+        if stage in cup_practice.LOCAL:
             try:
-                trial_count = cup_practice.run(self, cid, pool, _turn, _PARALLEL, retest=stage == "retesting")
+                trial_count = cup_practice.run(self, cid, pool, _turn, _PARALLEL, stage)
             finally:
                 with self.lock:
                     self.trial_live.clear()
@@ -461,10 +463,9 @@ class Cups:
                 self.db.execute("UPDATE tank_cups SET status='failed',error='部分策略未就绪' WHERE id=?", (cid,))
                 return
             if stage is not None and stage != "frozen":
-                if stage in ("testing", "retesting") and cup_practice.incomplete(
-                        self.db, cid, trial_count, retest=stage == "retesting"):
+                if stage in cup_practice.LOCAL and cup_practice.incomplete(self.db, cid, trial_count, stage):
                     return
-                if stage in ("testing", "revising", "retesting"):
+                if stage in cup_practice.LOCAL or stage == "revising":
                     self.db.execute("UPDATE cup_preparation SET stage='review' WHERE cup=?", (cid,))
                 self.db.execute("UPDATE tank_cups SET status='waiting' WHERE id=?", (cid,))
                 return

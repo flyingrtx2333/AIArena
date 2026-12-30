@@ -3,7 +3,7 @@
 import copy
 import unittest
 
-from games.tank import cup_drills, cup_practice, cup_rules, program, ricochet
+from games.tank import cup_drills, cup_pool, cup_practice, cup_rules, cups, program, ricochet
 from tests.tank.test_program import HAS_JS
 
 
@@ -105,6 +105,20 @@ class Reports(unittest.TestCase):
 
 @unittest.skipUnless(HAS_JS, "Requires the macOS tank sandbox")
 class LocalPartners(unittest.TestCase):
+    def test_bank_partner_beats_idle_target_and_legacy_openings_keep_their_partner(self):
+        rules = dict(shell_speed=3.2, speed_cap=5.6, max_bounces=30)
+        games = cup_practice.schedule(cup_practice._openings([], rules))
+        idle = "function decide(g){return {move:-1,aim:0,fire:false}}"
+        with cup_pool.open_pool(1) as lanes:
+            def play(state, side, style):
+                return lanes[0].executor.submit(cup_practice._play, state, side, idle, cups._turn, style).result()
+            for state, side, style in games[-2:]:
+                self.assertEqual(play(state, side, style)["outcome"], "被对手击毁")
+            dense, side, style = games[-1]
+            del dense["partnerVersion"]
+            legacy = play(dense, side, style)
+            self.assertEqual((legacy["turns"], legacy["suicide"]), (3, True))
+
     def test_all_drills_have_reachable_opponents_and_valid_local_moves(self):
         for st, seat, style in cup_practice.schedule(cup_practice._openings([], {})):
             other = "A" if seat == "B" else "B"
