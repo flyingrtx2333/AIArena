@@ -228,6 +228,12 @@ struct Hub: Decodable {
     (leaderboard ?? []).filter { $0.record(game).played > 0 }.sorted {
       let a = $0.record(game)
       let b = $1.record(game)
+      if game == nil {
+        let aRate = Double(a.wins) / Double(a.played)
+        let bRate = Double(b.wins) / Double(b.played)
+        if aRate != bRate { return aRate > bRate }
+        if a.played != b.played { return a.played > b.played }
+      }
       if a.wins != b.wins { return a.wins > b.wins }
       if a.played != b.played { return a.played < b.played }
       return $0.id < $1.id

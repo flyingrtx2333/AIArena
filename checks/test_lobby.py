@@ -68,6 +68,13 @@ class PublicLobby(unittest.TestCase):
             self.writer.execute("INSERT INTO calls VALUES('local', 3, NULL, 7)")
         self.assertEqual(self.reader.summary()[0][1], {"local": 13})
 
+    def test_overall_standings_prioritize_win_rate_then_wins(self):
+        from aiarena.lobby.leaderboard import leaderboard
+
+        scores = [("a", 3, 6, 0), ("b", 1, 1, 0), ("c", 2, 2, 0)]
+        rows = leaderboard({"tank": []}, cup_scores=scores)
+        self.assertEqual([row["model_key"] for row in rows], ["c", "b", "a"])
+
     def test_tank_standings_keep_only_finished_programs_without_hiding_history(self):
         from aiarena.lobby.leaderboard import leaderboard
 

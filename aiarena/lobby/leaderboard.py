@@ -185,12 +185,15 @@ def leaderboard(archives, labels=None, tokens_by_game=None, *, cup_scores=()):
                 if model_key:
                     record(game_id, model_key, int(seat in winners), 1)
 
+    def rate(row):
+        return row["wins"] / row["matches"] if row["matches"] else 0.0
+
     rows = list(stats.values())
     for row in rows:
         mk = row["model_key"]
         for gid in game_ids:
             row["tokens_breakdown"][gid] = int((tokens_by_game.get(gid) or {}).get(mk, 0))
         row["tokens"] = sum(row["tokens_breakdown"].values())
-        row["win_rate"] = round(row["wins"] / row["matches"], 4) if row["matches"] else 0.0
-    rows.sort(key=lambda r: (-r["wins"], -r["win_rate"], -r["matches"], r["model_key"]))
+        row["win_rate"] = round(rate(row), 4)
+    rows.sort(key=lambda r: (-rate(r), -r["wins"], -r["matches"], r["model_key"]))
     return rows

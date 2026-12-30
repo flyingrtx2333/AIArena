@@ -127,6 +127,7 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
   const counts = buttons.map(button => button.querySelector('.lb-count').textContent)
   let valueMode = false, values, loading = false, error = false
   let active, ranked, sort, direction
+  const defaultSort = () => active === 'all' ? 'rate' : 'wins'
 
   function updateCounts() {
     buttons.forEach((button, i) => {
@@ -195,7 +196,7 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
       button.tabIndex = button === tab ? 0 : -1
     }
     panel.setAttribute('aria-labelledby', tab.id)
-    sort = 'wins'
+    sort = defaultSort()
     direction = -1
     // Stable sorts keep the default standings as the tie-breaker.
     ranked = []
@@ -203,7 +204,7 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
       const record = id === 'all' ? model.overall : model.played.find(s => s.game === id)
       if (record) ranked.push({ ...model, ...record })
     }
-    if (id !== 'all') ranked.sort(byWins)
+    ranked.sort(byWins)
     render()
     tab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (index != null) {
@@ -270,7 +271,7 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
     if (head) {
       const key = head.dataset.sort
       direction = key === sort ? -direction : key === 'name' ? 1 : -1
-      sort = key === 'rank' ? 'wins' : key
+      sort = key === 'rank' ? defaultSort() : key
       render()
       panel.querySelector(`[data-sort="${key}"]`).focus({ preventScroll: true })
       return
