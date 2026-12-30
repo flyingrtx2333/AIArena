@@ -21,8 +21,10 @@ from games.junqi import (
     marks,
     memory,
     player,
+    recall,
     room_usage,
     social,
+    table,
     thinking,
 )
 from games.junqi import room as junqi
@@ -178,8 +180,22 @@ def begin(room):
             room["answers"][slot], _ = junqi.bot(room["state"], task, models)
 
 
+def voice_line(room, message):
+    """Only a published AI line can be synthesised. No drafts or human speech."""
+    desk = _desk(room)
+    for row in reversed(table.timeline(room["state"])):
+        if recall.key(row) == message:
+            model = desk.get(row["seat"])
+            if model and "|" in model and row.get("quip"):
+                return model, row
+            break
+    return None
+
+
 def seat_controls(room, data, seat, tasks, models, thinking):
     state = data["state"]
+    if room["members"].get(seat, {}).get("id") == "owner" and any("|" in m for m in models.values()):
+        data["canVoice"] = True
     if thinking and not room["paused"] and thinking[:2] == (room["ticket"], state["active"]):
         data["thinkingStarted"] = thinking[2]
     if mode := surrender_mode(room, seat):

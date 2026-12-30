@@ -84,6 +84,22 @@ class LocalVoice(unittest.TestCase):
         self.assertEqual(speech.call_args.args[1]["voice"], "serena")
 
     @patch.object(voice.gateway, "_request")
+    def test_room_line_uses_registered_actor_shared_cache_and_audit(self, send):
+        send.return_value = b"123456"
+        self.request.server.access.host = "test.example"
+        line = {"quip": "GLM别跑", "expression": "wink", "reason": "不外发"}
+        for _ in range(2):
+            voice.room_speech(self.request, "minimax@openai|gpt-6-luna", line)
+        send.assert_called_once()
+        fmt, raw = send.call_args.args
+        body = json.loads(raw)
+        self.assertEqual((fmt, body["model"], body["voice"]), ("pcm", "voxcpm2", "minimax"))
+        self.assertEqual(body["input"], "智谱别跑")
+        self.assertNotIn("不外发", str(body))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM usage_extra").fetchone()[0], 1)
+
+    @patch.object(voice.gateway, "_request")
     def test_replay_exact_pcm_and_meter_uncached_attempts(self, send):
         send.side_effect = [b"123456", ConnectionResetError()]
         voice.speech(self.request, self.body)

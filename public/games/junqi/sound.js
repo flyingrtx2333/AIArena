@@ -33,11 +33,13 @@ export function createSound() {
     panel = $('sound-panel'),
     mute = $('mute')
   const sliders = [...panel.querySelectorAll('input')]
-  const prefs = { music: 40, effects: 68, muted: false }
+  const roomVoice = $('room-voice'), speak = $('voice-switch'), status = $('voice-status')
+  const prefs = { music: 40, effects: 68, speech: 90, spoken: false, muted: false }
   try {
     const saved = JSON.parse(localStorage.getItem(storage))
     if (saved) {
       prefs.muted = saved.muted === true
+      prefs.spoken = saved.spoken === true
       for (const { id } of sliders) {
         if (Number.isInteger(saved[id]) && saved[id] >= 0 && saved[id] <= 100) prefs[id] = saved[id]
       }
@@ -51,6 +53,7 @@ export function createSound() {
     tone,
     emphasis,
     effectsBus,
+    speechBus,
     track,
     theme = 'strategy',
     paused,
@@ -63,9 +66,13 @@ export function createSound() {
   const ready = () => audible() && ctx?.state === 'running'
   const volume = () => ((level || (preview ? 1 : 0)) * prefs.music) / 100
 
+  const voiced = () => !roomVoice.hidden && prefs.spoken && prefs.speech > 0
+  const hasVolume = () => prefs.music || prefs.effects || voiced()
+
   function paint() {
-    const locked = !!level && audible() && ctx?.state !== 'running' && !!(prefs.music || prefs.effects)
-    const off = prefs.muted || !(prefs.music || prefs.effects)
+    speak.setAttribute('aria-checked', String(prefs.spoken))
+    const locked = !!level && audible() && ctx?.state !== 'running' && !!hasVolume()
+    const off = prefs.muted || !hasVolume()
     button.classList.toggle('silent', off || locked)
     button.classList.toggle('locked', locked)
     button.title = locked ? '点击开启声音' : off ? '声音设置 · 已静音' : '声音设置'
@@ -101,6 +108,8 @@ export function createSound() {
   async function mix() {
     paint()
     if (!ctx) return
+    if (!ready() || !voiced()) stopDialogue()
+    speechBus.gain.value = prefs.speech / 100
     const now = ctx.currentTime
     effectsBus.gain.setTargetAtTime(ready() ? prefs.effects / 100 : 0, now, 0.01)
     if (!ready() || !prefs.effects) clear()
@@ -136,7 +145,7 @@ export function createSound() {
   }
 
   function unlock() {
-    if (!audible() || !(prefs.music || prefs.effects) || !window.AudioContext) return
+    if (!audible() || !hasVolume() || !window.AudioContext) return
     if (!ctx) {
       try {
         ctx = new AudioContext()
@@ -149,6 +158,8 @@ export function createSound() {
         limiter.connect(ctx.destination)
         musicBus = ctx.createGain()
         musicBus.gain.value = 0
+        speechBus = ctx.createGain()
+        speechBus.connect(limiter)
         effectsBus = ctx.createGain()
         tone = ctx.createBiquadFilter()
         tone.type = 'lowpass'
@@ -167,6 +178,74 @@ export function createSound() {
       }
     }
     if (ctx.state === 'suspended') ctx.resume().catch(paint)
+  }
+
+  // Read only new public messages. A late reply can be inserted before a
+  // newer message, so compare IDs rather than advancing a list offset.
+  let match, seen = new Set(), pending = [], reading, speaking
+  function stopDialogue() {
+    pending = []
+    reading?.abort()
+    speaking?.stop()
+    status.hidden = true
+  }
+
+  function dialogue(room, key) {
+    roomVoice.hidden = !room.canVoice
+    const lines = room.state?.chat || []
+    if (match !== room.match || roomVoice.hidden) {
+      stopDialogue()
+      match = room.match
+      seen = new Set(lines.map(key))
+      paint()
+      return
+    }
+    for (const line of lines) {
+      const message = key(line)
+      if (seen.has(message)) continue
+      seen.add(message)
+      if (!line.quip || room.seats[line.seat]?.human !== false || !ready() || !voiced()) continue
+      pending.push({ action: 'room_voice', id: room.id, match, message })
+    }
+    pending = pending.slice(-4)
+    if (!reading && pending.length) readLines()
+  }
+
+  async function readLines() {
+    while (pending.length && ready() && voiced()) {
+      const job = reading = new AbortController()
+      const timer = setTimeout(() => job.abort(), 12000)
+      try {
+        const response = await fetch('/api/rooms', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(pending.shift()), signal: job.signal,
+        })
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('application/octet-stream'))
+          throw Error('语音暂不可用')
+        const pcm = new Int16Array(await response.arrayBuffer())
+        clearTimeout(timer)
+        if (job.signal.aborted || !ready() || !voiced()) continue
+        const audio = ctx.createBuffer(1, pcm.length, 24000)
+        const output = audio.getChannelData(0)
+        for (let i = 0; i < pcm.length; i++) output[i] = pcm[i] / 32768
+        speaking = ctx.createBufferSource()
+        speaking.buffer = audio
+        speaking.connect(speechBus)
+        status.hidden = true
+        await new Promise(resolve => {
+          speaking.onended = resolve
+          speaking.start()
+        })
+      } catch {
+        if (!job.signal.aborted) {
+          status.textContent = '本句配音不可用，已跳过'
+          status.hidden = false
+        }
+      } finally {
+        clearTimeout(timer)
+        reading = speaking = null
+      }
+    }
   }
 
   function clear() {
@@ -238,6 +317,14 @@ export function createSound() {
     }
   }
   button.onclick = () => toggle(panel.hidden)
+  speak.onclick = () => {
+    prefs.spoken = !prefs.spoken
+    if (prefs.spoken) {
+      prefs.muted = false
+      prefs.speech ||= 90
+    }
+    change()
+  }
   mute.onclick = () => {
     prefs.muted = !prefs.muted
     change()
@@ -342,5 +429,5 @@ export function createSound() {
       duck(delay)
     } else if (impact && gain === 1) duck(impact === 'blast' ? 0.35 : 0.16)
   }
-  return { music, travel, land, cue, clear, duck }
+  return { music, travel, land, cue, clear, duck, dialogue }
 }

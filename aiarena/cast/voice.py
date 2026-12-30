@@ -1,6 +1,7 @@
 """Optional public dialogue via FlyingrtxFast. Kept separate from the pool of game players."""
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -8,9 +9,9 @@ from collections import OrderedDict
 from http.client import HTTPException
 from sqlite3 import Error as DatabaseError
 
+from aiarena.cast import expressions
 from aiarena.cast import speech_gateway as gateway
-
-from aiarena.models import connections
+from aiarena.models import connections, model_names
 from aiarena.paths import PUBLIC
 from aiarena.registry import VOICE_GAMES as GAMES
 
@@ -113,11 +114,26 @@ def payload(body):
                            response_format="pcm", model=MODEL), ensure_ascii=False).encode()
 
 
+def room_speech(request, model, line):
+    """The authenticated room adapter supplies the actor and its public line."""
+    actor = model_names.character(model)
+    voice, style = _PRESETS.get(actor, _PRESETS["openai"])
+    text = line["quip"]
+    for name, spoken in (("DeepSeek", "蓝色大肥鱼"), ("GLM", "智谱"), ("HY4", "混元四"), ("MiMo", "小米")):
+        text = re.sub(name, spoken, text, flags=re.IGNORECASE)
+    mood = expressions.NAMES.get(line.get("expression"), "自然")
+    direction = f"{style}。像和朋友打游戏时自然接话，语气{mood}。"
+    return _play(request, payload({"text": text, "voice": voice, "instructions": direction}), preview=False)
+
+
 def speech(request, body, *, preview=False):
-    global _retry_at
     if not preview and not enabled(request, body.get("game")):
         return request.send({}, 403)
-    data = payload(body)
+    return _play(request, payload(body), preview=preview)
+
+
+def _play(request, data, *, preview):
+    global _retry_at
     if not preview and time.monotonic() < _retry_at:
         return request.send({}, 503)
     # Speech is optional. A second game must never queue behind the first.

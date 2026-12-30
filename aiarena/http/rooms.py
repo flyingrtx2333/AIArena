@@ -3,10 +3,11 @@
 import logging
 import time
 
+from aiarena.cast import voice
 from aiarena.rooms.service import GameUnavailable, RoomAccessError
+from aiarena.rooms.state import _hash, _seat, hooks
 
 from . import lobby
-
 
 _DENIALS = {
     "room_unavailable": "房间已解散或过期",
@@ -37,7 +38,27 @@ def room_records(request, game, role, mid=None, turn=None, *, review=False):
     return request.app.private_rooms.room_history(game, request, actor, mid, turn, review=review)
 
 
+def _room_voice(request, role, body):
+    if role != "owner" or not isinstance(body.get("id"), str):
+        return request.send({}, 403)
+    service = request.app.private_rooms
+    line = None
+    with service.lock:
+        room = service._load(body["id"])
+        if (room and room.get("matchTag") and room.get("state")
+                and _seat(room, "owner") and _hash(room["matchTag"]) == body.get("match")):
+            lookup = getattr(hooks(room), "voice_line", None)
+            if lookup:
+                line = lookup(room, body.get("message"))
+    # Never wait for the voice node or the browser while holding a game lock.
+    if not line:
+        return request.send({}, 403)
+    return voice.room_speech(request, *line)
+
+
 def action(request, role, body, *, with_navigation=False):
+    if body.get("action") == "room_voice":
+        return _room_voice(request, role, body)
     started = time.monotonic()
     if with_navigation:
         account, player = lobby.viewer(request, request.anonymous(role))

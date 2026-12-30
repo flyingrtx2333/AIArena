@@ -3452,6 +3452,38 @@ header {
   color: #bed4ff;
   font-variant-numeric: tabular-nums;
 }
+#room-voice {
+  border-top: 1px solid #ffffff24;
+  margin-top: 7px;
+  padding-top: 7px;
+}
+#voice-switch {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 38px;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  cursor: pointer;
+}
+#voice-switch::after {
+  content: '';
+  margin-left: auto;
+  width: 38px;
+  height: 22px;
+  background: radial-gradient(circle at 11px, white 7px, transparent 8px) #ffffff36;
+  border-radius: 20px;
+}
+#voice-switch[aria-checked='true']::after {
+  background: radial-gradient(circle at 27px, var(--ink) 7px, transparent 8px) var(--gold);
+}
+#voice-status {
+  margin: 4px 0;
+  color: #ffdc96;
+}
 #mute {
   margin-left: auto;
   font: inherit;

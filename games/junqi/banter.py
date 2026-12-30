@@ -32,7 +32,7 @@ def _wording(text):
     return text.rstrip(" ，。！？…～~,.!?") or text
 
 
-def public_quip(line, speak, log, *, guesses=(), earlier=()):
+def public_quip(line, speak, log, *, guesses=(), earlier=(), human=False):
     if "|" in line or "｜" in line:
         return ""
     line = line.strip(' “”"「」')
@@ -56,7 +56,8 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
             line,
         )
         or (re.search("[旗雷]", line) and re.search("[左右东西南北]", line))
-        or any(rank in line for rank in g.ARMY if rank != "旗")
+        # People may discuss ranks. Models must never volunteer hidden identities.
+        or (not human and any(rank in line for rank in g.ARMY if rank != "旗"))
     ):
         return ""
     # A reply can echo another player without repeating the whole line.

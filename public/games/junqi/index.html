@@ -80,6 +80,11 @@
         <div><strong>声音设置</strong><button id="mute" aria-pressed="false">静音</button></div>
         <label>背景音乐<input type="range" min="0" max="100" id="music" /><output for="music"></output></label>
         <label>动作音效<input type="range" min="0" max="100" id="effects" /><output for="effects"></output></label>
+        <section id="room-voice" hidden>
+          <button type="button" id="voice-switch" role="switch" aria-checked="false">AI 角色配音</button>
+          <label>配音音量<input type="range" min="0" max="100" id="speech" /><output for="speech"></output></label>
+          <p id="voice-status" role="status" hidden></p>
+        </section>
         <p id="sound-error" role="alert" hidden></p>
       </section>
     </header>

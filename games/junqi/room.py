@@ -85,9 +85,9 @@ def human(state, task, choice, text):
             or not state["players"][target]["alive"]
         ):
             raise ValueError("请选择还在对局中的其他玩家")
-    line = social.public_quip(text, str, state["log"], guesses=("40", "39"))
+    line = social.public_quip(text, str, state["log"], guesses=("40", "39"), human=True)
     if not line:
-        raise ValueError("请换一句简短的公开聊天，别带暗子、坐标或特殊符号")
+        raise ValueError("请换一句简短的公开聊天，别带坐标或特殊符号")
     reaction = {"quip": line}
     if target:
         reaction["to"] = target

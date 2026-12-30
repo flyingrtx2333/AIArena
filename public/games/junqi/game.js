@@ -243,6 +243,7 @@ const table = createTable({
     if (editing) frame.board = st.board
     else if (!old?.prompt?.legal || old.prompt.ticket !== next.prompt?.ticket) selected = null
     st = frame
+    sound.dialogue(next, messageKey)
     lastRound = []
     setup = !!next.prompt?.formations
     legal = next.prompt?.legal || {}
@@ -1404,4 +1405,4 @@ guard(async () => {
   poll()
 })
 
-voice.install()
+if (!table.id && !new URLSearchParams(location.search).has('play')) voice.install()
