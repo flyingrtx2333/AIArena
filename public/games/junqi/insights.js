@@ -8,7 +8,7 @@ import { escHtml as esc, describeModel, shortModelName } from '/shared/providers
 const $ = (id) => document.getElementById(id)
 const seats = Object.keys(names)
 
-export function effortText(model, profiles, saved) {
+function effortText(model, profiles, saved) {
   if (saved === 'forced') return '唯一走法'
   if (model === 'local') return '本地策略'
   const level = thinkingLabel(model, profiles, saved)

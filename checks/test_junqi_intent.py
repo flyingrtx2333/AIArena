@@ -51,13 +51,22 @@ class PlayerIntent(unittest.TestCase):
             study="查一下对面的来路",
             promise=1,
         )
-        answer, row = room.bot(self.state, ("A", "move", None), MODELS)
+        answer, row = room.bot(self.state, ("A", "move", None), MODELS, allow_study=True)
         self.assertNotIn("个人长期目标", row["response"])
         self.assertNotIn("查一下对面的来路", row["response"])
         self.assertNotIn("intent", self.state.get("_books", {}).get("A", {}))
         self.after = room.resolve(self.state, {"A": answer})
         self.waiting = g.step(self.after, {"B": [30, 31]})[0]
         self.send.reset_mock()
+
+    def test_only_tagged_free_rooms_offer_study(self):
+        self.send.return_value = reply("play", move=1, reason="我先试试")
+        for tag, charge, enabled in (("", False, False), ("match", True, False), ("match", False, True)):
+            live = {"state": self.state, "id": "r", "matchTag": tag, "charge": charge}
+            multiplayer.bot(None, live, ("A", "move", None), MODELS)
+            self.assertEqual("study=" in self.send.call_args.kwargs["messages"][0]["content"], enabled)
+        self.assertNotIn("allow_study", self.state)
+        self.assertIn("决策", room.pause_reason({}, "A", "unknown"))
 
     def test_only_explicit_private_questions_schedule_work(self):
         s = self.waiting

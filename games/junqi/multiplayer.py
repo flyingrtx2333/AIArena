@@ -38,6 +38,8 @@ def bot(service, room, task, models, **options):
     deploying = kind == "deploy"
     with room_usage.scope(service, room, seat, "布阵" if deploying else "行军",
                           0 if deploying else room["state"]["turn"] + 1):
+        if not deploying:
+            options["allow_study"] = thinking.enabled(room)
         return junqi.bot(room["state"], task, models, **options)
 
 

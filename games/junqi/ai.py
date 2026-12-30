@@ -277,6 +277,7 @@ def decide_turn(
     *,
     on_effort=None,
     native=False,
+    allow_study=False,
 ):
     """Only the active agent may propose a move. Public speech follows settlement."""
     start = time.monotonic()
@@ -284,6 +285,7 @@ def decide_turn(
     assignment = config["models"][seat]
     model = route_key(assignment)
     view = memory.project(state, seat, assignment)
+    view["allow_study"] = allow_study
     position = Board(view)
     menu = position.menu()
     moves = list(menu.values())

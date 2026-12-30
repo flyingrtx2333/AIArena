@@ -156,9 +156,8 @@ def _mentions(history):
         sender, target = line["seat"], line.get("to")
         if not target or not (line.get("quip") or line.get("expression")):
             continue
-        if line.get("quip") and (target, sender) not in answered:
-            if "after" not in line:
-                moves.setdefault(target, line)
+        if line.get("quip") and (target, sender) not in answered and "after" not in line:
+            moves.setdefault(target, line)
         answered.add((sender, target))
     return moves
 

@@ -297,7 +297,7 @@ def move_tools(pos, menu, agent=None, *, sim=None):
     offers = _offers(agent)
     play.update(intent.fields(offers))
     play_help = "plan记打算，next填预想下手起终格，mind记发现。focus可选，供聊天理解这手方向。"
-    if reflection_enabled():
+    if view.get("allow_study"):
         play["study"] = {"type": "string", "maxLength": 48}
         play_help += "study通常省略，仅在等待时需要额外查棋才填具体问题。"
 

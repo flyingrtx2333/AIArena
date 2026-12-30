@@ -352,7 +352,7 @@ class Agent:
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("智能体事件已超时")
             if refresh and index and (updates := refresh()):
-                data["新消息"] = updates
+                data.setdefault("新消息", []).extend(updates)
             remaining = limits.rounds - index
             if reserve := _budget.get():
                 remaining = min(remaining, reserve())

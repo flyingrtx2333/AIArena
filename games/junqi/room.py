@@ -94,7 +94,7 @@ def human(state, task, choice, text):
     return {"move": move, "reaction": reaction}
 
 
-def bot(state, task, models, *, correction=False):
+def bot(state, task, models, *, correction=False, allow_study=False):
     seat, kind, _ = task
     # The ordinary spectator game fills missing seats with model characters.
     # The shared roster disambiguates multiple humans without account data.
@@ -104,7 +104,7 @@ def bot(state, task, models, *, correction=False):
             return _pieces(state, seat), None
         row = deployment.submit(seat, lineup, "A", correction=correction)
         return row["action"], row
-    row = ai.decide_turn(state, {"models": lineup})[seat]
+    row = ai.decide_turn(state, {"models": lineup}, allow_study=allow_study)[seat]
     if row["failed"]:
         return None, row
     return {"move": row["action"], "order": memory.order(row)}, None if row["forced"] else row
@@ -120,7 +120,7 @@ def pause_reason(state, seat, failure):
     }.get(failure)
     if reason:
         return positions[seat] + reason
-    if state["phase"] == "deploy":
+    if state.get("phase") == "deploy":
         return (
             positions[seat]
             + deployment.FAILURES.get(failure, "布阵失败")

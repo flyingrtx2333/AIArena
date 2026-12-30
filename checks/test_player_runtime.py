@@ -233,9 +233,11 @@ class Runtime(unittest.TestCase):
 
     def test_reject_late_submit(self):
         deadline = time.monotonic() + 1
-        with unittest.mock.patch("aiarena.agents.runtime.time.monotonic", side_effect=[0, 0, deadline, deadline]):
-            with self.assertRaises(TimeoutError):
-                self.agent.act({}, self.tools, Mock(return_value=reply(self.finish)), deadline=deadline)
+        with (
+            unittest.mock.patch("aiarena.agents.runtime.time.monotonic", side_effect=[0, 0, deadline, deadline]),
+            self.assertRaises(TimeoutError),
+        ):
+            self.agent.act({}, self.tools, Mock(return_value=reply(self.finish)), deadline=deadline)
         self.submit.assert_not_called()
 
     def test_transport_failure_and_truncation_never_retry(self):

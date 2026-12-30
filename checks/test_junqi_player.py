@@ -155,7 +155,7 @@ class Decisions(unittest.TestCase):
             ai.decide_turn(self.state, cfg)
             self.assertEqual(self.send.call_args.kwargs["response_format"]["type"], "json_object")
             self.assertEqual(self.send.call_args.args[5]["effort"], "low")
-            with patch.object(ai, "settings_for", return_value=dict(mode="on", effort="high", budget=8192)):
+            with patch.object(ai, "settings_for", return_value={"mode": "on", "effort": "high", "budget": 8192}):
                 ai.decide_turn(self.state, cfg)
             self.assertEqual(self.send.call_args.args[5]["effort"], "high")
             self.assertEqual(self.send.call_args.args[4], 8192)

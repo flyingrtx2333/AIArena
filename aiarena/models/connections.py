@@ -7,10 +7,10 @@ import re
 import socket
 import tempfile
 import threading
-from contextlib import contextmanager
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from http.client import IncompleteRead
