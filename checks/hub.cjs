@@ -69,8 +69,8 @@ async function checkLeaderboard(browser, origin) {
   const leaderboard = [
     { label: 'gpt-6-luna', wins: 3, matches: 6, tokens: 3000, games_breakdown: { tank: 3 },
       matches_breakdown: { tank: 4, mafia: 2 }, tokens_breakdown: { tank: 2400, mafia: 600 } },
-    { label: 'gemini-3.5-flash-lite', wins: 2, matches: 2, tokens: 4200, games_breakdown: { mafia: 2 },
-      matches_breakdown: { mafia: 2 }, tokens_breakdown: { mafia: 4200 } },
+    { label: 'gemini-3.5-flash-lite', wins: 2, matches: 2, tokens: 4200, games_breakdown: { mafia: 1, tank: 1 },
+      matches_breakdown: { mafia: 1, tank: 1 }, tokens_breakdown: { mafia: 3200, tank: 1000 } },
   ]
   try {
     let requests = 0
@@ -104,9 +104,9 @@ async function checkLeaderboard(browser, origin) {
     assert.equal(await names.first().textContent(), leaderboard[1].label)
     assert.equal(await page.getAttribute('th.lb-rate', 'aria-sort'), 'descending')
     await page.click('td.lb-top [data-game="tank"]')
-    assert.equal(await names.count(), 1)
-    assert.equal(await page.getAttribute('th.lb-wins', 'aria-sort'), 'descending')
-    assert.equal(await page.textContent('td.lb-tokens'), '2.4K')
+    assert.equal(await page.getAttribute('th.lb-rate', 'aria-sort'), 'descending')
+    assert.deepEqual(await names.allTextContents(), [leaderboard[1].label, leaderboard[0].label])
+    assert.equal(await page.locator('td.lb-tokens').last().textContent(), '2.4K')
     await page.click('[data-lb-tab="all"]')
     await page.fill('#lb-search', 'GPT 6')
     assert.equal(await names.count(), 1)

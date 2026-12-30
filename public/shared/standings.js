@@ -18,7 +18,7 @@ export function gameLeaders(rows) {
       const record = stats(row, game)
       if (!record.wins || !record.matches) continue
       const leader = first.get(game)
-      if (!leader || byWins(record, leader) < 0) first.set(game, { ...record, label: row.label })
+      if (!leader || record.rate > leader.rate || (record.rate === leader.rate && byWins(record, leader) < 0)) first.set(game, { ...record, label: row.label })
     }
   }
   return Object.fromEntries([...first].map(([id, leader]) => [id, leader.label]))

@@ -156,14 +156,15 @@ final class CatalogTests: XCTestCase {
       {"catalog":[{"id":"mafia","status":"live"},{"id":"strike","status":"live"},{"id":"junqi","status":"soon"}],
        "recent":[],"films":[],"leaderboard":[
          {"model_key":"c","wins":1,"matches":1,"games_breakdown":{},"matches_breakdown":{}},
-         {"model_key":"a","wins":3,"matches":4,"games_breakdown":{"mafia":1},"matches_breakdown":{"mafia":2}},
-         {"model_key":"b","wins":2,"matches":2,"games_breakdown":{"mafia":2},"matches_breakdown":{"mafia":2}}]}
+         {"model_key":"a","wins":3,"matches":4,"games_breakdown":{"mafia":1,"tank":2},"matches_breakdown":{"mafia":1,"tank":3}},
+         {"model_key":"b","wins":2,"matches":2,"games_breakdown":{"mafia":1,"tank":1},"matches_breakdown":{"mafia":1,"tank":1}}]}
       """
     let hub = try JSONDecoder().decode(Hub.self, from: Data(json.utf8))
     XCTAssertEqual(hub.games, [.mafia])
     XCTAssertEqual(hub.directory, [.mafia, .junqi])
     XCTAssertEqual(hub.rankings(nil).map(\.id), ["b", "c", "a"])
-    XCTAssertEqual(hub.rankings(.mafia).map(\.id), ["b", "a"])
+    XCTAssertEqual(hub.rankings(.mafia).map(\.id), ["a", "b"])
+    XCTAssertEqual(hub.rankings(.tank).map(\.id), ["b", "a"])
     XCTAssertTrue(hub.rankings(.junqi).isEmpty)
   }
 
