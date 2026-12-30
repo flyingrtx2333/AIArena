@@ -31,6 +31,29 @@ class Front(unittest.TestCase):
         after["_journal"].append([2, "B", 5, 18, "A", "攻克"])
         self.assertNotIn(18, Variation.start(memory.project(after, "A", "test")).previous)
 
+    def test_immobile_survivor_has_an_explicit_empty_exit_list(self):
+        state = scenario({23: "A旅长", 28: ""})
+        sim = Variation.start(memory.project(state, "A", "test"))
+        for tool in (sim.compare, sim.simulate):
+            row = tool(1, 23, 28)["分支"][0]
+            self.assertEqual(row["可达格数"][1], 0)
+            self.assertEqual(row["走后可达"], [])
+            self.assertNotIn("唯一出口", row)
+
+    def test_only_unconfirmed_bends_are_grouped(self):
+        state = scenario({1: "B工兵", 51: "A地雷", 30: ""})
+        view = memory.project(state, "A", "test")
+        sim = Variation.start(view)
+        pairs = {(1, 0), (1, 51)}
+        lines = sim.exchanges(pairs)
+        self.assertEqual(list(lines.pop("仅若为工兵").values()), [["2→52"]])
+        self.assertEqual(list(lines.values()), [["2→1"]])
+        self.assertIn("2→52", str(sim.inspect(52)["仅若为工兵"]))
+        view["board"][1] = "B工兵"
+        known = Variation.start(view).exchanges(pairs)
+        self.assertNotIn("仅若为工兵", known)
+        self.assertIn(["2→52"], known.values())
+
     def test_gate_only_counts_a_surviving_flag_and_direct_owner_routes(self):
         state = scenario({16: "A炸弹", 20: "B旅长", 21: "A地雷", 22: "A地雷"})
         sim = Variation.start(memory.project(state, "A", "test"))

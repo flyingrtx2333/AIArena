@@ -505,7 +505,7 @@ class Variation:
                     if dst not in pair and src not in pair
                 )
             result.append(
-                {k: v for k, v in event.items() if v or k == "下家可攻含未变线路"}
+                {k: v for k, v in event.items() if v or k in ("下家可攻含未变线路", "走后可达")}
             )
         item = {"编号": move, "分支": result}
         if self.previous.get(src) == dst:
