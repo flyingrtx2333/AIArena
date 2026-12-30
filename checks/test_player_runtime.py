@@ -71,6 +71,10 @@ class Runtime(unittest.TestCase):
         )
         self.assertEqual(value, 2)
         self.assertEqual(self.inspect.call_count, 2)
+        rules = send.call_args.kwargs["messages"][0]["content"]
+        self.assertIn("calls", rules)
+        self.assertNotIn("参数名", rules)
+        self.assertNotIn('"工具名"', rules)
         self.assertEqual([r["input"] for r in trace], [20, 50])
         self.assertNotIn("secret", str(send.call_args) + str(trace))
         self.assertNotIn("height", str(trace))

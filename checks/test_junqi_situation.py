@@ -179,7 +179,29 @@ class Situation(unittest.TestCase):
         st["active"] = "B"
         self.assertNotIn("我的处境", position("B"))
 
-    def test_chat_compatibility_is_limited_to_speak(self):
+    def test_chat_examples_are_flat_valid_calls_for_both_audiences(self):
+        from aiarena.agents import Agent
+
+        for direct in (True, False):
+            for tool in ("speak", "silent"):
+                def send(*, messages):
+                    system = messages[0]["content"]
+                    self.assertNotIn("参数名", system)
+                    self.assertNotIn('"工具名"', system)
+                    start = system.index('{"tool":"' + tool + '"')
+                    example, _ = json.JSONDecoder().raw_decode(system[start:])
+                    self.assertEqual(set(example), {"tool", "speech"} if tool == "speak" else {"tool"})
+                    return json.dumps(example), {}
+
+                cmd = player.converse(
+                    Agent({}, {}), {}, {"A": "玩家"}, send, direct=direct, trace=[]
+                )
+                if tool == "speak":
+                    self.assertTrue(cmd["speech"])
+                else:
+                    self.assertEqual(cmd, {})
+
+    def test_chat_rejects_undeclared_fields_and_keeps_diagnostics_private(self):
         from aiarena.agents import Agent, Rejected
 
         def decide(cmd, direct=True):
@@ -193,12 +215,12 @@ class Situation(unittest.TestCase):
                 trace=self.trace,
             )
 
-        line = {"tool": "speak", "to": "玩家", "mood": "不公开", "speech": "听到了"}
+        line = {"tool": "speak", "speech": "听到了"}
         self.assertEqual(decide(line), {"speech": "听到了"})
-        self.assertEqual(self.trace[0]["ignored_fields"], ["mood", "to"])
-        self.assertEqual(decide(line, direct=False), {"speech": "听到了", "to": "玩家"})
-        self.assertEqual(self.trace[0]["ignored_fields"], ["mood"])
-        for extra in ("move", "plan", "reason", "thought", "text", "私密键"):
+        self.assertEqual(
+            decide({**line, "to": "玩家"}, direct=False), {"speech": "听到了", "to": "玩家"}
+        )
+        for extra in ("mood", "to", "move", "plan", "reason", "thought", "text", "私密键"):
             with self.assertRaises(Rejected):
                 decide({**line, extra: "私密值"})
             self.assertEqual(self.trace[0]["code"], "extra_field")
@@ -209,7 +231,11 @@ class Situation(unittest.TestCase):
                 self.trace[0]["unknown_field_count"], int(extra == "私密键")
             )
             self.assertNotIn("私密", str(self.trace))
+        with self.assertRaises(Rejected):
+            decide({**line, "mood": "怒"}, direct=False)
         for bad in (
+            {"tool": "speak", "参数": {"speech": "听到了"}},
+            {"tool": "silent", "参数名": 1},
             {"tool": "silent", "to": ""},
             {"tool": "speak", "mood": "怒"},
             {"tool": "speak", "speech": 42},

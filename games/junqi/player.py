@@ -562,7 +562,6 @@ def converse(agent, data, names, send, *, direct, trace):
         dict,
         terminal=True,
         advisory=("expression", "intensity", "delivery"),
-        ignored=("mood", "to") if direct else ("mood",),
     )
     silent = Tool("silent", "保持沉默。", _fields({}), dict, terminal=True)
     cue = (
@@ -582,7 +581,8 @@ def converse(agent, data, names, send, *, direct, trace):
             + "口语2到10字，半句也行。别复述战报、喊口号或客套反问。"
             "从自己的处境说，分清谁动的手、谁的旗有危险、谁还能先动。没走的事别打包票，可以拒绝。"
             "只有聊天原话算说过。公开场合别报军衔、格号、方位、旗位或计划，也别确认对方的猜测。"
-            '只填工具列出的参数，台词写在speech里。沉默只填{"tool":"silent"}。'
+            '发言示例{"tool":"speak","speech":"来真的啊"}，只看格式，台词自己说。'
+            '沉默只填{"tool":"silent"}。'
             "按此刻处境选表情和强度，平时再稳也会慌。delivery用中文简写能听出的情绪变化、语速、气息或重音，"
             "不写台词、人名、棋情、心理。纯表情省略delivery。"
         ),

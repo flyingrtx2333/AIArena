@@ -74,9 +74,6 @@ class Tool:
     # Optional annotations may be discarded only by an explicit tool contract.
     # Required arguments, unrecognised keys and other tools stay strict.
     advisory: tuple[str, ...] = ()
-    # Accept legacy annotations only on an opt-in terminal tool. They are
-    # neither advertised to the model nor passed to the handler.
-    ignored: tuple[str, ...] = ()
 
     def spec(self):
         return {
@@ -242,13 +239,6 @@ def _validate(calls, offered, attempt=None):
                 nested = args.pop(wrapper)
                 args.update(nested)
         extra = args.keys() - fields.keys()
-        if extra and tool.terminal:
-            ignored = extra.intersection(tool.ignored)
-            for key in ignored:
-                del args[key]
-            extra -= ignored
-            if ignored and attempt is not None:
-                attempt["ignored_fields"] = sorted(ignored & _DIAGNOSTIC_KEYS)
         if extra:
             if attempt is not None:
                 attempt["extra_fields"] = sorted(extra & _DIAGNOSTIC_KEYS)
@@ -360,9 +350,9 @@ class Agent:
         if batches_left is not None and len(terminal) < len(allowed):
             rules += f"按需合并查询，最多{batches_left}批，每批至多{limits.batch}项，查完只提交。"
         if not native:
-            rules += '\n每轮只返回一个JSON对象，参数与tool同级，如{"tool":"工具名","参数名":1}。'
+            rules += "\n每轮只返回一个JSON对象。tool和所选工具的字段直接写在同一层。"
             if len(terminal) < len(allowed):
-                rules += f'并行查询可用{{"calls":[{{"tool":"工具名","参数名":1}}]}}，最多{limits.batch}项。'
+                rules += f"并行查询用calls数组，每项为一个查询对象，最多{limits.batch}项。"
             rules += "\n" + "\n".join(t.signature() for t in tools)
         rules += "\n提交工具为" + "、".join(terminal) + "。"
         previous = {}
