@@ -26,15 +26,14 @@ def append(state, line):
         if row[0] == state["turn"]
         for r in table.journal_chat(row)
     )
-    rows.append(
-        dict(
-            line,
-            turn=state["turn"],
-            id=f"t{len(rows) + 1}",
-            after=heard,
-            sentAt=int(time.time() * 1000),
-        )
+    row = dict(
+        line,
+        turn=state["turn"],
+        id=f"t{len(rows) + 1}",
+        after=heard,
+        sentAt=int(time.time() * 1000),
     )
+    rows.append(table.publish_line(state, row))
 
 
 def enabled(room):
@@ -145,7 +144,7 @@ def _answer(st, models, target, question):
     cmd, cost = social.request(models[target], data, {}, direct=True, **options)
     line = social.public_face(cmd, st, target)
     if line:
-        line["intensity"] = 1
+        line.setdefault("intensity", 1)
     text = social.public_speech(
         cmd,
         speak,
@@ -156,6 +155,8 @@ def _answer(st, models, target, question):
     )
     if text or line:
         line.update(seat=target, to=sender, quote=key(question), quip=text)
+        if text and player.enabled(st):
+            table.direct_voice(line, cmd)
     return line, cost
 
 

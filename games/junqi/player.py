@@ -488,7 +488,7 @@ def converse(agent, data, fields, send, *, direct, trace):
         fields,
         dict,
         terminal=True,
-        advisory=("expression",),
+        advisory=("expression", "intensity", "delivery"),
     )
     silent = Tool("silent", "保持沉默。", _fields({}), dict, terminal=True)
     # Dialogue already contains a public transcript and a personality. A
@@ -525,7 +525,10 @@ def converse(agent, data, fields, send, *, direct, trace):
             + "用你平时打字的口气，短半句也行，通常2到10字。别播报人名和战报，别用打气套话或客套反问收尾。"
             "聊天里的原话才算说过。按实战分清功劳，自己挪了不等于帮上忙。没赶上、看走眼都可以认。"
             "大家都听得到，不报军衔、格号、方位、旗位或计划。"
-            '发言格式如{"tool":"speak","speech":"一句话","expression":"neutral"}，'
-            '表情填一个英文代码。沉默用{"tool":"silent"}。'
+            "开口时一起选表情expression、情绪强度intensity（0到1），用delivery写这句怎么说。"
+            "先体会这手对自己意味着什么，平时再稳也有绷不住的时候。"
+            "delivery只写能听出的情绪和变化，如语速、气息、重音、尾音，短短一句中文。"
+            "不写台词、人物、棋情或心理分析。只发表情时省略delivery。"
+            '发言用{"tool":"speak",...}，沉默用{"tool":"silent"}。'
         ),
     )

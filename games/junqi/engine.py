@@ -231,6 +231,7 @@ def public_state(state):
             "_quips",
             "_talk",
             "_talk_limits",
+            "_delivery",
             "pending",
             "seed",
         )

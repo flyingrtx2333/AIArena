@@ -739,7 +739,7 @@ def request(model, data, names, *, direct=False, agent=None):
     received = False
     try:
         opts = connections.options({"mode": "off", "effort": "low", "budget": 1024})
-        limit = 128 if direct else 384
+        limit = 128 if direct and agent is None else 384
         if ai.effort_for(model, opts) != "off":
             limit = 1024
         def send(**params):
@@ -750,8 +750,10 @@ def request(model, data, names, *, direct=False, agent=None):
 
         if agent is not None:
             fields = schema(names, direct=direct)["response_format"]["json_schema"]["schema"]
-            for unused in ("mood", "intensity"):
-                fields["properties"].pop(unused, None)
+            props = fields["properties"]
+            props.pop("mood", None)
+            props["intensity"] = {"type": "number", "minimum": 0, "maximum": 1}
+            props["delivery"] = {"type": "string", "maxLength": 32}
             fields["required"] = ["speech"]
             trace = row["requests"] = []
 
@@ -990,6 +992,8 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None):
             and re.search(r"收工|散场|下把见|下局见|提前庆祝胜利|这局结束", text)
         ):
             line["quip"] = text
+            if player.enabled(state):
+                table.direct_voice(line, cmd)
             if target:
                 line["to"] = target
                 if parent and parent["seat"] == target and parent.get("to") in (seat, None):

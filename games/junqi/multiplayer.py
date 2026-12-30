@@ -187,7 +187,8 @@ def voice_line(room, message):
         if recall.key(row) == message:
             model = desk.get(row["seat"])
             if model and "|" in model and row.get("quip"):
-                return model, row
+                direction = room["state"].get("_delivery", {}).get(message, {})
+                return model, {**row, **direction}
             break
     return None
 

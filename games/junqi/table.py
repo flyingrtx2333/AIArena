@@ -1,5 +1,7 @@
 """Read settled public conversation in live games and archived frames."""
 
+import re
+
 from aiarena.cast import expressions
 from aiarena.models import characters, model_names, prompt_guard
 from games.junqi import engine as g
@@ -8,7 +10,7 @@ PUBLIC = ("quip", "to", "reply_to", "expression", "intensity")
 
 
 _VOICES = {
-    "openai": "话少，慌了也装淡定",
+    "openai": "话少，平时干练，急起来语速会变快",
     "deepseek": "嘴上说着摸鱼，爱替队友解围",
     "qwen": "好胜，输了也说差一点",
     "zhipu": "爱装无辜，心虚时话少",
@@ -39,6 +41,36 @@ def voice(model):
     if trait != characters.DEFAULTS.get(actor):
         return trait[:20]
     return _VOICES.get(actor, trait[:20])
+
+
+def direct_voice(line, cmd):
+    """Keep performance notes separate from words and private tactical facts."""
+    note = cmd.get("delivery")
+    if (
+        isinstance(note, str)
+        and re.fullmatch(r"[一-鿿 ，、。！？…；]{2,32}", note)
+        and not prompt_guard.suspicious(note)
+        and not re.search(r"台词|指令|复述|念出|棋|格号|坐标|本部|军衔|暗子", note)
+        and not any(rank in note for rank in g.ARMY)
+    ):
+        line["_delivery"] = {"delivery": note.strip()}
+        strength = cmd.get("intensity")
+        if type(strength) in (int, float) and 0 <= strength <= 1:
+            line["_delivery"]["intensity"] = round(strength, 2)
+
+
+def publish_line(state, line):
+    """Only the authenticated voice endpoint reads the last few directions."""
+    if "_delivery" not in line:
+        return line
+    public = line.copy()
+    note = public.pop("_delivery")
+    if note["delivery"] and public.get("quip"):
+        key = public.get("id") or f"{public['turn']}:{public['seat']}"
+        recent = dict(state.get("_delivery", {}))
+        recent[key] = note
+        state["_delivery"] = dict(list(recent.items())[-32:])
+    return public
 
 
 def voices(event):

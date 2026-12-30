@@ -224,6 +224,7 @@ def _publish(state, event, report, models, scene, *, late=False):
         for line in scene["lines"]:
             if lineup.get(line["seat"]) == "local":
                 continue
+            line = table.publish_line(state, line)
             if line["seat"] == seat:
                 report = {
                     **report,

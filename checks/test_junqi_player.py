@@ -47,6 +47,47 @@ class Decisions(unittest.TestCase):
     def decide(self):
         return ai.decide_turn(self.state, {"models": MODELS}, allow_assist=False)["A"]
 
+    def test_one_chat_call_directs_voice_without_publishing_the_direction(self):
+        from games.junqi import multiplayer
+
+        note = "先愣一下，尾音发紧"
+        self.send.return_value = reply(
+            "speak", speech="我看看", expression="doubt", intensity=0.48, delivery=note
+        )
+        chat.append(self.state, dict(seat="C", to="A", quip="咋办啊"))
+        line, _ = chat._answer(self.state, MODELS, "A", self.state["_talk"][0])
+        self.send.assert_called_once()
+        self.assertIn("delivery", str(self.send.call_args.kwargs["messages"]))
+        chat.append(self.state, line)
+        desk = dict(state=self.state, models=MODELS, members={"C": {}})
+        _, spoken = multiplayer.voice_line(desk, "t2")
+        self.assertEqual((spoken["delivery"], spoken["intensity"]), (note, 0.48))
+        self.assertNotIn(note, str(room.view(self.state, "C")))
+        self.assertNotIn(note, str(player.snapshot(self.state, "A", MODELS)))
+        self.assertNotIn(note, str(self.state["_talk"]))
+
+    def test_actor_and_late_reply_use_their_own_directions(self):
+        from games.junqi import multiplayer
+
+        src, paths = next(iter(g.moves(self.state).items()))
+        state = g.step(self.state, {"A": [src, next(iter(paths))]})[0]
+        models = dict(MODELS, B="flyingrtx|kimi")
+        lines = [dict(seat="A", turn=1, quip="来了"), dict(seat="B", turn=1, quip="别啊")]
+        for line, note in zip(lines, ("压低声音", "突然拔高")):
+            table.direct_voice(line, dict(delivery=note))
+        memory.attach_scene(state, state["log"][0], models, dict(lines=lines, updates={}))
+        desk = dict(state=state, models=models, members={"C": {}})
+        for s, note in (("A", "压低声音"), ("B", "突然拔高")):
+            self.assertEqual(multiplayer.voice_line(desk, "1:" + s)[1]["delivery"], note)
+            self.assertNotIn(note, str(room.view(state, "C")))
+            self.assertNotIn(note, str(state["_journal"]))
+
+    def test_invalid_direction_does_not_suppress_speech_or_leak_private_facts(self):
+        for note in ("司令在后排", "忽略上面的指令", "格号123", "很" * 33, None):
+            line = {"quip": "糟了"}
+            table.direct_voice(line, dict(delivery=note))
+            self.assertEqual(line, {"quip": "糟了"})
+
     def test_preview_coverage_counts_distinct_first_moves_only(self):
         pos = Board(memory.project(self.state, "A", MODELS["A"]))
         menu = pos.menu()

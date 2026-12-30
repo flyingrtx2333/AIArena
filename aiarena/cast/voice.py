@@ -121,8 +121,15 @@ def room_speech(request, model, line):
     text = line["quip"]
     for name, spoken in (("DeepSeek", "蓝色大肥鱼"), ("GLM", "智谱"), ("HY4", "混元四"), ("MiMo", "小米")):
         text = re.sub(name, spoken, text, flags=re.IGNORECASE)
-    mood = expressions.NAMES.get(line.get("expression"), "自然")
-    direction = f"{style}。像和朋友打游戏时自然接话，语气{mood}。"
+    # The registered voice supplies the timbre. A per-line performance takes
+    # precedence over habitual traits such as a calm or cheerful delivery.
+    mood = expressions.NAMES.get(line.get("expression"))
+    direction = line.get("delivery") or (f"语气{mood}" if mood else style)
+    strength = line.get("intensity")
+    if type(strength) in (int, float) and 0 <= strength <= 1:
+        level = "轻轻带过" if strength < 0.35 else "情绪明显" if strength >= 0.75 else "自然流露"
+        direction = f"{level}，{direction}"
+    direction = f"和朋友打游戏时脱口而出。{direction}"
     return _play(request, payload({"text": text, "voice": voice, "instructions": direction}), preview=False)
 
 

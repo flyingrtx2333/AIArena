@@ -100,6 +100,21 @@ class LocalVoice(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM usage_extra").fetchone()[0], 1)
 
     @patch.object(voice.gateway, "_request")
+    def test_room_director_overrides_habitual_tone_without_changing_words(self, send):
+        send.return_value = b"123456"
+        line = dict(quip="这都摸到后排了", expression="startle", intensity=0.85,
+                    delivery="猛地吸气，后半句越说越快")
+        voice.room_speech(self.request, "openai|gpt-6-luna", line)
+        body = json.loads(send.call_args.args[1])
+        self.assertEqual((body["voice"], body["input"]), ("gpt", line["quip"]))
+        self.assertIn(line["delivery"], body["instructions"])
+        self.assertIn("情绪明显", body["instructions"])
+        self.assertNotIn("冷静", body["instructions"])
+        voice.room_speech(self.request, "openai|gpt-6-luna", dict(quip=line["quip"], expression="doubt"))
+        self.assertEqual(send.call_count, 2)
+        self.assertIn("质疑", json.loads(send.call_args.args[1])["instructions"])
+
+    @patch.object(voice.gateway, "_request")
     def test_replay_exact_pcm_and_meter_uncached_attempts(self, send):
         send.side_effect = [b"123456", ConnectionResetError()]
         voice.speech(self.request, self.body)
