@@ -43,7 +43,16 @@ function prepare(g, checking = false) {
   // First intersection with radius-expanded, axis-aligned walls.
   function intersection(pos, dx, dy, radius, limit) {
     let best = Infinity;
-    for (const [l,t,r,b] of rects) {
+    // Reject walls outside the segment's swept box before doing slab divisions.
+    // Infinite rays and contacts near a boundary still use the exact test.
+    const segment = limit === 1;
+    const reach = radius + 1e-9;
+    const left = pos.x + Math.min(0,dx) - reach, right = pos.x + Math.max(0,dx) + reach;
+    const top = pos.y + Math.min(0,dy) - reach, bottom = pos.y + Math.max(0,dy) + reach;
+    for (let i=0; i<rects.length; ++i) {
+      const wall = rects[i];
+      if (segment && (wall[0]>right || wall[2]<left || wall[1]>bottom || wall[3]<top)) continue;
+      const l=wall[0], t=wall[1], r=wall[2], b=wall[3];
       let lo = 0, hi = Math.min(best, limit);
       if (dx === 0) {
         if (pos.x < l-radius || pos.x > r+radius) continue;

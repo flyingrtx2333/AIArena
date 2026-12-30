@@ -2,16 +2,16 @@
 
 import json
 import logging
-import multiprocessing
 import threading
 import time
 import zlib
 from collections import deque
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack
 
 from aiarena.models.catalog import MODELS
 from aiarena.models.model_names import family, program_cast, route_key
-from games.tank import cup_drills, cup_practice, cup_rules, physics, program, ricochet
+from games.tank import cup_drills, cup_pool, cup_practice, cup_rules, physics, program, ricochet
 
 
 _PARALLEL = 4
@@ -55,20 +55,20 @@ def _entry(key):
 
 
 def _duel_pool():
-    # Workers receive only a frozen frame and its two strategies, never the manager or DB.
-    return ProcessPoolExecutor(max_workers=_PARALLEL, mp_context=multiprocessing.get_context("spawn"))
+    return cup_pool.open_pool(_PARALLEL)
 
 
 def _turn(frame, scripts, raw, *, observation=None):
     state = json.loads(zlib.decompress(frame))
     memory = state.pop("_memory", {})
     features = program.check_sandbox()
+    sandboxes = cup_pool.begin(state["turn"] + 1)
 
     def decide(seat):
         view = features(state, seat)
         view["memory"] = memory.get(seat, {})
         start = time.perf_counter()
-        action = program.execute(scripts[seat], view)
+        action = program.execute(scripts[seat], view, sandbox=sandboxes.get(seat))
         return action, view["memory"], round((time.perf_counter() - start) * 1000, 2)
 
     actions, elapsed, fault = {}, {}, ""
@@ -82,11 +82,14 @@ def _turn(frame, scripts, raw, *, observation=None):
                     observation.diagnostic = exc.diagnostic
                 fault += s
     if fault:
+        cup_pool.finish()
         winner = {"A": "B", "B": "A", "AB": ""}[fault]
         return None, state["turn"], winner, f"{fault} 策略执行失败", fault, raw
 
     before = state
     state, _ = ricochet.step(before, actions)
+    if state["result"]:
+        cup_pool.finish()
     if observation is not None:
         observation.record(before, actions, state)
     stats = json.loads(raw)
@@ -106,6 +109,7 @@ class Cups:
         if "cast_model" not in {r[1] for r in self.db.execute("PRAGMA table_info(cup_players)")}:
             self.db.execute("ALTER TABLE cup_players ADD COLUMN cast_model TEXT")
         self.playing = set()
+        self.trial_live = {}
         self._archived_activity = {}
         self.wake = threading.Event()
         self.stop = threading.Event()
@@ -279,6 +283,11 @@ class Cups:
         ).fetchone()
 
     def _loop(self):
+        with ExitStack() as stack:
+            self._serve(stack)
+
+    def _serve(self, stack):
+        pool = None
         while not self.stop.is_set():
             self.wake.clear()
             if self.stop.is_set():
@@ -287,13 +296,24 @@ class Cups:
                 row = self.db.execute("SELECT id FROM tank_cups WHERE status='running' ORDER BY id LIMIT 1").fetchone()
                 self.active = row[0] if row else None
             if not row:
-                self.wake.wait()
+                # Keep warmed workers across the manual review, then release idle RAM.
+                if not self.wake.wait(120 if pool else None):
+                    stack.close()
+                    pool = None
                 continue
             cid = row[0]
             try:
-                with _duel_pool() as pool:
-                    self._run(cid, pool)
+                if pool is None:
+                    pool = stack.enter_context(_duel_pool())
+                self._run(cid, pool)
+                with self.lock:
+                    waiting = self.db.execute("SELECT status FROM tank_cups WHERE id=?", (cid,)).fetchone() == ("waiting",)
+                if not waiting:
+                    stack.close()
+                    pool = None
             except Exception as exc:
+                stack.close()
+                pool = None
                 logging.getLogger(__name__).error("Tank cup %s interrupted (%s)", cid, type(exc).__name__)
                 with self.lock, self.db:
                     self.db.execute("""UPDATE tank_cups SET status='failed',error='赛事中断，请检查沙盒或存储后继续'
@@ -420,7 +440,11 @@ class Cups:
                     stage = "retesting"
                     row = (stage,)
         if stage in ("testing", "retesting"):
-            trial_count = cup_practice.run(self, cid, pool, _turn, _PARALLEL, retest=stage == "retesting")
+            try:
+                trial_count = cup_practice.run(self, cid, pool, _turn, _PARALLEL, retest=stage == "retesting")
+            finally:
+                with self.lock:
+                    self.trial_live.clear()
         with self.lock, self.db:
             if not self._running(cid):
                 return
@@ -451,6 +475,7 @@ class Cups:
         # One outstanding turn per duel. The supervisor alone commits frames,
         # including in-flight turns on pause, before a restart can resume them.
         jobs, batch = {}, []
+        free = cup_pool.available(pool, _PARALLEL)
         draining = False
         try:
             while True:
@@ -458,30 +483,31 @@ class Cups:
                     draining = draining or not self._running(cid)
                     if draining:
                         batch.clear()
-                    while not draining and pending and len(jobs) + len(batch) < _PARALLEL:
+                    while not draining and pending and free:
                         number, a, b, turn, raw = pending.popleft()
-                        batch.append((number, a, b, self._blob(cid, number, turn), raw))
+                        batch.append((number, a, b, self._blob(cid, number, turn), raw, free.pop()))
                         self.playing.add(number)
                     if not jobs and not batch:
                         if not draining:
                             with self.db:
                                 self.db.execute("UPDATE tank_cups SET status='finished' WHERE id=?", (cid,))
                         return
-                for number, a, b, frame, raw in batch:
-                    job = pool.submit(_turn, frame, {"A": scripts[a], "B": scripts[b]}, raw)
-                    jobs[job] = (number, a, b)
+                for number, a, b, frame, raw, lane in batch:
+                    job = lane.executor.submit(_turn, frame, {"A": scripts[a], "B": scripts[b]}, raw)
+                    jobs[job] = (number, a, b, lane)
                 batch.clear()
                 for job in wait(jobs, return_when=FIRST_COMPLETED).done:
-                    number, a, b = jobs.pop(job)
+                    number, a, b, lane = jobs.pop(job)
                     frame, turn, winner, result, fault, raw = job.result()
                     with self.lock, self.db:
                         if frame is not None:
                             self.db.execute("INSERT INTO cup_frames VALUES(?,?,?,?)", (cid, number, turn, frame))
                         if result:
+                            free.append(lane)
                             done += 1
                             self.playing.remove(number)
                         else:
-                            batch.append((number, a, b, frame, raw))
+                            batch.append((number, a, b, frame, raw, lane))
                         self.db.execute("""UPDATE cup_games SET turn=?,winner=?,result=?,fault=?,stats=?,settled=?
                             WHERE cup=? AND number=?""",
                             (turn, winner, result, fault, raw, done if result else None, cid, number))
@@ -571,6 +597,10 @@ class Cups:
             if after is not None and not 0 <= after <= done:
                 raise ValueError("无效赛程进度")
             active = self.active == cid and status == "running"
+            if active:
+                for i, counter in self.trial_live.items():
+                    if "trial" in players[i]:
+                        players[i]["trial"]["turn"] = counter.value
             playing = sorted(self.playing) if active else []
             # A patch carries all open boards and only newly settled results.
             # Recompute ranks from all finished games whenever the count changes.

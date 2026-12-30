@@ -19,6 +19,39 @@ class StrategyTools(unittest.TestCase):
         return program.execute("function decide(g){" + body +
                                ";return {move:-1,aim:0,fire:false}}", view)
 
+    def test_duel_reuses_process_but_only_memory_survives(self):
+        sandbox = program.DuelSeat()
+        self.addCleanup(sandbox.close)
+        view = program.check_sandbox()(self.state, "A")
+        code = """function decide(g) {
+            if (globalThis.stale || Array.prototype.stale) throw Error();
+            globalThis.stale = Array.prototype.stale = true;
+            g.memory.n = (g.memory.n || 0) + 1;
+            return {move:-1, aim:g.memory.n, fire:false};
+        }"""
+        self.assertEqual(program.execute(code, view, sandbox=sandbox)["aim"], 1)
+        first = sandbox.process
+        self.assertEqual(program.execute(code, view, sandbox=sandbox)["aim"], 2)
+        self.assertIs(sandbox.process, first)
+        with self.assertRaisesRegex(program.ScriptError, "策略执行超时"):
+            program.execute("function decide(){while(true){}}", view, sandbox=sandbox)
+        self.assertIsNotNone(first.poll())
+        self.assertEqual(program.execute(code, view, sandbox=sandbox)["aim"], 3)
+        with self.assertRaises(program.ScriptError) as error:
+            program.execute("function decide(g){g.mobility(360)}", view, sandbox=sandbox)
+        self.assertIn("move=360", error.exception.diagnostic)
+
+    def test_batched_driving_matches_all_ticks_at_walls_and_near_cars(self):
+        from games.tank import program_view
+        state = ricochet.create(12345, "AB", 80)
+        blocked = p.arena_obstacles(state).tank_blocked
+        for start, enemy in [((.23,.23), (6,3)), ((1.5,1.5), (2,1.5)), ((5.5,4.5), (9,6))]:
+            others = [dict(x=enemy[0], y=enemy[1], alive=True)]
+            paths = program_view._paths(start, blocked, others)
+            for i, angle in enumerate((None, *range(360))):
+                expected = p.path(start, angle, blocked, others)[1:]
+                self.assertTrue((paths[i] == expected).all(), (start, angle))
+
     def test_sdk_reports_only_the_argument_and_user_callsite(self):
         view = program.check_sandbox()(self.state, "A")
         for call, expected in (

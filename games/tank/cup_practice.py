@@ -6,7 +6,7 @@ import zlib
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, wait
 
-from games.tank import cup_drills, ricochet
+from games.tank import cup_drills, cup_pool, ricochet
 
 # Only cups created with the manual workflow have a row here. Historical cups,
 # including partially played ones, continue with their original receipts.
@@ -150,26 +150,33 @@ def run(cups, cid, pool, step, parallel, *, retest=False):
     reports = {i: json.loads(raw) for i, _, raw in rows}
     todo = deque((i, code) for i, code, _ in rows if len(reports[i]) < len(games))
     jobs = {}
+    free = cup_pool.available(pool, parallel)
     while True:
         with cups.lock, cups.db:
-            while todo and cups._running(cid) and len(jobs) < parallel:
+            while todo and cups._running(cid) and free:
                 i, code = todo.popleft()
                 if not cups.db.execute("SELECT 1 FROM cup_players WHERE cup=? AND player=? AND phase='ready'",
                                        (cid, i)).fetchone():
                     continue
                 n = len(reports[i])
-                cups.db.execute(f"UPDATE {table} SET started=coalesce(started,?) WHERE cup=? AND player=?",
+                cups.db.execute(f"UPDATE {table} SET started=? WHERE cup=? AND player=?",
                                 (int(time.time()), cid, i))
                 opening, seat, style = games[n]
-                jobs[pool.submit(_play, opening, seat, code, step, style)] = (i, code)
+                lane = free.pop()
+                if lane.turn is not None:
+                    lane.turn.value = 0
+                    cups.trial_live[i] = lane.turn
+                jobs[lane.executor.submit(_play, opening, seat, code, step, style)] = (i, code, lane)
         if not jobs:
             return
         for job in wait(jobs, return_when=FIRST_COMPLETED).done:
-            i, code = jobs.pop(job)
+            i, code, lane = jobs.pop(job)
+            free.append(lane)
             reports[i].append(job.result())
             if len(reports[i]) < len(games):
                 todo.append((i, code))
             with cups.lock, cups.db:
+                cups.trial_live.pop(i, None)
                 cups.db.execute(f"UPDATE {table} SET reports=? WHERE cup=? AND player=?",
                                 (json.dumps(reports[i], ensure_ascii=False), cid, i))
     return len(games)

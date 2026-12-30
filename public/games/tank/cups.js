@@ -399,8 +399,9 @@ function trials(c) {
     const duration = trial && p.seconds != null ? ` · ${p.seconds}s` : ''
     const meta = `<small>${p.attempts} ${english ? 'calls' : '次请求'}${duration} · ${tokenCount(p)} Token</small>`
     if (!trial) return `<div class="is-${p.phase}"><div>${player(p)}${meta}</div><div class="cup-trial-empty"></div><div class="cup-trial-choice is-${p.phase}">${phases[p.phase]}</div></div>`
-    const {reports,revision,elapsed,retest} = trial
-    const time = elapsed == null ? '' : ' · ' + elapsed + 's'
+    const {reports,revision,elapsed,retest,turn} = trial
+    const running = c.status === 'running'
+    const time = elapsed == null || !running || (turn == null && revision !== 'sending') ? '' : ' · ' + elapsed + 's'
     const outcome = r => esc(english ? outcomes[r.outcome] || r.outcome : r.outcome)
     const result = reports.map((r,i) => {
       const style = r.style && (english ? styles[r.style] : r.style)
@@ -413,6 +414,11 @@ function trials(c) {
         <small>${text}</small></span>`
     }).join('')
     const pending = retest && retest.length < count
+    const local = pending || reports.length < count
+    const phase = !running ? (c.status === 'paused' ? t('已暂停') : '') :
+      turn == null ? (english ? 'Queued' : '排队中') :
+      turn === 0 ? (english ? 'Warming up' : '预热中') :
+      english ? 'Turn ' + turn : '第 ' + turn + ' 回合'
     const state = pending ? (english ? 'Retest ' : '复测 ') + retest.length + ' / ' + count :
       labels[revision] || (reports.length < count ? `${reports.length} / ${count}` : english ? 'Draft' : '初稿')
     const stateTone = pending ? 'is-pending' : revision ? 'is-' + revision : reports.length < count ? 'is-pending' : 'is-draft'
@@ -427,6 +433,7 @@ function trials(c) {
       ${c.owner && reports.length === count ? `<details data-trial="${p.id}"><summary>${info}</summary>${details()}</details>` : info}
       <div class="cup-trial-choice ${canPick ? '' : stateTone}">${canPick ? `<label><input data-pick="${p.id}" type="checkbox"
         aria-label="${esc(name(p))} ${english ? 'Revise' : '修改策略'}">${english ? 'Revise' : '修改'}</label>` : state + time}
+        ${local && phase ? `<b>${phase}</b>` : ''}
         ${trial.error ? `<small>${esc(trial.error)}</small>` : ''}</div></div>`
   }).join('') + '</div>'
 }

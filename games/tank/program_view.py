@@ -105,6 +105,27 @@ def _rays(x, y, speed, blocked, limit):
     return q
 
 
+_DRIVE = np.array([p.vector(angle, p.MOVE_DIST) for angle in (None, *range(360))]).T / N
+
+
+def _paths(start, blocked, others):
+    # Within touching range keep the engine's exact hypot and seat ordering.
+    if any(math.dist(start, xy(t)) <= p.MOVE_DIST + p.SEP_R + 1e-9 for t in others):
+        return np.array([p.path(start, angle, blocked, others)[1:] for angle in (None, *range(360))])
+    xs, ys, walls = _wall_grid(blocked)
+    x, y = (np.full(len(MOVES), coord, dtype=float) for coord in start)
+    dx, dy = _DRIVE
+    paths = np.empty((N, len(MOVES), 2))
+    for points in paths:
+        # As in drive(), reject a blocked component without adding then undoing.
+        nx = x + dx
+        x = np.where(walls[xs.searchsorted(nx, "right"), ys.searchsorted(y, "right")], x, nx)
+        ny = y + dy
+        y = np.where(walls[xs.searchsorted(x, "right"), ys.searchsorted(ny, "right")], y, ny)
+        points[:, 0], points[:, 1] = x, y
+    return paths.transpose(1, 0, 2)
+
+
 def features(st, seat):
     a = st["tanks"][seat]
     others = sorted(
@@ -116,14 +137,7 @@ def features(st, seat):
     me = tank(a)
     speed = p.shell_speed(st)
     arena = p.arena_obstacles(st)
-    paths = np.array(
-        [
-            p.path(xy(a), None if angle < 0 else angle, arena.tank_blocked, others)[
-                1:
-            ]
-            for angle in range(-1, 360)
-        ]
-    )
+    paths = _paths(xy(a), arena.tank_blocked, others)
     ds, ahead, samples = incoming(st, me, paths, arena.shell_blocked)
     hits = ds < R * R
     old = np.where(hits.any(axis=1), hits.argmax(axis=1) + 1, 0)
