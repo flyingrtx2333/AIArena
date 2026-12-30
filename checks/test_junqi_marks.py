@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from aiarena.models import connections
 from checks.test_junqi_strategy import MODELS, scenario
-from games.junqi import ai, facts, marks, memory, room
+from games.junqi import ai, marks, memory, player, room
 from games.junqi import engine as g
 
 
@@ -115,7 +115,7 @@ class PieceMarks(unittest.TestCase):
             patch(
                 "aiarena.models.connections.chat",
                 return_value=(
-                    '{"move":1,"mind":["标 59 军/司","标 35 错误","标 2 排长"]}',
+                    '{"tool":"play","reason":"我先动","move":1,"mind":["标 59 军/司","标 35 错误","标 2 排长"]}',
                     {},
                 ),
             ),
@@ -130,8 +130,9 @@ class PieceMarks(unittest.TestCase):
         self.assertNotIn("标", view["notes"])
         from games.junqi.tactics import Board
 
-        packet = facts.factual_messages(Board(view), ai.menu_for(view))
-        self.assertEqual(json.loads(packet[1]["content"])["疑标"], {"59": "军司"})
+        tools = player.move_tools(Board(view), ai.menu_for(view))
+        recall = next(tool.invoke for tool in tools if tool.name == "recall")
+        self.assertEqual(recall({})["当前疑标"], {59: "军司"})
         self.assertEqual(memory.project(state, "B", model)["marks"], {})
         self.assertEqual(memory.project(state, "A", "new")["marks"], {})
         marks.apply_orders(state, "A", [("标", "59 清除")])

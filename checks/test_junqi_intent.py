@@ -28,7 +28,7 @@ from games.junqi import engine as g
 class PlayerIntent(unittest.TestCase):
     def setUp(self):
         self.enterContext(
-            patch.dict(os.environ, AIARENA_JUNQI_AGENT="1", AIARENA_JUNQI_REFLECT="1")
+            patch.dict(os.environ, AIARENA_JUNQI_REFLECT="1")
         )
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.enterContext(

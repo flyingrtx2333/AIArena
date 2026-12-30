@@ -20,7 +20,6 @@ from games.junqi import (
     engine,
     marks,
     memory,
-    player,
     recall,
     room_usage,
     social,
@@ -34,14 +33,11 @@ match_fields = (*wave_fields, "junqi_reaction", "junqi_listen")
 public_event_field = "outcome"
 
 
-
 def bot(service, room, task, models, **options):
     seat, kind, _ = task
     deploying = kind == "deploy"
     with room_usage.scope(service, room, seat, "布阵" if deploying else "行军",
                           0 if deploying else room["state"]["turn"] + 1):
-        if (room.get("charge") or player.enabled(room["state"])) and not deploying:
-            options["allow_assist"] = False
         return junqi.bot(room["state"], task, models, **options)
 
 
@@ -54,8 +50,7 @@ def disabled(room, task):
 
 
 def decide_turn(service, room, task, models):
-    # The single room worker finishes the last conversation before taking
-    # the next decision snapshot. The board was committed before any I/O.
+    # Only older saves can have an unfinished synchronous reaction.
     if room.get("junqi_listen"):
         _react(service, room)
         with service.lock:
@@ -81,13 +76,6 @@ def decide_turn(service, room, task, models):
 
 def _decide_turn(service, room, task, models):
     answer, row = service._bot(room, task, models)
-    if row and not row.get("agent") and row.get("failure_kind") in junqi.retryable:
-        # A reset during the first request must not incur a retry.
-        with service.lock:
-            latest = service._load(room["id"])
-            if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
-                return None
-        answer, row = service._bot(room, task, models, correction=True)
     if not row or models[task[0]] == "local":
         return answer, None
     if not row.get("failed"):
@@ -104,21 +92,7 @@ def _decide_turn(service, room, task, models):
         return answer, archive_reason if reason else None
     if not row.get("failure_kind"):
         raise ValueError("模型未返回合法行动")
-    reason = junqi.pause_reason(room["state"], task[0], row["failure_kind"])
-    if reason:
-        raise _RoomPause(reason)
-    if room.get("charge") or row.get("agent"):
-        raise _RoomPause(junqi.positions[task[0]] + "未能完成决策，已暂停。恢复后由原模型重试")
-
-    def mark_assisted(latest):
-        # This seat already selected a legal move using its own masked board.
-        latest.pop("_after_commit", None)
-        latest.pop("junqi_listen", None)
-        if pending_work(latest):
-            _settle(latest, performance=(models, {"lines": [], "updates": {}}))
-        latest["state"]["log"][0]["assisted"] = True
-
-    return answer, mark_assisted
+    raise _RoomPause(junqi.pause_reason(room["state"], task[0], row["failure_kind"]))
 
 
 def mark(room, seat, body):
@@ -173,8 +147,6 @@ def begin(room):
     # Local formations are already on the initial board. No worker or
     # extra poll is needed for them.
     models = _desk(room)
-    if any("|" in model for model in models.values()):
-        room["state"]["_agent"] = True
     for slot, task in _tasks(room).items():
         if models.get(slot) == "local":
             room["answers"][slot], _ = junqi.bot(room["state"], task, models)
@@ -240,10 +212,7 @@ def resolve_wave(room, performance):
         return None
     if (event["enemy"] or event.get("report", {}).get("quip")
             or social.action_question(state, models) or social.candidates(state, models)[0]):
-        if social.deciding(state, models):
-            room["junqi_listen"] = True
-        else:
-            room["_after_commit"] = _react
+        room["_after_commit"] = _react
     if thinking.enabled(room) and thinking.candidate(state) in models:
         room["_after_commit"] = _react_and_think if room.get("_after_commit") else thinking.background
     return state

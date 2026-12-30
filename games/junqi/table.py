@@ -21,7 +21,7 @@ _VOICES = {
     "kimi": "慢半拍，偶尔冒句冷幽默",
     "minimax": "反应夸张，输了也替队友找补",
     "grok": "爱逗对手，队友急了就帮腔",
-    "inkling": "眼尖嘴快，说话带笑",
+    "inkling": "眼尖嘴快，说话总带点笑",
     "solar": "憋着笑，等对手吹完再拆台",
     "meta": "自来熟，起哄时老把自己卖了",
     "mistral": "输了秒认，扭头就要再来",
@@ -126,30 +126,34 @@ def labels_for(seat):
     }
 
 
-def at_turn(state):
-    """Only words this seat spoke, received or heard at the table. No chat metadata."""
-    seat = state["active"]
+def exchanges(state, seat, history=None):
     labels = labels_for(seat)
-    lines, earlier = [], []
-    addressed_by = set()
-    for msg in timeline(state):
+    for msg in timeline(state) if history is None else history:
         sender, target = msg["seat"], msg.get("to")
-        # Include a message sent during the previous decision, after its
-        # snapshot was taken. A full rotation may since have elapsed.
-        age = state["turn"] - msg["turn"]
-        if not 0 <= age <= 2 * len(g.SEATS):
-            continue
         if target and seat not in (sender, target):
             continue
         text = msg.get("quip")
         if isinstance(text, str) and text.strip() and not prompt_guard.suspicious(text):
-            row = [msg["turn"], labels[sender], labels.get(target, "全桌"), text[:18]]
-            if age <= len(g.SEATS):
-                lines.append(row)
-                if target == seat:
-                    addressed_by.add(sender)
-            elif target:
-                earlier.append((target if sender == seat else sender, row))
+            yield msg["turn"], labels[sender], labels.get(target, "全桌"), text[:18]
+
+
+def at_turn(state, visible=None):
+    """Reuse the seat's filtered agent history. Refresh from live data between queries."""
+    seat = state["active"]
+    me = labels_for(seat)[seat]
+    lines, earlier = [], []
+    addressed_by = set()
+    for turn, sender, target, text in exchanges(state, seat) if visible is None else visible:
+        age = state["turn"] - turn
+        if not 0 <= age <= 2 * len(g.SEATS):
+            continue
+        row = [turn, sender, target, text]
+        if age <= len(g.SEATS):
+            lines.append(row)
+            if target == me:
+                addressed_by.add(sender)
+        elif target != "全桌":
+            earlier.append((target if sender == me else sender, row))
     # Keep the previous exchange only for a renewed mention. Old requests
     # shouldn't look like fresh invitations, or displace more recent lines.
     thread = [row for other, row in earlier if other in addressed_by]

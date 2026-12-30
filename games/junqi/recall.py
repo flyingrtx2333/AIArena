@@ -4,7 +4,7 @@ import re
 
 from aiarena.cast import expressions
 from games.junqi import engine as g
-from games.junqi import memory, persona, table
+from games.junqi import memory, persona
 
 HELP = re.compile(r"救|支援|帮|搭把手|接应|配合|掩护|撑不住|顶不住|快来|回防|联手|夹击")
 PLAN = re.compile(
@@ -246,10 +246,6 @@ def direct(state, seat, models, names, question, history, *, settled=False):
     raw_names = names
     names = persona.perspective(seat, raw_names)
     data = {
-        "你": raw_names[seat],
-        "队友": next(raw_names[s] for s in g.team(seat) if s != seat),
-        "对手": [raw_names[s] for s in g.SEATS if s not in g.team(seat)],
-        "习惯": table.voice(models[seat]),
         "对方": names[sender],
         "关系": "队友" if ally else "对手",
         "发给": names.get(question.get("to"), "全桌"),
@@ -260,13 +256,6 @@ def direct(state, seat, models, names, question, history, *, settled=False):
     topic, link = _thread(data, history, question, seat, names)
     asking = HELP.search(topic) or PLAN.search(topic)
     intel = INTEL.search(topic) or asking
-    book = state.get("_books", {}).get(seat, {})
-    social = book.get("social", {}) if book.get("owner") == models[seat] else {}
-    now = state["log"][0] if state["log"] else None
-    if (not now or not (now["enemy"] or now.get("hq"))) and (
-        social.get("mood") and state["turn"] - social.get("turn", 0) <= 12
-    ):
-        data["心情"] = social["mood"]
     if not (intel or link or PIECE.search(topic) or FOLLOW.search(topic)):
         e = recent_encounter(state, seat, sender, models)
         if e and e["turn"] < state["turn"] and (
@@ -275,6 +264,8 @@ def direct(state, seat, models, names, question, history, *, settled=False):
             data["此前交锋"] = persona.recalled(result, seat, raw_names)
         return data
 
+    if not (link or intel):
+        return data
     view = memory.project(state, seat, models[seat])
     if link:
         i = memory.follow_piece(view["board"], view["journal"], view["turn"], link)
@@ -285,15 +276,4 @@ def direct(state, seat, models, names, question, history, *, settled=False):
         )
     if intel:
         _board(data, view, seat, names, asking and ally and not settled)
-    rows = [
-        r
-        for r in view["journal"]
-        if r[4]
-        and r[0] < state["turn"]
-        and (seat in (r[1], r[4]) if ally else {seat, sender} == {r[1], r[4]})
-    ]
-    if rows:
-        data["我的过往交锋[步,攻方,守方,攻方结果]"] = [
-            [r[0], names[r[1]], names[r[4]], r[5]] for r in rows[-(4 if intel else 2) :]
-        ]
     return data

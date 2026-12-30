@@ -6,11 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from random import Random
 from unicodedata import normalize
 
+from aiarena.agents import Agent, Limits, Tool
 from aiarena.models import connections
 from aiarena.models.model_names import route_key
-from games.junqi import ai, memory, orders, room_usage, table
+from games.junqi import ai, memory, orders, player
 from games.junqi import engine as g
-from games.junqi.dialogue import dialogue
 from games.junqi.formations import LEGACY as FORMATIONS
 from games.junqi.formations import OPENINGS, mirror
 
@@ -70,8 +70,8 @@ def _layout(command):
     return pieces
 
 
-def parse(response, *, correction=False):
-    """Choose a base and swaps, or specify every square. Validate after all swaps."""
+def parse(response):
+    """Read a human formation or a sealed legacy command, validating all swaps."""
     data = orders.read(response)
     if data is not None:
         return _layout(data)
@@ -84,10 +84,8 @@ def parse(response, *, correction=False):
     command = re.sub(r"^([1-4])\s+(?:可选)?换位\s*:?\s*(?=\d)", r"\1 ", command)
     parts = command.split()
     if parts and parts[0] in ("1", "2", "3", "4"):
-        # A correction refers to its displayed menu, including labelled or
-        # full-width digits. Historical numeric orders use the legacy menu.
-        index = int(parts[0]) - 1
-        code = list(OPENINGS.values())[index][0] if correction else FORMATIONS[index][1]
+        # Human clients and historical numeric commands share the original menu.
+        code = FORMATIONS[int(parts[0]) - 1][1]
         swaps = parts[1:]
     else:
         code, swaps = "".join(parts), []
@@ -103,60 +101,60 @@ def parse(response, *, correction=False):
     return pieces
 
 
-def prompts(seat, models, first, *, correction=False):
-    order = g.SEATS[g.SEATS.index(first) :] + g.SEATS[: g.SEATS.index(first)]
+def deploy_tool(*, correction=False):
+    """Recovery permits only a named, prevalidated formation."""
+    fields = {"formation": {"type": "string"}}
     if correction:
-        # The referee already validated all four layouts. Don't invite a
-        # second square-by-square reconstruction on the recovery request.
-        options = "\n".join(
-            f"{i} {name}：{hint}"
-            for i, (name, (_, hint)) in enumerate(OPENINGS.items(), 1)
+        fields["formation"]["enum"] = list(OPENINGS)
+        help_text = "重选一个阵型名，不换位。"
+    else:
+        fields.update(
+            mirror={"type": "boolean"},
+            swaps=player._array(player._array(player._number(30), 2, 2), 0, 25),
+            plan={"type": "string", "maxLength": 180},
+            mind=player._array({"type": "string", "maxLength": 32}, 0, 3),
+            mines={"type": "string", "maxLength": 32},
+            force={"type": "string", "maxLength": 32},
         )
-        return [
-            {
-                "role": "system",
-                "content": "四国暗棋，四军同时秘密布阵。四套阵型均合法，按先后手选择。只回一个数字1至4，不换位，不解释。",
-            },
-            {
-                "role": "user",
-                "content": f"你是{g.NAMES[seat]}军，行动顺序{'→'.join(g.NAMES[s] for s in order)}。\n{options}",
-            },
-        ]
-    speak = dialogue(models)
-    ally = next(s for s in g.team(seat) if s != seat)
-    lineup = "，".join(f"{g.NAMES[s]}军是{speak(s)}" for s in g.SEATS)
-    idx = g.SEATS.index(seat)
-    system = (
-        "你指挥四国暗棋一军，和对家协同淘汰左右两敌。四军同时秘密布阵，无法看到他人阵型。"
-        "候选原阵和镜像均已校验。"
-        "从己方视角，首排左右角能与相邻敌军直接交锋，首排中点通往中央铁路，工兵能沿铁路转弯。"
-        "司令阵亡会亮旗，军长次强，炸弹同灭，工兵能排雷。"
-        "只输出一个 JSON 对象。formation 写方案名或完整六排编码，mirror 为是否左右镜像的布尔值，"
-        "镜像由裁判自动完成。swaps 填镜像后的局部交换格号对，无交换填 []，每对都必须避开行营7、9、13、17、19。"
-        "必填plan，私下写首手、接应和变招条件，最多180字。必填mines和force，分别公开概述布雷意图、主力配合，各不超32字，不报格号和旗位。"
-        'mind 是私有数组，严格按["性格 本局棋风","承诺 自定开局配合"]填写，保留性格、承诺两键和空格，替换其余文字。'
+        help_text = (
+            "formation填阵型名或六排编码。mirror左右镜像，swaps为镜像后的格号交换对。"
+            "plan私记首手、接应和变招，mind可记性格或承诺。mines、force分别公开简述布雷和主力配合，勿报格号和旗位。"
+        )
+    return Tool(
+        "deploy", help_text, player._fields(fields, "formation"),
+        lambda args: (_layout(args), args), terminal=True,
+        advisory=("plan", "mind", "mines", "force") if not correction else (),
     )
-    return orders.messages(
-        system + "JSON键依次为formation,mirror,swaps,plan,mines,force,mind。",
-        {
-            "口吻参考": table.voice(models[seat]),
-            "身份": f"{lineup}。你是{g.NAMES[seat]}军{speak(seat)}，队友是{speak(ally)}",
-            "出手顺序": [g.NAMES[s] for s in order],
+
+
+def _deploy(seat, models, first, correction, send, trace):
+    order = g.SEATS[g.SEATS.index(first):] + g.SEATS[:g.SEATS.index(first)]
+    agent = Agent(player.identity(seat, models, voice=not correction), {})
+    event = {"出手顺序": [g.NAMES[s] for s in order]}
+    if correction:
+        event["可选阵型"] = {name: hint for name, (_, hint) in OPENINGS.items()}
+    else:
+        idx = g.SEATS.index(seat)
+        event.update({
             "左翼相邻": g.NAMES[g.SEATS[(idx + 1) % 4]],
             "右翼相邻": g.NAMES[g.SEATS[idx - 1]],
-            "规则": "从前向后六排，每排左至右五格。行营留空且占营免战，军旗限27或29，大本营内不能移动，雷限后两排，炸弹禁首排。",
+            "规则": "首排两角直面两敌，中点通中央铁路。司亡亮旗，军长次强，炸同灭，工可转弯排雷。旗限27或29，本部不动，雷限后两排，炸禁首排。",
             "可布格号": [[i + 1 for i in g.SLOTS if i // 5 == r] for r in range(6)],
             "每种数量": {code: g.ARMY[rank] for code, rank in RANK.items()},
-            "编码": "六排用 / 分隔，跳过行营，每排依次5、3、4、3、5、5枚。",
+            "编码": "前到后逐排从左向右，跳过行营，用 / 分隔。",
             "方案及取舍": OPENINGS,
-        },
+        })
+    return agent.act(
+        event, [deploy_tool(correction=correction)], send,
+        instructions="四国暗棋，对家结盟，四军同时秘密布阵。只能提交自己的阵型。",
+        limits=Limits(rounds=1), trace=trace, deadline=connections.request_deadline.get(),
     )
 
 
 def _intent(response):
     # Only the two short, explicitly audience-facing fields go to the initial
     # spectator frame. Never derive a quote from private reasoning or raw commands.
-    data = orders.read(response)
+    data = response if isinstance(response, dict) else orders.read(response)
     if data is not None:
         parts = ["", *(orders.clean(data.get(k), 32) for k in ("mines", "force"))]
     else:
@@ -172,77 +170,55 @@ def _intent(response):
     }
 
 
-def submit(
-    seat, model, messages, local=None, publish=None, *, correction=False, lineup=None
-):
+def submit(seat, lineup, first, local=None, publish=None, *, correction=False):
     started = time.monotonic()
+    model = lineup[seat]
     row = {"model": model, "response": "", "failed": ""}
     usage = {}
     effort = "local"
     pieces = None
-
-    def preview(_text):
-        # The stream can contain the raw formation, private plan or reasoning.
-        publish(seat, "正在推演布阵…")
+    command = {}
 
     if model == "local":
         pieces = local
         g.validate(pieces)
     else:
         actual = route_key(model)
-        platform, name = actual.split("|", 1)
+        trace = row["requests"] = []
+
+        def send(**params):
+            nonlocal usage
+            if publish:
+                publish(seat, "正在推演布阵…")
+            text, usage = ai.agent_chat(actual, opts, opts["budget"], **params)
+            return text, usage
+
         try:
-            opts = ai.settings_for(actual, correction=correction)
+            opts = ai.settings_for(actual)
             effort = ai.effort_for(actual, opts)
-            budget = opts["budget"]
-            text, usage = room_usage.chat(
-                platform,
-                connections.token_for(platform, ""),
-                name,
-                "",
-                budget,
-                ai.transport_options(actual, opts),
-                preview if publish else None,
-                messages=messages,
-                **orders.format_for(correction=correction),
-            )
-            row["response"] = text.strip() if isinstance(text, str) else ""
-            if not row["response"] or usage.get("_finish") in ("length", "max_tokens"):
-                raise connections.EmptyReply(
-                    {"finish_reason": usage.get("_finish")}, usage, budget
-                )
-            pieces = parse(row["response"], correction=correction)
+            pieces, command = _deploy(seat, lineup, first, correction, send, trace)
+            row["response"] = "已提交阵型"
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
-            # Isolate transport and validation failures. Never substitute a random army.
             usage = getattr(exc, "usage", None) or usage
-            if isinstance(exc, connections.EmptyReply) and exc.finish in (
-                "length",
-                "max_tokens",
-            ):
+            finish = getattr(exc, "finish", None) or usage.get("_finish")
+            if finish in ("length", "max_tokens"):
                 kind = "budget"
+            elif finish == "content_filter":
+                kind = "filtered"
+            elif trace and trace[-1].get("error") not in ("transport", "empty"):
+                kind = "invalid"
             else:
-                kind = "invalid" if row["response"] else ai.failure_kind(exc)
-            row["failure_kind"] = kind
-            row["failed"] = FAILURES[kind]
+                kind = ai.failure_kind(exc)
+            row.update(failure_kind=kind, failed=FAILURES[kind])
         ai.record_usage(row, usage)
-        if (
-            row.get("failure_kind") == "budget"
-            and row["output_tokens"]
-            and row["reasoning_tokens"] == row["output_tokens"]
-        ):
+        if (row.get("failure_kind") == "budget" and row["output_tokens"]
+                and row["reasoning_tokens"] == row["output_tokens"]):
             row["failed"] = "思考耗尽输出上限，未返回阵型"
-            # Some streams echo private reasoning as truncated content too.
-            if (usage.get("_thought") or "").startswith(row["response"]):
-                row["response"] = ""
     # Keep the command, private positions and provider thoughts out of public reports.
-    intent = _intent(row["response"]) if pieces else {}
-    command = orders.read(row["response"]) if pieces else None
-    plan = orders.private_text((command or {}).get("plan"), 180)
+    intent = _intent(command)
+    plan = orders.private_text(command.get("plan"), 180)
     row.update(
-        thought=usage.get("_thought")
-        or " ".join(intent.values())
-        or row["failed"]
-        or "已完成布阵。",
+        thought=" ".join(intent.values()) or row["failed"] or "已完成布阵。",
         seconds=round(time.monotonic() - started, 3),
         action={
             "model": model,
@@ -250,7 +226,7 @@ def submit(
             "effort": effort,
             "intent": intent,
             "plan": plan,
-            "mind": memory.notes((command or {}).get("mind")),
+            "mind": memory.notes(command.get("mind")),
         },
     )
     return row
@@ -262,15 +238,7 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
 
     def prepare(seat, local):
         def request(correction=False):
-            return submit(
-                seat,
-                models[seat],
-                prompts(seat, models, state["first"], correction=correction),
-                local,
-                publish,
-                correction=correction,
-                lineup=models,
-            )
+            return submit(seat, models, state["first"], local, publish, correction=correction)
 
         row = request()
         if (

@@ -48,7 +48,7 @@ class TableTalk(unittest.TestCase):
             (12, [event(12, "A", enemy="B", outcome="攻克")]),
         ):
             self.state.update(turn=turn, log=log)
-            row = ai.decide_turn(self.state, {"models": LOCAL}, banter=True)["A"]
+            row = ai.decide_turn(self.state, {"models": LOCAL})["A"]
             self.assertNotIn("quip", row["broadcast"])
             self.assertNotIn("probe", row)
             self.assertNotIn("listen", row)
@@ -78,19 +78,18 @@ class TableTalk(unittest.TestCase):
         chat = self.enterContext(
             patch(
                 "aiarena.models.connections.chat",
-                return_value=('{"move":1,"speech":"对家你先把手稳住。"}', {}),
+                return_value=('{"tool":"play","move":1,"reason":"我先稳一手"}', {}),
             )
         )
-        report = ai.decide_turn(self.state, config, banter=True)["A"]["broadcast"]
+        report = ai.decide_turn(self.state, config)["A"]["broadcast"]
         chat.assert_called_once()
         payload = json.loads(chat.call_args.kwargs["messages"][1]["content"])
         self.assertNotIn("喊话情境", payload)
         self.assertNotIn("你敢再来吗？", str(payload))
         self.assertNotIn("私有测试标记", str(payload))
         self.assertNotIn("quip", report)
-        chat.return_value = ('{"move":1}', {})
-        report = ai.decide_turn(self.state, config, banter=True)["A"]["broadcast"]
-        self.assertNotIn("quip", report)
+        self.assertNotIn("speak(", str(chat.call_args))
+        self.assertIn("play(", str(chat.call_args))
 
     def test_public_lines_reject_repeats_and_invalid_content(self):
         earlier = ["敢不敢来？"] + ["哎呀"] * 32

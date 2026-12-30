@@ -5,7 +5,7 @@ import re
 from aiarena.agents import intent
 from aiarena.cast import expressions
 from games.junqi import engine as g
-from games.junqi import intelligence, marks, protocol, table
+from games.junqi import intelligence, marks, table
 from games.junqi.orders import private_text
 
 TRAITS = ("性格", "心情", "承诺", "信心", "压力", "对家信任", *g.NAMES.values())
@@ -79,8 +79,7 @@ def objectives(state, seat, model):
 
 def project(state, seat, model):
     view = g.command_view(state, seat)
-    if protocol.agent_enabled(state):
-        view["_agent"] = True
+    if model != "local":
         # Use only our own deployment slot. A surviving token carries its
         # origin through a move or a successful defence, even after reload.
         tracks = state.get("_tracks", {})

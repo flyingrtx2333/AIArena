@@ -6,7 +6,6 @@ import time
 
 from aiarena.agents import intent
 from aiarena.models import connections
-from aiarena.models.model_names import route_key
 from games.junqi import ai, engine, player, room_usage
 
 _slots = threading.BoundedSemaphore(2)
@@ -48,7 +47,6 @@ def apply(state, seat, model, turn, patch):
 
 
 def consider(state, seat, models, trace, current, meter=None):
-    platform, name = route_key(models[seat]).split("|", 1)
     opts = ai.settings_for(models[seat])
 
     def send(**params):
@@ -57,16 +55,8 @@ def consider(state, seat, models, trace, current, meter=None):
         start = time.monotonic()
         row = {"model": models[seat], "failed": ""}
         try:
-            text, usage = room_usage.chat(
-                platform,
-                connections.token_for(platform, ""),
-                name,
-                "",
-                connections.capped(opts["budget"], 3072),
-                ai.transport_options(models[seat], opts),
-                None,
-                single_attempt=True,
-                **params,
+            text, usage = ai.agent_chat(
+                models[seat], opts, connections.capped(opts["budget"], 3072), **params
             )
         except Exception as exc:
             usage = getattr(exc, "usage", None) or {}
@@ -84,7 +74,7 @@ def consider(state, seat, models, trace, current, meter=None):
 
 def enabled(room):
     return (
-        player.reflection_enabled(room["state"])
+        player.reflection_enabled()
         and not room.get("charge")
         and bool(room.get("matchTag"))
     )

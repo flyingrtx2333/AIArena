@@ -8,7 +8,7 @@ import unittest
 from typing import ClassVar
 from unittest.mock import patch
 
-from games.junqi import ai, deployment, practice
+from games.junqi import ai, banter, deployment, practice
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
 
@@ -186,7 +186,7 @@ class Deployment(unittest.TestCase):
     def test_deployment_preserves_plans_and_uses_provider_default(self):
         model = "flyingrtx|workbuddy_4080:hy4.1-flash"
         opening = {
-            "formation": "左翼接力", "mirror": True, "swaps": [],
+            "tool": "deploy", "formation": "左翼接力", "mirror": True, "swaps": [],
             "plan": "先抢营，遇阻换边", "mines": "护住后排", "force": "主力接应",
             "mind": ["性格 谨慎", "承诺 支援队友"],
         }
@@ -228,7 +228,7 @@ class Deployment(unittest.TestCase):
             }}],
             "usage": {"completion_tokens": 4096, "completion_tokens_details": {"reasoning_tokens": 4096}},
         }
-        fixed = {"choices": [{"finish_reason": "stop", "message": {"content": "2"}}]}
+        fixed = {"choices": [{"finish_reason": "stop", "message": {"content": '{"tool":"deploy","formation":"左翼接力"}'}}]}
         failures = []
         with (
             patch("aiarena.models.connections.settings", return_value=ai.connections.options()),
@@ -273,7 +273,7 @@ class Deployment(unittest.TestCase):
 
         def send(provider, token, body):
             if provider == "flyingrtx":
-                text = "阵号 3 可选换位|守住侧翼|司令接应"
+                text = json.dumps(dict(tool="deploy", formation=deployment.FORMATIONS[2][1], mines="守住侧翼", force="司令接应"))
             else:
                 self.assertEqual(provider, "openrouter")
                 self.assertNotIn("reasoning", body)
@@ -284,8 +284,8 @@ class Deployment(unittest.TestCase):
                         "choices": [{"message": {"content": ""}, "finish_reason": "length"}],
                         "usage": {"completion_tokens": 512, "completion_tokens_details": {"reasoning_tokens": 512}},
                     }
-                self.assertIn("只回一个数字", body["messages"][0]["content"])
-                text = "4"
+                self.assertIn("重选一个阵型名", body["messages"][0]["content"])
+                text = '{"tool":"deploy","formation":"中央突击"}'
             return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
 
         st = g.create(0, deploying=True)
@@ -352,11 +352,12 @@ class Deployment(unittest.TestCase):
         barrier = threading.Barrier(4, timeout=3)
         published = {}
 
-        def submit(*args, messages, response_format):
+        def submit(*args, messages, single_attempt):
             barrier.wait()
-            args[-1]("私有分析")
+            self.assertTrue(single_attempt)
+            self.assertIsNone(args[-1])
             text = messages[1]["content"]
-            return ("错误" if "你是西军" in text else "3|我先稳住防线"), {
+            return ("错误" if "我西" in text else '{"tool":"deploy","formation":"左翼接力"}'), {
                 "_thought": "私有分析",
                 "prompt_tokens": 54,
             }
@@ -384,7 +385,7 @@ class Deployment(unittest.TestCase):
                 list(deployment.saved(waiting, cfg["models"])), list("ACD")
             )
             chat.side_effect = None
-            chat.return_value = ("4", {})
+            chat.return_value = ('{"tool":"deploy","formation":"左翼接力"}', {})
             opened, retried = run(waiting)
             self.assertEqual(list(retried), ["B"])
             self.assertEqual(chat.call_count, 5)
@@ -443,15 +444,16 @@ class Dialogue(unittest.TestCase):
                 patch("aiarena.models.connections.settings", return_value=opts),
                 patch("aiarena.models.connections.token_for", return_value=""),
                 patch("aiarena.models.connections.call", return_value={
-                    "choices": [{"finish_reason": "stop", "message": {"content": '{"move":1}'}}]
+                    "choices": [{"finish_reason": "stop", "message": {"content": '{"tool":"play","move":1,"reason":"我先稳一手"}'}}]
                 }) as send,
             ):
-                for retry in (False, True):
-                    row = ai.decide_turn(st, {"models": models}, banter=True, correction=retry)[seat]
-                    self.assertFalse(row["failed"])
-                    self.assertFalse(row["forced"])
-                    self.assertEqual(row["broadcast"]["effort"], "auto")
-                self.assertGreaterEqual(send.call_count, 2)
+                success = send.return_value
+                send.side_effect = [{"choices": [{"message": {"content": "invalid"}}]}, success]
+                row = ai.decide_turn(st, {"models": models})[seat]
+                self.assertFalse(row["failed"])
+                self.assertFalse(row["forced"])
+                self.assertEqual(row["broadcast"]["effort"], "auto")
+                self.assertEqual(send.call_count, 2)
                 for call in send.call_args_list:
                     self.assertNotIn("reasoning_effort", call.args[2])
                     self.assertEqual(call.args[2]["max_tokens"], 4096)
@@ -489,28 +491,28 @@ class Dialogue(unittest.TestCase):
         st = g.create(0)
         view = g.view(st, "A")
         menu = ai.menu_for(view)
-        reply = '{"move":2,"tactic":"我去拦住D，掩护C。"}'
+        reply = '{"tool":"play","move":2,"reason":"我去拦住D，掩护C。"}'
         with (
             patch.object(ai.connections, "token_for", return_value=""),
             patch.object(ai.connections, "chat", return_value=(reply, {})) as chat,
         ):
             decision = ai.decide_turn(st, {"models": self.models})["A"]
         data = json.loads(chat.call_args.kwargs["messages"][1]["content"])
-        self.assertEqual(data["本军"], "南")
-        self.assertEqual(data["对家"], "北")
+        self.assertEqual(data["玩家"]["身份"], "我南")
+        self.assertIn("队友北", data["玩家"]["桌上"])
         self.assertEqual(tuple(decision["action"]), menu["B"][:2])
-        self.assertEqual(decision["broadcast"]["text"], "我去拦住蓝色大肥鱼，掩护混元四。")
-        self.assertEqual(decision["response"], reply)
+        self.assertNotIn("掩护", str(decision["broadcast"]))
+        self.assertEqual(json.loads(decision["response"])["move"], 2)
 
     def test_speech_in_the_move_is_rejected(self):
         with (
             patch.object(ai.connections, "token_for", return_value=""),
-            patch.object(ai.connections, "chat", return_value=('{"move":1,"speech":"我来"}', {})) as chat,
+            patch.object(ai.connections, "chat", return_value=('{"tool":"play","move":1,"reason":"我来","speech":"我来"}', {})) as chat,
         ):
-            row = ai.decide_turn(g.create(0), {"models": self.models}, banter=True)["A"]
-        chat.assert_called_once()
+            row = ai.decide_turn(g.create(0), {"models": self.models})["A"]
+        self.assertEqual(chat.call_count, 4)
         self.assertEqual(row["failure_kind"], "invalid")
-        self.assertNotIn("quip", row["broadcast"])
+        self.assertNotIn("broadcast", row)
 
     def test_public_quip_filters(self):
         speak = dialogue(self.models)
@@ -525,14 +527,14 @@ class Dialogue(unittest.TestCase):
             "<b>偷袭</b>",
             "哈" * 25,
         ):
-            self.assertFalse(ai.public_quip(line, speak, log))
+            self.assertFalse(banter.public_quip(line, speak, log))
 
 
 class Privacy(unittest.TestCase):
     @patch.object(ai.connections, "game_options", lambda: {}, create=True)
-    def test_schema_retry_keeps_configured_ceiling_and_provider_default(self):
+    def test_deploy_and_play_preserve_configured_budget_and_provider_default(self):
         opts = {"mode": "auto", "budget": 8192, "effort": "low"}
-        answer = {"choices": [{"message": {"content": '{"move":1,"tactic":"沿铁路试探。"}'}}]}
+        answer = {"choices": [{"message": {"content": '{"tool":"play","move":1,"reason":"我先稳一手"}'}}]}
         with (
             patch.object(ai.connections, "token_for", return_value=""),
             patch.object(ai.connections, "settings", return_value=opts),
@@ -546,16 +548,14 @@ class Privacy(unittest.TestCase):
                 self.assertNotIn("reasoning_effort", payload)
                 self.assertEqual(payload["max_tokens"], 8192)
             model = "flyingrtx|dashscope:qwen4-35b-a3b"
-            call.return_value = {"choices": [{"message": {"content": "1"}}]}
-            self.assertFalse(deployment.submit("A", model, [])["failed"])
+            call.return_value = {"choices": [{"message": {"content": '{"tool":"deploy","formation":"左翼接力"}'}}]}
+            self.assertFalse(deployment.submit("A", {"A": model}, "A")["failed"])
             self.assertEqual(call.call_args.args[2]["max_tokens"], 8192)
             self.assertNotIn("reasoning_effort", call.call_args.args[2])
-            call.side_effect = [
-                ai.connections.PlatformError("http", "mock", 400),
-                answer,
-            ]
+            call.side_effect = ai.connections.PlatformError("http", "mock", 400)
             row = ai.decide_turn(g.create(0), {"models": {"A": model}}, native=True)["A"]
-            self.assertFalse(row["failed"])
+            self.assertTrue(row["failed"])
+            self.assertEqual(len(row["requests"]), 1)
             payload = call.call_args.args[2]
             self.assertNotIn("reasoning_effort", payload)
             self.assertEqual(payload["max_tokens"], 8192)
@@ -583,9 +583,8 @@ class Privacy(unittest.TestCase):
             ):
                 self.assertEqual(settings, {"budget": expected["budget"], "provider_default_reasoning": True})
                 self.assertEqual(budget, 1024)
-                publish("第一段")
-                publish("第一段，第二段")
-                return '{"move":2,"tactic":"先封住铁路。"}', {"_thought": "仅站主可读"}
+                self.assertIsNone(publish)
+                return '{"tool":"play","move":2,"reason":"先封住铁路。"}', {"_thought": "仅站主可读"}
 
             with (
                 patch.object(ai.connections, "settings", return_value=opts),
@@ -595,21 +594,21 @@ class Privacy(unittest.TestCase):
                 row = ai.decide_turn(st, config, lambda s, t: chunks.append((s, t)))[
                     "A"
                 ]
-            self.assertEqual(chunks[-2:], [("A", "第一段"), ("A", "第一段，第二段")])
-            self.assertEqual(row["thought"], "仅站主可读")
+            self.assertEqual(chunks[-1], ("A", "正在研判局面…"))
+            self.assertEqual(row["thought"], "先封住铁路。")
             report = row["broadcast"]
             self.assertEqual(report["effort"], "auto")
-            self.assertEqual(report["text"], "先封住铁路。")
-            self.assertEqual(report["source"], "model")
+            self.assertNotIn("封住", report["text"])
+            self.assertEqual(report["source"], "board")
             self.assertNotIn("仅站主可读", json.dumps(report, ensure_ascii=False))
             self.assertEqual(
                 tuple(row["action"]), ai.menu_for(g.view(st, "A"))["B"][:2]
             )
 
     @patch.object(ai.connections, "game_options", lambda: {})
-    def test_no_comment_or_failed_reply_uses_board_text(self):
+    def test_only_legal_agent_commands_get_a_board_caption(self):
         st = g.create(0)
-        for reply in ('{"move":1}', '{"move":1,"tactic":"<b>markup</b>"}', json.dumps({"move":1,"tactic":"第一行\n第二行"}), "Z|无效"):
+        for reply in ('{"tool":"play","move":1,"reason":"我先稳一手"}', '{"move":1,"tactic":"<b>markup</b>"}', json.dumps({"move":1,"tactic":"第一行\n第二行"}), "Z|无效"):
             with (
                 patch.object(ai.connections, "chat", return_value=(reply, {})),
                 patch.object(ai.connections, "token_for", return_value=""),
@@ -620,13 +619,13 @@ class Privacy(unittest.TestCase):
                 ),
             ):
                 row = ai.decide_turn(st, {"models": {"A": "test|mock"}})["A"]
-            self.assertEqual(
-                row["broadcast"]["source"],
-                "fallback" if reply.startswith("Z") else "board",
-            )
-            self.assertTrue(row["broadcast"]["text"])
-            expected = ai.best_move(st) if row["failed"] else ai.menu_for(g.view(st, "A"))["A"][:2]
-            self.assertEqual(tuple(row["action"]), expected)
+            if reply == '{"tool":"play","move":1,"reason":"我先稳一手"}':
+                self.assertEqual(row["broadcast"]["source"], "board")
+                self.assertEqual(tuple(row["action"]), ai.menu_for(g.view(st, "A"))["A"][:2])
+            else:
+                self.assertTrue(row["failed"])
+                self.assertNotIn("action", row)
+                self.assertNotIn("broadcast", row)
 
     def test_other_ranks_do_not_change_decision(self):
         st = g.create(0)
@@ -649,7 +648,7 @@ class Privacy(unittest.TestCase):
             d = ai.decide_turn(st, {"models": {"A": "test|mock"}})["A"]
         self.assertTrue(d["failed"])
         self.assertEqual(d["input_tokens"], 34)
-        self.assertEqual(tuple(d["action"]), ai.best_move(st))
+        self.assertNotIn("action", d)
         prompt = json.dumps(chat.call_args.kwargs["messages"], ensure_ascii=False)
         for seat in "BCD":
             for kind in g.ARMY:

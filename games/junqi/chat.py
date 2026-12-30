@@ -118,15 +118,14 @@ def send(room, seat, body):
         s for s, model in desk.items()
         if model in allowed and now - limits.get("ai" + s, 0) >= COOLDOWN
     ]
-    deciding = social.deciding(st, models)
-    seats = [s for s in social.listeners(st, models, line, eligible) if s != deciding]
+    seats = social.listeners(st, models, line, eligible)
     jobs = [(s, models[s]) for s in seats[: MAX_CALLS - limits.get("calls", 0)]]
     if jobs:
         for s, _ in jobs:
             limits["ai" + s] = now
         limits["calls"] = limits.get("calls", 0) + len(jobs)
         message_id = st["_talk"][-1]["id"]
-        if player.enabled(st) and action_request(line, st["active"]):
+        if action_request(line, st["active"]):
             # The actor sees the request in its timeline. Spend the existing
             # reply slot only when the corresponding move has actually landed.
             limits["on_move"] = [st["turn"], message_id, models[target]]
@@ -140,8 +139,8 @@ def _answer(st, models, target, question):
     sender = question["seat"]
     recent = table.timeline(st)
     data = social.direct_context(st, target, models, names, question, recent)
-    options = {"agent": player.snapshot(st, target, models)} if player.enabled(st) else {}
-    cmd, cost = social.request(models[target], data, {}, direct=True, **options)
+    agent = player.snapshot(st, target, models, history=recent)
+    cmd, cost = social.request(models[target], data, {}, direct=True, agent=agent)
     line = social.public_face(cmd, st, target)
     if line:
         line.setdefault("intensity", 1)
@@ -155,7 +154,7 @@ def _answer(st, models, target, question):
     )
     if text or line:
         line.update(seat=target, to=sender, quote=key(question), quip=text)
-        if text and player.enabled(st):
+        if text:
             table.direct_voice(line, cmd)
     return line, cost
 
@@ -179,7 +178,6 @@ def _reply(target, model, message_id, when, service, room):
             and model in _models(live)
             and live["state"]["_talk_limits"]["ai" + target] == when
             and live["state"]["players"][target]["alive"]
-            and target != social.deciding(live["state"], _desk(live))
         ):
             return live
 

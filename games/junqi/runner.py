@@ -78,15 +78,15 @@ class JunqiManager(ArcadeManager):
             self._briefing = None
             return self.status["running"]
 
-    def _retry(self, seat, row, turn=0):
+    def _retry_deployment(self, seat, row):
         # The scheduler saves the final answer with the frame. Meter a rejected
         # attempt separately only if the seat is about to make another call.
         with self.lock, self.db:
             if not self.status["running"]:
                 return False
-            self._record_call(self.active_id(), turn, seat, row)
+            self._record_call(self.active_id(), 0, seat, row)
             streams = self.status["streams"]
-            if not turn and seat in streams:
+            if seat in streams:
                 streams[seat] = dict(streams[seat], retrying=True)
             return True
 
@@ -94,7 +94,7 @@ class JunqiManager(ArcadeManager):
         if state.get("phase") == "deploy":
             started = time.monotonic()
             decisions = deployment.decide(
-                state, config, on_retry=self._retry, **callbacks
+                state, config, on_retry=self._retry_deployment, **callbacks
             )
             # Give even instantaneous local openings one visible deployment beat.
             with self.lock:
@@ -116,30 +116,16 @@ class JunqiManager(ArcadeManager):
         callbacks["on_effort"] = self._on_effort
         decisions = ai.decide_turn(state, config, **callbacks)
         row = decisions[seat]
-        failure = row.get("failure_kind")
-        if row.get("agent") and row.get("failed"):
+        if row.get("failed"):
             # The agent has exhausted this event. Let _collect_turn archive
             # its receipts and pause without fabricating a move or a caption.
             row.update(action=None, thought="")
             return decisions
-        # A failed transport is not a bad move. Allow one full retry with
-        # the same player, only while running, and keep the failed attempt.
-        if row.get("backoff"):
-            # A busy gateway rejected the stream before any tokens arrived.
-            # Yield outside the scheduler lock and recheck pause before retry.
-            time.sleep(row["backoff"])
-        # One retry. Invalid submissions get a short correction on the same board.
-        if not row.get("agent") and failure in ("empty", "invalid", "service") and self._retry(
-            seat, row, state["turn"] + 1
-        ):
-            callbacks.update(correction=failure != "service", native=False)
-            decisions = ai.decide_turn(state, config, **callbacks)
-            row = decisions[seat]
         if done:
             done(seat, ai.public_decision(row))
         order = memory.order(row)
         order["lineup"] = config["models"]
-        report = {**row.pop("broadcast"), **row.get("reaction", {})}
+        report = row.pop("broadcast")
         row["action"] = (row["action"], report, order)
         return decisions
 
@@ -170,7 +156,7 @@ class JunqiManager(ArcadeManager):
                     settled,
                     lineup,
                     lambda: self.status["running"] and mid == self.active_id(),
-                    row.get("reaction"),
+                    None,
                 )
                 if costs:
                     row["social_calls"] = costs
@@ -179,7 +165,7 @@ class JunqiManager(ArcadeManager):
         return actions, decisions
 
     def _record_call(self, mid, turn, s, d):
-        if d.get("agent"):
+        if d.get("attempts"):
             for attempt in d["attempts"]:
                 self._record_call(mid, turn, s, attempt)
             d = dict(d, requests=d["requests"][-1:])
@@ -261,11 +247,7 @@ class JunqiManager(ArcadeManager):
                     data["deployment"] = deployment.progress(
                         ready, failed, data["streams"]
                     )
-            retrying = data.get("deployment", {}).get("retrying", ())
-            data["efforts"] = {
-                s: ai.idle_effort(m, deploying="deployment" in data, retrying=s in retrying)
-                for s, m in models.items()
-            }
+            data["efforts"] = {s: ai.idle_effort(m) for s, m in models.items()}
             for seat, stream in data["streams"].items():
                 if stream.get("effort"):
                     data["efforts"][seat] = stream["effort"]

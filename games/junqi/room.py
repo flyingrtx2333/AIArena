@@ -2,7 +2,7 @@
 
 import secrets
 
-from games.junqi import ai, deployment, marks, memory, orders, social, table
+from games.junqi import ai, deployment, marks, memory, social, table
 from games.junqi import engine as g
 
 title = "四国军棋"
@@ -94,7 +94,7 @@ def human(state, task, choice, text):
     return {"move": move, "reaction": reaction}
 
 
-def bot(state, task, models, *, correction=False, allow_assist=True):
+def bot(state, task, models, *, correction=False):
     seat, kind, _ = task
     # The ordinary spectator game fills missing seats with model characters.
     # The shared roster disambiguates multiple humans without account data.
@@ -102,32 +102,16 @@ def bot(state, task, models, *, correction=False, allow_assist=True):
     if kind == "deploy":
         if models[seat] == "local":
             return _pieces(state, seat), None
-        row = deployment.submit(
-            seat,
-            models[seat],
-            deployment.prompts(seat, lineup, "A", correction=correction),
-            correction=correction,
-            lineup=lineup,
-        )
+        row = deployment.submit(seat, lineup, "A", correction=correction)
         return row["action"], row
-    row = ai.decide_turn(state, {"models": lineup}, correction=correction, allow_assist=allow_assist)[seat]
-    if row["failed"] and (not allow_assist or row.get("agent")):
-        return None, row
-    answer = {"move": row["action"], "order": memory.order(row)}
-    if row.get("reaction"):
-        answer["reaction"] = row["reaction"]
+    row = ai.decide_turn(state, {"models": lineup})[seat]
     if row["failed"]:
-        # Only written if the room actually settles an assisted move. Do
-        # not keep the old model plan or claim it chose the substitute.
-        answer["order"] = {
-            "model": row["model"],
-            "audit": {"route": "代走 " + orders.binding(state["board"], row["action"])},
-        }
-    return answer, None if row["forced"] else row
+        return None, row
+    return {"move": row["action"], "order": memory.order(row)}, None if row["forced"] else row
 
 
 def pause_reason(state, seat, failure):
-    """Two assisted moves are allowed per seat before holding its third turn."""
+    """Never substitute a local move for a failed model decision."""
     reason = {
         "auth": "模型鉴权失败，请检查密钥或访问权限",
         "credit": "模型额度不足，请检查余额",
@@ -142,19 +126,7 @@ def pause_reason(state, seat, failure):
             + deployment.FAILURES.get(failure, "布阵失败")
             + "，请重试布阵"
         )
-    # The public log retains 16 moves, enough for the last two turns of any
-    # surviving army. A successful turn or a new game clears the streak.
-    previous = [e for e in state["log"] if e["seat"] == seat][:2]
-    if len(previous) == 2 and all(e.get("assisted") for e in previous):
-        detail = {
-            "invalid": "走法无效",
-            "empty": "模型回复为空",
-            "rate": "请求被限流",
-            "filtered": "回复被拦截",
-            "service": "模型服务暂不可用",
-        }[failure]
-        return f"{positions[seat]}连续三轮决策失败，本轮{detail}"
-    return ""
+    return positions[seat] + "未能完成决策，已暂停。恢复后由原模型重试"
 
 
 def reactions(state, answers, models, current):

@@ -32,7 +32,7 @@ class Recall(unittest.TestCase):
             message(st, f"桌上闲话{i}", to=None)
         question = message(st, "你家后排还管不管了", to="D")
         d = prompt(st, question, seat="D")
-        self.assertEqual(d["队友"], "敌甲")
+        self.assertNotIn("队友", d)
         self.assertEqual(d["已出局"], ["队友敌甲"])
         self.assertEqual(d["局面"], "一打二")
         self.assertNotIn("词风参考", d)
@@ -50,9 +50,13 @@ class Recall(unittest.TestCase):
         question = message(st, "那你刚才怎么说的")
         message(st, "这句话在提问后", seat="C", to="A")
         data = prompt(st, question)
-        self.assertEqual(data["你上次对他或全桌说"], [0, "这边我看着"])
-        self.assertEqual(data["之后你亲历的交战"], [[1, "你和对手敌乙互换，各损失一子（本步未亮旗）"]])
-        self.assertNotIn("旅长", str(data["之后你亲历的交战"]))
+        from games.junqi import player
+
+        self.assertIn("这边我看着", str(data[recall.TRANSCRIPT]))
+        agent = player.snapshot(st, "C", MODELS)
+        recent = agent.memory["最近四步（按先后）"]
+        self.assertEqual(recent[0]["结果"], "同归于尽")
+        self.assertNotIn("旅长", str(recent))
         self.assertNotIn("词风参考", data)
 
     def test_direct_reply_trims_only_a_single_sentence_and_keeps_the_quote(self):
@@ -102,7 +106,7 @@ class Recall(unittest.TestCase):
         data = req.call_args.args[1]
         self.assertIn("第48步吃过队友玩家", str(data))
         self.assertIn("已亮旗", str(data))
-        self.assertIn("63", str(data))
+        self.assertNotIn("63", str(data))
         self.assertIn("怎么打呢", str(data))
         history = data.pop(recall.TRANSCRIPT)
         self.assertEqual([r[3] for r in history], ["怎么打呢"] + ["对手插话"] * 10 + ["有什么信息吗"])
@@ -270,17 +274,17 @@ class Recall(unittest.TestCase):
                 ai.connections, "settings", return_value=ai.connections.options()
             ),
             patch.object(
-                ai.connections, "chat", return_value=('{"move":1}', {})
+                ai.connections, "chat", return_value=('{"tool":"play","move":1,"reason":"我先稳一手"}', {})
             ) as call,
         ):
             ai.decide_turn(st, {"models": MODELS, "interactive": True})
         data = json.loads(call.call_args_list[0].kwargs["messages"][1]["content"])
         self.assertNotIn("队友谈到支援配合", str(data))
-        self.assertEqual(data["时间线"], [{"步": 0, "发言": [
-            {"谁": "队友南", "对谁": "我北", "原话": "快来帮我打啊"},
-            {"谁": "我北", "对谁": "队友南", "原话": "我来救你"},
-            {"谁": "对手西", "对谁": "我北", "原话": "敌人来支援"},
-        ]}])
+        self.assertEqual(data["事件"]["时间线"], [
+            {"0步后 队友南对我北": "快来帮我打啊"},
+            {"0步后 我北对队友南 原话1": "我来救你"},
+            {"0步后 对手西对我北": "敌人来支援"},
+        ])
         st["turn"] = 9
         self.assertFalse(table.at_turn(st))
 

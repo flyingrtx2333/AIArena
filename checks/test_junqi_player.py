@@ -11,7 +11,7 @@ from unittest.mock import patch
 from aiarena.agents import Limits
 from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
-from games.junqi import ai, chat, facts, memory, player, room, room_usage, social, table
+from games.junqi import ai, chat, facts, memory, player, room, room_usage, table
 from games.junqi import engine as g
 from games.junqi.tactics import Board
 from games.junqi.variations import Variation
@@ -31,7 +31,7 @@ def reply(tool, **fields):
 class Decisions(unittest.TestCase):
     def setUp(self):
         self.enterContext(
-            patch.dict(os.environ, AIARENA_JUNQI_AGENT="1", ORBIT_JUNQI_DB=":memory:")
+            patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:")
         )
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.enterContext(
@@ -45,7 +45,7 @@ class Decisions(unittest.TestCase):
         self.state = dict(g.create(0), phase="play")
 
     def decide(self):
-        return ai.decide_turn(self.state, {"models": MODELS}, allow_assist=False)["A"]
+        return ai.decide_turn(self.state, {"models": MODELS})["A"]
 
     def test_one_chat_call_directs_voice_without_publishing_the_direction(self):
         from games.junqi import multiplayer
@@ -133,7 +133,7 @@ class Decisions(unittest.TestCase):
             ("invalid json", {}),
             reply("play", move=1, reason="我先走"),
         ]
-        row = ai.decide_turn(self.state, config, allow_assist=False)["A"]
+        row = ai.decide_turn(self.state, config)["A"]
         self.assertFalse(row["failed"])
         for call in self.send.call_args_list:
             self.assertEqual(call.kwargs["response_format"], {"type": "json_object"})
@@ -160,10 +160,7 @@ class Decisions(unittest.TestCase):
         ):
             ai.decide_turn(self.state, config)
             self.assertEqual(self.send.call_args.args[5]["effort"], "low")
-        with patch.dict(os.environ, AIARENA_JUNQI_AGENT="0"):
-            self.send.return_value = ('{"move":1,"reason":"我先走","say":null}', {})
-            ai.decide_turn(self.state, config)
-        self.assertEqual(self.send.call_count, 5)
+        self.assertEqual(self.send.call_count, 4)
         for other in self.send.call_args_list:
             self.assertNotIn("response_format", other.kwargs)
 
@@ -181,7 +178,6 @@ class Decisions(unittest.TestCase):
         service = SimpleNamespace(lock=threading.Lock(), _load=lambda _: live)
         memory.store(self.state, "A", MODELS["A"], "战术私密标记")
         live["state"] = copy.deepcopy(self.state)
-        self.assertIsNone(social.deciding(self.state, MODELS))
         messages = []
 
         def send(*args, **kw):
@@ -347,14 +343,14 @@ class Decisions(unittest.TestCase):
         self.assertNotIn("plan", row)
         self.assertNotIn("action", row)
 
-    def test_local_offline_and_original_mode(self):
+    def test_local_offline_and_cloud_agent_without_save_marker(self):
         ai.decide_turn(self.state, {"models": {**MODELS, "A": "local"}})
         self.send.assert_not_called()
-        self.send.return_value = ('{"move":1}', {})
-        with patch.dict(os.environ, AIARENA_JUNQI_AGENT="0"):
-            self.assertNotIn("agent", self.decide())
+        self.send.return_value = reply("play", move=1, reason="我先走")
+        self.state.pop("_agent", None)
+        self.assertTrue(self.decide()["agent"])
         self.send.assert_called_once()
-        self.assertNotIn("simulate", str(self.send.call_args))
+        self.assertIn("simulate", str(self.send.call_args))
 
 
 class Variations(unittest.TestCase):
@@ -445,7 +441,6 @@ class Variations(unittest.TestCase):
 
 class FollowThrough(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, AIARENA_JUNQI_AGENT="1"))
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.enterContext(
             patch.object(
@@ -466,7 +461,7 @@ class FollowThrough(unittest.TestCase):
         )
         with patch.object(room_usage, "chat", return_value=result):
             action, row = room.bot(
-                state, ("A", "move", None), MODELS, allow_assist=False
+                state, ("A", "move", None), MODELS
             )
         self.assertNotIn("decisions", str(state))
         self.assertNotIn("私有下一手", row["response"])
@@ -503,13 +498,14 @@ class FollowThrough(unittest.TestCase):
         )
         compact = event["合法行动"]
         # The surviving opponent at 2 can counter on 1 and 3, not in camp.
-        verbose = facts.actions(pos, menu, {(6, 0): "〔西2〕", (6, 2): "〔西2〕"})
-        self.assertEqual(compact.keys(), verbose.keys())
-        for piece, items in compact.items():
-            parsed = dict(item.split("=", 1) for item in items.split())
-            self.assertEqual(
-                parsed, {k: v.split("→", 1)[1] for k, v in verbose[piece].items()}
-            )
+        actual = {int(n): item for group in compact.values()
+                  for n, item in (v.split("=", 1) for v in group.split())}
+        self.assertEqual(len(actual), len(menu))
+        for n, (src, dst, _) in enumerate(menu.values(), 1):
+            expected = facts.destination(pos, pos.board[src][1:], dst)
+            if (src, dst) in {(6, 0), (6, 2)}:
+                expected += "〔西2〕"
+            self.assertEqual(actual[n], expected)
 
     def test_continuation_is_checked_against_actual_board_after_restore(self):
         for capture in (False, True):
@@ -538,6 +534,7 @@ class FollowThrough(unittest.TestCase):
         agent = player.snapshot(state, "A", MODELS)
         pos = Board(memory.project(state, "A", MODELS["A"]))
         tools = {t.name: t.invoke for t in player.move_tools(pos, pos.menu(), agent)}
+        self.assertNotIn("当时战报", tools["recall"]({}))
         before = tools["recall"]({"end": 1})
         self.assertIn("我试试", str(before))
         self.assertIn("私有下一手", str(before))

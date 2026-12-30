@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games.junqi import ai, deployment, facts, memory, protocol, room
+from games.junqi import ai, banter, deployment, memory, player, room
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
 from games.junqi.formations import OPENINGS, mirror
@@ -42,7 +42,7 @@ def scenario(extra):
 def briefing(state):
     seat = state["active"]
     pos = Board(memory.project(state, seat, MODELS[seat]))
-    return json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
+    return json.loads(json.dumps(player.move_event(pos, pos.menu(), [])))
 
 
 class Strategy(unittest.TestCase):
@@ -62,7 +62,7 @@ class Strategy(unittest.TestCase):
         state = g.create(0)
         with patch(
             "aiarena.models.connections.call",
-            return_value={"choices": [{"message": {"content": '{"move":12}'}}]},
+            return_value={"choices": [{"message": {"content": '{"tool":"play","move":12,"reason":"我先稳一手"}'}}]},
         ) as send:
             row = ai.decide_turn(state, {"models": MODELS})["A"]
         send.assert_called_once()
@@ -87,7 +87,7 @@ class Strategy(unittest.TestCase):
                     {"mode": "on", "effort": "high", "budget": 2048}
                 )),
                 patch.object(connections, "call", return_value={
-                    "choices": [{"message": {"content": '{"move":1}'}}]
+                    "choices": [{"message": {"content": '{"tool":"play","move":1,"reason":"我先稳一手"}'}}]
                 }) as send,
             ):
                 for correction in (False, True):
@@ -99,28 +99,13 @@ class Strategy(unittest.TestCase):
                     self.assertFalse(set(body) - {"model", "messages", limit, "provider"})
                 self.assertEqual(send.call_count, 2)
 
-    def test_orders_are_unambiguous(self):
-        menu = ai.menu_for(g.view(g.create(0), "A"))
-        for bad in (
-            '{"move":1,"move":2}',
-            '{"move":false}',
-            '{"move":"2"}',
-            '{"move":0}',
-            '{"move":1.0}',
-            '{"move":2,"command":3}',
-            '{"move":1}{"move":2}',
-            '{"move":3',
-            "1 或 2",
-        ):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                protocol.unpack(bad, [], len(menu))
-        self.assertEqual(protocol.unpack('{"move":12}', [], len(menu)), {"move": 12})
-        with patch(
-            "aiarena.models.connections.chat",
-            return_value=('{"move":2}', {"_finish": "length"}),
-        ):
-            row = ai.decide_turn(g.create(0), {"models": MODELS})["A"]
-        self.assertTrue(row["failed"])
+    def test_incomplete_or_filtered_orders_never_land(self):
+        state = g.create(0)
+        for finish in ("length", "content_filter"):
+            with patch.object(connections, "chat", return_value=('{"tool":"play","move":2,"reason":"我走"}', {"_finish": finish})):
+                row = ai.decide_turn(state, {"models": MODELS})["A"]
+            self.assertNotIn("action", row)
+            self.assertTrue(row["failed"])
 
     def test_opening_custom_mirror_swaps_and_validation(self):
         for name, (code, _) in OPENINGS.items():
@@ -148,11 +133,12 @@ class Strategy(unittest.TestCase):
             self.assertNotIn(board[26][1:], ("司令", "军长", "工兵", "炸弹"))
             self.assertNotIn(board[28][1:], ("司令", "军长", "工兵", "炸弹"))
 
-    def test_deployment_plan_remains_private_and_never_guides_moves(self):
+    def test_deployment_plan_is_private_to_its_own_agent(self):
         state = room.begin(g.SEATS)
         private = "声东击西后转进"
         reply = json.dumps(
             {
+                "tool": "deploy",
                 "formation": "左翼接力",
                 "plan": private,
                 "mines": "封住后路",
@@ -166,11 +152,11 @@ class Strategy(unittest.TestCase):
             }
         state = room.resolve(state, answers)
         self.assertEqual(g.command_view(state, "A")["plan"], private)
-        self.assertNotIn(private, str(briefing(state)))
+        self.assertIn(private, str(briefing(state)))
         self.assertNotIn(private, str(room.view(state, "A")))
         with patch(
             "aiarena.models.connections.chat",
-            return_value=('{"move":3,"mind":["记 改攻铁路"]}', {}),
+            return_value=('{"tool":"play","reason":"我先走","move":3,"mind":["记 改攻铁路"]}', {}),
         ):
             action, _ = room.bot(state, room.pending(state, {})["A"], MODELS)
         state = room.resolve(state, {"A": action})
@@ -194,8 +180,8 @@ class Strategy(unittest.TestCase):
         state = g.create(0)
 
         def reply(*args, **kwargs):
-            args[6]('{"mind":["记 私有棋路"]')
-            return '{"move":1,"mind":["记 私有棋路"],"tactic":"我先守住要道。"}', {
+            self.assertIsNone(args[6])
+            return '{"tool":"play","move":1,"mind":["记 私有棋路"],"reason":"我先守住要道。"}', {
                 "_thought": "私有流"
             }
 
@@ -212,7 +198,7 @@ class Strategy(unittest.TestCase):
             )
         public = manager.frame(mid, 1)
         self.assertEqual(after["_books"]["A"]["events"][-1][1], "私有棋路")
-        self.assertIn("我先守住要道", str(public))
+        self.assertNotIn("我先守住要道", str(public))
         self.assertNotIn("私有", str([public, messages]))
         self.assertNotIn("_tracks", str(public))
 
@@ -224,11 +210,11 @@ class Strategy(unittest.TestCase):
         self.addCleanup(manager.db.close)
         mid = manager.create(0, MODELS)
         reason = "他工兵已经摸到我旗边了，我只能拿工兵跟他换。"
-        wire = json.dumps(dict(move=1, reason=reason, tactic="先稳住。"), ensure_ascii=False)
+        wire = json.dumps(dict(tool="play", move=1, reason=reason), ensure_ascii=False)
         done, live = {}, []
 
         def reply(*args, **kwargs):
-            args[6]("提交 " + wire)
+            self.assertIsNone(args[6])
             return wire, {"_thought": "诊断详情"}
 
         with patch.object(connections, "chat", side_effect=reply):
@@ -236,14 +222,14 @@ class Strategy(unittest.TestCase):
                 g.create(0), {"models": MODELS}, on_done=done.__setitem__,
                 publish=lambda _, s: live.append(s),
             )["A"]
-        self.assertEqual(done["A"]["thought"], "先稳住。")
-        self.assertNotIn(reason, str([done, live, row["action"]]))
+        self.assertEqual(done["A"]["thought"], row["action"][1]["text"])
+        self.assertNotIn(reason, str([done, live, row["action"][:2]]))
         with manager.db:
             manager._record_call(mid, 1, "A", row)
             self.assertNotIn(reason, str(manager.calls(mid)))
             manager.db.execute("UPDATE matches SET result='和棋' WHERE id=?", (mid,))
         archived = manager.calls(mid)[0]
-        self.assertEqual(archived["thought"], "诊断详情")
+        self.assertEqual(archived["thought"], reason)
         self.assertEqual(archived["reason"], reason)
 
     def test_masked_information_invariance(self):
@@ -263,8 +249,8 @@ class Strategy(unittest.TestCase):
         defense = scenario({21: "B司令", 22: "A炸弹", 20: "A连长", 3: "A师长"})
         self.assertEqual(ai.best_move(defense), (22, 21))
         data = briefing(defense)
-        actions = data["合法行动"]["炸弹23"]
-        self.assertIn("23→22同灭", actions.values())
+        actions = " ".join(data["合法行动"].values())
+        self.assertIn("=22同灭", actions)
         partner = scenario({81: "D军长", 82: "A炸弹", 15: "A师长"})
         partner["players"]["C"]["revealed"] = True
         self.assertEqual(ai.best_move(partner), (82, 81))
@@ -296,7 +282,7 @@ class Strategy(unittest.TestCase):
         self.assertIn((12, 16), pos.guards)
         self.assertNotIn((12, 6), pos.guards)
         data = briefing(state)
-        self.assertIn("13→17行营", data["合法行动"]["师长13"].values())
+        self.assertIn("=17行营", data["合法行动"]["师长13"])
         defended, _ = g.step(state, {"A": [12, 16]})
         defended["active"] = "D"
         breached, _ = g.step(defended, {"D": [90, 21]})
@@ -390,7 +376,7 @@ class Strategy(unittest.TestCase):
 
     def test_unsafe_commentary_does_not_change_the_order(self):
         state = g.create(0)
-        reply = '{"move":1,"tactic":"我的军长到达旗位","mind":["记 预备反击"]}'
+        reply = '{"tool":"play","move":1,"reason":"我的军长到达旗位","mind":["记 预备反击"]}'
         with patch("aiarena.models.connections.chat", return_value=(reply, {})):
             row = ai.decide_turn(state, {"models": MODELS})["A"]
         self.assertFalse(row["failed"])
@@ -432,7 +418,7 @@ class Strategy(unittest.TestCase):
 
     def test_only_contextual_rank_guesses_can_contain_digits(self):
         speak = dialogue(MODELS)
-        self.assertFalse(ai.public_quip("40？39？", speak, []))
+        self.assertFalse(banter.public_quip("40？39？", speak, []))
         for bad in (
             "我的是40？",
             "40！",
@@ -444,12 +430,12 @@ class Strategy(unittest.TestCase):
             "司令？",
         ):
             with self.subTest(bad=bad):
-                self.assertFalse(ai.public_quip(bad, speak, [], guesses=("40", "39")))
+                self.assertFalse(banter.public_quip(bad, speak, [], guesses=("40", "39")))
         self.assertFalse(
-            ai.public_quip("你再猜猜看！", speak, [], earlier=["你再猜猜看？"])
+            banter.public_quip("你再猜猜看！", speak, [], earlier=["你再猜猜看？"])
         )
         self.assertEqual(
-            ai.public_quip("40?39?", speak, [], guesses=("40", "39")), "40?39?"
+            banter.public_quip("40?39?", speak, [], guesses=("40", "39")), "40?39?"
         )
 
     def test_local_seats_play_silently_without_changing_moves(self):
@@ -530,7 +516,7 @@ class Strategy(unittest.TestCase):
         self.assertEqual(possible(view, 34), ("军长", "司令"))
         self.assertIn("排长", possible(g.command_view(state, "C"), 34))
         seen = briefing(state)
-        self.assertEqual([r["步"] for r in seen["时间线"]], list(range(12, 22)))
+        self.assertEqual([int(r.split("步")[0]) for r in seen["时间线"]], list(range(12, 22)))
         self.assertEqual(
             seen["暗子"]["35"], {"候选": "军司", "原格": 35, "胜数": 1, "吃我": "师"}
         )
@@ -574,28 +560,22 @@ class Strategy(unittest.TestCase):
         pos = Position(view)
         self.assertEqual(pos.best(), (51, 56))
         self.assertIn((51, 50), pos.loops)
-        self.assertIn(
-            "52→51（西31新增能攻南·旅长51[胜或同灭[对方是旅长]或败]，新增互攻，对方先走：西31，下轮不再可攻西57）",
-            briefing(state)["合法行动"]["旅长52"].values(),
-        )
+        self.assertIn("=51〔西31〕", briefing(state)["合法行动"]["旅长52"])
 
-    def test_correction_numbers_use_the_menu_the_model_saw(self):
-        for number, (code, _) in enumerate(OPENINGS.values(), 1):
-            for answer in (
-                str(number),
-                "阵号：" + str(number),
-                "阵号 " + str(number) + " 不换位",
-            ):
-                self.assertEqual(
-                    deployment.parse(answer, correction=True), deployment.parse(code)
-                )
-        self.assertEqual(
-            deployment.parse("阵号：４", correction=True),
-            deployment.parse(OPENINGS["中央突击"][0]),
-        )
-        self.assertEqual(
-            deployment.parse("阵号：４"), deployment.parse(deployment.FORMATIONS[3][1])
-        )
+    def test_reselection_accepts_only_a_named_formation_and_human_numbers_are_unchanged(self):
+        for name, (code, _) in OPENINGS.items():
+            wire = json.dumps({"tool": "deploy", "formation": name})
+            with patch.object(connections, "chat", return_value=(wire, {})):
+                row = deployment.submit("A", MODELS, "A", correction=True)
+            self.assertFalse(row["failed"])
+            self.assertEqual(row["action"]["pieces"], deployment.parse(code))
+        for bad in ('4', '{"tool":"deploy","formation":"左翼接力","swaps":[[1,5]]}',
+                    '{"tool":"play","move":1,"reason":"我先走"}'):
+            with patch.object(connections, "chat", return_value=(bad, {})):
+                row = deployment.submit("A", MODELS, "A", correction=True)
+            self.assertEqual(row["failure_kind"], "invalid")
+            self.assertIsNone(row["action"]["pieces"])
+        self.assertEqual(deployment.parse("阵号：４"), deployment.parse(deployment.FORMATIONS[3][1]))
 
     def test_hidden_possibilities_hold_over_full_games(self):
         # Ground truth is used as a check only, never passed to the scorer.

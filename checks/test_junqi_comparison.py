@@ -24,6 +24,33 @@ def tools(state):
 
 
 class Comparisons(unittest.TestCase):
+    def test_overlapping_comparisons_share_work_only_inside_one_event(self):
+        state = g.create(0)
+        pos = Board(memory.project(state, "A", MODELS["A"]))
+        sim = Variation.start(pos.view)
+        with patch.object(Variation, "compare", wraps=sim.compare) as called:
+            for events in (1, 2):
+                compare = player.move_tools(pos, pos.menu(), sim=sim)[0].invoke
+                first = compare({"moves": [1, 2]})
+                second = compare({"moves": [2, 3]})
+                self.assertEqual(first[1], second[0])
+                self.assertEqual(called.call_count, events * 3)
+
+    def test_preview_calculates_only_next_army_until_a_full_query(self):
+        state = g.create(0)
+        pos = Board(memory.project(state, "A", MODELS["A"]))
+        sim = Variation.start(pos.view)
+        for src, dst, _ in pos.menu().values():
+            for nxt, _ in sim.step(src, dst):
+                if not nxt:
+                    continue
+                self.assertIn("active_routes", vars(nxt))
+                self.assertNotIn("routes", vars(nxt))
+                self.assertEqual(nxt.active_routes, {
+                    k: v for k, v in nxt.routes.items() if nxt.pieces[k[0]].side == nxt.active
+                })
+
+
     def test_independent_alternatives_include_only_surviving_piece_replies(self):
         state = dict(
             scenario({100: "C军长", 101: "D工兵", 96: "D司令", 106: "D连长"}),
@@ -62,7 +89,7 @@ class Comparisons(unittest.TestCase):
         query, ids, _ = tools(state)
         line, camp = query["compare"]({"moves": [ids[40, 35], ids[40, 39]]})
         moved = line["分支"][0]
-        self.assertFalse(moved["下家可吃或兑落子"])
+        self.assertFalse(moved.get("下家可吃或兑落子"))
         self.assertIn("若盘面不变仍能攻我", str(moved["非下家对落子"]))
         self.assertIn("11→35", str(moved["非下家对落子"]))
         self.assertNotIn("非下家对落子", camp["分支"][0])
@@ -91,7 +118,7 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(item["原地可能被吃或兑"], "营内免攻")
             branch = item["分支"][0]
             self.assertEqual(branch["落点"], "营内免攻")
-            self.assertEqual(branch["比原地新增目标"], targets)
+            self.assertEqual(branch.get("比原地新增目标", []), targets)
 
     def test_alternative_coordinates_and_real_continuations_have_distinct_semantics(
         self,

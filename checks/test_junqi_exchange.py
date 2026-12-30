@@ -53,7 +53,7 @@ class Exchange(unittest.TestCase):
             self.chat.return_value = (
                 json.dumps(
                     {
-                        "move": n,
+                        "tool": "play", "reason": "我先试试", "move": n,
                         "plan": "不要公开",
                     }
                 ),
@@ -62,10 +62,10 @@ class Exchange(unittest.TestCase):
             answer, _ = room.bot(st, ("A", "move", {}), MODELS)
             self.chat.assert_called_once()
             prompts.append(self.chat.call_args.kwargs["messages"])
-            self.assertEqual(set(self.chat.call_args.kwargs), {"messages"})
+            self.assertEqual(set(self.chat.call_args.kwargs), {"messages", "single_attempt"})
             self.assertNotRegex(str(prompts[-1]), "react|listen")
             self.chat.return_value = (
-                json.dumps({"speech": spoken, "expression": face, "to": "B"}),
+                json.dumps({"tool": "speak", "speech": spoken, "expression": face, "to": "玩家"}),
                 {},
             )
             scene, _ = room.reactions(
@@ -150,13 +150,13 @@ class Exchange(unittest.TestCase):
         mid = manager.create(0, MODELS)
         state = engine.create(0)
         self.chat.side_effect = [
-            TimeoutError(),
-            ('{"move":1}', {}),
+            ('{"tool":"play","move":999,"reason":"我走"}', {}),
+            ('{"tool":"play","move":1,"reason":"我先稳一手"}', {}),
         ]
         decisions = manager.decide_turn(state, {"models": MODELS})
         self.assertEqual(self.chat.call_count, 2)
-        self.assertEqual(len(manager.calls(mid)), 1)
-        self.assertTrue(manager.calls(mid)[0]["failed"])
+        self.assertEqual(len(decisions["A"]["attempts"]), 1)
+        self.assertTrue(decisions["A"]["attempts"][0]["failed"])
         self.assertEqual(
             self.chat.call_args_list[0].args[2], self.chat.call_args_list[1].args[2]
         )
@@ -165,7 +165,7 @@ class Exchange(unittest.TestCase):
         self.chat.side_effect = TimeoutError()
         with self.assertRaises(TurnPaused):
             manager._collect_turn(mid, state, {"models": MODELS})
-        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(self.chat.call_count, 1)
         self.assertEqual(manager.match_info(mid)["latest"], 0)
 
     def test_address_uses_shared_names_and_does_not_rewrite_analysis_or_history(self):
@@ -219,7 +219,7 @@ class Exchange(unittest.TestCase):
     def test_decision_only_reads_configured_budget(self):
         st = engine.create(0)
         cfg = {"models": dict(MODELS, A="flyingrtx|dashscope:deepseek-v4.1-flash-1214")}
-        self.chat.return_value = ('{"move":1}', {})
+        self.chat.return_value = ('{"tool":"play","move":1,"reason":"我先稳一手"}', {})
         for mode, effort in [("auto", "low"), ("auto", "high"), ("on", "low")]:
             with patch(
                 "aiarena.models.connections.settings",

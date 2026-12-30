@@ -8,6 +8,7 @@ from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
 from games.junqi import ai, facts, memory, room, social
 from games.junqi import engine as g
+from games.junqi.banter import public_quip
 
 LUNA = "openai|gpt-6-luna"
 DEEP = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
@@ -53,19 +54,19 @@ class Continuity(unittest.TestCase):
         dst = next(iter(g.moves(st)[move]))
         menu = ai.menu_for(memory.project(st, "A", LUNA))
         n = [m[:2] for m in menu.values()].index((move, dst)) + 1
-        self.chat.return_value = (json.dumps({"move": n, "tactic": "先调一下。"}), {})
+        self.chat.return_value = (json.dumps({"tool": "play", "move": n, "reason": "先调一下。"}), {})
         cfg = {"models": dict(LINEUP, A=LUNA)}
         with (
             self.assertLogs(ai.__name__, level="ERROR") as logs,
             patch.object(memory, "notes", side_effect=AttributeError("private value")),
         ):
-            row = ai.decide_turn(st, cfg, correction=True)["A"]
+            row = ai.decide_turn(st, cfg)["A"]
         self.assertNotIn("private value", str(logs.output))
         self.assertIn("AttributeError", str(logs.output))
         self.assertFalse(row["failed"])
         self.assertEqual(row["action"], [move, dst])
         self.assertEqual(row["audit"]["chosen"], n)
-        self.assertEqual(row["broadcast"]["text"], "先调一下。")
+        self.assertEqual(row["reason"], "先调一下。")
         with (
             self.assertLogs(ai.__name__, level="ERROR"),
             patch.object(facts, "recent", side_effect=KeyError("private value")),
@@ -73,19 +74,14 @@ class Continuity(unittest.TestCase):
         ):
             ai.decide_turn(st, cfg)
 
-    def test_tactic_error_preserves_private_memory_and_accepted_move(self):
+    def test_private_reason_preserves_private_memory_and_accepted_move(self):
         st = front()
         st["phase"] = "play"
         self.chat.return_value = (
-            '{"move":2,"mind":["记 左路空虚"],"tactic":"先等等。"}',
+            '{"tool":"play","move":2,"mind":["记 左路空虚"],"reason":"先等等。"}',
             {},
         )
-        with (
-            self.assertLogs(ai.__name__, level="ERROR") as logs,
-            patch.object(ai, "dialogue", side_effect=RuntimeError("private value")),
-        ):
-            row = ai.decide_turn(st, {"models": LINEUP})["D"]
-        self.assertNotIn("private value", str(logs.output))
+        row = ai.decide_turn(st, {"models": LINEUP})["D"]
         self.assertEqual(row["audit"]["chosen"], 2)
         self.assertFalse(row["failed"])
         self.assertEqual(row["broadcast"]["source"], "board")
@@ -97,7 +93,7 @@ class Continuity(unittest.TestCase):
         self.assertNotIn("左路空虚", str(row["broadcast"]))
         self.assertNotIn("左路空虚", str(g.public_state(nxt)))
 
-    def test_public_tactic_checks_the_full_rendered_line(self):
+    def test_private_reasons_are_never_rendered_as_public_lines(self):
         st = g.create(0)
         cfg = {"models": dict(LINEUP, A=LUNA, B="gemini|gemini-3.5-flash")}
         line = "B，先帮我看住左边那条路，等我回来再行动。"
@@ -107,16 +103,15 @@ class Continuity(unittest.TestCase):
             line + "司令",
         ):
             with self.subTest(text=text):
-                self.chat.return_value = (json.dumps({"move": 1, "tactic": text}), {})
+                self.chat.return_value = (json.dumps({"tool": "play", "move": 1, "reason": text}), {})
                 row = ai.decide_turn(st, cfg)["A"]
                 self.assertEqual(row["audit"]["chosen"], 1)
                 self.assertEqual(row["broadcast"]["source"], "board")
-        self.chat.return_value = (json.dumps({"move": 1, "tactic": line}), {})
+        self.chat.return_value = (json.dumps({"tool": "play", "move": 1, "reason": line}), {})
         row = ai.decide_turn(st, cfg)["A"]
-        self.assertEqual(row["broadcast"]["text"], line.replace("B", "Gemini"))
-        self.assertEqual(ai.public_tactic("我先回防护旗。", 0), "我先回防护旗。")
+        self.assertNotIn(line, str(row["broadcast"]))
 
-    def test_assisted_room_move_supersedes_the_last_audit(self):
+    def test_rejected_order_preserves_last_plan(self):
         st = front()
         st["phase"] = "play"
         memory.store(st, "D", LUNA, "旧计划")
@@ -124,14 +119,8 @@ class Continuity(unittest.TestCase):
         answer, row = room.bot(st, ("D", "move", {}), LINEUP, correction=True)
         self.assertTrue(row["failed"])
         self.assertNotIn("不该上屏", str(answer))
-        nxt = room.resolve(st, {"D": answer})
-        view = memory.project(nxt, "D", LUNA)
-        self.assertEqual(view["plan"], "")
-        self.assertEqual(view["last_execution"][0], nxt["turn"])
-        a, b = answer["move"]
-        self.assertEqual(
-            nxt["_books"]["D"]["audit"]["route"], f"代走 {st['board'][a][1:]}{a + 1}>{b + 1}"
-        )
+        self.assertIsNone(answer)
+        self.assertEqual(memory.project(st, "D", LUNA)["plan"], "旧计划")
 
     def test_coordinates_do_not_escape_into_public_text(self):
         for text in (
@@ -142,9 +131,7 @@ class Continuity(unittest.TestCase):
             "一百二十",
             "二 十 七",
         ):
-            self.assertEqual(ai.public_tactic(text, 0), "")
-            self.assertEqual(ai.public_quip(text, str, []), "")
-        self.assertEqual(ai.public_tactic("先等一手。", 0), "先等一手。")
+            self.assertEqual(public_quip(text, str, []), "")
 
     def test_flag_is_not_game_over_and_last_challenge_is_still_relevant(self):
         st = front()

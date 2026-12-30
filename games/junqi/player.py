@@ -1,46 +1,39 @@
 """Junqi capabilities. The arena agent never gets a room handle or a referee board."""
 
-import json
 import os
+from functools import cache
 
 from aiarena.agents import Agent, Limits, Rejected, Tool, intent
-from aiarena.models import prompt_guard
+from aiarena.cast import expressions
 from games.junqi import effects, facts, memory, orders, persona, protocol, table
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
-from games.junqi.protocol import agent_enabled as enabled
 from games.junqi.tactics import Board, home
 from games.junqi.variations import Variation
 
 
-def reflection_enabled(state=None):
-    return enabled(state) and os.environ.get("AIARENA_JUNQI_REFLECT") == "1"
+def reflection_enabled():
+    return os.environ.get("AIARENA_JUNQI_REFLECT") == "1"
 
 
-def snapshot(state, seat, models, *, planning=False):
+def identity(seat, models, *, voice=False):
+    labels = table.labels_for(seat)
+    speak = dialogue(models)
+    data = {"身份": labels[seat], "桌上": {labels[s]: speak(s) for s in g.SEATS}}
+    if voice:
+        data["口气"] = table.voice(models[seat])
+    return data
+
+
+def snapshot(state, seat, models, *, planning=False, history=None):
     """Rehydrate this player from the same saved game on every event.
 
     The common projection contains only things already said and done. Tactical
     notes belong to the private turn, never to a public speech request.
     """
-    speak = dialogue(models)
+    who = identity(seat, models, voice=not planning)
     labels = table.labels_for(seat)
-    identity = {
-        "身份": labels[seat],
-        "桌上": {labels[s]: speak(s) for s in g.SEATS},
-    }
-    exchanges = []
-    for line in table.timeline(state):
-        text = line.get("quip")
-        sender, target = line["seat"], line.get("to")
-        if (
-            (seat in (sender, target) or not target)
-            and text
-            and not prompt_guard.suspicious(text)
-        ):
-            exchanges.append(
-                (line["turn"], labels[sender], labels.get(target, "全桌"), text[:18])
-            )
+    exchanges = tuple(table.exchanges(state, seat, history))
     shared = {
         "已结算到": state["turn"],
         "当前轮到": labels.get(state["active"], "已终局"),
@@ -48,10 +41,8 @@ def snapshot(state, seat, models, *, planning=False):
     if not planning:
         # The private event already carries the chronological battle log and
         # quotes. Do not replay the chat summary alongside it on every query.
-        identity["口气"] = table.voice(models[seat])
-        shared.update(
-            _chat_memory(state, seat, labels, exchanges, {s: speak(s) for s in g.SEATS})
-        )
+        names = {s: who["桌上"][labels[s]] for s in g.SEATS}
+        shared.update(_chat_memory(state, seat, labels, exchanges, names))
     current = memory.objectives(state, seat, models[seat])
     if pinned := current.get("promise"):
         when, _, target, words = pinned["value"]
@@ -61,7 +52,7 @@ def snapshot(state, seat, models, *, planning=False):
             "我说": words,
             "此后我实际走过的步数": _actions_since(state, seat, when),
         }
-    return Agent(identity, shared, tuple(exchanges))
+    return Agent(who, shared, exchanges)
 
 
 def _actions_since(state, seat, when):
@@ -116,7 +107,7 @@ def _timeline(view, conversation, agent):
     lines = [tuple(line) for line in conversation]
     lines.extend(line for line in offers if line not in lines)
     timeline = []
-    for row in facts.recent(view, lines):
+    for row in facts.recent(view, lines, details=False):
         t = row["步"]
         if "行动" in row:
             text = f"{t}步 {row['行动']}"
@@ -146,13 +137,13 @@ def _timeline(view, conversation, agent):
     return timeline
 
 
-def _actions(pos, menu, sim=None):
+def _actions(pos, menu, sim):
     groups = {}
     for n, (src, dst, _) in enumerate(menu.values(), 1):
         rank = pos.board[src][1:]
         group = groups.setdefault(f"{facts.own_piece(pos, src)}{src + 1}", [])
         item = f"{n}={facts.destination(pos, rank, dst)}"
-        if sim and (replies := sim.replies_at(src, dst)):
+        if replies := sim.replies_at(src, dst):
             item += "〔" + "、".join(f"{side}{i}" for side, i in sorted(replies)) + "〕"
         group.append(item)
     return {piece: " ".join(items) for piece, items in groups.items()}
@@ -176,11 +167,19 @@ def _array(item, low, high):
 
 
 def _recall(view, end, agent):
-    rows = [r for r in view["journal"] if r[0] <= end][-10:]
-    past = dict(view, journal=rows, log=[], turn=end)
-    chat = agent.recall(max(0, end - 9), end) if agent else ()
+    # The current event already contains the recent adjudications. With an
+    # explicit end, retrieve that historical window including the older quotes.
+    history = {}
+    if end is not None:
+        end = min(end, view["turn"])
+        rows = [r for r in view["journal"] if r[0] <= end][-10:]
+        log = [e for e in view["log"] if e["turn"] <= end]
+        chat = agent.recall(max(0, end - 9), end) if agent else ()
+        history["当时战报"] = facts.recent(dict(view, journal=rows, log=log, turn=end), chat)
+    else:
+        end = view["turn"]
     return {
-        "当时战报": facts.recent(past, chat),
+        **history,
         "当时已结算的决定": [
             r for r in view.get("decisions", ()) if end - 10 < r["步"] <= end
         ],
@@ -275,35 +274,37 @@ def preview_numbers(tool, args, menu):
     return [number] if number else []
 
 
-def move_tools(pos, menu, agent=None):
+def move_tools(pos, menu, agent=None, *, sim=None):
     view = pos.view
-    sim = Variation.start(view)
+    sim = sim or Variation.start(view)
     moves = list(menu.values())
     number = _number(len(moves))
     cell = _number(len(g.POINTS))
     play = {
-        k: v
-        for k, v in protocol.SCHEMA["properties"].items()
-        if k in ("reason", "mind")
+        "move": number,
+        "reason": {"type": "string", "maxLength": protocol.REASON_LIMIT},
+        "mind": _array({"type": "string", "maxLength": 32}, 0, 3),
+        "plan": {"type": "string", "maxLength": 64},
+        "next": _array(cell, 2, 2),
     }
-    play.update(
-        move=number, plan={"type": "string", "maxLength": 64}, next=_array(cell, 2, 2)
-    )
     offers = _offers(agent)
     play.update(intent.fields(offers))
-    play_help = "只需move整数编号和reason。plan记打算，next填下回合预想起终格，mind记发现。不需要的键省略。"
-    if reflection_enabled(view):
+    play_help = "plan记打算，next填预想下手起终格，mind记发现。"
+    if reflection_enabled():
         play["study"] = {"type": "string", "maxLength": 48}
         play_help += "study通常省略，仅在等待时需要额外查棋才填具体问题。"
 
     def submit(args):
-        data = dict(args)
-        plan = orders.private_text(data.pop("plan", ""), 64)
-        study = orders.private_text(data.pop("study", ""), 48)
-        continuation = data.pop("next", None)
-        patch = intent.extract(data, offers, orders.private_text)
-        cmd = protocol.unpack(json.dumps(data, ensure_ascii=False), None, len(moves))
-        return dict(cmd, plan=plan, next=continuation, intent=patch, study=study)
+        # Only validated, game-owned fields leave the agent. Never reparse a wire draft.
+        return {
+            "move": args["move"],
+            "reason": protocol.replay_reason(args["reason"]),
+            "plan": orders.private_text(args.get("plan", ""), 64),
+            "study": orders.private_text(args.get("study", ""), 48),
+            "continuation": args.get("next"),
+            "intent": intent.extract(args, offers, orders.private_text),
+            "mind": [text for item in args.get("mind", ()) if (text := orders.private_text(item, 32))],
+        }
 
     def inspect(args):
         i = args["square"]
@@ -324,8 +325,13 @@ def move_tools(pos, menu, agent=None):
         n = args["move"]
         return sim.simulate(n, *moves[n - 1][:2])
 
+    @cache
+    def candidate(n):
+        # Overlapping batches and coordinate comparisons share this event only.
+        return sim.compare(n, *moves[n - 1][:2])
+
     def compare(args):
-        return [sim.compare(n, *moves[n - 1][:2]) for n in dict.fromkeys(args["moves"])]
+        return [candidate(n) for n in dict.fromkeys(args["moves"])]
 
     def analyze(args):
         if ids := _parallel(args, menu):
@@ -351,7 +357,7 @@ def move_tools(pos, menu, agent=None):
     return [
         Tool(
             "compare",
-            "从同一实盘独立比较多个走法，填合法编号。列各战果、下家回击、再攻和其他子受攻变化。",
+            "从实盘分别查反击、再攻和受攻变化，空项省略。",
             _fields({"moves": _array(number, 2, 6)}, "moves"),
             compare,
         ),
@@ -363,13 +369,13 @@ def move_tools(pos, menu, agent=None):
         ),
         Tool(
             "simulate",
-            '试走看下家攻击与线路变化。例 {"tool":"simulate","move":1}。',
+            '试走一个编号，查下家攻击与线路变化。',
             _fields({"move": number}, "move"),
             simulate,
         ),
         Tool(
             "analyze",
-            "按不同军交替推演，move填首手编号，moves按轮行顺序填起终格对，共≤6手。给move列下家可攻，empty=true加空格。",
+            "轮流推演≤6手，move首手编号，moves后续起终格对，empty加空格。",
             _fields(
                 {
                     "move": number,
@@ -381,11 +387,9 @@ def move_tools(pos, menu, agent=None):
         ),
         Tool(
             "recall",
-            "回看截至end的十步战报、原话、决定及当前笔记。",
+            "查本人决定、笔记和疑标。填end补看截至该步的十步战报和原话。",
             _fields({"end": _number(max(1, view["turn"]))}),
-            lambda args: _recall(
-                view, min(view["turn"], args.get("end", view["turn"])), agent
-            ),
+            lambda args: _recall(view, args.get("end"), agent),
         ),
         Tool(
             "play",
@@ -398,12 +402,12 @@ def move_tools(pos, menu, agent=None):
     ]
 
 
-def move_event(pos, menu, conversation, agent=None):
+def move_event(pos, menu, conversation, agent=None, *, sim=None):
     view = pos.view
-    live = {s for s, p in view["players"].items() if p["alive"]}
-    evidence, moved = facts.hidden(view)
-    sim = Variation.start(view)
-    return {
+    sim = sim or Variation.start(view)
+    live = set(sim.live)
+    evidence, moved = facts.hidden(view, sim.pieces)
+    event = {
         "轮到我走": view["turn"] + 1,
         **intent.personal(view.get("intent", {})),
         "行动顺序": facts.turn_order(pos.seat, live),
@@ -413,32 +417,32 @@ def move_event(pos, menu, conversation, agent=None):
         },
         "距上限": view["max_turns"] - view["turn"],
         "距无交战和棋": 70 - view["quiet"],
-        "上次决定与实盘": _review(pos, menu)
-        or {"上手计划": view["plan"], "上手执行": view.get("last_execution")},
-        "我的行动效果": effects.recent(view, pos.seat),
-        "我在行营内免攻": sorted(
-            i + 1 for i in g.CAMPS if pos.board[i].startswith(pos.seat)
-        ),
         "时间线": _timeline(view, conversation, agent),
-        "暗子": evidence,
-        "已动敌子": moved,
         "军旗": [
             [g.NAMES[home(i)], i + 1, "确定" if known else "可能"]
-            for i, known in facts.flag_sites(pos, live).items()
+            for i, known in facts.flag_sites(pos, live, sim.pieces).items()
         ],
         "棋盘": facts.diagram(pos),
-        "地形": {
-            "行营": sorted(i + 1 for i in g.CAMPS),
-            "本部": sorted(i + 1 for i in g.HQ),
-            "中央铁路": [i + 1 for i in range(len(g.POINTS)) if not home(i)],
-        },
         "对手当前可攻（不含未证工兵转弯）": {
             g.NAMES[s]: sim.attacks(s, inferred_turns=False)
             for s in g.SEATS
             if s in live and s not in pos.friends
         },
-        "合法行动": _actions(pos, menu, sim if view.get("_agent") else None),
     }
+    if review := _review(pos, menu):
+        event["上次决定与实盘"] = review
+    elif view["plan"] or view.get("last_execution"):
+        event["上次决定与实盘"] = {"上手计划": view["plan"], "上手执行": view.get("last_execution")}
+    if history := effects.recent(view, pos.seat):
+        event["我的行动效果"] = history
+    if camps := sorted(i + 1 for i in g.CAMPS if pos.board[i].startswith(pos.seat)):
+        event["我在行营内免攻"] = camps
+    if evidence:
+        event["暗子"] = evidence
+    if moved:
+        event["已动敌子"] = moved
+    event["合法行动"] = _actions(pos, menu, sim)
+    return event
 
 
 # A single contact can branch three ways. Four simultaneous previews of
@@ -449,15 +453,13 @@ MOVE = (
     facts.RULES
     + intent.GUIDE
     + (
-        "合法行动按己子起点列编号=终格，胜败从我看。工具中箭头由攻到守，若能动、若为工兵均为假设。"
-        "我的行动效果按当时走前→刚走完列该子可攻目标、指向它的对方普通走法起格（只看线路，不判暗子能否动或胜负）。"
-        '比较多个本军候选用compare，如{"tool":"compare","moves":[1,2]}。各战果是可能性，不按概率排序。先手指下家能在我再走前出手，仍能攻我指同一敌子走前走后都威胁我。可直接落子，缺信息再追查。'
-        "攻击表中同一箭头两侧各格均相通。试走从实盘开始，暗子独立推演，未联算数量、后续亮旗和无棋出局。"
-        "同军衔的字母跟着同一颗子走。落点〔东5〕指若我子走后留在该格，下家东5可吃或兑它，"
-        "仅列无需假定军衔就能走到的攻击者，省略不保证安全。"
-        '落子格式如{"tool":"play","move":1,"reason":"我想把他引出来，让队友腾个手。"}。'
-        "没有要记的事就省略可选字段。reason留给自己和回放看，用第一人称讲我图什么、怕什么，别复述走法。"
-        "指自己人用军衔全名，别念字母或格号。能打不等于一定打赢。猜测别当事实，改主意可以讲讲缘由。"
+        "合法行动按棋子起格分组，编号=终格，战果从我看。字母跟随同一子。"
+        "〔东5〕指落子若存活，下家东5可吃或兑，未标不保证安全。"
+        "箭头两侧各格均相通，若能动、若为工兵是条件。历史效果只看当时线路。"
+        "试走从实盘开始，暗子独立分支，不联算数量、后续亮旗或困毙。先手指我再走前能出手。"
+        '可直接落子。比较用{"tool":"compare","moves":[1,2]}。'
+        '提交如{"tool":"play","move":1,"reason":"我想引他出来，让队友腾个手。"}。'
+        "理由给自己和回放看，用第一人称说打算和风险。军衔写全，不念格号，猜测别当事实。"
     )
 )
 
@@ -525,36 +527,27 @@ def reflect(state, seat, models, send, trace):
     )
 
 
-def converse(agent, data, fields, send, *, direct, trace):
+def converse(agent, data, names, send, *, direct, trace):
+    fields = {
+        "speech": {"type": "string"},
+        "expression": {"type": "string", "enum": list(expressions.NAMES)},
+        "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+        "delivery": {"type": "string", "maxLength": 32},
+    }
+    if not direct:
+        fields["to"] = {"type": "string", "enum": [*names.values(), ""]}
     # Chat has no access to play, tactical memory, or the in-flight move draft.
     speak = Tool(
         "speak",
         "有问就回一句。只发表情时speech填空串。"
         if direct
         else "对全桌或指定昵称说一句话，speech可空。",
-        fields,
+        _fields(fields, "speech"),
         dict,
         terminal=True,
         advisory=("expression", "intensity", "delivery"),
     )
     silent = Tool("silent", "保持沉默。", _fields({}), dict, terminal=True)
-    # Dialogue already contains a public transcript and a personality. A
-    # second voice prompt or sampled catchphrases compete with the actual line.
-    data = {
-        key: value
-        for key, value in data.items()
-        if key
-        not in (
-            "你",
-            "队友",
-            "对手",
-            "习惯",
-            "词风参考",
-            "上一刻心情",
-            "心情",
-            "我的过往交锋[步,攻方,守方,攻方结果]",
-        )
-    }
     cue = (
         "只接对方刚说的那句。问你怎么样就说感受，逗你就接梗。别扯上第三个人。"
         if direct
@@ -567,15 +560,11 @@ def converse(agent, data, fields, send, *, direct, trace):
         limits=Limits(rounds=1),
         trace=trace,
         instructions=(
-            "你跟三个熟人开黑，队友和你一起输赢。护短，挤兑冲对手。"
+            "跟熟人开黑，和队友一起输赢。护短，挤兑冲对手。"
             + cue
-            + "用你平时打字的口气，短半句也行，通常2到10字。别播报人名和战报，别用打气套话或客套反问收尾。"
-            "聊天里的原话才算说过。按实战分清功劳，自己挪了不等于帮上忙。没赶上、看走眼都可以认。"
-            "大家都听得到，不报军衔、格号、方位、旗位或计划。"
-            "开口时一起选表情expression、情绪强度intensity（0到1），用delivery写这句怎么说。"
-            "先体会这手对自己意味着什么，平时再稳也有绷不住的时候。"
-            "delivery只写能听出的情绪和变化，如语速、气息、重音、尾音，短短一句中文。"
-            "不写台词、人物、棋情或心理分析。只发表情时省略delivery。"
-            '发言用{"tool":"speak",...}，沉默用{"tool":"silent"}。'
+            + "口语2到10字，半句也行。别复述战报、喊口号或客套反问。"
+            "只有聊天原话算说过。没帮上忙就认，别抢功。公开场合别报军衔、格号、方位、旗位或计划。"
+            "按此刻处境选表情和强度，平时再稳也会慌。delivery用中文简写能听出的情绪变化、语速、气息或重音，"
+            "不写台词、人名、棋情、心理。纯表情省略delivery。"
         ),
     )

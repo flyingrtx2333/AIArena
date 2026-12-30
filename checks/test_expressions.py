@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from aiarena.cast import expressions
-from games.junqi import orders, protocol, social
+from games.junqi import deployment, engine, memory, player
 from checks.mafia_fixtures import validate, engine as mafia
 from games.tank import ai as commander, prompts, ricochet
 from games.tetris import ai as duelist, engine as tetris
@@ -93,11 +93,19 @@ class ExpressionTests(unittest.TestCase):
             self.assertNotIn("私密", str(entry))
 
     def test_junqi_schema_only_requests_faces_for_public_speech(self):
-        move = {"response_format": {"json_schema": {"schema": protocol.SCHEMA}}}
-        for fmt, speech in ((orders.format_for(), False), (move, False), (social.schema({}), True)):
-            schema = fmt["response_format"]["json_schema"]["schema"]
-            for key in ("expression", "intensity"):
-                self.assertEqual(key in schema["properties"], speech)
-                self.assertEqual(key in schema["required"], speech)
-        with self.assertRaises(ValueError):
-            protocol.unpack('{"move":1,"expression":"star"}', [], 1)
+        from games.junqi.tactics import Board
+        st = engine.create(0)
+        models = dict.fromkeys(engine.SEATS, "test|model")
+        pos = Board(memory.project(st, "A", models["A"]))
+        for schema in [deployment.deploy_tool().parameters,
+                       *(t.parameters for t in player.move_tools(pos, pos.menu()))]:
+            self.assertFalse({"expression", "intensity"} & schema["properties"].keys())
+
+        def send(**params):
+            rules = params["messages"][0]["content"]
+            self.assertIn("expression", rules)
+            self.assertIn("intensity", rules)
+            self.assertNotIn("play(", rules)
+            return '{"tool":"silent"}', {}
+
+        player.converse(player.snapshot(st, "A", models), {}, {}, send, direct=True, trace=[])

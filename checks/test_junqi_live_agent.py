@@ -32,7 +32,6 @@ def response(tool, **params):
 class LiveAgent(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ))
-        os.environ.pop("AIARENA_JUNQI_AGENT", None)
         self.enterContext(
             patch.object(chat, "_models", return_value=set(MODELS.values()))
         )
@@ -58,14 +57,15 @@ class LiveAgent(unittest.TestCase):
             self.live, "C", {"to": "A", "markGame": chat._hash("demo"), "text": words}
         )
 
-    def test_only_new_tables_opt_in_and_can_be_rolled_back(self):
-        self.assertFalse(player.enabled(self.state))
+    def test_restored_tables_always_project_the_agent_view(self):
         self.start()
-        self.assertTrue(player.enabled(json.loads(json.dumps(self.state))))
-        self.assertNotIn("_agent", room.view(self.state, "C"))
-        with patch.dict(os.environ, AIARENA_JUNQI_AGENT="0"):
-            self.assertFalse(player.enabled(self.state))
-            self.assertNotIn("piece_tags", memory.project(self.state, "A", MODELS["A"]))
+        self.assertNotIn("_agent", self.state)
+        for flag in (None, False, True):
+            st = json.loads(json.dumps(self.state))
+            if flag is not None:
+                st["_agent"] = flag
+            self.assertNotIn("_agent", room.view(st, "C"))
+            self.assertIn("piece_tags", memory.project(st, "A", MODELS["A"]))
         self.send.assert_not_called()
 
     def test_all_human_and_local_tables_keep_original_state(self):
@@ -86,7 +86,7 @@ class LiveAgent(unittest.TestCase):
             i, ds = next(iter(g.moves(st).items()))
             st = room.resolve(st, {seat: [i, next(iter(ds))]})
         st = json.loads(json.dumps(st))
-        self.assertTrue(player.enabled(st))
+        self.assertNotIn("_agent", st)
         self.assertEqual(st["active"], "A")
         self.send.return_value = response("speak", speech="有点悬")
         chat.append(st, {"seat": "C", "to": "A", "quip": "你那边稳不稳？"})
@@ -204,7 +204,9 @@ class LiveAgent(unittest.TestCase):
         self.assertEqual(self.send.call_count, 2)
         speech = self.send.call_args.kwargs["messages"]
         event = json.loads(speech[1]["content"])["事件"]
-        self.assertEqual(event["提问后我刚走完"]["结果"], after["log"][0]["outcome"])
+        self.assertEqual(event["提问后我刚走完"], after["turn"])
+        recent = json.loads(speech[1]["content"])["记忆"]["最近四步（按先后）"]
+        self.assertEqual(recent[-1]["结果"], after["log"][0]["outcome"])
         for word in [
             "私下记号",
             "我怕他藏着炸弹",

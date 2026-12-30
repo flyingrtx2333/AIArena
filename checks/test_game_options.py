@@ -210,7 +210,7 @@ class GameOptions(unittest.TestCase):
         self.assertEqual(c.game_settings("flyingrtx", name, None, game="mafia")["mode"], "off")
         with patch.object(c, "call") as send:
             for correction in (False, True):
-                for phase, text in (("deploy", '{"formation":"左翼接力"}'), ("move", '{"move":1}')):
+                for phase, text in (("deploy", '{"tool":"deploy","formation":"左翼接力"}'), ("move", '{"tool":"play","move":1,"reason":"我先稳一手"}')):
                     send.return_value = plain(text)
                     _, row = junqi_room.bot(defense(), ("C", phase, {}), MODELS, correction=correction)
                     self.assertFalse(row["failed"])
@@ -224,7 +224,7 @@ class GameOptions(unittest.TestCase):
             self.save("junqi", GLM, before, values)
             junqi_room.bot(defense(), ("C", "move", {}), MODELS)
             body = send.call_args.args[2]
-            self.assertEqual(set(body), {"model", "messages", "max_tokens"})
+            self.assertEqual(body.get("response_format"), {"type": "json_object"})
             self.assertEqual(body["max_tokens"], 4096)
 
     def test_mafia_uses_same_budget_for_initial_action_and_retry(self):

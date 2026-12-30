@@ -30,19 +30,29 @@ class JunqiReplays(unittest.TestCase):
                     phase="playing", ticket="first", paused=False)
         times = []
 
-        def decide(*args, correction=False):
+        def check_marker():
             marker = self.api.speakers[self.rid]
             view = rooms._view(room, "A", thinking=marker)
             times.append(view["thinkingStarted"])
             self.assertEqual(rooms._view(room, "A", view["stamp"], thinking=marker), {"unchanged": True})
             for change in ({"ticket": "later"}, {"paused": True}):
                 self.assertNotIn("thinkingStarted", rooms._view(dict(room, **change), "A", thinking=marker))
-            if not correction:
-                return None, {"failure_kind": "empty"}
-            return [30, 36], None
 
-        with patch.object(self.api, "_bot", side_effect=decide), patch.object(self.api, "_load", return_value=room):
-            multiplayer.decide_turn(self.api, room, ("B", "move", {}), {"B": "fixture"})
+        def send(*args, **kwargs):
+            check_marker()
+            if len(times) == 1:
+                return "bad", {}
+            return '{"tool":"play","move":1,"reason":"我先走"}', {}
+
+        model = "openai|gpt-6-luna"
+        room["models"]["B"] = model
+        with (
+            patch.object(self.api, "_load", return_value=room),
+            patch.object(rooms, "_models", return_value=[model]),
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.chat", side_effect=send),
+        ):
+            multiplayer.decide_turn(self.api, room, ("B", "move", {}), {"B": model})
         self.assertEqual(len(times), 2)
         self.assertEqual(times[0], times[1])
         self.assertNotIn(self.rid, self.api.speakers)
@@ -105,7 +115,7 @@ class JunqiReplays(unittest.TestCase):
         model = "openai|gpt-6-luna"
         desk["models"]["B"] = model
         private = "师长>旅长 71→95"
-        command = json.dumps(dict(move=1, reason="师长>旅长\n71>95"), ensure_ascii=False)
+        command = json.dumps(dict(tool="play", move=1, reason="师长>旅长\n71>95"), ensure_ascii=False)
         reply = {"choices": [{"message": {"content": command, "reasoning_content": "通道原始记录"}, "finish_reason": "stop"}]}
         with (
             patch.object(self.api, "_spawn"),
@@ -118,7 +128,7 @@ class JunqiReplays(unittest.TestCase):
             self.api._turn(desk, jobs, "B", jobs["B"])
         desk.update(self.api._load(self.rid))
         self.assertEqual(desk["state"]["turn"], 2)
-        self.assertNotIn("师长>旅长", str(desk))
+        self.assertNotIn("师长>旅长", str(rooms._view(desk, "A")))
         self.assertEqual(self.history(), [])
         query = dict(action="junqi_usage", id=self.rid, match=rooms._hash(desk["matchTag"]))
         seq = self.api.request(self.req, "owner", query)[0]["calls"][0]["seq"]

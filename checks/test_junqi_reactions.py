@@ -60,11 +60,11 @@ class HumanTable(unittest.TestCase):
         self.enterContext(
             patch("aiarena.models.connections.token_for", return_value="")
         )
-        reply = '{"move":1,"expression":"wink","intensity":0.82,"speech":"","plan":"私下部署"}'
+        reply = '{"tool":"play","move":1,"reason":"我先试试","plan":"私下部署"}'
         with patch("aiarena.models.connections.chat", return_value=(reply, {})) as chat:
             answer, _ = room.bot(st, ("A", "move", {}), {"A": "openai|gpt-6-luna"})
             chat.assert_called_once()
-            self.assertEqual(set(chat.call_args.kwargs), {"messages"})
+            self.assertEqual(set(chat.call_args.kwargs), {"messages", "single_attempt"})
             self.assertNotRegex(str(chat.call_args.kwargs["messages"]), "hit|miss")
         visible = room.view(room.resolve(st, {"A": answer}), "B")
         self.assertNotIn("report", visible["log"][0])
@@ -95,13 +95,13 @@ class Headquarters(unittest.TestCase):
             st["phase"] = "play"
             menu = Position(engine.command_view(st, "A")).menu()
             move = next(i for i, m in enumerate(menu.values(), 1) if m[:2] == (51, 56))
-            chat.return_value = (json.dumps({"move": move}), {})
+            chat.return_value = (json.dumps({"tool": "play", "reason": "我先试试", "move": move}), {})
             chat.reset_mock()
             answer, _ = room.bot(st, ("A", "move", {}), {"A": "openai|gpt-6-luna"})
             chat.assert_called_once()
             options = chat.call_args.kwargs
             prompts.append(options["messages"])
-            self.assertEqual(set(options), {"messages"})
+            self.assertEqual(set(options), {"messages", "single_attempt"})
             self.assertNotRegex(str(prompts[-1]), "hit|miss")
             line = (
                 {"speech": "还真被我猜到了！", "expression": "star", "intensity": 1}
@@ -112,7 +112,7 @@ class Headquarters(unittest.TestCase):
                     "intensity": 0.9,
                 }
             )
-            chat.return_value = (json.dumps(dict(line, to="B")), {})
+            chat.return_value = (json.dumps(dict(line, tool="speak", to="玩家")), {})
             scene, _ = room.reactions(
                 st, {"A": answer}, {"A": "openai|gpt-6-luna"}, lambda: True
             )

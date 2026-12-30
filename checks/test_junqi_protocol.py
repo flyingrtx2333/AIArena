@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games.junqi import ai, facts, memory, persona, protocol, recall, social
+from games.junqi import ai, facts, memory, persona, player, recall, social
 from games.junqi import engine as g
 from games.junqi.tactics import Board
 
@@ -68,18 +68,17 @@ class Menu(TestCase):
             view = memory.project(self.st, s, MODELS[s])
             p = Board(view)
             menu = p.menu()
-            msg = facts.factual_messages(p, menu)
-            data = json.loads(msg[1]["content"])
+            data = player.move_event(p, menu, [])
             self.assertIn(facts.diagram(p), data.values())
             groups = data["合法行动"]
             for n, (a, b, _) in enumerate(menu.values(), 1):
-                group = groups[p.board[a][1:] + str(a + 1)]
-                self.assertRegex(group[str(n)], rf"^{a + 1}→{b + 1}(?![0-9])")
+                group = groups[facts.own_piece(p, a) + str(a + 1)]
+                self.assertRegex(group, rf"(?:^| ){n}={b + 1}(?![0-9])")
             self.assertNotIn("核对", data)
 
     def test_rejected_arguments_are_useful_but_do_not_save_raw_provider_data(self):
         for val in ['{"move":"1","plan":"private"}', {"move": 1}, "not JSON"]:
-            bad = tool("submit_move")
+            bad = tool("play")
             bad["function"]["arguments"] = val
             bad["extra_content"] = {"google": {"thought_signature": "opaque"}}
             with patch("aiarena.models.connections.chat", return_value=answer(bad)):
@@ -94,7 +93,7 @@ class Menu(TestCase):
         self.assertEqual(ai.cached_tokens({"prompt_cache_hit_tokens": 128}), 128)
 
     def test_bad_metering_cannot_cancel_an_order(self):
-        reply = raw('{"move":2,"mind":["记 继续推进"]}')
+        reply = raw('{"tool":"play","move":2,"reason":"我先走","mind":["记 继续推进"]}')
         usage = {
             "prompt_tokens": 37, "completion_tokens": 9, "total_tokens": 50,
             "prompt_tokens_details": ["bad"], "prompt_cache_hit_tokens": 0,
@@ -114,7 +113,7 @@ class Menu(TestCase):
                 self.assertEqual(row["reasoning_tokens"], reasoning)
                 self.assertEqual(row["cached_tokens"], 0)
                 self.assertEqual(row["requests"][0]["cached"], 0)
-                self.assertEqual(row["requests"][0]["finish"], "stop")
+                self.assertEqual(row["requests"][0]["tools"], ["play"])
         with patch.object(connections, "call", return_value=dict(reply, usage=["bad"])):
             row = self.decide()
             self.assertEqual(row["audit"]["chosen"], 2)
@@ -262,131 +261,59 @@ class Menu(TestCase):
             persona.update(book, dict(now, turn=8 + i), "A", NAMES, MODELS)
         self.assertEqual(len(book["encounters"]), 6)
 
-    def test_json_and_function_have_identical_validation_and_lengths(self):
-        valid = {
-            "move": 2,
-            "mind": ["记 " + "子" * 30] * 3,
-            "tactic": "评" * 24,
-        }
-        for data in (valid, {"move": 1}, {"move": 2, "tactic": ""}):
-            self.assertEqual(protocol.unpack(json.dumps(data), [], 2), data)
-            self.assertEqual(
-                protocol.unpack("", [tool("submit_move", **data)], 2), data
-            )
-        for patch_fields in (
-            {"plan": "旧版计划"},
-            {"move": True},
-            {"move": "M1"},
-            {"move": 0},
-            {"move": 3},
-            {"move": 1.0},
-            {"route": "工兵1>2"},
-            {"ask": []},
-            {"speech": ""},
-            {"hit": {}},
-            {"listen": []},
-        ):
-            data = {**valid, **patch_fields}
-            with self.subTest(patch_fields=patch_fields):
-                with self.assertRaises(ValueError):
-                    protocol.unpack(json.dumps(data), [], 2)
-                with self.assertRaises(ValueError):
-                    protocol.unpack("", [tool("submit_move", **data)], 2)
+    def test_json_and_function_use_the_same_legal_menu(self):
+        for native in (True, False):
+            for move in (1, 0, 9999, "1", True, 1.5):
+                args = dict(move=move, reason="我先试探一下")
+                wire = answer(tool("play", **args)) if native else (json.dumps(dict(tool="play", **args)), {})
+                with self.subTest(native=native, move=move), patch.object(connections, "chat", return_value=wire):
+                    row = self.decide(native=native)
+                    if type(move) is int and move == 1:
+                        self.assertEqual(row["audit"]["chosen"], 1)
+                        self.assertEqual(row["reason"], args["reason"])
+                    else:
+                        self.assertNotIn("action", row)
+                        self.assertEqual(row["failure_kind"], "invalid")
 
     def test_invalid_move_diagnostics_distinguish_wire_shapes_without_raw_text(self):
-        for raw, message in (
-            ('{"move":', "决策JSON语法错误"),
-            ('[{"move":2}]', "决策不是JSON对象"),
-            ('{"say":null,"reason":"私有"}', "缺少move编号"),
-            ('{"move":"2"}', "move编号误加引号"),
-            ('{"move":"私有路线"}', "move误填文本"),
-            ('{"move":[1,2]}', "move必须为整数"),
-        ):
-            with self.subTest(message=message), self.assertRaises(ValueError) as caught:
-                protocol.unpack(raw, [], 3)
-            self.assertEqual(str(caught.exception), message)
+        for bad in ("私密", '{"tool":"play","reason":"私密","move":0}', '{"tool":"私密"}'):
+            with patch.object(connections, "chat", return_value=(bad, {})) as send:
+                row = self.decide()
+            self.assertEqual(len(row["requests"]), player.MOVE_LIMITS.rounds)
+            for record in row["requests"]:
+                self.assertEqual(record["error"], "invalid")
+                self.assertTrue(record["issue"])
+            self.assertNotIn("私密", str([row, send.call_args_list]))
 
     def test_optional_text_never_vetoes_a_legal_move(self):
-        for extra, expected in (
-            ({"reason": None}, {"reason": ""}),
-            ({"reason": 42}, {"reason": "42"}),
-            ({"reason": "师长>旅长\r\n71 > 95\x00\n守旗"}, {"reason": "师长>旅长 71→95 守旗"}),
-            ({"reason": "守" * 81}, {"reason": "守" * 80}),
-            ({"reason": "我想先把路让开。" + "他" * 80}, {"reason": "我想先把路让开。"}),
-            ({"reason": "我得撤，" + "他" * 80}, {"reason": "我得撤…"}),
-            (
-                {"tactic": None, "mind": None},
-                {"tactic": "", "mind": []},
-            ),
-            (
-                {"tactic": 3, "mind": "记 计划"},
-                {"tactic": "", "mind": ["记 计划"]},
-            ),
-            (
-                {
-                    "tactic": "评" * 25,
-                    "mind": ["记" * 33, "二", "三", "四"],
-                },
-                {
-                    "tactic": "评" * 24,
-                    "mind": ["记" * 32, "二", "三"],
-                },
-            ),
-            ({"mind": [None, 3, "笔记"]}, {"mind": ["笔记"]}),
-        ):
-            data = dict(move=2, **extra)
-            text = "```json\n" + json.dumps(data) + "\n```"
-            for command in (
-                protocol.unpack(text, [], 2),
-                protocol.unpack("", [tool("submit_move", **data)], 2),
-            ):
-                self.assertEqual(command, dict(move=2, **expected))
+        for extra in (dict(mind=42), dict(plan=["私密"]), dict(next=[0, 130]), dict(mind=["私密" * 40])):
+            with patch.object(connections, "chat", return_value=answer(tool("play", move=1, reason="先稳住", **extra))):
+                row = self.decide(native=True)
+            self.assertEqual(row["audit"]["chosen"], 1)
+            self.assertNotIn("私密", str(row))
+            self.assertNotIn("continuation", row)
 
     def test_rejects_ambiguous_or_obsolete_move_formats(self):
-        for text in (
-            "1",
-            "M1",
-            "工兵1>2",
-            "1|先走",
-            '{"move":1,"move":2}',
-            "{}",
-        ):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                protocol.unpack(text, [], 2)
-        one = tool("submit_move", move=1)
-        for calls in (
-            [one, one],
-            [tool("compare_moves", moves=[1])],
-            [None],
-            {"function": {}},
-        ):
-            with self.subTest(calls=calls), self.assertRaises(ValueError):
-                protocol.unpack('{"move":1}', calls, 2)
+        for bad in ('{"move":1}', '{"tool":"play","move":1,"move":2,"reason":"我走"}',
+                    '{"tool":"play","move":1,"reason":"我走","say":null}',
+                    '{"tool":"play","move":1,"reason":"我走"}{}', '{"tool":"play","move":1}'):
+            with patch.object(connections, "chat", return_value=(bad, {})):
+                self.assertNotIn("action", self.decide())
+        for calls in ((tool("submit_move", move=1),), (tool("play", move=1, reason="我走"), tool("inspect", square=22))):
+            with patch.object(connections, "chat", return_value=answer(*calls)):
+                self.assertNotIn("action", self.decide(native=True))
 
-    def test_rejected_tools_transport_retains_the_same_messages_and_budget(self):
-        with patch.object(
-            connections,
-            "call",
-            side_effect=[
-                connections.PlatformError("http", "unsupported", 400),
-                raw('{"move":2}'),
-            ],
-        ) as call:
-            row = self.decide(LUNA, native=True)
-        first, second = [c.args[2] for c in call.call_args_list]
-        self.assertEqual(first["messages"], second["messages"])
-        self.assertEqual(
-            first["max_completion_tokens"], second["max_completion_tokens"]
-        )
-        self.assertIn("tools", first)
-        self.assertNotIn("tools", second)
-        self.assertEqual(row["requests"][0]["method"], "fallback")
-        self.assertEqual(row["audit"]["chosen"], 2)
-        self.assertFalse(row["failed"])
+    def test_unsupported_native_transport_does_not_switch_decision_paths(self):
+        with patch.object(connections, "call", side_effect=connections.PlatformError("http", "mock", 400)) as send:
+            row = self.decide(native=True)
+        send.assert_called_once()
+        self.assertTrue(send.call_args.args[2]["tools"])
+        self.assertEqual(row["failure_kind"], "config")
+        self.assertNotIn("action", row)
 
     def test_raw_tool_reply_is_never_accepted_in_json_mode(self):
         with patch.object(
-            connections, "chat", return_value=answer(tool("submit_move", move=1))
+            connections, "chat", return_value=answer(tool("play", move=1, reason="我走"))
         ):
             row = self.decide(native=False)
         self.assertEqual(row["failure_kind"], "invalid")

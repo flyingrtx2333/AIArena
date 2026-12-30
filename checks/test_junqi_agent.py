@@ -25,6 +25,10 @@ def number(pos, move):
 
 
 def packet(**kwargs):
+    if "move" in kwargs:
+        kwargs.update(tool="play", reason="我先走")
+    else:
+        kwargs.update(tool="speak")
     return json.dumps(kwargs, ensure_ascii=False)
 
 
@@ -82,7 +86,7 @@ class IndependentCommand(unittest.TestCase):
             answer, _ = room.bot(st, ("A", "move", {}), MODELS)
             self.assertNotIn("reaction", answer)
             self.chat.return_value = (
-                packet(speech="你还真敢接啊？", to="B", expression="smug")
+                packet(speech="你还真敢接啊？", expression="smug")
                 if win
                 else packet(speech=""),
                 {},
@@ -112,9 +116,9 @@ class IndependentCommand(unittest.TestCase):
         )
         with self.assertRaises(TurnPaused):
             self.runner._collect_turn(mid, st, CFG)
-        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(self.chat.call_count, 4)
         self.assertEqual(self.runner.match_info(mid)["latest"], 0)
-        self.assertEqual(sum(r["input_tokens"] for r in self.runner.calls(mid)), 26)
+        self.assertEqual(sum(r["input_tokens"] for r in self.runner.calls(mid)), 52)
         self.assertNotIn("不能落地", str(st))
 
     def test_bounded_repair_retains_memory_and_meters_each_rejected_attempt_privately(
@@ -139,12 +143,12 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(self.chat.call_count, 2)
         first, retry = [c.kwargs for c in self.chat.call_args_list]
         self.assertEqual(first["messages"], retry["messages"][:-1])
-        self.assertEqual(set(first), {"messages"})
-        self.assertEqual(set(retry), {"messages"})
+        self.assertEqual(set(first), {"messages", "single_attempt"})
+        self.assertEqual(set(retry), {"messages", "single_attempt"})
         self.assertEqual(retry["messages"][-1]["role"], "user")
-        self.assertIn("重交", retry["messages"][-1]["content"])
+        self.assertIn("调用未通过", retry["messages"][-1]["content"])
         self.assertNotIn("不存入记忆", str(retry))
-        self.assertNotIn("plan", result)
+        self.assertFalse(result.get("plan"))
         self.assertEqual(result["mind"], [("记", "前沿有威胁")])
         with runner.db:
             runner._record_call(mid, 1, "A", result)
@@ -153,9 +157,9 @@ class IndependentCommand(unittest.TestCase):
             (mid,),
         ).fetchall()
         first, second = [json.loads(row[0])[0] for row in ledger]
-        self.assertEqual(first["error"], "编号越界")
+        self.assertEqual(first["error"], "invalid")
         self.assertEqual(first["cached"], 128)
-        self.assertEqual(second["repair"], "resubmit")
+        self.assertEqual(second["tools"], ["play"])
         self.assertIsNone(second["cached"])
         self.assertNotIn("不存入记忆", str(ledger))
         with runner.db:
@@ -164,7 +168,7 @@ class IndependentCommand(unittest.TestCase):
             runner.db.execute("SELECT count(*) FROM junqi_requests").fetchone()[0], 0
         )
 
-    def test_two_invalid_submissions_pause_without_charging_a_third_call(self):
+    def test_invalid_submissions_pause_at_the_event_budget(self):
         self.runner.status["running"] = True
         mid = self.runner.create(0, MODELS)
         state = g.create(0)
@@ -174,15 +178,15 @@ class IndependentCommand(unittest.TestCase):
         )
         with self.assertRaises(TurnPaused):
             self.runner._collect_turn(mid, state, CFG)
-        self.assertEqual(self.chat.call_count, 2)
-        self.assertEqual(len(self.runner.calls(mid)), 2)
+        self.assertEqual(self.chat.call_count, 4)
+        self.assertEqual(len(self.runner.calls(mid)), 4)
         self.assertEqual(self.runner.match_info(mid)["latest"], 0)
         self.assertNotIn("不能保存", str(state))
-        first, second = self.chat.call_args_list
+        first, second = self.chat.call_args_list[:2]
         self.assertEqual(first.kwargs["messages"], second.kwargs["messages"][:-1])
         self.assertEqual(first.args[4:6], second.args[4:6])
 
-    def test_invalid_correction_falls_back_only_on_the_masked_board(self):
+    def test_invalid_commands_never_delegate_to_the_local_player(self):
         state = g.create(0)
         self.chat.return_value = (
             packet(move=0, mind=["记 作废", "记 错误"]),
@@ -193,11 +197,11 @@ class IndependentCommand(unittest.TestCase):
                 "prompt_tokens_details": {"cached_tokens": 32},
             },
         )
-        answer, row = room.bot(state, ("A", "move", {}), MODELS, correction=True)
-        self.chat.assert_called_once()
+        answer, row = room.bot(state, ("A", "move", {}), MODELS)
+        self.assertEqual(self.chat.call_count, 4)
         self.assertEqual(row["failure_kind"], "invalid")
-        self.assertEqual(tuple(answer["move"]), ai.best_move(state))
-        self.assertEqual(row["broadcast"]["source"], "fallback")
+        self.assertIsNone(answer)
+        self.assertNotIn("broadcast", row)
         self.assertNotIn("plan", row)
         self.assertFalse(row["mind"] or row["audit"])
         self.assertEqual(
@@ -215,7 +219,7 @@ class IndependentCommand(unittest.TestCase):
     def test_forced_move_never_calls_a_model(self):
         st = scenario({0: "", 25: "A排长", 20: "A地雷", 26: "", 28: "A旗"})
         self.assertEqual(sum(map(len, g.moves(st).values())), 1)
-        row = ai.decide_turn(st, CFG, banter=True)["A"]
+        row = ai.decide_turn(st, CFG)["A"]
         self.chat.assert_not_called()
         self.assertEqual(row["action"], [25, 26])
         self.assertTrue(row["forced"])
@@ -233,4 +237,4 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(row["input_tokens"], 123)
         self.assertEqual(row["requests"][0]["output"], 16)
         self.assertNotIn("plan", row)
-        self.assertNotIn("quip", row["broadcast"])
+        self.assertNotIn("broadcast", row)

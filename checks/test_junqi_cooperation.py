@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from checks.test_junqi_social import LINEUP
 from checks.test_junqi_strategy import scenario
-from games.junqi import ai, facts, memory, social, table
+from games.junqi import ai, memory, player, social, table
 from games.junqi import engine as g
 from games.junqi.tactics import Position
 
@@ -34,8 +34,8 @@ class Initiative(unittest.TestCase):
         v["ranks"] = {81: ("排长", "营长", "军长")}
         p = Position(v)
         self.assertIn((63, 81), p.scores)
-        actions = facts.actions(p, p.menu(), {})["工兵64"]
-        self.assertIn("64→82必败", actions.values())
+        actions = player.move_event(p, p.menu(), [])["合法行动"]["工兵64"]
+        self.assertIn("=82必败", actions)
 
 
 class Conversation(unittest.TestCase):
@@ -125,13 +125,13 @@ class Conversation(unittest.TestCase):
                 "chat",
                 side_effect=[
                     ('{"speech":', {}),
-                    (json.dumps(json.dumps({"speech": "真的？"})), {}),
+                    (json.dumps({"tool": "speak", "speech": "真的？"}), {}),
                 ],
             ),
         ):
-            _, row = social.request(LINEUP["A"], {}, {})
+            _, row = social.request(LINEUP["A"], {}, {}, agent=player.snapshot(g.create(0), "A", LINEUP))
             self.assertIn("格式无效", row["failed"])
-            cmd, row = social.request(LINEUP["A"], {}, {})
+            cmd, row = social.request(LINEUP["A"], {}, {}, agent=player.snapshot(g.create(0), "A", LINEUP))
             self.assertFalse(row["failed"])
             self.assertEqual(cmd["speech"], "真的？")
 

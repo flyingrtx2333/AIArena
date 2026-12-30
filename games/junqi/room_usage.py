@@ -15,7 +15,8 @@ _ticket = ContextVar("junqi_ticket", default=None)
 @contextmanager
 def scope(service, room, seat, phase, turn):
     key = room.get("matchTag")
-    binding = _target.set((service, key, seat, phase, turn, room["id"]) if key else None)
+    # Legacy rooms without an audit tag still need the ticket check between sends.
+    binding = _target.set((service, key, seat, phase, turn, room["id"]))
     ticket = _ticket.set(room.get("ticket"))
     try:
         yield
@@ -67,7 +68,7 @@ def _clean(value, token):
 
 def chat(platform, token, model, *args, **kwargs):
     target = _target.get()
-    if not target:
+    if not target or not target[1]:
         return connections.chat(platform, token, model, *args, **kwargs)
     service, key, seat, phase, turn, rid = target
 

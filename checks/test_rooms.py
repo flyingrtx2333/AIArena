@@ -800,8 +800,8 @@ class Table(unittest.TestCase):
                 side_effect=[
                     ("1 1-27", usage),
                     ("阵号 2 换位 29-1", usage),
-                    ("2|保密阵型|封路", usage),
-                    ('{"move":1,"reason":"私人决策"}', usage),
+                    ('{"tool":"deploy","formation":"左翼接力","plan":"保密阵型"}', usage),
+                    ('{"tool":"play","move":1,"reason":"私人决策"}', usage),
                 ],
             ) as chat,
         ):
@@ -823,7 +823,7 @@ class Table(unittest.TestCase):
             self.assertNotIn("prompt", failed)
             self.assertIn("阵型或换位不合法", failed["pause_reason"])
             self.assertEqual(chat.call_count, 2)
-            self.assertIn("只回一个数字", chat.call_args.kwargs["messages"][0]["content"])
+            self.assertIn("重选一个阵型名", chat.call_args.kwargs["messages"][0]["content"])
             self.send(self.host, "resume")
             for actor in (self.host, self.guest):
                 task = self.send(actor)["prompt"]
@@ -912,7 +912,7 @@ class Table(unittest.TestCase):
             patch("aiarena.models.connections.token_for", return_value=""),
             patch("aiarena.models.characters.profile", return_value={"personality": "毒舌", "setting": "天才棋手"}),
             patch("aiarena.models.connections.chat", return_value=(
-                '{"speech":"你猜我敢不敢","expression":"wink"}', {"completion_tokens": 21}
+                '{"tool":"speak","speech":"你猜我敢不敢","expression":"wink"}', {"completion_tokens": 21}
             )) as chat,
         ):
             view = self.send(self.host)
@@ -962,9 +962,9 @@ class Table(unittest.TestCase):
             patch.object(self.api, "_spawn") as spawn,
             patch("aiarena.models.connections.token_for", return_value=""),
             patch("aiarena.models.connections.chat", side_effect=[
-                ('{"speech":"先碰到我再说","expression":"smug"}', {}),
-                ('{"speech":"你还真敢来","expression":"wink"}', {}),
-                ('{"speech":"我给你撑腰","expression":"laugh"}', {}),
+                ('{"tool":"speak","speech":"先碰到我再说","expression":"smug"}', {}),
+                ('{"tool":"speak","speech":"你还真敢来","expression":"wink"}', {}),
+                ('{"tool":"speak","speech":"我给你撑腰","expression":"laugh"}', {}),
             ]) as call,
         ):
             view = self.send(self.host)
@@ -988,7 +988,7 @@ class Table(unittest.TestCase):
             lines = second["state"]["chat"]
             self.assertEqual([r.get("quote") for r in lines[-2:]], ["t3", "t3"])
             self.assertEqual({r["seat"] for r in lines[-2:]}, {"C", "D"})
-            last = json.loads(call.call_args.kwargs["messages"][1]["content"])
+            last = json.loads(call.call_args.kwargs["messages"][1]["content"])["事件"]
             self.assertEqual(last["发给"], "全桌")
             self.assertEqual(last["对方刚说"], "你们一起上啊")
             self.assertEqual(len(last[recall.TRANSCRIPT]), 4)
@@ -1022,15 +1022,20 @@ class Table(unittest.TestCase):
             return bot(room, task, models, **options)
 
         def speak(*args, **kwargs):
-            prompts.append(json.loads(kwargs["messages"][1]["content"]))
-            if len(prompts) == 1:
+            messages = kwargs["messages"]
+            data = json.loads(messages[1]["content"])
+            if "play(" in messages[0]["content"]:
+                prompts.append(messages)
+                if len(messages) == 2:
+                    deciding.set()
+                    release.wait(4)
+                    return '{"tool":"inspect","square":114}', {"completion_tokens": 7}
+                return '{"tool":"play","move":1,"reason":"私下判断"}', {"completion_tokens": 53}
+            if data["玩家"]["身份"] == "我东":
                 speaking.set()
                 respond.wait(4)
-                return '{"speech":"快来帮我","to":"B"}', {"completion_tokens": 41}
-            deciding.set()
-            release.wait(4)
-            return ('{"move":1,"reason":"私下判断","say":{"to":"东","text":"我够不到啊"}}',
-                    {"completion_tokens": 53})
+                return '{"tool":"speak","speech":"快来帮我","to":"GPT"}', {"completion_tokens": 41}
+            return '{"tool":"speak","speech":"我够不到啊"}', {"completion_tokens": 13}
 
         with (
             patch.dict(rooms.MODELS, {model: "GPT"}),
@@ -1043,25 +1048,26 @@ class Table(unittest.TestCase):
                 moved = self.send(self.host, "act", ticket=view["prompt"]["ticket"], choice="114-113")
                 self.assertEqual((moved["state"]["turn"], moved["state"]["active"]), (1, "B"))
                 self.assertTrue(speaking.wait(2))
-                self.assertFalse(deciding.is_set())
+                self.assertTrue(deciding.wait(2))
                 self.assertFalse(moved["state"]["chat"])
                 self.send(self.host, "mark", markGame=moved["markGame"], piece="B30", ranks=["团长"])
                 respond.set()
-                self.assertTrue(deciding.wait(2))
-                latest = self.send(self.host)
+                for _ in range(200):
+                    latest = self.send(self.host)
+                    if len(latest["state"]["chat"]) == 2:
+                        break
+                    time.sleep(.01)
                 self.assertEqual(latest["state"]["marks"][30]["ranks"], ["团长"])
-                self.assertEqual(latest["state"]["chat"][-1]["quip"], "快来帮我")
-                self.assertEqual(prompts[1]["时间线"][-1]["发言"], [
-                    {"谁": "队友东", "对谁": "我西", "原话": "快来帮我"}
-                ])
+                self.assertEqual([m["quip"] for m in latest["state"]["chat"]], ["快来帮我", "我够不到啊"])
             finally:
                 respond.set()
                 release.set()
                 latest = self._junqi_wait()
-            self.assertEqual(chat.call_count, 2)
-            self.assertEqual(billed, [("junqi", model, 41), ("junqi", model, 53)])
-            self.assertEqual([(m["seat"], m["to"], m["quip"]) for m in latest["state"]["chat"]],
-                             [("D", "B", "快来帮我"), ("B", "D", "我够不到啊")])
+            self.assertEqual(chat.call_count, 4)
+            self.assertCountEqual(billed, [("junqi", model, n) for n in (41, 13, 7, 53)])
+            self.assertEqual(len(prompts), 2)
+            self.assertNotIn("快来帮我", str(prompts[0]))
+            self.assertIn("快来帮我", str(prompts[1][-1]))
             self.assertNotIn("私下判断", str(latest["state"]))
             self.assertNotIn("_books", latest["state"])
             with self.api.lock:
@@ -1072,7 +1078,7 @@ class Table(unittest.TestCase):
                 ).fetchall()
                 first, second = [json.loads(zlib.decompress(row[0])) for row in records]
                 self.assertEqual(first["log"][0]["replies"][0]["quip"], "快来帮我")
-                self.assertEqual(second["log"][0]["report"]["quip"], "我够不到啊")
+                self.assertEqual(first["log"][0]["replies"][1]["quip"], "我够不到啊")
                 self.assertNotIn("私下判断", str([first, second]))
                 reason = self.api.db.execute(
                     "SELECT thought FROM junqi_thoughts WHERE capture=? AND turn=2", (capture,)
@@ -1086,7 +1092,7 @@ class Table(unittest.TestCase):
         state = self._junqi_midgame(
             [
                 ("9999|私有原文", {"completion_tokens": 70}),
-                ('{"move":2}', {"completion_tokens": 3}),
+                ('{"tool":"play","move":2,"reason":"我先走"}', {"completion_tokens": 3}),
             ]
         )
         view = self._junqi_wait()
@@ -1102,50 +1108,47 @@ class Table(unittest.TestCase):
         retry = self.chat.call_args.kwargs["messages"]
         self.assertEqual(retry[:-1], self.chat.call_args_list[0].kwargs["messages"])
         self.assertEqual(retry[-1]["role"], "user")
-        self.assertIn("重交", retry[-1]["content"])
+        self.assertIn("调用未通过", retry[-1]["content"])
         self.assertNotIn("私有原文", str(retry) + str(view))
 
-    def test_junqi_assistance_lasts_one_move_and_resets_streak(self):
-        from games.junqi import ai
-
+    def test_junqi_repairs_are_scoped_to_a_single_move(self):
         invalid = ("1或2", {"completion_tokens": 5})
-        state = self._junqi_midgame([invalid, ("", {}), ('{"move":1}', {}), invalid, invalid])
+        valid = ('{"tool":"play","move":1,"reason":"我先稳一手"}', {})
+        self._junqi_midgame([invalid, valid, invalid, valid])
         view = self._junqi_wait()
-        move = view["state"]["log"][-1]
-        self.assertTrue(move["assisted"])
-        self.assertEqual((move["path"][0], move["path"][-1]), ai.best_move(state))
+        self.assertFalse(view["paused"])
         self.assertEqual(view["seats"]["B"]["model"], "mock")
         view = self._junqi_advance(view)
-        self.assertNotIn("assisted", view["state"]["log"][2])
-        view = self._junqi_advance(view)
         self.assertFalse(view["paused"])
-        self.assertTrue(view["state"]["log"][2]["assisted"])
-        self.assertEqual(self.chat.call_count, 5)
+        self.assertEqual(view["state"]["turn"], 28)
+        self.assertFalse(any(e.get("assisted") for e in view["state"]["log"]))
+        self.assertEqual(self.chat.call_count, 4)
+        self.assertEqual([len(c.kwargs["messages"]) for c in self.chat.call_args_list], [2, 3, 2, 3])
 
-    def test_junqi_persistent_failures_pause_before_third_substitution(self):
+    def test_junqi_persistent_failures_pause_and_resume_at_the_same_board(self):
         bad = ("0|错误", {})
-        self._junqi_midgame([bad] * 6 + [('{"move":1}', {})])
+        self._junqi_midgame([bad] * 4 + [('{"tool":"play","move":1,"reason":"我先试试"}', {})])
         view = self._junqi_wait()
-        view = self._junqi_advance(view)
-        view = self._junqi_advance(view)
         self.assertTrue(view["paused"])
-        self.assertIn("西军连续三轮", view["pause_reason"])
-        self.assertEqual(view["state"]["turn"], 29)
-        self.assertEqual(sum(bool(e.get("assisted")) for e in view["state"]["log"]), 2)
-        self.assertEqual(self.chat.call_count, 6)
+        self.assertIn("原模型重试", view["pause_reason"])
+        self.assertEqual(view["state"]["turn"], 21)
+        self.assertEqual(self.chat.call_count, 4)
         self.send(self.host, "resume")
         view = self._junqi_wait()
         self.assertNotIn("pause_reason", view)
         self.assertFalse(view["paused"])
-        self.assertEqual(view["state"]["turn"], 32)
+        self.assertEqual(view["state"]["turn"], 24)
+        self.assertEqual(self.chat.call_count, 5)
 
-    def test_junqi_timeout_assists_but_auth_pauses_without_retry(self):
+    def test_junqi_timeout_and_auth_pause_without_retry(self):
         from aiarena.models.connections import PlatformError
 
         self._junqi_midgame([TimeoutError(), PlatformError("http", "secret", 401)])
         view = self._junqi_wait()
-        self.assertTrue(view["state"]["log"][-1]["assisted"])
-        view = self._junqi_advance(view)
+        self.assertTrue(view["paused"])
+        self.assertEqual(view["state"]["turn"], 21)
+        self.send(self.host, "resume")
+        view = self._junqi_wait()
         self.assertTrue(view["paused"])
         self.assertIn("鉴权失败", view["pause_reason"])
         self.assertNotIn("secret", str(view))

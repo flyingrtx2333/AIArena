@@ -68,14 +68,15 @@ class Variation:
             view["quiet"],
         )
 
-    @cached_property
-    def routes(self):
+    def _routes(self, *, active):
         """Use both movement classes. A speculative engineer is never certain."""
         board = [""] * len(g.POINTS)
         for i, p in self.pieces.items():
             board[i] = p.side + "?"
         routes = {}
         for i, p in self.pieces.items():
+            if (p.side == self.active) != active:
+                continue
             mobile = tuple(r for r in p.ranks if r not in STILL)
             if not mobile or i in g.HQ:
                 continue
@@ -89,6 +90,16 @@ class Variation:
                         routes[i, dst] = (path, ("工兵",))
                 board[i] = p.side + "?"
         return routes
+
+    @cached_property
+    def active_routes(self):
+        # A menu preview needs only the next army's replies. Compute other
+        # armies lazily if the player actually queries the full variation.
+        return self._routes(active=True)
+
+    @cached_property
+    def routes(self):
+        return self.active_routes | self._routes(active=False)
 
     def _actor(self, src, dst):
         _, ranks = self.routes[src, dst]
@@ -198,7 +209,7 @@ class Variation:
             if seat not in live:
                 continue
             nxt = Variation(pieces, live, seat, self.left - 1, quiet)
-            if any(pieces[a].side == seat for a, _ in nxt.routes):
+            if nxt.active_routes:
                 if quiet >= 70 or self.left <= 1:
                     return None, "和棋"
                 return nxt, "轮到" + g.NAMES[seat]
@@ -245,8 +256,8 @@ class Variation:
         for nxt, _ in self.step(src, dst):
             if not nxt or dst not in nxt.pieces or nxt.pieces[dst].side != self.active:
                 continue
-            for (origin, target), (_, ranks) in nxt.routes.items():
-                if target != dst or nxt.pieces[origin].side != nxt.active:
+            for (origin, target), (_, ranks) in nxt.active_routes.items():
+                if target != dst:
                     continue
                 if ranks != nxt.pieces[origin].ranks:
                     continue
@@ -303,11 +314,12 @@ class Variation:
         item = {
             "编号": number,
             "走": self.pieces[src].label + square(src) + "→" + square(dst),
-            "原地可能被吃或兑": "营内免攻"
-            if src in g.CAMPS
-            else self.exchanges((a, src) for a in original),
             "分支": [],
         }
+        if src in g.CAMPS:
+            item["原地可能被吃或兑"] = "营内免攻"
+        elif original:
+            item["原地可能被吃或兑"] = self.exchanges((a, src) for a in original)
         for nxt, event in self.step(src, dst):
             outcome = {"结果": event["结果"], "后续": event["后续"]}
             item["分支"].append(outcome)
@@ -317,7 +329,8 @@ class Variation:
             if dst in nxt.pieces and nxt.pieces[dst].side == side:
                 counter = {a for a, b in after if b == dst}
                 first = {a for a in counter if nxt.pieces[a].side == nxt.active}
-                outcome["下家可吃或兑落子"] = nxt._counters(first, original, dst)
+                if first:
+                    outcome["下家可吃或兑落子"] = nxt._counters(first, original, dst)
                 if counter - first:
                     outcome["非下家对落子"] = nxt._counters(
                         counter - first, original, dst
@@ -326,8 +339,10 @@ class Variation:
                     outcome["落点"] = "营内免攻"
                 attacks = {(a, b) for a, b in nxt.contacts if a == dst}
                 gained = sorted(b + 1 for _, b in attacks if b not in targets)
-                outcome["若局面不变该子再走可攻"] = nxt.exchanges(attacks)
-                outcome["比原地新增目标"] = gained
+                if attacks:
+                    outcome["若局面不变该子再走可攻"] = nxt.exchanges(attacks)
+                if gained:
+                    outcome["比原地新增目标"] = gained
             # Show changes to stationary allied pieces. A piece lost in
             # combat must never be counted as one successfully protected.
             opened = {(a, b) for a, b in after - before if b != dst}
