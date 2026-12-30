@@ -155,13 +155,14 @@ async function setup() {
         </div>
         <details class="cup-rules"><summary>比赛规则<span>${english ? '1v1 double round robin' : '1v1 双循环'}</span></summary>
           <div class="cup-ballistics">
-            <label>${english ? 'Speed · start → cap' : '弹速 · 初始 → 上限'}
-              <select id="cup-speed">${[2,2.2,2.4,2.6,2.8,3].map(v =>
-                `<option value="${v}" ${v === 2.6 ? 'selected' : ''}>${v.toFixed(1)} → ${Math.min(4.6, v+2).toFixed(1)}</option>`).join('')}</select>
+            <label>${english ? 'Start speed' : '初始弹速'}
+              <input type="number" id="cup-speed" min="2" max="8" step="0.1" value="2.6" required>
+            </label>
+            <label>${english ? 'Speed cap' : '弹速上限'}
+              <input type="number" id="cup-cap" min="2.6" max="8" step="0.1" value="4.6" required>
             </label>
             <label>${english ? 'Max bounces' : '反弹上限'}
-              <select id="cup-bounces">${Array.from({length:13},(_,v) =>
-                `<option value="${v}" ${v === 10 ? 'selected' : ''}>${v}</option>`).join('')}</select>
+              <input type="number" id="cup-bounces" min="0" max="99" step="1" value="10" required>
             </label>
           </div>
           <p>${english ? 'Each model writes one draft with one technical fix. Six local trials are free. Only selected models get one revision. Start locks all strategies.' : '初稿可自修一次技术错误。手动试跑 6 局不消耗 Token，选中的模型各可修改一次。正式开赛后策略冻结。'}</p>
@@ -183,6 +184,14 @@ async function setup() {
       </section>
     </form>`
   const form = find('#cup-form'), submit = find('[type=submit]'), seed = find('#cup-seed')
+  const speed = find('#cup-speed'), cap = find('#cup-cap')
+  speed.oninput = () => {
+    cap.min = speed.validity.valid ? speed.value : '2'
+  }
+  form.addEventListener('invalid', e => {
+    const rules = e.target.closest('.cup-rules')
+    if (rules) rules.open = true
+  }, true)
   const roster = find('.cup-models')
   const boxes = [...roster.querySelectorAll('input')]
   showModelPrices(roster, data.profiles?.openrouter?.prices)
@@ -287,7 +296,7 @@ async function setup() {
     update()
     try {
       const created = await post({action:'cup_new', name:find('#cup-name').value.trim(),
-        shell_speed:Number(find('#cup-speed').value), max_bounces:Number(find('#cup-bounces').value),
+        shell_speed:speed.valueAsNumber, speed_cap:cap.valueAsNumber, max_bounces:find('#cup-bounces').valueAsNumber,
         seeds:[...maps.keys()], models:[...selected.values()].map(m => m.key)})
       location.replace('?cup=' + created.cup)
     } catch (ex) { saving = false; update(); error(ex.message) }

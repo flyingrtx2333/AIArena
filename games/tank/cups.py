@@ -150,16 +150,23 @@ class Cups:
             raise ValueError("请选择 1 至 10 张不同的地图，种子须为安全整数")
         speed = body.get("shell_speed", physics.SHELL_SPEED)
         limit = body.get("max_bounces", physics.MAX_BOUNCES)
-        if type(speed) not in (int, float) or speed not in (2, 2.2, 2.4, 2.6, 2.8, 3):
-            raise ValueError("初始弹速须为 2.0 至 3.0，步长 0.2")
-        if type(limit) is not int or not 0 <= limit <= 12:
-            raise ValueError("反弹上限须为 0 至 12 的整数")
+        # At 80 ticks/turn, 8.0 advances 0.1 per tick, below the 0.11 wall collision width.
+        def valid_speed(value):
+            return type(value) in (int, float) and 2 <= value <= 8 and round(value, 1) == value
+
+        if not valid_speed(speed):
+            raise ValueError("初始弹速须为 2.0 至 8.0，最多一位小数")
+        # Older clients omit the cap. Preserve their original acceleration ceiling.
+        cap = body.get("speed_cap", max(speed, min(physics.MAX_SHELL_SPEED, round(speed + 2, 1))))
+        if not valid_speed(cap) or cap < speed:
+            raise ValueError("弹速上限须介于初始弹速和 8.0 之间，最多一位小数")
+        if type(limit) is not int or not 0 <= limit <= 99:
+            raise ValueError("反弹上限须为 0 至 99 的整数")
         try:
             program.check_sandbox()
         except (program.BadStrategy, ImportError, OSError):
             raise ValueError("编程沙盒不可用") from None
-        rules = dict(shell_speed=speed, max_bounces=limit,
-                     speed_cap=min(physics.MAX_SHELL_SPEED, round(speed + 2, 1)))
+        rules = dict(shell_speed=speed, max_bounces=limit, speed_cap=cap)
         openings = []
         for seed in seeds:
             opening = ricochet.create(seed, "AB", 80)

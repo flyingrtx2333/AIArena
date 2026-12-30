@@ -177,9 +177,9 @@
 .cup-rules summary span { color:var(--soft); font-size:.8125rem; font-weight:400; margin-left:auto }
 .cup-rules summary::after { content:''; width:7px; height:7px; border:solid var(--soft); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin:-4px 5px 0 0; transition:transform .18s }
 .cup-rules[open] summary::after { transform:rotate(225deg) }
-.cup-ballistics { display:grid; grid-template-columns:1.2fr 1fr; gap:12px; margin:8px 0 14px }
+.cup-ballistics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:8px 0 14px }
 .cup-ballistics label { display:grid; gap:6px; font-size:.8125rem; color:var(--soft) }
-#cup-hall .cup-ballistics select { color:var(--ink); width:100% }
+#cup-hall .cup-ballistics input { color:var(--ink); width:100%; box-sizing:border-box }
 .cup-rules p { font-size:.8125rem; line-height:1.65; color:#bfbfc9; margin:8px 0 }
 .cup-settings .cup-row { margin:10px 0 7px; justify-content:space-between }
 .cup-map-picker { gap:7px }
