@@ -4,7 +4,10 @@ import json
 import math
 import os
 import re
+import socket
 import tempfile
+import threading
+from contextlib import contextmanager
 import time
 import urllib.error
 import urllib.request
@@ -306,7 +309,11 @@ def reasoning_level(p, model, opts):
 
 _ACTION_PROTOCOLS = dict.fromkeys(("openai", "gemini", "openrouter", "flyingrtx"), "tool")
 _NO_FORCED_TOOL_WITH_REASONING = {("openai", "gpt-6-luna")}
-_AGENT_JSON_OBJECT = {("flyingrtx", "workbuddy_4080:glm-5.3-flash")}
+_AGENT_JSON_OBJECT = {
+    ("flyingrtx", "workbuddy_4080:glm-5.3-flash"),
+    ("flyingrtx", "workbuddy_4080:kimi-k3.2-flash"),
+    ("flyingrtx", "workbuddy_4080:minimax-m3.1-flash"),
+}
 _BURST_LIMITS = {"flyingrtx|workbuddy_4080:": (3, 2.5)}
 
 
@@ -627,6 +634,40 @@ usage_guard = ContextVar("usage_guard", default=None)
 usage_observer = ContextVar("usage_observer", default=None)
 
 
+@contextmanager
+def _read_budget(response, deadline):
+    # urllib's socket timeout is per blocking read. A trickle of bytes
+    # can keep the body alive past the event deadline. Only interrupt
+    # this response's socket, never change a process-wide timeout.
+    if deadline is None:
+        yield
+        return
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    raw = getattr(getattr(response, "fp", None), "raw", None)
+    sock = getattr(raw, "_sock", None)
+
+    def interrupt():
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    timer = None
+    if isinstance(sock, socket.socket):
+        timer = threading.Timer(remaining, interrupt)
+        timer.daemon = True
+        timer.start()
+    try:
+        yield
+    finally:
+        if timer:
+            timer.cancel()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("平台响应超时") from None
+
+
 def call(p, token, body=None, publish=None):
     url = PRESETS[p][1] + ("/chat/completions" if body else "/models")
     req = urllib.request.Request(
@@ -647,7 +688,10 @@ def call(p, token, body=None, publish=None):
             timeout = min(timeout, deadline - time.monotonic())
             if timeout <= 0:
                 raise TimeoutError
-        with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as r:
+        with (
+            urllib.request.build_opener(*handlers).open(req, timeout=timeout) as r,
+            _read_budget(r, deadline),
+        ):
             if (
                 publish
                 and "text/event-stream" in r.headers.get("Content-Type", "").lower()
@@ -668,7 +712,10 @@ def call(p, token, body=None, publish=None):
         }.get(exc.code, "请求被拒绝")
         detail = ""
         try:
-            raw = exc.read().decode("utf-8", "replace")
+            with _read_budget(exc, deadline):
+                raw = exc.read().decode("utf-8", "replace")
+        except TimeoutError:
+            raise
         except Exception:
             raw = ""
         if raw:

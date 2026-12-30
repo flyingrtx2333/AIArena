@@ -214,6 +214,30 @@ class Runtime(unittest.TestCase):
                 self.assertNotIn("secret", str(trace) + str(send.call_args))
                 self.assertNotIn(payload, str(trace))
 
+    def test_truncation_resume_is_submit_only_and_keeps_observations(self):
+        for finish in ("length", "max_tokens"):
+            usage = {"_finish": finish, "completion_tokens": 33}
+            for truncated in (EmptyReply({"finish_reason": finish}, usage, 33),
+                              reply({"tool": "drop", "id": 1}, **usage)):
+                send = Mock(side_effect=[reply({"tool": "preview", "id": 3}), truncated, reply(self.finish)])
+                trace = []
+                self.assertEqual(self.agent.act({}, self.tools, send, recover_length=True, trace=trace), 2)
+                self.assertEqual(trace[1]["output"], 33)
+                messages = send.call_args.kwargs["messages"]
+                self.assertIn("工具结果", messages[-2]["content"])
+                self.assertEqual(json.loads(messages[-1]["content"])["本轮仅可提交"], ["drop"])
+                send = Mock(side_effect=[truncated, reply({"tool": "preview", "id": 1})])
+                with self.assertRaises(Rejected):
+                    self.agent.act({}, self.tools, send, recover_length=True)
+                self.assertEqual(send.call_count, 2)
+
+    def test_reject_late_submit(self):
+        deadline = time.monotonic() + 1
+        with unittest.mock.patch("aiarena.agents.runtime.time.monotonic", side_effect=[0, 0, deadline, deadline]):
+            with self.assertRaises(TimeoutError):
+                self.agent.act({}, self.tools, Mock(return_value=reply(self.finish)), deadline=deadline)
+        self.submit.assert_not_called()
+
     def test_transport_failure_and_truncation_never_retry(self):
         e = OSError("private error")
         e.usage = {"prompt_tokens": 23}

@@ -58,7 +58,7 @@ class Strategy(unittest.TestCase):
         )
 
     @patch.object(connections, "game_options", lambda: {}, create=True)
-    def test_default_move_uses_one_plain_json_request_with_provider_defaults(self):
+    def test_luna_initial_round_can_submit_with_query_settings(self):
         state = g.create(0)
         with patch(
             "aiarena.models.connections.call",
@@ -67,16 +67,18 @@ class Strategy(unittest.TestCase):
             row = ai.decide_turn(state, {"models": MODELS})["A"]
         send.assert_called_once()
         payload = send.call_args.args[2]
-        self.assertEqual(set(payload), {"model", "messages"})
+        self.assertEqual(set(payload), {"model", "messages", "max_completion_tokens", "reasoning_effort"})
+        self.assertEqual(payload["max_completion_tokens"], 4096)
+        self.assertEqual(payload["reasoning_effort"], "low")
         self.assertEqual(row["requests"][0]["method"], "json")
-        self.assertEqual(row["requests"][0]["effort"], "auto")
+        self.assertEqual(row["requests"][0]["effort"], "low")
         self.assertEqual(
             tuple(row["action"]), ai.menu_for(g.view(state, "A"))["12"][:2]
         )
         self.assertFalse(row["failed"])
 
     @patch.object(connections, "game_options", lambda: {}, create=True)
-    def test_room_first_move_and_repair_omit_all_reasoning_controls(self):
+    def test_room_query_effort_only_on_verified_routes(self):
         for model in (
             "openai|gpt-6-luna", "openrouter|tencent/hy4.1-flash",
             "deepseek|deepseek-v4-flash", "bailian|qwen4", "lan|local-test",
@@ -96,7 +98,10 @@ class Strategy(unittest.TestCase):
                     body = send.call_args.args[2]
                     limit = "max_completion_tokens" if model.startswith("openai|") else "max_tokens"
                     self.assertEqual(body[limit], 2048)
-                    self.assertFalse(set(body) - {"model", "messages", limit, "provider"})
+                    if model == "openai|gpt-6-luna":
+                        self.assertEqual(body["reasoning_effort"], "low")
+                    else:
+                        self.assertFalse(set(body) - {"model", "messages", limit, "provider"})
                 self.assertEqual(send.call_count, 2)
 
     def test_incomplete_or_filtered_orders_never_land(self):

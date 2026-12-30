@@ -125,6 +125,41 @@ class Decisions(unittest.TestCase):
         self.assertFalse(last["chosen_previewed"])
         self.assertEqual(last["preview_count"], 0)
 
+    def test_busy_once_then_truncation_shares_deadline_and_receipts(self):
+        busy = connections.PlatformError("http", "busy", 503)
+        self.send.side_effect = [busy, ('invalid', {"_finish": "length"}), reply("play", move=1, reason="我先走")]
+        with patch("time.sleep") as sleep:
+            row = self.decide()
+        sleep.assert_called_once_with(2)
+        self.assertFalse(row["failed"])
+        self.assertEqual(len(row["attempts"]), 2)
+        self.assertTrue(row["requests"][-1]["submit_only"])
+        self.assertEqual(row["requests"][-1]["effort"], "auto")
+        self.assertIsNone(connections.request_deadline.get())
+        import time
+        outer = time.monotonic() + 1
+        token = connections.request_deadline.set(outer)
+        try:
+            self.send.side_effect = busy
+            with patch("time.sleep") as sleep:
+                self.assertTrue(self.decide()["failed"])
+            sleep.assert_not_called()
+            self.assertEqual(connections.request_deadline.get(), outer)
+        finally:
+            connections.request_deadline.reset(token)
+
+    def test_workbuddy_query_json_and_explicit_effort(self):
+        self.send.return_value = reply("play", move=1, reason="我先走")
+        for name in ("minimax-m3.1-flash", "kimi-k3.2-flash"):
+            cfg = {"models": dict(MODELS, A="flyingrtx|workbuddy_4080:" + name)}
+            ai.decide_turn(self.state, cfg)
+            self.assertEqual(self.send.call_args.kwargs["response_format"]["type"], "json_object")
+            self.assertEqual(self.send.call_args.args[5]["effort"], "low")
+            with patch.object(ai, "settings_for", return_value=dict(mode="on", effort="high", budget=8192)):
+                ai.decide_turn(self.state, cfg)
+            self.assertEqual(self.send.call_args.args[5]["effort"], "high")
+            self.assertEqual(self.send.call_args.args[4], 8192)
+
     def test_json_mode_is_scoped_to_the_verified_agent_transport(self):
         route = "flyingrtx|workbuddy_4080:glm-5.3-flash"
         config = {"models": dict(MODELS, A=route)}

@@ -324,6 +324,8 @@ class Agent:
         refresh=None,
         on_observation=None,
         deadline=None,
+        recover_length=False,
+        retry_delay=None,
     ):
         allowed = {tool.name: tool for tool in tools}
         terminal = {name: tool for name, tool in allowed.items() if tool.terminal}
@@ -345,6 +347,7 @@ class Agent:
         previous = {}
         messages = [{"role": "system", "content": rules}]
         data = {"玩家": self.identity, "记忆": self.memory, "事件": event}
+        recovery = retried = False
         for index in range(limits.rounds):
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("智能体事件已超时")
@@ -353,6 +356,8 @@ class Agent:
             remaining = limits.rounds - index
             if reserve := _budget.get():
                 remaining = min(remaining, reserve())
+            if recovery:
+                remaining = 1
             submit_only = remaining == 1 or batches_left == 0
             offered = terminal if submit_only else allowed
             data["剩余请求含本轮"] = remaining
@@ -376,6 +381,8 @@ class Agent:
                 "initial" if not index else ("query" if "工具结果" in data else "retry")
             )
             attempt = {"round": index + 1, "tools": [], "trigger": trigger}
+            if submit_only:
+                attempt["submit_only"] = True
             if trace is not None:
                 trace.append(attempt)
             start = time.monotonic()
@@ -385,20 +392,26 @@ class Agent:
             except connections.EmptyReply as exc:
                 attempt["error"] = "empty"
                 usage = exc.usage
-                if remaining == 1 or exc.finish in (
-                    "content_filter",
-                    "length",
-                    "max_tokens",
-                ):
+                if exc.finish in ("length", "max_tokens") and recover_length and remaining > 1:
+                    usage = dict(usage or {}, _finish=exc.finish)
+                elif remaining == 1 or exc.finish in ("content_filter", "length", "max_tokens"):
                     raise
-                # A blank answer consumes a round like any other. Keep all
-                # prior observations and reduce the displayed budget.
-                data = {"调用未通过": "未收到工具请求"}
-                continue
+                else:
+                    data = {"调用未通过": "未收到工具请求"}
+                    continue
             except Exception as exc:
                 attempt["error"] = "transport"
                 usage = getattr(exc, "usage", None)
-                raise
+                delay = retry_delay(exc) if retry_delay and not retried and remaining > 1 else None
+                if delay is None or (deadline is not None and time.monotonic() + delay >= deadline):
+                    raise
+                retried = True
+                attempt["backoff"] = delay
+                time.sleep(delay)
+                # Resend the unacknowledged user message. Queries already
+                # executed and their observations remain in the transcript.
+                messages.pop()
+                continue
             finally:
                 usage = usage if isinstance(usage, dict) else {}
                 attempt.update(
@@ -406,9 +419,16 @@ class Agent:
                     **usage_audit.token_counts(usage),
                     **router_pricing.metering(usage),
                 )
+            if deadline is not None and time.monotonic() >= deadline:
+                attempt["error"] = "timeout"
+                raise TimeoutError("智能体事件已超时")
             finish = usage.get("_finish")
             if finish in ("length", "max_tokens", "content_filter"):
                 attempt["error"] = finish
+                if recover_length and remaining > 1 and finish != "content_filter":
+                    recovery = True
+                    data = {"调用未通过": "上次输出截断。沿用已有结果，直接简短提交。"}
+                    continue
                 raise Rejected("请求截断或被拦截")
             stage = "decode"
             try:

@@ -137,15 +137,31 @@ def board_caption(src, dst, pos):
     return "沿铁路调动。" if len(pos.legal[src][dst]) > 2 else "调整阵位。"
 
 
+MOVE_SECONDS = 75
+_LOW_QUERY = {
+    "openai|gpt-6-luna",
+    "flyingrtx|workbuddy_4080:kimi-k3.2-flash",
+    "flyingrtx|workbuddy_4080:minimax-m3.1-flash",
+}
+
+
 def _submit(row, position, menu, *, agent, conversation, native, publish, on_effort):
+    # Both the room and tournament enter here. Never extend a caller's deadline.
+    outer = connections.request_deadline.get()
+    deadline = time.monotonic() + MOVE_SECONDS
+    token = connections.request_deadline.set(min(deadline, outer) if outer is not None else deadline)
+    try:
+        return _act(row, position, menu, agent, conversation, native, publish, on_effort)
+    finally:
+        connections.request_deadline.reset(token)
+
+
+def _act(row, position, menu, agent, conversation, native, publish, on_effort):
     model = route_key(row["model"])
     platform, name = model.split("|", 1)
     seat = position.seat
     opts = settings_for(model)
-    effort = effort_for(model, opts)
     response_format = None if native else connections.agent_response_format(platform, name, opts)
-    if on_effort:
-        on_effort(seat, effort)
     row["agent"] = True
     trace = row["requests"]
     heard = list(conversation)
@@ -166,7 +182,16 @@ def _submit(row, position, menu, *, agent, conversation, native, publish, on_eff
         if response_format:
             params["response_format"] = response_format
             trace[-1]["response_format"] = response_format["type"]
-        return agent_chat(model, opts, opts["budget"], **params)
+        current = opts
+        limit = opts["budget"]
+        if model in _LOW_QUERY and opts.get("provider_default_reasoning") and not trace[-1].get("submit_only"):
+            limit = min(limit or 4096, 4096)
+            current = {"mode": "on", "effort": "low", "budget": limit}
+        effort = effort_for(model, current)
+        trace[-1].update(method="native" if native else "json", effort=effort, limit=limit)
+        if on_effort and (len(trace) == 1 or trace[-2]["effort"] != effort):
+            on_effort(seat, effort)
+        return agent_chat(model, current, limit, **params)
 
     sim = Variation.start(position.view)
     try:
@@ -175,6 +200,7 @@ def _submit(row, position, menu, *, agent, conversation, native, publish, on_eff
             player.move_tools(position, menu, agent, sim=sim), send,
             instructions=player.MOVE, limits=player.MOVE_LIMITS, trace=trace, native=native, refresh=refresh,
             on_observation=observed, deadline=connections.request_deadline.get(),
+            recover_length=True, retry_delay=lambda exc: 2 if temporary_outage(exc) else None,
         )
     except Rejected:
         error = trace[-1].get("error") if trace else None
@@ -186,7 +212,6 @@ def _submit(row, position, menu, *, agent, conversation, native, publish, on_eff
         # exactly once, even when the final transport fails.
         attempts = row["attempts"] = []
         for index, send_info in enumerate(trace):
-            send_info.update(method="native" if native else "json", effort=effort, limit=opts["budget"])
             entry = row
             if index < len(trace) - 1:
                 entry = {
