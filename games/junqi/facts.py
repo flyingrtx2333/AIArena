@@ -236,3 +236,43 @@ def hidden(view, pieces):
         elif track.get("moved") and piece[0] not in friends:
             moved.append(i + 1 if "炸弹" in ranks else f"{i + 1}无炸")
     return result, moved
+
+
+def public_position(view, seat, names):
+    """Only public eliminations, revealed flags and turn order. Never infer an HQ."""
+    live = [s for s in g.SEATS if view["players"][s]["alive"]]
+    data = {}
+    if out := [names[s] for s in g.SEATS if s not in live]:
+        data["已出局"] = out
+    active = view.get("active")
+    if view.get("result") or active not in live:
+        return data
+    ours = sum(s in g.team(seat) for s in live)
+    data["局面"] = {(1, 2): "一打二", (2, 1): "二打一", (1, 1): "一对一"}.get(
+        (ours, len(live) - ours), "二对二"
+    )
+    order = live[live.index(active):] + live[:live.index(active)]
+    board = view["board"]
+    threats = []
+    for defender in live:
+        if not view["players"][defender].get("revealed"):
+            continue
+        for flag in sorted(g.HQ):
+            if board[flag] != defender + "旗":
+                continue
+            # A foreign piece beside this HQ necessarily travelled here.
+            # All mobile ranks can take a flag along this one road.
+            attackers = {board[i][:1] for i in g.ROAD[flag] if i not in g.HQ}
+            for index, side in enumerate(order):
+                if view["turn"] + index >= view["max_turns"]:
+                    break
+                if side not in attackers or side in g.team(defender):
+                    continue
+                before = [names[s] for s in order[:index] if s in g.team(defender)]
+                timing = "此前" + "、".join(before) + "可行动" if before else "此前守方全队无行动机会"
+                end = "，夺下即胜" if sum(s in g.team(defender) for s in live) == 1 else ""
+                when = "若盘面不变轮到时" if index else "本手"
+                threats.append(f"{names[side]}{when}可夺{names[defender]}已亮的旗，{timing}{end}")
+    if threats:
+        data["公开夺旗机会"] = threats
+    return data

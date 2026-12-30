@@ -8,6 +8,13 @@ from games.junqi import engine as g
 from games.junqi import intelligence, marks, table
 from games.junqi.orders import private_text
 
+
+def directions(seat, players):
+    return ["中路", "防守"] + [
+        "攻" + g.NAMES[s] for s in g.SEATS if s not in g.team(seat) and players[s]["alive"]
+    ]
+
+
 TRAITS = ("性格", "心情", "承诺", "信心", "压力", "对家信任", *g.NAMES.values())
 
 
@@ -145,6 +152,9 @@ def settle(state, seat, order, report, models=None, *, scene=None):
             book = state["_books"][seat]
             # This is a one-turn question, independent of long-lived goals.
             book["study"] = order.get("study", "")
+            book.pop("focus", None)
+            if order.get("focus") in directions(seat, state["players"]):
+                book["focus"] = order["focus"]
             if patch := order.get("intent"):
                 book["intent"] = intent.update(
                     book.get("intent", {}), patch, event["turn"] - 1
@@ -165,6 +175,10 @@ def settle(state, seat, order, report, models=None, *, scene=None):
                 entry["起格有我子"] = state["board"][continuation[0] - 1].startswith(
                     seat
                 )
+                src, dst = (n - 1 for n in continuation)
+                if entry["起格有我子"]:
+                    board = g.view(state, seat)["board"]
+                    entry["当时可达"] = dst in g.destinations(board, src)
             book["decisions"] = [*book.get("decisions", [])[-11:], entry]
         if audit := order.get("audit"):
             state["_books"][seat]["audit"] = dict(
@@ -277,6 +291,7 @@ def order(row):
         "plan",
         "mind",
         "agent",
+        "focus",
         "continuation",
         "intent",
         "study",

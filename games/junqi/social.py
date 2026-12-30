@@ -10,7 +10,7 @@ import time
 from aiarena.cast import expressions
 from aiarena.models import connections
 from aiarena.models.model_names import route_key
-from games.junqi import ai, orders, persona, player, recall, room_usage, table
+from games.junqi import ai, facts, orders, persona, player, recall, room_usage, table
 from games.junqi import engine as g
 from games.junqi.banter import public_quip, speech_text
 from games.junqi.dialogue import dialogue, spoken
@@ -387,19 +387,6 @@ def _outcome_mood(now, seat):
     return "banter"
 
 
-def _standing(data, state, seat, names):
-    """Use the same public elimination facts for reactions and direct replies."""
-    partner = next(s for s in g.team(seat) if s != seat)
-    out = [s for s in g.SEATS if not state["players"][s]["alive"]]
-    if out:
-        data["已出局"] = [names[s] for s in out]
-        if not state["result"]:
-            if len(out) == 1:
-                data["局面"] = "一打二" if partner in out or seat in out else "二打一"
-            elif len(out) == 2:
-                data["局面"] = "一对一"
-
-
 def context(state, seat, models, lines, names, *, recent=None):
     """Bounded recall: one live exchange and at most one relevant older encounter."""
     now = state["log"][0]
@@ -409,7 +396,7 @@ def context(state, seat, models, lines, names, *, recent=None):
     data = {}
     raw_names = names
     names = persona.perspective(seat, names)
-    _standing(data, state, seat, names)
+    data.update(facts.public_position(g.view(state, None), seat, names))
     if not enemy and not now.get("hq") and state["quiet"] >= 18:
         data["未交战步数"] = state["quiet"]
     if now.get("hq") in ("gate", "flag"):
@@ -486,7 +473,7 @@ def context(state, seat, models, lines, names, *, recent=None):
             data["连胜那颗"] = [
                 names[victor], wins, len(record.get("losses", {}).get(seat, ()))
             ]
-        if captured:
+        if captured and "公开夺旗机会" not in data:
             data["旧账"] = (
                 f"{turn - captured}步前{names[lost]}拿这颗吃过{names[victor]}，现在这颗被反吃"
             )
@@ -535,7 +522,7 @@ def direct_context(state, seat, models, names, question, history):
     just_moved = (latest and latest["seat"] == seat
                   and question["turn"] == state["turn"] - 1)
     data = recall.direct(state, seat, models, names, question, history, settled=just_moved)
-    _standing(data, state, seat, persona.perspective(seat, names))
+    data.update(facts.public_position(g.view(state, None), seat, persona.perspective(seat, names)))
     if latest:
         data["当前最新一手"] = f"第{state['turn']}步" + fact(latest, names, seat)
     if question["turn"] != state["turn"]:
@@ -653,17 +640,18 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None):
     # Only human questions invite a reply. An AI's line is context for people
     # already reacting to the board, never a reason for another round of calls.
     direct = bool(opening and models.get(opening["seat"]) == "玩家" and not state["result"])
-    if direct:
-        history = table.timeline(state)
-        seats = listeners(state, models, opening, models, history=history)
-        key_event = False
-    else:
-        recent = _recent_chat(state)
-        seats, key_event = candidates(state, models, recent_chat=recent)
-        history = table.timeline(state) if seats else []
-    # Defer action requests until settlement and never invite the opener twice.
+    recent = _recent_chat(state)
+    reactions, key_event = candidates(state, models, recent_chat=recent)
+    history = table.timeline(state) if direct or reactions else []
+    addressed = listeners(state, models, opening, models, history=history) if direct else []
     reserved = {defer, opening["seat"] if opening else None}
-    seats = [s for s in seats if s not in reserved]
+    # One direct reply and one independent board reaction share the wave.
+    seats = [s for s in addressed if s not in reserved]
+    if key_event or not direct:
+        others = [s for s in reactions if s not in reserved and s not in addressed]
+        if others:
+            seats = seats[:1] + others if seats else others
+    seats = seats[:2]
     speak = dialogue(models)
     names = {s: speak(s) for s in g.SEATS}
     lines, costs, updates = [], [], {}
@@ -682,6 +670,7 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None):
     for index, seat in enumerate(seats):
         if not current():
             break
+        direct = seat in addressed
         heard = [opening, *lines] if opening else lines
         if direct:
             # Reuse the exact historical line so a later message is not quoted twice.
@@ -755,6 +744,7 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None):
                     seats[1] = target
                 if (
                     len(seats) == 1
+                    and not key_event
                     and target not in reserved
                     and not direct
                     and (

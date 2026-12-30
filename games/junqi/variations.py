@@ -304,6 +304,27 @@ class Variation:
             for key, starts in groups.items()
         }
 
+    def _ally_changes(self, nxt, result):
+        """Track the same ally and enemy on both boards, including route conditions."""
+        partner = next(s for s in g.team(self.active) if s != self.active)
+        if partner not in nxt.live:
+            return
+
+        def lines(pos):
+            return {pair: pos.routes[pair][1] for pair in pos.contacts if pos.pieces[pair[0]].side == partner}
+
+        before, after = lines(self), lines(nxt)
+        # A captured target disappearing isn't a blockage.
+        lost = [k for k in before.keys() - after.keys() if self.pieces[k[1]] == nxt.pieces.get(k[1])]
+        gained = after.keys() - before.keys()
+        if lost:
+            result["队友不再可攻"] = self.exchanges(lost)
+        if gained:
+            result["队友新增可攻"] = nxt.exchanges(gained)
+        changed = [k for k in before.keys() & after.keys() if before[k] != after[k]]
+        if changed:
+            result["队友通行条件变化"] = {"原": self.exchanges(changed), "现": nxt.exchanges(changed)}
+
     def compare(self, number, src, dst):
         """One independent candidate. All branches start from the same view."""
         side = self.active
@@ -325,6 +346,7 @@ class Variation:
             item["分支"].append(outcome)
             if not nxt:
                 continue
+            self._ally_changes(nxt, outcome)
             after = {(a, b) for a, b in nxt.risks if nxt.pieces[b].side in friends}
             if dst in nxt.pieces and nxt.pieces[dst].side == side:
                 counter = {a for a, b in after if b == dst}
@@ -368,6 +390,7 @@ class Variation:
         result = []
         for nxt, event in self.step(src, dst):
             if nxt:
+                self._ally_changes(nxt, event)
                 event["下家可攻含未变线路"] = nxt.attacks(nxt.active)
                 event["其余军的落点交战线"] = nxt.exchanges(
                     (a, b)

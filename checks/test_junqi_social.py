@@ -621,8 +621,9 @@ class Reactions(unittest.TestCase):
         self.chat.side_effect = connections.PlatformError("stream_error", "no available model SECRET")
         with patch("time.sleep") as pause:
             row = m.decide_turn(g.create(0), {"models": LINEUP})["A"]
-        pause.assert_not_called()
-        self.chat.assert_called_once()
+        pause.assert_called_once_with(2)
+        self.assertEqual(self.chat.call_count, 2)
+        self.assertEqual(len(row["attempts"]), 1)
         self.assertTrue(row["failed"])
         self.assertIsNone(row["action"])
         self.assertNotIn("SECRET", str(row))

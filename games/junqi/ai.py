@@ -174,7 +174,7 @@ def _act(row, position, menu, agent, conversation, native, publish, on_effort):
         fresh = room_usage.turn_conversation(row["model"])
         updates = [line for line in fresh if line not in heard]
         heard.extend(updates)
-        return updates
+        return table.highlight(updates)
 
     def send(**params):
         if publish:
@@ -226,7 +226,7 @@ def _act(row, position, menu, agent, conversation, native, publish, on_effort):
                 entry["billing"] = send_info.pop("billing")
     trace[-1].update(preview_count=len(previews), chosen_previewed=command["move"] in previews)
     row["plan"] = command["plan"]
-    for key in ("study", "intent", "continuation"):
+    for key in ("study", "intent", "continuation", "focus"):
         if command.get(key):
             row[key] = command[key]
     # The private patch travels only in the order. Replay has no use for it.

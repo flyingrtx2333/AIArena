@@ -137,6 +137,17 @@ def exchanges(state, seat, history=None):
             yield msg["turn"], labels[sender], labels.get(target, "全桌"), text[:18]
 
 
+def ally_mention(row):
+    return row[1].startswith("队友") and row[2].startswith("我")
+
+
+def highlight(lines):
+    return [
+        {"队友点名": row} if ally_mention(row) else row
+        for row in lines
+    ]
+
+
 def at_turn(state, visible=None):
     """Reuse the seat's filtered agent history. Refresh from live data between queries."""
     seat = state["active"]
@@ -157,7 +168,15 @@ def at_turn(state, visible=None):
     # Keep the previous exchange only for a renewed mention. Old requests
     # shouldn't look like fresh invitations, or displace more recent lines.
     thread = [row for other, row in earlier if other in addressed_by]
-    return (thread[-2:] + lines)[-6:]
+    recent = (thread[-2:] + lines)[-6:]
+    # An addressed teammate may have spoken before a burst of table talk.
+    # Keep the latest such line independently of topic classification.
+    for row in reversed(lines):
+        if ally_mention(row):
+            if row not in recent:
+                recent = [row, *recent[-5:]]
+            break
+    return recent
 
 
 def merge_chat(moves, messages):

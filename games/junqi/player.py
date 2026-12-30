@@ -43,6 +43,10 @@ def snapshot(state, seat, models, *, planning=False, history=None):
         # quotes. Do not replay the chat summary alongside it on every query.
         names = {s: who["桌上"][labels[s]] for s in g.SEATS}
         shared.update(_chat_memory(state, seat, labels, exchanges, names))
+        book = state.get("_books", {}).get(seat, {})
+        if (book.get("owner") == models[seat] and not state.get("result") and state["players"][seat]["alive"]
+                and book.get("focus") in memory.directions(seat, state["players"])):
+            shared["上手方向（非承诺）"] = book["focus"]
     current = memory.objectives(state, seat, models[seat])
     if pinned := current.get("promise"):
         when, _, target, words = pinned["value"]
@@ -211,6 +215,8 @@ def _review(pos, menu):
         return review
     src, dst = prior["预想下一手"]
     review["原设想"] = [src, dst]
+    if prior.get("当时可达") is False:
+        review["上手结算时"] = "当时走不到，需等局面变化"
     if not prior["起格有我子"]:
         review["现在"] = "上手结算后起格没有我子"
         return review
@@ -286,10 +292,11 @@ def move_tools(pos, menu, agent=None, *, sim=None):
         "mind": _array({"type": "string", "maxLength": 32}, 0, 3),
         "plan": {"type": "string", "maxLength": 64},
         "next": _array(cell, 2, 2),
+        "focus": {"type": "string", "enum": memory.directions(pos.seat, view["players"])},
     }
     offers = _offers(agent)
     play.update(intent.fields(offers))
-    play_help = "plan记打算，next填预想下手起终格，mind记发现。"
+    play_help = "plan记打算，next填预想下手起终格，mind记发现。focus可选，供聊天理解这手方向。"
     if reflection_enabled():
         play["study"] = {"type": "string", "maxLength": 48}
         play_help += "study通常省略，仅在等待时需要额外查棋才填具体问题。"
@@ -302,6 +309,7 @@ def move_tools(pos, menu, agent=None, *, sim=None):
             "plan": orders.private_text(args.get("plan", ""), 64),
             "study": orders.private_text(args.get("study", ""), 48),
             "continuation": args.get("next"),
+            "focus": args.get("focus"),
             "intent": intent.extract(args, offers, orders.private_text),
             "mind": [text for item in args.get("mind", ()) if (text := orders.private_text(item, 32))],
         }
@@ -397,7 +405,7 @@ def move_tools(pos, menu, agent=None, *, sim=None):
             _fields(play, "move", "reason"),
             submit,
             terminal=True,
-            advisory=("plan", "mind", "next", "goal", "concern", "study"),
+            advisory=("plan", "mind", "next", "goal", "concern", "study", "focus"),
         ),
     ]
 
@@ -429,6 +437,14 @@ def move_event(pos, menu, conversation, agent=None, *, sim=None):
             if s in live and s not in pos.friends
         },
     }
+    event.update(facts.public_position(g.view(view, None), pos.seat, table.labels_for(pos.seat)))
+    if "公开夺旗机会" in event or any(e.get("out") or e.get("reveal") for e in view["log"][:4]):
+        event["局势变化"] = "此前目标或承诺可能已失效，以当前局面为准"
+    addressed = [
+        r for r in conversation if 0 <= view["turn"] - r[0] <= len(g.SEATS) and table.ally_mention(r)
+    ]
+    if addressed:
+        event["队友最近点名（步后、原话）"] = [[r[0], r[3]] for r in addressed[-2:]]
     if review := _review(pos, menu):
         event["上次决定与实盘"] = review
     elif view["plan"] or view.get("last_execution"):
@@ -563,6 +579,7 @@ def converse(agent, data, names, send, *, direct, trace):
             "跟熟人开黑，和队友一起输赢。护短，挤兑冲对手。"
             + cue
             + "口语2到10字，半句也行。别复述战报、喊口号或客套反问。"
+            "结合全局输赢和谁还能先动，别把攻防说反。没走的事别打包票，可以拒绝。"
             "只有聊天原话算说过。没帮上忙就认，别抢功。公开场合别报军衔、格号、方位、旗位或计划。"
             "按此刻处境选表情和强度，平时再稳也会慌。delivery用中文简写能听出的情绪变化、语速、气息或重音，"
             "不写台词、人名、棋情、心理。纯表情省略delivery。"

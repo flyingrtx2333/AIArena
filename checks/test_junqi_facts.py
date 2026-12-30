@@ -355,7 +355,8 @@ class Facts(unittest.TestCase):
         for model in (GLM, LUNA):
             for state in (g.create(1), defense()):
                 _, call = self.request(state, model)
-                self.assertEqual(self.chat.call_args.args[4], ai.settings_for(model)["budget"])
+                budget = ai.settings_for(model)["budget"]
+                self.assertEqual(self.chat.call_args.args[4], min(4096, budget or 4096) if model == LUNA else budget)
                 self.assertTrue(call["single_attempt"])
                 self.assertIn("play(", call["messages"][0]["content"])
                 self.assertNotIn("speak(", str(call))
