@@ -84,6 +84,15 @@ def _worker():
     )
 
 
+def _action_value(value):
+    # Only numeric values and type names are safe to relay from a script.
+    if type(value) in (int, float):
+        return str(value)[:32]
+    if type(value) is bool:
+        return "true" if value else "false"
+    return {str: "string", type(None): "null", list: "array"}.get(type(value), "object")
+
+
 def _evaluate(source, prelude_lines=0, view=None):
     try:
         run = subprocess.run(
@@ -144,13 +153,16 @@ def _evaluate(source, prelude_lines=0, view=None):
             raise ScriptError("策略记忆不是有效 JSON") from None
         if not isinstance(memory, dict) or size > 2048:
             raise ScriptError("g.memory 必须为不超过 2048 字节的 JSON 对象")
-    if not isinstance(a, dict) or set(a) != {"move", "aim", "fire"}:
-        raise ScriptError("策略返回了无效指令", "返回值必须仅含整数 move (-1..359)、整数 aim (0..359) 和布尔值 fire")
+    fields = {"move", "aim", "fire"}
+    if not isinstance(a, dict) or set(a) != fields:
+        missing = sorted(fields - set(a)) if isinstance(a, dict) else []
+        issue = "缺少 " + ", ".join(missing) if missing else "字段多余或格式错误"
+        raise ScriptError("策略返回了无效指令", f"{issue}，返回值必须仅含整数 move (-1..359)、整数 aim (0..359) 和布尔值 fire")
     for field, low in (("move", -1), ("aim", 0)):
         if type(a[field]) is not int or not low <= a[field] <= 359:
-            raise ScriptError("策略返回了无效指令", f"返回值 {field} 必须是 {low}..359 的整数")
+            raise ScriptError("策略返回了无效指令", f"返回值 {field} 必须是 {low}..359 的整数，实际为 {_action_value(a[field])}")
     if type(a["fire"]) is not bool:
-        raise ScriptError("策略返回了无效指令", "返回值 fire 必须是布尔值")
+        raise ScriptError("策略返回了无效指令", f"返回值 fire 必须是布尔值，实际为 {_action_value(a['fire'])}")
     if view is not None:
         view["memory"] = memory
     return prompts.direct_action(a)

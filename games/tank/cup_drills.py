@@ -5,9 +5,31 @@ from collections import deque
 
 from games.tank import physics, ricochet
 
-# Pair each map with a single style, then swap seats. Keep the original
-# sparring script for old events and as the aggressive baseline.
-STYLES = (("强攻", 932142), ("防守", 636631), ("反弹", 468516))
+# Fixed interior walls on the standard 12×8 arena. Positions alternate across
+# six different layouts. The tournament stores the actual walls, not just IDs.
+DRILLS = (
+    ("强攻", "开阔地", 932142, ((2, 6, 4, 6), (8, 2, 10, 2))),
+    ("强攻", "窄道", 932143, ((0, 2, 5, 2), (0, 3, 6, 3), (6, 5, 12, 5),
+                            (7, 6, 12, 6), (6, 1, 6, 3), (6, 5, 6, 7))),
+    ("防守", "多掩体", 636631, ((2, 1, 2, 2), (4, 2, 5, 2), (7, 1, 7, 3),
+                              (9, 2, 11, 2), (1, 4, 3, 4), (5, 3, 5, 5),
+                              (7, 4, 8, 4), (9, 4, 9, 6), (3, 5, 3, 7),
+                              (4, 6, 6, 6), (7, 6, 7, 7), (10, 6, 11, 6))),
+    ("防守", "迷宫", 636632, ((3, 0, 3, 4), (0, 5, 2, 5), (2, 5, 2, 7),
+                            (4, 3, 4, 8), (5, 2, 7, 2), (6, 2, 6, 6),
+                            (7, 5, 8, 5), (8, 0, 8, 5), (9, 3, 11, 3),
+                            (9, 4, 9, 7), (10, 5, 12, 5))),
+    ("反弹", "长廊", 468516, ((1, 2, 11, 2), (0, 3, 9, 3), (3, 5, 12, 5),
+                            (1, 6, 11, 6))),
+    ("反弹", "密墙", 468517, ((1, 1, 3, 1), (2, 1, 2, 3), (4, 0, 4, 2),
+                            (5, 1, 7, 1), (8, 1, 8, 3), (9, 1, 11, 1),
+                            (0, 3, 1, 3), (3, 3, 5, 3), (6, 2, 6, 4),
+                            (9, 3, 10, 3), (11, 2, 11, 4), (1, 4, 1, 6),
+                            (2, 5, 3, 5), (4, 4, 4, 6), (5, 5, 7, 5),
+                            (8, 4, 8, 5), (9, 5, 11, 5), (1, 7, 3, 7),
+                            (4, 7, 6, 7), (7, 6, 7, 8), (9, 6, 9, 7),
+                            (10, 6, 10, 7), (10, 7, 12, 7))),
+)
 PARTNERS = {
     "强攻": """
 function decide(g) {
@@ -72,11 +94,14 @@ def _blocked(before, move, start, end, ticks):
 
 
 class Observation:
-    def __init__(self, seat, style, seed):
+    def __init__(self, seat, style, seed, layout=None):
         self.seat = seat
         self.other = "B" if seat == "A" else "A"
         self.style = style
         self.seed = seed
+        self.layout = layout
+        self.diagnostic = ""
+        self.still = self.longest_still = self.blocked = self.longest_blocked = 0
         self.closest = math.inf
         self.quiet = self.longest = self.approach = self.walls = self.evaded = 0
         self.last = deque(maxlen=4 if style else 3)
@@ -104,6 +129,10 @@ class Observation:
         self.approach += _distance(start, target) - _distance(me, target) > .08
         blocked = _blocked(before, move, start, me, after["motion"][-1][0])
         self.walls += blocked
+        self.blocked = self.blocked + 1 if blocked else 0
+        self.longest_blocked = max(self.longest_blocked, self.blocked)
+        self.still = self.still + 1 if _distance(start, me) <= .08 else 0
+        self.longest_still = max(self.longest_still, self.still)
         evaded = me["alive"] and move is not None and _distance(start, me) > 0 and _evaded(before, actions, seat)
         self.evaded += evaded
         flags = ("受墙阻" if blocked else "") + ("避旧弹" if evaded else "")
@@ -123,7 +152,7 @@ class Observation:
         self_hit = ""
         if fault:
             outcome = "执行失败"
-            details.append(f"第{turns+1}回合未能提交有效动作")
+            details.append(f"第{turns+1}回合执行失败，{self.diagnostic or '未能提交有效动作'}")
         for hit in events:
             born, aim = self.fired[hit["shell_id"]]
             own = hit["owner"] == hit["seat"]
@@ -141,16 +170,20 @@ class Observation:
             header = f'{seat}位 {outcome}，{turns}回合，开火{shots}次，移动超过0.08的回合{moved}，{gap}'
             return dict(seat=seat, outcome=outcome, turns=turns, shots=shots,
                         report="；".join([header.rstrip("，"), *details, *self.last]))
-        header = (f'{self.style} · 图#{self.seed} {seat}位 {outcome}，{turns}回合，开火{shots}次，'
+        arena = self.layout or f"图#{self.seed}"
+        rate = f"（{shots/turns:.0%}）" if turns else ""
+        header = (f'{self.style} · {arena} {seat}位 {outcome}，{turns}回合，开火{shots}次{rate}，'
                   f'最长停火{self.longest}回合，移动{moved}，主动接近{self.approach}，'
-                  f'受墙阻{self.walls}，避旧弹{self.evaded}，{gap}')
+                  f'最长停滞{self.longest_still}，受墙阻{self.walls}，最长连续受阻{self.longest_blocked}，'
+                  f'避旧弹{self.evaded}，{gap}')
         report = "；".join([header.rstrip("，"), *details, *self.last])
         return dict(seat=seat, style=self.style, seed=self.seed, outcome=outcome, turns=turns,
                     shots=shots, report=report, moved=moved, approach=self.approach, walls=self.walls,
                     evaded=self.evaded, longest=self.longest,
                     kill=bool(stats.get(seat, {}).get("kill")),
                     suicide=bool(stats.get(self.other, {}).get("self")),
-                    selfHit=self_hit)
+                    selfHit=self_hit, layout=self.layout, longestStill=self.longest_still,
+                    longestBlocked=self.longest_blocked)
 
 
 def feedback(reports):
@@ -170,10 +203,11 @@ def feedback(reports):
         losses = len(reports) - wins - draws - failures
         new_hits = sum(r["selfHit"] == "新弹自伤" for r in reports)
         old_hits = sum(r["selfHit"] == "旧弹自伤" for r in reports)
-        intro = (f'赛前试跑结果。三种本地陪练，各一张图交换出生位。{len(reports)}局'
+        maps = "六张不同地图" if reports[0].get("layout") else "各一张图交换出生位"
+        intro = (f'赛前试跑结果。三种本地陪练，{maps}。{len(reports)}局'
                  f'{wins}胜{draws}平{losses}负，执行失败{failures}。主动击杀{total("kill")}，'
                  f'对手自伤{total("suicide")}，新弹自伤{new_hits}，旧弹自伤{old_hits}。共{turns}回合，'
                  f'开火率{rate("shots")}，有效移动率{rate("moved")}，主动接近率{rate("approach")}。\n'
-                 '移动指位移>0.08，主动接近指相对敌方起点缩短>0.08。受墙阻按实际步数和指令忽略他车估计，'
+                 '移动指位移>0.08，其余计停滞，主动接近指相对敌方起点缩短>0.08。受墙阻按实际步数和指令忽略他车估计，'
                  '避旧弹指移动存活且换成原地会中在途弹，均按回合计。末段记录为回合号、起点、动作和事件。')
     return intro + "每局独立，步数从每回合起点算。\n" + "\n".join(r["report"] for r in reports)

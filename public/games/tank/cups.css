@@ -482,3 +482,25 @@
 .cup-trials[data-trial-count="6"]>div:has(details[open]) .cup-trial-choice { grid-area:1/-2 }
 .cup-trials[data-trial-count="6"] details[open] summary { width:fit-content; max-width:100% }
 .cup-trials[data-trial-count="6"] details[open] .cup-trial-games { column-gap:24px }
+
+.cup-comparison { font-variant-numeric:tabular-nums }
+.cup-comparison td:not(:first-child) span { color:var(--soft) }
+.cup-comparison b, .cup-trials details p b { color:var(--cyan); font-weight:550 }
+.cup-scroll:has(.cup-comparison) + .cup-trials { margin-top:12px }
+.cup-trials details p br + b { display:inline-block; margin-top:6px }
+@media(max-width:680px) {
+  #cup-hall .cup-comparison, .cup-comparison :is(thead,tbody,tr) { display:block }
+  #cup-hall .cup-comparison :is(th,td):first-child {
+    display:block; position:static; max-width:none; height:auto; padding:8px 2px; box-shadow:none;
+  }
+  #cup-hall .cup-comparison th:not(:first-child) { display:none }
+  #cup-hall .cup-comparison tbody tr {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:5px;
+    border-bottom:1px solid var(--line); padding-bottom:10px;
+  }
+  #cup-hall .cup-comparison td { height:auto; border:0; text-align:left; padding:3px 2px }
+  #cup-hall .cup-comparison td:first-child { grid-column:1/-1; padding-bottom:0 }
+  .cup-comparison td[data-label]::before {
+    content:attr(data-label); display:block; color:var(--soft); font-size:.75rem; margin-bottom:3px;
+  }
+}

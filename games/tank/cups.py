@@ -77,7 +77,9 @@ def _turn(frame, scripts, raw, *, observation=None):
         for s, job in jobs.items():
             try:
                 actions[s], memory[s], elapsed[s] = job.result()
-            except program.ScriptError:
+            except program.ScriptError as exc:
+                if observation is not None and s == observation.seat:
+                    observation.diagnostic = exc.diagnostic
                 fault += s
     if fault:
         winner = {"A": "B", "B": "A", "AB": ""}[fault]
@@ -402,10 +404,16 @@ class Cups:
         stage = row[0] if row else None
         if stage in (None, "draft"):
             self._write(cid)
-        elif stage == "testing":
-            trial_count = cup_practice.run(self, cid, pool, _turn, _PARALLEL)
         elif stage == "revising":
             self._write(cid, revising=True)
+            with self.lock, self.db:
+                if not self._running(cid) or self._authors(cid, revising=True):
+                    return
+                if cup_practice.after_revision(self.db, cid):
+                    stage = "retesting"
+                    row = (stage,)
+        if stage in ("testing", "retesting"):
+            trial_count = cup_practice.run(self, cid, pool, _turn, _PARALLEL, retest=stage == "retesting")
         with self.lock, self.db:
             if not self._running(cid):
                 return
@@ -422,15 +430,10 @@ class Cups:
                 self.db.execute("UPDATE tank_cups SET status='failed',error='部分策略未就绪' WHERE id=?", (cid,))
                 return
             if stage is not None and stage != "frozen":
-                # Only a separate owner action can cross each boundary.
-                if stage == "testing" and self.db.execute(
-                        """SELECT 1 FROM cup_trials JOIN cup_players USING(cup,player)
-                           WHERE cup=? AND phase='ready' AND json_array_length(reports)<?""",
-                        (cid, trial_count)).fetchone():
+                if stage in ("testing", "retesting") and cup_practice.incomplete(
+                        self.db, cid, trial_count, retest=stage == "retesting"):
                     return
-                if stage == "revising" and self._authors(cid, revising=True):
-                    return
-                if stage in ("testing", "revising"):
+                if stage in ("testing", "revising", "retesting"):
                     self.db.execute("UPDATE cup_preparation SET stage='review' WHERE cup=?", (cid,))
                 self.db.execute("UPDATE tank_cups SET status='waiting' WHERE id=?", (cid,))
                 return

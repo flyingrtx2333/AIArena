@@ -3,7 +3,7 @@
 import copy
 import unittest
 
-from games.tank import cup_drills, cup_rules, program, ricochet
+from games.tank import cup_drills, cup_practice, cup_rules, program, ricochet
 from tests.tank.test_program import HAS_JS
 
 
@@ -68,6 +68,13 @@ class Reports(unittest.TestCase):
         self.assertEqual((self.obs.walls, self.obs.longest, self.obs.approach), (1, 2, 1))
         self.assertEqual(len(self.obs.last), 4)
 
+    def test_consecutive_stalls_and_wall_contacts_reset_separately(self):
+        for move in (180, 180, 180, 180, 0, None, None, None, 0):
+            self.advance(order(move))
+        r = self.finish()
+        self.assertEqual((r["longestStill"], r["longestBlocked"], r["longest"]), (3, 3, 9))
+        self.assertIn("开火0次（0%）", r["report"])
+
     def test_old_and_new_self_hits_keep_source_turn_and_angle(self):
         cases = []
         for distance, expected in ((.65, "新弹自伤"), (1.65, "旧弹自伤")):
@@ -98,6 +105,27 @@ class Reports(unittest.TestCase):
 
 @unittest.skipUnless(HAS_JS, "Requires the macOS tank sandbox")
 class LocalPartners(unittest.TestCase):
+    def test_all_drills_have_reachable_opponents_and_valid_local_moves(self):
+        for st, seat, style in cup_practice.schedule(cup_practice._openings([], {})):
+            other = "A" if seat == "B" else "B"
+            for side in (seat, other):
+                view = program.check_sandbox()(st, side)
+                with self.subTest(layout=st["drill"], seat=side):
+                    check = """function decide(g) {
+                        return {move:-1,aim:0,fire:Number.isFinite(g.pathDistance(g.me,g.enemy))};
+                    }"""
+                    self.assertTrue(program.execute(check, dict(view))["fire"])
+                    self.assertIn("aim", program.execute(cup_drills.PARTNERS[style], dict(view)))
+
+    def test_action_error_values_are_bounded_and_do_not_echo_strings(self):
+        view = program.check_sandbox()(open_map(), "A")
+        for value, expected in [("19.75", "19.75"), ("361", "361"), ("'secret'", "string")]:
+            with self.assertRaises(program.ScriptError) as raised:
+                program.execute("function decide(g){return {move:0,aim:" + value + ",fire:true}}", dict(view))
+            self.assertIn("aim 必须是 0..359 的整数", raised.exception.diagnostic)
+            self.assertIn(expected, raised.exception.diagnostic)
+            self.assertNotIn("secret", raised.exception.diagnostic)
+
     def test_close_opening_makes_three_different_decisions(self):
         state = open_map()
         state["tanks"]["B"].update(x=5, y=1.5)

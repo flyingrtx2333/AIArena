@@ -20,19 +20,25 @@ CREATE TABLE IF NOT EXISTS cup_trials (
     reports TEXT NOT NULL DEFAULT '[]', revision TEXT NOT NULL DEFAULT '',
     started INTEGER, error TEXT NOT NULL DEFAULT '', PRIMARY KEY(cup,player)
 );
+CREATE TABLE IF NOT EXISTS cup_retests (
+    cup INTEGER NOT NULL, player INTEGER NOT NULL, receipt INTEGER NOT NULL,
+    reports TEXT NOT NULL DEFAULT '[]', started INTEGER, PRIMARY KEY(cup,player)
+);
 """
 
 
 def _openings(seeds, rules):
     excluded = set(map(abs, seeds))
     maps = []
-    for style, seed in cup_drills.STYLES:
+    for i, (style, layout, seed, walls) in enumerate(cup_drills.DRILLS):
         while seed in excluded:
             seed += 1
         excluded.add(seed)
         opening = ricochet.create(seed, "AB", 80)
         opening.update(rules)
-        maps.append(dict(style=style, opening=opening))
+        opening["walls"][4:] = walls
+        opening["drill"] = layout
+        maps.append(dict(style=style, opening=opening, seat="AB"[i % 2]))
     return zlib.compress(json.dumps(maps).encode())
 
 
@@ -43,30 +49,37 @@ def register(db, cid, seeds, rules):
 
 def schedule(blob):
     maps = json.loads(zlib.decompress(blob))
+    if "seat" in maps[0]:
+        return [(m["opening"], m["seat"], m["style"]) for m in maps]
     if "style" not in maps[0]:
         # Original manual cups stored one opening for each seat.
         return [(opening, seat, None) for opening, seat in zip(maps, "AB", strict=True)]
     return [(m["opening"], seat, m["style"]) for m in maps for seat in "AB"]
 
 
+def after_revision(db, cid):
+    """Save the accepted receipts once. Replaying them never invokes an author."""
+    blob = db.execute("SELECT openings FROM cup_preparation WHERE cup=?", (cid,)).fetchone()[0]
+    games = schedule(blob)
+    if "drill" in games[0][0]:
+        db.execute("""INSERT OR IGNORE INTO cup_retests(cup,player,receipt)
+                      SELECT p.cup,p.player,p.receipt FROM cup_players p JOIN cup_trials t USING(cup,player)
+                      WHERE p.cup=? AND p.phase='ready' AND t.revision='changed'""", (cid,))
+        if incomplete(db, cid, len(games), retest=True):
+            db.execute("UPDATE cup_preparation SET stage='retesting' WHERE cup=?", (cid,))
+            return True
+    return False
+
+
 def recover(db):
-    # A draft prepared during rollout can use the new drills without touching
-    # receipts. Once practice starts the stored schedule is immutable.
-    drafts = db.execute("""SELECT cup,seeds,openings FROM cup_preparation JOIN tank_cups ON cup=id
-                           WHERE stage='draft' AND NOT EXISTS
-                           (SELECT 1 FROM cup_trials t WHERE t.cup=tank_cups.id)""").fetchall()
-    for cid, seeds, blob in drafts:
-        opening = json.loads(zlib.decompress(blob))[0]
-        if "style" not in opening:
-            rules = {k: opening[k] for k in ricochet.NEW_RULES if k in opening}
-            db.execute("UPDATE cup_preparation SET openings=?,version=version+1 WHERE cup=?",
-                       (_openings(json.loads(seeds), rules), cid))
     # A crash after a provider received a request must never trigger another send.
     db.execute("""UPDATE cup_trials SET revision='fallback',error='服务重启，保留初稿'
                   WHERE revision IN ('queued','sending')""")
-    db.execute("""UPDATE tank_cups SET status='waiting' WHERE id IN
-                  (SELECT cup FROM cup_preparation WHERE stage='revising')""")
-    db.execute("UPDATE cup_preparation SET stage='review' WHERE stage='revising'")
+    pending = db.execute("SELECT cup FROM cup_preparation WHERE stage='revising'").fetchall()
+    for cid, in pending:
+        if not after_revision(db, cid):
+            db.execute("UPDATE tank_cups SET status='waiting' WHERE id=?", (cid,))
+            db.execute("UPDATE cup_preparation SET stage='review' WHERE cup=?", (cid,))
 
 
 def control(db, cid, body):
@@ -106,7 +119,7 @@ def control(db, cid, body):
 
 def _play(opening, seat, code, step, style=None):
     """Keep the four positional arguments used by supervisors during rollout."""
-    observation = cup_drills.Observation(seat, style, opening["seed"])
+    observation = cup_drills.Observation(seat, style, opening["seed"], opening.get("drill"))
     scripts = {seat: code, observation.other: cup_drills.PARTNERS[style or "强攻"]}
     frame = zlib.compress(json.dumps(opening).encode())
     raw = "{}"
@@ -119,11 +132,19 @@ def _play(opening, seat, code, step, style=None):
             return observation.finish(turn, winner, fault, events, json.loads(raw))
 
 
-def run(cups, cid, pool, step, parallel):
+def incomplete(db, cid, count, *, retest):
+    table = "cup_retests" if retest else "cup_trials"
+    return db.execute(f"""SELECT 1 FROM {table} JOIN cup_players USING(cup,player)
+                          WHERE cup=? AND phase='ready' AND json_array_length(reports)<?""",
+                      (cid, count)).fetchone()
+
+
+def run(cups, cid, pool, step, parallel, *, retest=False):
+    table, receipt = ("cup_retests", "receipt") if retest else ("cup_trials", "draft")
     with cups.lock:
         maps = cups.db.execute("SELECT openings FROM cup_preparation WHERE cup=?", (cid,)).fetchone()[0]
         games = schedule(maps)
-        rows = cups.db.execute("""SELECT player,program,reports FROM cup_trials JOIN calls ON seq=draft
+        rows = cups.db.execute(f"""SELECT player,program,reports FROM {table} JOIN calls ON seq={receipt}
                                   WHERE cup=? ORDER BY player""", (cid,)).fetchall()
     # Each saved report advances only that entrant to its next practice game.
     reports = {i: json.loads(raw) for i, _, raw in rows}
@@ -137,7 +158,7 @@ def run(cups, cid, pool, step, parallel):
                                        (cid, i)).fetchone():
                     continue
                 n = len(reports[i])
-                cups.db.execute("UPDATE cup_trials SET started=coalesce(started,?) WHERE cup=? AND player=?",
+                cups.db.execute(f"UPDATE {table} SET started=coalesce(started,?) WHERE cup=? AND player=?",
                                 (int(time.time()), cid, i))
                 opening, seat, style = games[n]
                 jobs[pool.submit(_play, opening, seat, code, step, style)] = (i, code)
@@ -149,7 +170,7 @@ def run(cups, cid, pool, step, parallel):
             if len(reports[i]) < len(games):
                 todo.append((i, code))
             with cups.lock, cups.db:
-                cups.db.execute("UPDATE cup_trials SET reports=? WHERE cup=? AND player=?",
+                cups.db.execute(f"UPDATE {table} SET reports=? WHERE cup=? AND player=?",
                                 (json.dumps(reports[i], ensure_ascii=False), cid, i))
     return len(games)
 
@@ -159,19 +180,31 @@ def describe(db, cid, players, owner):
     if not row:
         return None
     stage, version, blob = row
-    count = len(schedule(blob))
-    for i, raw, revision, started, error in db.execute(
-            "SELECT player,reports,revision,started,error FROM cup_trials WHERE cup=?", (cid,)):
+    games = schedule(blob)
+    count = len(games)
+
+    def visible(raw):
+        reports = json.loads(raw)
+        if owner:
+            return reports
+        public = ("seat", "style", "layout", "outcome", "turns", "shots")
+        return [{k: r[k] for k in public if k in r} for r in reports]
+
+    for i, raw, revision, started, error, replay, replay_started in db.execute(
+            """SELECT t.player,t.reports,t.revision,t.started,t.error,r.reports,r.started
+               FROM cup_trials t LEFT JOIN cup_retests r USING(cup,player) WHERE t.cup=?""", (cid,)):
         if players[i]["phase"] == "skipped":
             continue
-        reports = json.loads(raw)
-        if not owner:
-            public = ("seat", "style", "outcome", "turns", "shots")
-            reports = [{k: r[k] for k in public if k in r} for r in reports]
-        trial = dict(reports=reports, revision=revision)
+        trial = dict(reports=visible(raw), revision=revision)
         if owner and error:
             trial["error"] = error
-        if started and (revision == "sending" or len(reports) < count):
+        if replay is not None:
+            started = replay_started
+            trial["retest"] = visible(replay)
+        if started and (revision == "sending" or len(trial.get("retest", trial["reports"])) < count):
             trial["elapsed"] = max(0, int(time.time()) - started)
         players[i]["trial"] = trial
-    return dict(stage=stage, version=version, trialCount=count)
+    prep = dict(stage=stage, version=version, trialCount=count)
+    if "drill" in games[0][0]:
+        prep["retest"] = True
+    return prep
