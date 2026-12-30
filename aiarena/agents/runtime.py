@@ -74,6 +74,9 @@ class Tool:
     # Optional annotations may be discarded only by an explicit tool contract.
     # Required arguments, unrecognised keys and other tools stay strict.
     advisory: tuple[str, ...] = ()
+    # Accept legacy annotations only on an opt-in terminal tool. They are
+    # neither advertised to the model nor passed to the handler.
+    ignored: tuple[str, ...] = ()
 
     def spec(self):
         return {
@@ -209,7 +212,14 @@ def _decode(text, native_calls, native, batch):
     return items
 
 
-def _validate(calls, offered):
+# Provider-generated keys can themselves contain private or unbounded text.
+_DIAGNOSTIC_KEYS = frozenset({
+    "mood", "to", "reason", "thought", "text", "move", "plan",
+    "speech", "expression", "delivery", "intensity",
+})
+
+
+def _validate(calls, offered, attempt=None):
     # Validate the complete batch before invoking even the first query.
     for name, args in calls:
         if not isinstance(name, str) or name not in offered:
@@ -231,7 +241,18 @@ def _validate(calls, offered):
             ):
                 nested = args.pop(wrapper)
                 args.update(nested)
-        if args.keys() - fields.keys():
+        extra = args.keys() - fields.keys()
+        if extra and tool.terminal:
+            ignored = extra.intersection(tool.ignored)
+            for key in ignored:
+                del args[key]
+            extra -= ignored
+            if ignored and attempt is not None:
+                attempt["ignored_fields"] = sorted(ignored & _DIAGNOSTIC_KEYS)
+        if extra:
+            if attempt is not None:
+                attempt["extra_fields"] = sorted(extra & _DIAGNOSTIC_KEYS)
+                attempt["unknown_field_count"] = len(extra - _DIAGNOSTIC_KEYS)
             raise Rejected(
                 f"{name}含多余字段。格式 {tool.signature()}", code="extra_field"
             )
@@ -434,7 +455,7 @@ class Agent:
             try:
                 calls = _decode(text, usage.get("_tool_calls"), native, limits.batch)
                 stage = "contract"
-                _validate(calls, offered)
+                _validate(calls, offered, attempt)
                 stage = "execute"
                 if len(calls) > 1:
                     # The tools are read-only on one snapshot. Replay exactly

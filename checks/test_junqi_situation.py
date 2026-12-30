@@ -134,3 +134,85 @@ class Situation(unittest.TestCase):
                 )["分支"][0]["队友新增可攻"]
             ),
         )
+
+    def test_flag_lines_preserve_root_visibility_and_distinguish_survivors(self):
+        st = scenario(
+            {51: "A营长", 46: "B营长", 48: "B团长", 21: "B排长", 111: "A连长"}
+        )
+        st["active"] = "B"
+        field = "走后仍可直接夺旗（按轮序，若局面不变）"
+        for revealed in (False, True):
+            for side in "AD":
+                st["players"][side]["revealed"] = revealed
+            view = memory.project(st, "B", LINEUP["B"])
+            # A unique inference is still hidden. D is an ally and A is an enemy.
+            view["ranks"] = {26: ("旗",), 116: ("旗",), 51: ("排长", "营长", "师长")}
+            v = Variation.start(view)
+            for fn in (v.compare, v.simulate):
+                moved = fn(1, 48, 52)["分支"][0]
+                self.assertIn("南52→西57", moved[field])
+                self.assertEqual("西22→南27" in moved[field], revealed)
+                self.assertEqual("南112→东117" in moved[field], revealed)
+                branches = fn(2, 46, 51)["分支"]
+                self.assertEqual(len(branches), 3)
+                for row in branches:
+                    self.assertEqual(
+                        "南52→西57" in row[field], row["结果"] == "攻亡守留"
+                    )
+        self.assertNotIn(
+            "西57", str(facts.public_position(g.view(st, None), "B", g.NAMES))
+        )
+
+    def test_public_role_is_from_the_speaking_seat(self):
+        st = scenario({51: "A营长"})
+        st["active"] = "C"
+        st["players"]["D"]["alive"] = False
+
+        def position(side):
+            return facts.public_position(g.view(st, None), side, g.NAMES)
+
+        self.assertNotIn("我的处境", position("B"))
+        st["players"]["B"]["revealed"] = True
+        self.assertIn("我自己的旗", str(position("B")["我的处境"]))
+        self.assertIn("队友有机会", str(position("C")["我的处境"]))
+        self.assertNotIn("我的处境", position("D"))
+        st["active"] = "B"
+        self.assertNotIn("我的处境", position("B"))
+
+    def test_chat_compatibility_is_limited_to_speak(self):
+        from aiarena.agents import Agent, Rejected
+
+        def decide(cmd, direct=True):
+            self.trace = []
+            return player.converse(
+                Agent({}, {}),
+                {},
+                {"A": "玩家"},
+                lambda **kw: (json.dumps(cmd), {}),
+                direct=direct,
+                trace=self.trace,
+            )
+
+        line = {"tool": "speak", "to": "玩家", "mood": "不公开", "speech": "听到了"}
+        self.assertEqual(decide(line), {"speech": "听到了"})
+        self.assertEqual(self.trace[0]["ignored_fields"], ["mood", "to"])
+        self.assertEqual(decide(line, direct=False), {"speech": "听到了", "to": "玩家"})
+        self.assertEqual(self.trace[0]["ignored_fields"], ["mood"])
+        for extra in ("move", "plan", "reason", "thought", "text", "私密键"):
+            with self.assertRaises(Rejected):
+                decide({**line, extra: "私密值"})
+            self.assertEqual(self.trace[0]["code"], "extra_field")
+            self.assertEqual(
+                self.trace[0]["extra_fields"], [] if extra == "私密键" else [extra]
+            )
+            self.assertEqual(
+                self.trace[0]["unknown_field_count"], int(extra == "私密键")
+            )
+            self.assertNotIn("私密", str(self.trace))
+        for bad in (
+            {"tool": "silent", "to": ""},
+            {"tool": "speak", "mood": "怒"},
+            {"tool": "speak", "speech": 42},
+        ):
+            with self.assertRaises(Rejected):
+                decide(bad)

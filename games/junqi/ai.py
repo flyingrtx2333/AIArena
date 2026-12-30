@@ -138,11 +138,7 @@ def board_caption(src, dst, pos):
 
 
 MOVE_SECONDS = 75
-_LOW_QUERY = {
-    "openai|gpt-6-luna",
-    "flyingrtx|workbuddy_4080:kimi-k3.2-flash",
-    "flyingrtx|workbuddy_4080:minimax-m3.1-flash",
-}
+_LOW_QUERY = {"flyingrtx|workbuddy_4080:kimi-k3.2-flash"}
 
 
 def _submit(row, position, menu, *, agent, conversation, native, publish, on_effort):

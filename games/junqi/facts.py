@@ -273,6 +273,18 @@ def public_position(view, seat, names):
                 end = "，夺下即胜" if sum(s in g.team(defender) for s in live) == 1 else ""
                 when = "若盘面不变轮到时" if index else "本手"
                 threats.append(f"{names[side]}{when}可夺{names[defender]}已亮的旗，{timing}{end}")
+                if not before and seat in live:
+                    if defender == seat:
+                        role = "危险的是我自己的旗，对手出手前我方已不能再动"
+                    elif defender in g.team(seat):
+                        role = "危险的是队友的旗，对手出手前我方已不能再动"
+                    elif side == seat:
+                        role = "我有机会夺旗，对方来不及再动"
+                    elif side in g.team(seat):
+                        role = "队友有机会夺旗，对方来不及再动"
+                    else:
+                        continue
+                    data.setdefault("我的处境", []).append(role)
     if threats:
         data["公开夺旗机会"] = threats
     return data

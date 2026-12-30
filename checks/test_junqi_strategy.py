@@ -58,7 +58,7 @@ class Strategy(unittest.TestCase):
         )
 
     @patch.object(connections, "game_options", lambda: {}, create=True)
-    def test_luna_initial_round_can_submit_with_query_settings(self):
+    def test_luna_initial_round_keeps_provider_defaults(self):
         state = g.create(0)
         with patch(
             "aiarena.models.connections.call",
@@ -67,11 +67,9 @@ class Strategy(unittest.TestCase):
             row = ai.decide_turn(state, {"models": MODELS})["A"]
         send.assert_called_once()
         payload = send.call_args.args[2]
-        self.assertEqual(set(payload), {"model", "messages", "max_completion_tokens", "reasoning_effort"})
-        self.assertEqual(payload["max_completion_tokens"], 4096)
-        self.assertEqual(payload["reasoning_effort"], "low")
+        self.assertEqual(set(payload), {"model", "messages"})
         self.assertEqual(row["requests"][0]["method"], "json")
-        self.assertEqual(row["requests"][0]["effort"], "low")
+        self.assertEqual(row["requests"][0]["effort"], "auto")
         self.assertEqual(
             tuple(row["action"]), ai.menu_for(g.view(state, "A"))["12"][:2]
         )
@@ -98,10 +96,7 @@ class Strategy(unittest.TestCase):
                     body = send.call_args.args[2]
                     limit = "max_completion_tokens" if model.startswith("openai|") else "max_tokens"
                     self.assertEqual(body[limit], 2048)
-                    if model == "openai|gpt-6-luna":
-                        self.assertEqual(body["reasoning_effort"], "low")
-                    else:
-                        self.assertFalse(set(body) - {"model", "messages", limit, "provider"})
+                    self.assertFalse(set(body) - {"model", "messages", limit, "provider"})
                 self.assertEqual(send.call_count, 2)
 
     def test_incomplete_or_filtered_orders_never_land(self):

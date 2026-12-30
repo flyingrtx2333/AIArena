@@ -53,6 +53,9 @@ class Variation:
     active: str
     left: int
     quiet: int
+    # Freeze visibility at the root. A singleton inferred rank or an assumed
+    # future move must never turn an opponent's hidden flag into a public one.
+    visible_flags: frozenset[int] = frozenset()
 
     @classmethod
     def start(cls, view):
@@ -66,6 +69,11 @@ class Variation:
             view["active"],
             view["max_turns"] - view["turn"],
             view["quiet"],
+            frozenset(
+                i for i in g.HQ
+                if (piece := view["board"][i])[1:] == "旗"
+                and (piece[0] == view["active"] or view["players"][piece[0]]["revealed"])
+            ),
         )
 
     def _routes(self, *, active):
@@ -208,7 +216,7 @@ class Variation:
             seat = g.SEATS[(g.SEATS.index(self.active) + offset) % 4]
             if seat not in live:
                 continue
-            nxt = Variation(pieces, live, seat, self.left - 1, quiet)
+            nxt = Variation(pieces, live, seat, self.left - 1, quiet, self.visible_flags)
             if nxt.active_routes:
                 if quiet >= 70 or self.left <= 1:
                     return None, "和棋"
@@ -325,6 +333,25 @@ class Variation:
         if changed:
             result["队友通行条件变化"] = {"原": self.exchanges(changed), "现": nxt.exchanges(changed)}
 
+    @cached_property
+    def flag_lines(self):
+        """Visible captures, including unchanged lines beyond the next army."""
+        if not self.visible_flags:
+            return []
+        start = self.live.index(self.active)
+        order = self.live[start:] + self.live[:start]
+        paths = sorted((a, b) for a, b in self.contacts if b in self.visible_flags)
+        return [
+            f"{g.NAMES[actor]}{a + 1}→{g.NAMES[self.pieces[b].side]}{b + 1}"
+            for actor in order[:self.left]
+            for a, b in paths
+            if self.pieces[b].ranks == ("旗",) and self.pieces[a].side == actor
+        ]
+
+    def _flag_status(self, nxt, result):
+        if self.flag_lines or nxt.flag_lines:
+            result["走后仍可直接夺旗（按轮序，若局面不变）"] = nxt.flag_lines or "无"
+
     def compare(self, number, src, dst):
         """One independent candidate. All branches start from the same view."""
         side = self.active
@@ -346,6 +373,7 @@ class Variation:
             item["分支"].append(outcome)
             if not nxt:
                 continue
+            self._flag_status(nxt, outcome)
             self._ally_changes(nxt, outcome)
             after = {(a, b) for a, b in nxt.risks if nxt.pieces[b].side in friends}
             if dst in nxt.pieces and nxt.pieces[dst].side == side:
@@ -390,6 +418,7 @@ class Variation:
         result = []
         for nxt, event in self.step(src, dst):
             if nxt:
+                self._flag_status(nxt, event)
                 self._ally_changes(nxt, event)
                 event["下家可攻含未变线路"] = nxt.attacks(nxt.active)
                 event["其余军的落点交战线"] = nxt.exchanges(
