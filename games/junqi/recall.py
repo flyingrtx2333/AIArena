@@ -6,7 +6,7 @@ from aiarena.cast import expressions
 from games.junqi import engine as g
 from games.junqi import memory, persona, table
 
-HELP = re.compile(r"求救|救|支援|帮|接应|配合|掩护|撑不住|顶不住|快来|回防|联手|夹击")
+HELP = re.compile(r"救|支援|帮|搭把手|接应|配合|掩护|撑不住|顶不住|快来|回防|联手|夹击")
 PLAN = re.compile(
     r"怎么[打走下办防救攻]|咋[打走下办]|打谁|打哪|能打|该不该|要不要|思路|计划|打算|建议|为啥|为什么|你说好"
 )
@@ -17,6 +17,12 @@ PIECE = re.compile(r"这[个颗枚子]|那[个颗枚子]|多大|什么子|是啥
 FOLLOW = re.compile(
     r"然后呢|还有呢|后来呢|所以呢|哪[个颗枚]|你说的|真的吗|怎么说|接着说|凭啥|为啥|为什么|刚才|之前|上次|还记得|说好"
 )
+
+
+def action_request(line, target):
+    """Use the same topic classification for routing and evidence retrieval."""
+    words = line.get("quip", "")
+    return bool(target and line.get("to") == target and (HELP.search(words) or PLAN.search(words)))
 
 
 def key(line):
@@ -234,7 +240,7 @@ def recent_encounter(state, seat, sender, models):
     return None
 
 
-def direct(state, seat, models, names, question, history):
+def direct(state, seat, models, names, question, history, *, settled=False):
     sender = question["seat"]
     ally = sender in g.team(seat)
     raw_names = names
@@ -263,9 +269,10 @@ def direct(state, seat, models, names, question, history):
         data["心情"] = social["mood"]
     if not (intel or link or PIECE.search(topic) or FOLLOW.search(topic)):
         e = recent_encounter(state, seat, sender, models)
-        if e and e["turn"] < state["turn"]:
-            if result := persona.past_result(e, seat, raw_names, state.get("_journal", ())):
-                data["此前交锋"] = persona.recalled(result, seat, raw_names)
+        if e and e["turn"] < state["turn"] and (
+            result := persona.past_result(e, seat, raw_names, state.get("_journal", ()))
+        ):
+            data["此前交锋"] = persona.recalled(result, seat, raw_names)
         return data
 
     view = memory.project(state, seat, models[seat])
@@ -277,7 +284,7 @@ def direct(state, seat, models, names, question, history):
             else names[link["side"]] + "的那枚已离场或记录不全，别认成后来占格的子"
         )
     if intel:
-        _board(data, view, seat, names, asking and ally)
+        _board(data, view, seat, names, asking and ally and not settled)
     rows = [
         r
         for r in view["journal"]

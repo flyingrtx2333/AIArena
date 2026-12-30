@@ -9,16 +9,38 @@ from contextvars import ContextVar
 from aiarena.models import connections, model_names, router_pricing, usage_audit
 
 _target = ContextVar("junqi_usage", default=None)
+_ticket = ContextVar("junqi_ticket", default=None)
 
 
 @contextmanager
 def scope(service, room, seat, phase, turn):
     key = room.get("matchTag")
     binding = _target.set((service, key, seat, phase, turn, room["id"]) if key else None)
+    ticket = _ticket.set(room.get("ticket"))
     try:
         yield
     finally:
         _target.reset(binding)
+        _ticket.reset(ticket)
+
+
+def turn_conversation(assignment):
+    """Refresh only settled public dialogue between two queries on one turn."""
+    from aiarena.rooms.state import _desk
+    from games.junqi import table
+
+    target = _target.get()
+    if not target:
+        return []
+    service, key, seat, _, turn, rid = target
+    with service.lock:
+        live = service._load(rid)
+        if (not live or live.get("matchTag") != key or live.get("ticket") != _ticket.get()
+                or live["phase"] != "playing" or live["paused"]
+                or live["state"]["turn"] + 1 != turn or live["state"]["active"] != seat
+                or _desk(live).get(seat) != assignment):
+            raise ValueError("走棋事件已失效")
+        return table.at_turn(live["state"])
 
 
 def reaction(fn, seat, *args, **kwargs):

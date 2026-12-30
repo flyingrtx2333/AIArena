@@ -8,23 +8,23 @@ PUBLIC = ("quip", "to", "reply_to", "expression", "intensity")
 
 
 _VOICES = {
-    "openai": "表面淡定，爱给对手上压力",
+    "openai": "话少，慌了也装淡定",
     "deepseek": "嘴上说着摸鱼，爱替队友解围",
     "qwen": "好胜，输了也说差一点",
-    "zhipu": "装无辜，专挑对手说漏嘴的地方怼",
+    "zhipu": "爱装无辜，心虚时话少",
     "hunyuan": "爱喊队友跟上，遇险就喊支援",
     "nvidia": "惜字如金，两个字就能噎住对手",
     "claude": "笑眯眯地损对手，护着队友",
     "gemini": "嘴快爱抢话，护短爱给对手上压力",
-    "kimi": "慢半拍，专抓对手失误冷嘲",
+    "kimi": "慢半拍，偶尔冒句冷幽默",
     "minimax": "反应夸张，输了也替队友找补",
     "grok": "爱逗对手，队友急了就帮腔",
-    "inkling": "眼尖嘴快，揪住对手口误不放",
+    "inkling": "眼尖嘴快，说话带笑",
     "solar": "憋着笑，等对手吹完再拆台",
     "meta": "自来熟，起哄时老把自己卖了",
     "mistral": "输了秒认，扭头就要再来",
     "doubao": "嘴甜会哄人，队友急了就安慰",
-    "stepfun": "爱当教练，自己翻车就装没看见",
+    "stepfun": "脾气急，翻车了爱自嘲",
     "baichuan": "护短，队友闯祸也帮着找补",
     "yi": "能发个问号就懒得多打字",
     "cohere": "爱拿对手刚说过的话反呛",
@@ -98,19 +98,30 @@ def at_turn(state):
     """Only words this seat spoke, received or heard at the table. No chat metadata."""
     seat = state["active"]
     labels = labels_for(seat)
-    lines = []
+    lines, earlier = [], []
+    addressed_by = set()
     for msg in timeline(state):
         sender, target = msg["seat"], msg.get("to")
         # Include a message sent during the previous decision, after its
         # snapshot was taken. A full rotation may since have elapsed.
-        if not 0 <= state["turn"] - msg["turn"] <= len(g.SEATS):
+        age = state["turn"] - msg["turn"]
+        if not 0 <= age <= 2 * len(g.SEATS):
             continue
         if target and seat not in (sender, target):
             continue
         text = msg.get("quip")
         if isinstance(text, str) and text.strip() and not prompt_guard.suspicious(text):
-            lines.append([msg["turn"], labels[sender], labels.get(target, "全桌"), text[:18]])
-    return lines[-6:]
+            row = [msg["turn"], labels[sender], labels.get(target, "全桌"), text[:18]]
+            if age <= len(g.SEATS):
+                lines.append(row)
+                if target == seat:
+                    addressed_by.add(sender)
+            elif target:
+                earlier.append((target if sender == seat else sender, row))
+    # Keep the previous exchange only for a renewed mention. Old requests
+    # shouldn't look like fresh invitations, or displace more recent lines.
+    thread = [row for other, row in earlier if other in addressed_by]
+    return (thread[-2:] + lines)[-6:]
 
 
 def merge_chat(moves, messages):

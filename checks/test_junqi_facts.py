@@ -90,6 +90,8 @@ class Facts(unittest.TestCase):
             self.assertEqual(messages, retry["messages"][:-1])
             self.assertEqual(retry["messages"][-1]["role"], "user")
             self.assertLess(len(retry["messages"][-1]["content"]), 50)
+            self.assertIn(f"1到{sum(map(len, g.moves(state).values()))}", retry["messages"][-1]["content"])
+            self.assertIn("不加引号", retry["messages"][-1]["content"])
             prefixes.add(messages[0]["content"].encode())
             data = json.loads(messages[1]["content"])
             self.assertEqual(data["本军"], g.NAMES[seat])
@@ -177,7 +179,7 @@ class Facts(unittest.TestCase):
             [4, "C", 121, 124, "", "行军"],
         ])
         first, speech, last = facts.recent(view, [[2, "我西", "全桌", "怎么样"]])
-        self.assertEqual(first["地点"], "中央")
+        self.assertEqual(first["地点"], "中央接北")
         self.assertEqual(set(speech), {"步", "发言"})
         self.assertNotIn("行动子上次出现步", last)
 
@@ -193,7 +195,7 @@ class Facts(unittest.TestCase):
             _, request = self.request(state)
             data = json.loads(request["messages"][1]["content"])
             self.assertEqual(data["四军"]["西"], "已出局(第139步)")
-            self.assertEqual(data["四军"]["南"], "余3子，已亮旗")
+            self.assertEqual(data["四军"]["南"], "余3子，司令阵亡，已亮旗")
             self.assertEqual(data["四军"]["东"], "余3子")
             self.assertEqual(
                 data["时间线"],
@@ -227,8 +229,8 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             data["敌方当前一步可攻"],
             [
-                {"敌": "南", "起": 112, "目标": 113, "目标子": "东·工兵", "我方守子结果": "同灭或败", "仍可攻": [114, 115]},
-                {"敌": "南", "起": 112, "目标": 117, "目标子": "东旗"},
+                {"敌": "南", "起": 112, "目标": 113, "目标子": "东·工兵", "我方守子结果": "同灭或败", "路径": "112→113", "仍可攻": [114, 115]},
+                {"敌": "南", "起": 112, "目标": 117, "目标子": "东旗", "我方守子结果": "东旗被夺，东军出局", "路径": "112→117"},
             ],
         )
         state["board"][111] = "A师长"
@@ -251,14 +253,22 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             [(r["起"], r["目标"], r["目标子"]) for r in data["敌方当前一步可攻"]],
             [
+                (52, 53, "西·队友子"),
                 (52, 57, "西候选旗位"),
+                (54, 53, "西·队友子"),
                 (54, 59, "西候选旗位"),
+                (58, 53, "西·队友子"),
                 (58, 57, "西候选旗位"),
                 (58, 59, "西候选旗位"),
             ],
         )
         state["board"][56], state["board"][58] = "B连长", "B旗"
         self.assertEqual(briefing(state), data)
+        for row in data["敌方当前一步可攻"]:
+            if row["目标"] == 53:
+                self.assertNotIn("我方守子结果", row)
+            else:
+                self.assertEqual(row["我方守子结果"], "若此处是旗，西军出局")
         state["players"]["B"]["revealed"] = True
         known = briefing(state)
         self.assertEqual(
@@ -266,14 +276,48 @@ class Facts(unittest.TestCase):
             [{"军": "西", "位置": 59, "相邻格": [54, 58, 60]}],
         )
         self.assertEqual(
-            known["敌方当前一步可攻"],
+            [r for r in known["敌方当前一步可攻"] if "我方守子结果" in r],
             [
-                {"敌": "南", "起": 54, "目标": 59, "目标子": "西旗"},
-                {"敌": "北", "起": 58, "目标": 59, "目标子": "西旗"},
+                {"敌": "南", "起": 54, "目标": 59, "目标子": "西旗", "我方守子结果": "西旗被夺，西军出局", "路径": "54→59"},
+                {"敌": "北", "起": 58, "目标": 59, "目标子": "西旗", "我方守子结果": "西旗被夺，西军出局", "路径": "58→59"},
             ],
         )
         state["players"]["B"]["alive"] = False
         self.assertEqual(briefing(state)["敌方当前一步可攻"], [])
+
+    def test_interposing_for_a_teammate_shows_the_line_but_not_their_rank(self):
+        st = scenario({0: "", 30: "", 60: "", 90: "", 16: "A旅长", 20: "C连长", 10: "B旅长"})
+        data = briefing(st)
+        self.assertEqual(data["敌方当前一步可攻"], [
+            {"敌": "西", "起": 11, "目标": 21, "目标子": "北·队友子", "路径": "11→16→21"}
+        ])
+        blocks = [s for s in data["合法行动"]["旅长17"].values() if "西11原能攻北·队友子21" in s]
+        self.assertEqual(len(blocks), 1)
+        self.assertTrue(blocks[0].startswith("17→16"))
+        self.assertIn("现改攻南·旅长16", blocks[0])
+        self.assertIn("与原目标互攻，对方先走：西11", blocks[0])
+        st["board"][20] = "C司令"
+        self.assertEqual(briefing(st), data)
+
+    def test_a_possible_mine_only_creates_conditional_threats(self):
+        st = scenario({0: "", 30: "", 60: "", 90: "", 19: "A工兵", 63: "C工兵", 110: "D地雷"})
+        st["active"] = "C"
+        data = briefing(st)
+        line, = data["敌方当前一步可攻"]
+        self.assertEqual((line["起"], line["目标"]), (111, 20))
+        self.assertIn("未排除地雷", line["前提"])
+        block = next(m for m in data["合法行动"]["工兵64"].values() if m.startswith("64→96"))
+        self.assertIn("东111[若能动]原能攻南·队友子20，现改攻北·工兵96", block)
+        self.assertIn("与原目标互攻，对方先走：东111[若能动]", block)
+        st["board"][110] = "D旅长"
+        self.assertEqual(briefing(st), data)
+        view = memory.project(st, "C", LUNA)
+        for ranks in (("地雷",), ("营长", "旅长")):
+            view["ranks"] = {110: ranks}
+            pos = Board(view)
+            known = json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
+            self.assertEqual(len(known["敌方当前一步可攻"]), int("地雷" not in ranks))
+            self.assertNotIn("若能动", str(known))
 
     def test_incoming_outcomes_follow_the_engine_and_only_mobile_attackers(self):
         labels = {1: "必败", 0: "同灭", -1: "必胜"}
@@ -343,8 +387,8 @@ class Facts(unittest.TestCase):
         self.assertEqual(
             data["敌方当前一步可攻"],
             [
-                {"敌": "西", "起": 11, "目标": 6, "目标子": "南·旅长", "我方守子结果": "胜或同灭或败", "仍可攻": [1, 35, 40, 45, 50, 65, 70, 75, 80, 85, 121, 124, 127]},
-                {"敌": "西", "起": 11, "目标": 16, "目标子": "南·工兵", "我方守子结果": "同灭或败", "仍可攻": []},
+                {"敌": "西", "起": 11, "目标": 6, "目标子": "南·旅长", "我方守子结果": "胜或同灭或败", "路径": "11→6", "仍可攻": [1, 35, 40, 45, 50, 65, 70, 75, 80, 85, 121, 124, 127]},
+                {"敌": "西", "起": 11, "目标": 16, "目标子": "南·工兵", "我方守子结果": "同灭或败", "路径": "11→16", "仍可攻": []},
             ],
         )
 
@@ -355,13 +399,58 @@ class Facts(unittest.TestCase):
         })
         st.update(active="B", turn=17)
         data = briefing(st)
-        self.assertIn(
-            "36→1（落点可被南11、北75攻，挡住南11→西·司令40，新通北75→西·炸弹41）",
-            data["合法行动"]["工兵36"].values(),
-        )
+        line = next(x for x in data["合法行动"]["工兵36"].values() if x.startswith("36→1（"))
+        self.assertIn("南11原能攻西·司令40[胜或同灭[对方是司令或炸弹]]，现改攻西·工兵1", line)
+        self.assertIn("北75原能攻西·工兵36", line)
+        self.assertIn("现改攻西·工兵1[同灭[对方是工兵或炸弹]或败]、西·炸弹41[同灭]", line)
+        self.assertIn("与原目标互攻，对方先走：南11、北75，下轮可攻目标不变", line)
         self.assertIn("40→11胜或同灭", data["合法行动"]["司令40"].values())
         st["board"][10] = "A排长"
         self.assertEqual(briefing(st), data)
+
+    def test_leaving_camp_compares_each_attacker_using_only_public_candidates(self):
+        st = scenario({106: "D司令", 110: "D地雷", 9: "A炸弹", 54: "A旅长",
+                       90: "", 0: "", 30: "", 60: ""})
+        st.update(active="D", turn=23)
+        view = memory.project(st, "D", GLM)
+        view["ranks"] = {9: ("营长", "炸弹"), 54: ("旅长", "军长")}
+        pos = Board(view)
+        data = json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
+        self.assertIn("107东", data["行营内免攻"])
+        line = data["合法行动"]["司令107"][str(number(pos, 107, 106))]
+        self.assertIn("南10原能攻东·地雷111[胜或同灭[对方是炸弹]]，现改攻东·司令106[胜或同灭[对方是炸弹]]", line)
+        self.assertIn("南55原能攻东·地雷111[必胜]，现改攻东·司令106[必胜]", line)
+        self.assertIn("新增互攻，对方先走：南10、南55", line)
+        self.assertFalse(data.get("交战范围内敌子实际移动"))
+
+    def test_a_one_way_target_does_not_make_the_landing_square_safe(self):
+        st = scenario({0: "", 30: "", 60: "", 90: "", 41: "A旅长", 50: "B地雷", 35: "D团长"})
+        pos = Board(memory.project(st, "A", GLM))
+        pos.enemy[50] = ("地雷",)
+        data = json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
+        line = data["合法行动"]["旅长42"][str(number(pos, 42, 41))]
+        self.assertIn("下轮新增单向可攻西51", line)
+        self.assertIn("新增互攻，对方先走：东36", line)
+        self.assertNotIn("对方先走：西51", line)
+
+    def test_opening_a_line_does_not_move_the_piece_behind_it(self):
+        st = scenario({90: "", 0: "", 30: "", 60: "C军长", 75: "C排长", 94: "D师长"})
+        st["active"] = "C"
+        after, _ = g.step(st, {"C": [60, 66]})
+        data = briefing(after)
+        self.assertTrue(data["交战范围内敌子实际移动"]["北76"].startswith("开局至今未动，候选"))
+        self.assertEqual(data["本军当前一步可攻"]["师长95"], "北76")
+        self.assertIn("76→71→66→61→95", [r["路径"] for r in data["敌方当前一步可攻"]])
+
+    def test_junctions_name_the_connected_seats_even_in_a_rotated_view(self):
+        for seat in g.SEATS:
+            st = scenario({124: seat + "工兵"})
+            st["active"] = seat
+            moves = briefing(st)["合法行动"]["工兵125"].values()
+            for dst, side in ((124, "西"), (126, "东"), (122, "北"), (128, "南")):
+                self.assertTrue(any(x.startswith(f"125→{dst}（中央接{side}）") for x in moves))
+        self.assertEqual(facts._junction(124), "正中央")
+        self.assertEqual(set(facts._junction(120).removeprefix("中央接").split("、")), {"北", "西"})
 
     def test_static_topology_matches_referee(self):
         for key in ("rails", "curves"):

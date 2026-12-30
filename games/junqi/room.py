@@ -111,7 +111,7 @@ def bot(state, task, models, *, correction=False, allow_assist=True):
         )
         return row["action"], row
     row = ai.decide_turn(state, {"models": lineup}, correction=correction, allow_assist=allow_assist)[seat]
-    if row["failed"] and not allow_assist:
+    if row["failed"] and (not allow_assist or row.get("agent")):
         return None, row
     answer = {"move": row["action"], "order": memory.order(row)}
     if row.get("reaction"):

@@ -8,9 +8,9 @@ from aiarena.cast import expressions
 from aiarena.models import prompt_guard
 from aiarena.rooms.state import _desk, _hash, _models
 from games.junqi import engine as g
-from games.junqi import marks, social, table
+from games.junqi import marks, player, social, table
 from games.junqi.dialogue import dialogue
-from games.junqi.recall import key
+from games.junqi.recall import action_request, key
 
 MERGE_SECONDS = 1.5
 COOLDOWN = 6
@@ -124,7 +124,13 @@ def send(room, seat, body):
         for s, _ in jobs:
             limits["ai" + s] = now
         limits["calls"] = limits.get("calls", 0) + len(jobs)
-        room["_after_commit"] = partial(_replies, jobs, st["_talk"][-1]["id"], now)
+        message_id = st["_talk"][-1]["id"]
+        if player.enabled(st) and action_request(line, st["active"]):
+            # The actor sees the request in its timeline. Spend the existing
+            # reply slot only when the corresponding move has actually landed.
+            limits["on_move"] = [st["turn"], message_id, models[target]]
+        else:
+            room["_after_commit"] = partial(_replies, jobs, message_id, now)
 
 
 def _answer(st, models, target, question):
@@ -133,7 +139,8 @@ def _answer(st, models, target, question):
     sender = question["seat"]
     recent = table.timeline(st)
     data = social.direct_context(st, target, models, names, question, recent)
-    cmd, cost = social.request(models[target], data, {}, direct=True)
+    options = {"agent": player.snapshot(st, target, models)} if player.enabled(st) else {}
+    cmd, cost = social.request(models[target], data, {}, direct=True, **options)
     line = social.public_face(cmd, st, target)
     if line:
         line["intensity"] = 1

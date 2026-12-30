@@ -117,6 +117,11 @@ class JunqiManager(ArcadeManager):
         decisions = ai.decide_turn(state, config, **callbacks)
         row = decisions[seat]
         failure = row.get("failure_kind")
+        if row.get("agent") and row.get("failed"):
+            # The agent has exhausted this event. Let _collect_turn archive
+            # its receipts and pause without fabricating a move or a caption.
+            row.update(action=None, thought="")
+            return decisions
         # A failed transport is not a bad move. Allow one full retry with
         # the same player, only while running, and keep the failed attempt.
         if row.get("backoff"):
@@ -124,7 +129,7 @@ class JunqiManager(ArcadeManager):
             # Yield outside the scheduler lock and recheck pause before retry.
             time.sleep(row["backoff"])
         # One retry. Invalid submissions get a short correction on the same board.
-        if failure in ("empty", "invalid", "service") and self._retry(
+        if not row.get("agent") and failure in ("empty", "invalid", "service") and self._retry(
             seat, row, state["turn"] + 1
         ):
             callbacks.update(correction=failure != "service", native=False)
@@ -174,6 +179,10 @@ class JunqiManager(ArcadeManager):
         return actions, decisions
 
     def _record_call(self, mid, turn, s, d):
+        if d.get("agent"):
+            for attempt in d["attempts"]:
+                self._record_call(mid, turn, s, attempt)
+            d = dict(d, requests=d["requests"][-1:])
         if not d.get("only_social"):
             super()._record_call(mid, turn, s, d)
             if d.get("requests"):

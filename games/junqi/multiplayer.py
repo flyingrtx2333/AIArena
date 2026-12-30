@@ -14,7 +14,17 @@ from aiarena.rooms.state import (
     _settle,
     _tasks,
 )
-from games.junqi import chat, deployment, engine, marks, memory, room_usage, social
+from games.junqi import (
+    chat,
+    deployment,
+    engine,
+    marks,
+    memory,
+    player,
+    room_usage,
+    social,
+    thinking,
+)
 from games.junqi import room as junqi
 
 wave_fields = ("deployments",)
@@ -28,7 +38,7 @@ def bot(service, room, task, models, **options):
     deploying = kind == "deploy"
     with room_usage.scope(service, room, seat, "布阵" if deploying else "行军",
                           0 if deploying else room["state"]["turn"] + 1):
-        if room.get("charge") and not deploying:
+        if (room.get("charge") or player.enabled(room["state"])) and not deploying:
             options["allow_assist"] = False
         return junqi.bot(room["state"], task, models, **options)
 
@@ -69,7 +79,7 @@ def decide_turn(service, room, task, models):
 
 def _decide_turn(service, room, task, models):
     answer, row = service._bot(room, task, models)
-    if row and row.get("failure_kind") in junqi.retryable:
+    if row and not row.get("agent") and row.get("failure_kind") in junqi.retryable:
         # A reset during the first request must not incur a retry.
         with service.lock:
             latest = service._load(room["id"])
@@ -95,7 +105,7 @@ def _decide_turn(service, room, task, models):
     reason = junqi.pause_reason(room["state"], task[0], row["failure_kind"])
     if reason:
         raise _RoomPause(reason)
-    if room.get("charge"):
+    if room.get("charge") or row.get("agent"):
         raise _RoomPause(junqi.positions[task[0]] + "未能完成决策，已暂停。恢复后由原模型重试")
 
     def mark_assisted(latest):
@@ -161,6 +171,8 @@ def begin(room):
     # Local formations are already on the initial board. No worker or
     # extra poll is needed for them.
     models = _desk(room)
+    if any("|" in model for model in models.values()):
+        room["state"]["_agent"] = True
     for slot, task in _tasks(room).items():
         if models.get(slot) == "local":
             room["answers"][slot], _ = junqi.bot(room["state"], task, models)
@@ -209,12 +221,21 @@ def resolve_wave(room, performance):
     if state["result"]:
         room["junqi_reaction"] = "finish"
         return None
-    if event["enemy"] or event.get("report", {}).get("quip") or social.candidates(state, models)[0]:
+    if (event["enemy"] or event.get("report", {}).get("quip")
+            or social.action_question(state, models) or social.candidates(state, models)[0]):
         if social.deciding(state, models):
             room["junqi_listen"] = True
         else:
             room["_after_commit"] = _react
+    if thinking.enabled(room) and thinking.candidate(state) in models:
+        room["_after_commit"] = _react_and_think if room.get("_after_commit") else thinking.background
     return state
+
+
+def _react_and_think(service, room):
+    with service.lock:
+        service._spawn(thinking.background, service, room)
+    _react(service, room)
 
 
 def _react(service, room):

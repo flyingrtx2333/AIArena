@@ -1,0 +1,312 @@
+"""Referee queries over a masked position, without any real hidden pieces.
+
+Ranks are local domains, not samples or probabilities. They travel with each
+survivor and narrow on movement and combat. Joint army counts are not searched.
+"""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from functools import cached_property
+
+from aiarena.agents import Rejected
+from games.junqi import engine as g
+from games.junqi import facts
+from games.junqi.tactics import possible
+
+STILL = {"旗", "地雷"}
+RESULTS = {1: "攻留守亡", -1: "攻亡守留", 0: "同灭"}
+
+
+@dataclass(frozen=True)
+class Piece:
+    side: str
+    ranks: tuple
+    tag: str = ""
+
+    @property
+    def label(self):
+        return (
+            g.NAMES[self.side]
+            + (self.ranks[0] if len(self.ranks) == 1 else "暗子")
+            + self.tag
+        )
+
+
+def _combat(ranks, target):
+    groups = defaultdict(set)
+    for a in ranks:
+        for b in target.ranks:
+            result = g.duel(a, b)
+            groups[result, b == "旗"].add(a if result > 0 else b)
+    return groups
+
+
+def _outcome(result, flag):
+    return RESULTS[result] + ("且夺旗" if flag else "")
+
+
+@dataclass(frozen=True)
+class Variation:
+    pieces: dict
+    live: str
+    active: str
+    left: int
+    quiet: int
+
+    @classmethod
+    def start(cls, view):
+        return cls(
+            {
+                i: Piece(p[0], possible(view, i), view.get("piece_tags", {}).get(i, ""))
+                for i, p in enumerate(view["board"])
+                if p
+            },
+            "".join(s for s in g.SEATS if view["players"][s]["alive"]),
+            view["active"],
+            view["max_turns"] - view["turn"],
+            view["quiet"],
+        )
+
+    @cached_property
+    def routes(self):
+        """Use both movement classes. A speculative engineer is never certain."""
+        board = [""] * len(g.POINTS)
+        for i, p in self.pieces.items():
+            board[i] = p.side + "?"
+        routes = {}
+        for i, p in self.pieces.items():
+            mobile = tuple(r for r in p.ranks if r not in STILL)
+            if not mobile or i in g.HQ:
+                continue
+            regular = g.destinations(board, i)
+            for dst, path in regular.items():
+                routes[i, dst] = (path, mobile)
+            if "工兵" in mobile:
+                board[i] = p.side + "工兵"
+                for dst, path in g.destinations(board, i).items():
+                    if dst not in regular or len(mobile) == 1:
+                        routes[i, dst] = (path, ("工兵",))
+                board[i] = p.side + "?"
+        return routes
+
+    def _actor(self, src, dst):
+        _, ranks = self.routes[src, dst]
+        p = self.pieces[src]
+        cond = (
+            "" if ranks == p.ranks else ("若为工兵" if ranks == ("工兵",) else "若能动")
+        )
+        return p.label + cond
+
+    def line(self, src, dst):
+        path, ranks = self.routes[src, dst]
+        target = self.pieces.get(dst)
+        result = ""
+        if target:
+            result = (
+                target.label
+                + " "
+                + "/".join(_outcome(*k) for k in _combat(ranks, target))
+            )
+        return self._actor(src, dst) + "→".join(str(i + 1) for i in path) + result
+
+    def exchanges(self, pairs):
+        """Group equal conditions and results without dropping any endpoints."""
+        groups = defaultdict(lambda: defaultdict(list))
+        for a, b in sorted(pairs):
+            target = self.pieces[b]
+            outcomes = _combat(self.routes[a, b][1], target)
+            key = (
+                self._actor(a, b)
+                + "攻"
+                + target.label
+                + " "
+                + "/".join(_outcome(*k) for k in outcomes)
+            )
+            groups[key][a + 1].append(b + 1)
+        # Only combine sources with the EXACT same destinations. Combining
+        # partially overlapping lists would invent attacks across a blockage.
+        packed = {}
+        for condition, routes in groups.items():
+            sources = defaultdict(list)
+            for src, targets in routes.items():
+                sources[tuple(targets)].append(src)
+            packed[condition] = [
+                "、".join(map(str, starts)) + "→" + "、".join(map(str, ends))
+                for ends, starts in sources.items()
+            ]
+        return packed
+
+    @cached_property
+    def contacts(self):
+        return {(a, b) for a, b in self.routes if b in self.pieces}
+
+    def attacks(self, side, *, inferred_turns=True):
+        """All attacks by one army, including lines unchanged by a trial move."""
+        return self.exchanges(
+            (a, b)
+            for a, b in self.contacts
+            if self.pieces[a].side == side
+            and (
+                inferred_turns
+                or self.routes[a, b][1] != ("工兵",)
+                or self.pieces[a].ranks == ("工兵",)
+            )
+        )
+
+    def choices(self, *, empty=True):
+        """A legal-move union for constructing the next ply without guessing routes."""
+        result = {"行动军": g.NAMES[self.active], "可攻": self.attacks(self.active)}
+        if empty:
+            vacant = defaultdict(list)
+            for a, b in self.routes:
+                if self.pieces[a].side == self.active and b not in self.pieces:
+                    vacant[f"{self._actor(a, b)}{a + 1}"].append(b + 1)
+            result["可走空格"] = dict(vacant)
+        return result
+
+    def inspect(self, square):
+        i = square - 1
+        p = self.pieces.get(i)
+        empty = defaultdict(list)
+        for a, b in self.routes:
+            if a == i and b not in self.pieces:
+                empty[self._actor(a, b)].append(b + 1)
+            elif b == i and not p:
+                empty[self._actor(a, b)].append(a + 1)
+        return {
+            "格": square,
+            "占子": p.label if p else "空",
+            "地形": "行营" if i in g.CAMPS else "本部" if i in g.HQ else "普通",
+            "公路邻格": [j + 1 for j in g.ROAD[i]],
+            "铁路邻格": [j + 1 for j in g.RAIL[i]],
+            "候选": facts.symbols(p.ranks) if p else "",
+            "从此可达空格" if p else "可来此的起格": dict(empty),
+            "交战路径": [
+                self.line(a, b) for a, b in sorted(self.contacts) if i in (a, b)
+            ],
+        }
+
+    def _next(self, pieces, live, combat):
+        quiet = 0 if combat else self.quiet + 1
+        # An unobserved rank can still immobilise a seat. Only skip an army
+        # when even the union of its possible moves is empty.
+        for offset in range(1, 5):
+            if len({g.team(s) for s in live}) == 1:
+                return None, "、".join(g.NAMES[s] for s in live) + "所在联队胜"
+            seat = g.SEATS[(g.SEATS.index(self.active) + offset) % 4]
+            if seat not in live:
+                continue
+            nxt = Variation(pieces, live, seat, self.left - 1, quiet)
+            if any(pieces[a].side == seat for a, _ in nxt.routes):
+                if quiet >= 70 or self.left <= 1:
+                    return None, "和棋"
+                return nxt, "轮到" + g.NAMES[seat]
+            pieces = {i: p for i, p in pieces.items() if p.side != seat}
+            live = live.replace(seat, "")
+        return None, "无棋可走"
+
+    def step(self, src, dst):
+        if (src, dst) not in self.routes or self.pieces[src].side != self.active:
+            return
+        _, ranks = self.routes[src, dst]
+        defender = self.pieces.get(dst)
+        groups = _combat(ranks, defender) if defender else {(1, False): ranks}
+        for (result, flag), survivors in groups.items():
+            pieces = self.pieces.copy()
+            actor = pieces.pop(src)
+            pieces.pop(dst, None)
+            if result:
+                owner = actor if result > 0 else defender
+                pieces[dst] = Piece(
+                    owner.side,
+                    tuple(r for r in owner.ranks if r in survivors),
+                    owner.tag,
+                )
+            live = self.live
+            if flag:
+                live = live.replace(defender.side, "")
+                pieces = {i: p for i, p in pieces.items() if p.side != defender.side}
+            nxt, status = self._next(pieces, live, bool(defender))
+            event = {
+                "走": self.line(src, dst).split(" ")[0],
+                "结果": _outcome(result, flag) if defender else "行军",
+                "后续": status,
+            }
+            if dst in pieces:
+                event["落点存活候选"] = facts.symbols(pieces[dst].ranks)
+            yield nxt, event
+
+    def replies_at(self, src, dst):
+        """Next player attacks on the surviving mover, under visible rank domains."""
+        replies = set()
+        if dst in g.CAMPS:
+            return replies
+        for nxt, _ in self.step(src, dst):
+            if not nxt or dst not in nxt.pieces or nxt.pieces[dst].side != self.active:
+                continue
+            for (origin, target), (_, ranks) in nxt.routes.items():
+                if target != dst or nxt.pieces[origin].side != nxt.active:
+                    continue
+                if ranks != nxt.pieces[origin].ranks:
+                    continue
+                if any(outcome >= 0 for outcome, _ in _combat(ranks, nxt.pieces[dst])):
+                    replies.add((g.NAMES[nxt.active], origin + 1))
+        return replies
+
+    def simulate(self, move, src, dst):
+        result = []
+        for nxt, event in self.step(src, dst):
+            if nxt:
+                event["下家可攻含未变线路"] = nxt.attacks(nxt.active)
+                event["其余军的落点交战线"] = nxt.exchanges(
+                    (a, b)
+                    for a, b in nxt.contacts
+                    if dst in (a, b) and nxt.pieces[a].side != nxt.active
+                )
+                event["其余军的其他新增"] = nxt.exchanges(
+                    pair
+                    for pair in nxt.contacts - self.contacts
+                    if dst not in pair and nxt.pieces[pair[0]].side != nxt.active
+                )
+                event["其他消失"] = self.exchanges(
+                    pair
+                    for pair in self.contacts - nxt.contacts
+                    if dst not in pair and src not in pair
+                )
+            result.append(
+                {k: v for k, v in event.items() if v or k == "下家可攻含未变线路"}
+            )
+        return {"编号": move, "分支": result}
+
+    def analyze(self, moves, *, continuations=False, empty=True):
+        branches = [(self, [])]
+        for a, b in moves:
+            expanded = []
+            for pos, history in branches:
+                if not pos:
+                    expanded.append((None, history))
+                    continue
+                outcomes = list(pos.step(a - 1, b - 1))
+                if not outcomes:
+                    expanded.append(
+                        (
+                            None,
+                            [
+                                *history,
+                                {"此分支不可走": [a, b], "轮到": g.NAMES[pos.active]},
+                            ],
+                        )
+                    )
+                expanded.extend((nxt, [*history, ev]) for nxt, ev in outcomes)
+                if len(expanded) > 16:
+                    raise Rejected("分支超过16，请缩短推演")
+            branches = expanded
+        if continuations:
+            return [
+                {
+                    "推演": history,
+                    **({"接下来": pos.choices(empty=empty)} if pos else {}),
+                }
+                for pos, history in branches
+            ]
+        return [history for _, history in branches]

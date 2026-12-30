@@ -293,12 +293,27 @@ class Menu(TestCase):
                 with self.assertRaises(ValueError):
                     protocol.unpack("", [tool("submit_move", **data)], 2)
 
+    def test_invalid_move_diagnostics_distinguish_wire_shapes_without_raw_text(self):
+        for raw, message in (
+            ('{"move":', "决策JSON语法错误"),
+            ('[{"move":2}]', "决策不是JSON对象"),
+            ('{"say":null,"reason":"私有"}', "缺少move编号"),
+            ('{"move":"2"}', "move编号误加引号"),
+            ('{"move":"私有路线"}', "move误填文本"),
+            ('{"move":[1,2]}', "move必须为整数"),
+        ):
+            with self.subTest(message=message), self.assertRaises(ValueError) as caught:
+                protocol.unpack(raw, [], 3)
+            self.assertEqual(str(caught.exception), message)
+
     def test_optional_text_never_vetoes_a_legal_move(self):
         for extra, expected in (
             ({"reason": None}, {"reason": ""}),
             ({"reason": 42}, {"reason": "42"}),
             ({"reason": "师长>旅长\r\n71 > 95\x00\n守旗"}, {"reason": "师长>旅长 71→95 守旗"}),
             ({"reason": "守" * 81}, {"reason": "守" * 80}),
+            ({"reason": "我想先把路让开。" + "他" * 80}, {"reason": "我想先把路让开。"}),
+            ({"reason": "我得撤，" + "他" * 80}, {"reason": "我得撤…"}),
             (
                 {"tactic": None, "mind": None},
                 {"tactic": "", "mind": []},

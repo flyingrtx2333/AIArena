@@ -574,7 +574,10 @@ class Strategy(unittest.TestCase):
         pos = Position(view)
         self.assertEqual(pos.best(), (51, 56))
         self.assertIn((51, 50), pos.loops)
-        self.assertIn("52→51（落点可被西31攻）", briefing(state)["合法行动"]["旅长52"].values())
+        self.assertIn(
+            "52→51（西31新增能攻南·旅长51[胜或同灭[对方是旅长]或败]，新增互攻，对方先走：西31，下轮不再可攻西57）",
+            briefing(state)["合法行动"]["旅长52"].values(),
+        )
 
     def test_correction_numbers_use_the_menu_the_model_saw(self):
         for number, (code, _) in enumerate(OPENINGS.values(), 1):

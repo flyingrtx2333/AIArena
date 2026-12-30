@@ -220,6 +220,7 @@ def public_state(state):
         if k
         not in (
             "_books",
+            "_agent",
             "_marks",
             "_journal",
             "_losses",

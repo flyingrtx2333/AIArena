@@ -2,9 +2,10 @@
 
 import re
 
+from aiarena.agents import intent
 from aiarena.cast import expressions
 from games.junqi import engine as g
-from games.junqi import intelligence, marks, table
+from games.junqi import intelligence, marks, protocol, table
 from games.junqi.orders import private_text
 
 TRAITS = ("性格", "心情", "承诺", "信心", "压力", "对家信任", *g.NAMES.values())
@@ -71,8 +72,27 @@ def follow_piece(board, journal, turn, link):
     return i if board[i].startswith(side) else None
 
 
+def objectives(state, seat, model):
+    book = state.get("_books", {}).get(seat, {})
+    return book.get("intent", {}) if book.get("owner") == model else {}
+
+
 def project(state, seat, model):
     view = g.command_view(state, seat)
+    if protocol.agent_enabled(state):
+        view["_agent"] = True
+        # Use only our own deployment slot. A surviving token carries its
+        # origin through a move or a successful defence, even after reload.
+        tracks = state.get("_tracks", {})
+        view["piece_tags"] = {
+            i: chr(65 + g.SLOTS.index(origin % 30))
+            for i, piece in enumerate(view["board"])
+            if piece.startswith(seat)
+            and g.ARMY[piece[1:]] > 1
+            and (origin := tracks.get(str(i), {}).get("origin", i)) // 30
+            == g.SEATS.index(seat)
+            and origin % 30 in g.SLOTS
+        }
     book = state.get("_books", {}).get(seat, {})
     guesses = state.get("_marks", {}).get(seat, {})
     if _owner(state, seat, book) not in (None, model):
@@ -84,6 +104,16 @@ def project(state, seat, model):
     )
     view["marks"] = marks.project(view, guesses, automatic=True)
     view["notes"] = {k: v for k, v in book.items() if k in TRAITS or k == "events"}
+    if history := book.get("decisions"):
+        view["decisions"] = history
+        if (
+            book.get("owner") == model
+            and book.get("study")
+            and history[-1]["步"] == state["turn"] - 1
+        ):
+            view["study"] = book["study"]
+    if current := objectives(state, seat, model):
+        view["intent"] = current
     audit = book.get("audit")
     if audit and audit.get("owner") == model:
         last = audit["turn"]
@@ -110,6 +140,33 @@ def settle(state, seat, order, report, models=None, *, scene=None):
     event = state["log"][0]
     if isinstance(order, dict):
         store(state, seat, order["model"], order.get("plan"), order.get("mind", ()))
+        if order.get("agent"):
+            # The journal is tied to the seated model and to settled actions.
+            # A tool draft or a rejected move must never create a commitment.
+            book = state["_books"][seat]
+            # This is a one-turn question, independent of long-lived goals.
+            book["study"] = order.get("study", "")
+            if patch := order.get("intent"):
+                book["intent"] = intent.update(
+                    book.get("intent", {}), patch, event["turn"] - 1
+                )
+            entry = {
+                "步": event["turn"],
+                "实际走法": [event["path"][0] + 1, event["path"][-1] + 1],
+                "实际结果": event["outcome"],
+            }
+            if piece := order.get("piece"):
+                entry["行动子"] = piece
+            if reason := order.get("reason"):
+                entry["当时理由"] = reason
+            if order.get("plan"):
+                entry["当时计划"] = order["plan"]
+            if continuation := order.get("continuation"):
+                entry["预想下一手"] = continuation
+                entry["起格有我子"] = state["board"][continuation[0] - 1].startswith(
+                    seat
+                )
+            book["decisions"] = [*book.get("decisions", [])[-11:], entry]
         if audit := order.get("audit"):
             state["_books"][seat]["audit"] = dict(
                 audit,
@@ -214,4 +271,16 @@ def _publish(state, event, report, models, scene, *, late=False):
 
 
 def order(row):
-    return {k: row[k] for k in ("model", "audit", "plan", "mind") if k in row}
+    fields = (
+        "model",
+        "audit",
+        "plan",
+        "mind",
+        "agent",
+        "continuation",
+        "intent",
+        "study",
+    )
+    if row.get("agent"):
+        fields += ("piece", "reason")
+    return {k: row[k] for k in fields if k in row}

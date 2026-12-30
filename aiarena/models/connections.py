@@ -306,6 +306,7 @@ def reasoning_level(p, model, opts):
 
 _ACTION_PROTOCOLS = dict.fromkeys(("openai", "gemini", "openrouter", "flyingrtx"), "tool")
 _NO_FORCED_TOOL_WITH_REASONING = {("openai", "gpt-6-luna")}
+_AGENT_JSON_OBJECT = {("flyingrtx", "workbuddy_4080:glm-5.3-flash")}
 _BURST_LIMITS = {"flyingrtx|workbuddy_4080:": (3, 2.5)}
 
 
@@ -313,6 +314,13 @@ def action_protocol(p, model, opts):
     if (p, model) in _NO_FORCED_TOOL_WITH_REASONING and reasoning_level(p, model, opts) != "off":
         return "json"
     return _ACTION_PROTOCOLS.get(p, "text")
+
+
+def agent_response_format(p, model, opts):
+    """Opt-in for JSON agent calls on tested routes with provider-default reasoning."""
+    if opts.get("provider_default_reasoning") and (p, model) in _AGENT_JSON_OBJECT:
+        return {"type": "json_object"}
+    return None
 
 
 def dispatch_delays(assignments):

@@ -7,11 +7,12 @@ import time
 import traceback
 import unicodedata
 
+from aiarena.agents import Rejected
 from aiarena.models import connections, prompt_guard, usage_audit
 from aiarena.models.model_names import route_key
 from aiarena.models.router_pricing import metering
 from games.junqi import engine as g
-from games.junqi import facts, memory, orders, protocol, room_usage, table
+from games.junqi import facts, memory, orders, player, protocol, room_usage, table
 from games.junqi.banter import numbered_square, public_quip, speech_text
 from games.junqi.dialogue import dialogue
 from games.junqi.tactics import Board, Position, home
@@ -165,6 +166,91 @@ def move_speech(say, state, dst, models):
     return {}
 
 
+def _agent_submit(row, position, menu, *, agent, conversation, native, publish, on_effort, **_):
+    model = route_key(row["model"])
+    platform, name = model.split("|", 1)
+    seat = position.seat
+    opts = settings_for(model)
+    effort = effort_for(model, opts)
+    response_format = None if native else connections.agent_response_format(platform, name, opts)
+    if on_effort:
+        on_effort(seat, effort)
+    row["agent"] = True
+    trace = row["requests"]
+    heard = list(conversation)
+    previews = set()
+
+    def observed(tool, args):
+        if number := player.preview_number(tool, args, menu):
+            previews.add(number)
+
+    def refresh():
+        fresh = room_usage.turn_conversation(row["model"])
+        updates = [line for line in fresh if line not in heard]
+        heard.extend(updates)
+        return updates
+
+    def send(**params):
+        if publish:
+            publish(seat, "正在研判局面…" if len(trace) == 1 else "正在推演…")
+        if response_format:
+            params["response_format"] = response_format
+            trace[-1]["response_format"] = response_format["type"]
+        return room_usage.chat(
+            platform, connections.token_for(platform, ""), name, "", opts["budget"],
+            transport_options(model, opts), None, single_attempt=True, **params,
+        )
+
+    try:
+        command = agent.act(
+            player.move_event(position, menu, conversation, agent), player.move_tools(position, menu, agent), send,
+            instructions=player.MOVE, limits=player.MOVE_LIMITS, trace=trace, native=native, refresh=refresh,
+            on_observation=observed, deadline=connections.request_deadline.get(),
+        )
+    except Rejected:
+        error = trace[-1]["error"]
+        row["failure_kind"] = {"content_filter": "filtered", "length": "empty",
+                               "max_tokens": "empty"}.get(error, "invalid")
+        raise
+    finally:
+        # Rooms already meter *attempts then row. Each send owns its counters
+        # exactly once, even when the final transport fails.
+        attempts = row["attempts"] = []
+        for index, send_info in enumerate(trace):
+            send_info.update(method="native" if native else "json", effort=effort, limit=opts["budget"])
+            entry = row
+            if index < len(trace) - 1:
+                entry = {
+                    "model": row["model"], "response": "", "thought": "工具查询",
+                    "seconds": send_info["seconds"], "requests": [send_info],
+                    "failed": "未收到有效工具请求" if send_info.get("error") else "",
+                }
+                attempts.append(entry)
+            for key in ("input", "output", "cached", "reasoning"):
+                entry[key + "_tokens"] = send_info[key]
+            if "billing" in send_info:
+                entry["billing"] = send_info.pop("billing")
+    trace[-1].update(preview_count=len(previews), chosen_previewed=command["move"] in previews)
+    row["plan"] = command.pop("plan", "")
+    if study := command.pop("study", ""):
+        row["study"] = study
+    if patch := command.pop("intent", None):
+        row["intent"] = patch
+    if continuation := command.pop("next", None):
+        row["continuation"] = continuation
+    # The private patch travels only in the order. Replay has no use for it.
+    row["response"] = json.dumps({k: command[k] for k in ("move", "reason")}, ensure_ascii=False)
+    return command
+
+
+def _timing(row, start):
+    elapsed = round(time.monotonic() - start, 3)
+    if row.get("agent") and row["requests"]:
+        row["turn_seconds"] = elapsed
+        return row["requests"][-1]["seconds"]
+    return elapsed
+
+
 def _submit(row, position, menu, *, conversation, native, correction, publish, on_effort):
     seat = position.seat
     model = route_key(row["model"])
@@ -254,13 +340,18 @@ def _log_error(stage, state, exc):
     )
 
 
+def _total_reasoning(row):
+    values = [r.get("reasoning_tokens") for r in (*row.get("attempts", ()), row)]
+    return sum(v for v in values if v is not None) if any(v is not None for v in values) else None
+
+
 def public_decision(row):
     # The raw response may contain the same private text as thought and reason.
     return {
         "thought": row["broadcast"]["text"],
         "failed": row["failed"],
-        "seconds": row["seconds"],
-        "reasoning_tokens": row.get("reasoning_tokens"),
+        "seconds": row.get("turn_seconds", row["seconds"]),
+        "reasoning_tokens": _total_reasoning(row),
     }
 
 
@@ -276,7 +367,7 @@ def decide_turn(
     native=False,
     allow_assist=True,
 ):
-    """One seat chooses its action, replay reason and optional words together."""
+    """One seat proposes a move. Only legacy moves may bundle public speech."""
     start = time.monotonic()
     seat = state["active"]
     assignment = config["models"][seat]
@@ -307,11 +398,14 @@ def decide_turn(
         row["response"] = str(chosen)
     else:
         try:
-            command = _submit(
+            use_agent = player.enabled(state)
+            submit = _agent_submit if use_agent else _submit
+            command = submit(
                 row,
                 position,
                 menu,
                 conversation=table.at_turn(state),
+                **({"agent": player.snapshot(state, seat, config["models"], planning=True)} if use_agent else {}),
                 native=native,
                 correction=correction,
                 publish=publish,
@@ -327,8 +421,8 @@ def decide_turn(
                 row.update(backoff=2, failed="模型通道暂不可用")
             else:
                 row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
-            if not allow_assist:
-                row["seconds"] = round(time.monotonic() - start, 3)
+            if not allow_assist or row.get("agent"):
+                row["seconds"] = _timing(row, start)
                 return {seat: row}
             src, dst = Position(view).best()
         else:
@@ -357,6 +451,8 @@ def decide_turn(
         effort = row["requests"][0]["effort"]
     if chosen:
         src, dst, _ = moves[chosen - 1]
+        if row.get("agent"):
+            row["piece"] = facts.own_piece(position, src)
         row["audit"] = {
             "chosen": chosen,
             "route": orders.binding(position.board, (src, dst)),
@@ -376,7 +472,7 @@ def decide_turn(
             "source": "model" if comment else "fallback" if row["failed"] else "board",
             "text": summary,
         },
-        seconds=round(time.monotonic() - start, 3),
+        seconds=_timing(row, start),
     )
     if on_done:
         on_done(seat, public_decision(row))
