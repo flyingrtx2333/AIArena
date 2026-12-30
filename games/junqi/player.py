@@ -5,8 +5,8 @@ import os
 
 from aiarena.agents import Agent, Limits, Rejected, Tool, intent
 from aiarena.models import prompt_guard
+from games.junqi import effects, facts, memory, orders, persona, protocol, table
 from games.junqi import engine as g
-from games.junqi import facts, memory, orders, persona, protocol, table
 from games.junqi.dialogue import dialogue
 from games.junqi.protocol import agent_enabled as enabled
 from games.junqi.tactics import Board, home
@@ -252,6 +252,29 @@ def preview_number(tool, args, menu):
     return None
 
 
+def _parallel(args, menu):
+    """A second legal move by the original army cannot be the next ply."""
+    line = args.get("moves", ())
+    numbers = [args["move"]] if "move" in args else []
+    if len(numbers) + len(line) not in range(2, 7):
+        return []
+    index = {(a + 1, b + 1): n for n, (a, b, _) in enumerate(menu.values(), 1)}
+    for pair in line:
+        if tuple(pair) not in index:
+            return []
+        numbers.append(index[tuple(pair)])
+    return numbers
+
+
+def preview_numbers(tool, args, menu):
+    if tool == "compare":
+        return args["moves"]
+    if tool == "analyze" and (ids := _parallel(args, menu)):
+        return ids
+    number = preview_number(tool, args, menu)
+    return [number] if number else []
+
+
 def move_tools(pos, menu, agent=None):
     view = pos.view
     sim = Variation.start(view)
@@ -301,19 +324,37 @@ def move_tools(pos, menu, agent=None):
         n = args["move"]
         return sim.simulate(n, *moves[n - 1][:2])
 
+    def compare(args):
+        return [sim.compare(n, *moves[n - 1][:2]) for n in dict.fromkeys(args["moves"])]
+
     def analyze(args):
+        if ids := _parallel(args, menu):
+            return {"均为本军当前合法走法，已分别从原盘比较": compare({"moves": ids})}
         line = args.get("moves", [])
-        if n := args.get("move"):
-            src, dst, _ = moves[n - 1]
+        follow = "move" in args
+        if follow:
+            src, dst, _ = moves[args["move"] - 1]
             line = [[src + 1, dst + 1], *line]
-            if len(line) > 6:
-                raise Rejected("含首手最多推演6手")
-            return sim.analyze(line, continuations=True, empty=args.get("empty", False))
-        if not line:
-            raise Rejected("用move填写首手编号，或用moves给出起终格序列")
-        return sim.analyze(line)
+        if not line or len(line) > 6:
+            raise Rejected("推演需要1到6手，含首手", code="line_length")
+        result = sim.analyze(line, continuations=follow, empty=args.get("empty", False))
+        branches = [item["推演"] if follow else item for item in result]
+        if all("此分支不可走" in branch[-1] for branch in branches):
+            last = max(branches, key=len)
+            raise Rejected(
+                f"各分支均中止，最远到第{len(last)}手，轮到{last[-1]['轮到']}。"
+                "可缩短推演或用compare分别比较本军走法编号。",
+                code="illegal_line",
+            )
+        return result
 
     return [
+        Tool(
+            "compare",
+            "从同一实盘独立比较多个走法，填合法编号。列各战果、下家回击、再攻和其他子受攻变化。",
+            _fields({"moves": _array(number, 2, 6)}, "moves"),
+            compare,
+        ),
         Tool(
             "inspect",
             "查格、候选、路线和战果。after填试走编号。",
@@ -328,7 +369,7 @@ def move_tools(pos, menu, agent=None):
         ),
         Tool(
             "analyze",
-            "move填首手编号，moves按轮序给起终格对，合计≤6手。给move列下家可攻，empty=true加空格。",
+            "按不同军交替推演，move填首手编号，moves按轮行顺序填起终格对，共≤6手。给move列下家可攻，empty=true加空格。",
             _fields(
                 {
                     "move": number,
@@ -374,6 +415,10 @@ def move_event(pos, menu, conversation, agent=None):
         "距无交战和棋": 70 - view["quiet"],
         "上次决定与实盘": _review(pos, menu)
         or {"上手计划": view["plan"], "上手执行": view.get("last_execution")},
+        "我的行动效果": effects.recent(view, pos.seat),
+        "我在行营内免攻": sorted(
+            i + 1 for i in g.CAMPS if pos.board[i].startswith(pos.seat)
+        ),
         "时间线": _timeline(view, conversation, agent),
         "暗子": evidence,
         "已动敌子": moved,
@@ -398,13 +443,15 @@ def move_event(pos, menu, conversation, agent=None):
 
 # A single contact can branch three ways. Four simultaneous previews of
 # different attacks can exceed the generic 6k observation limit.
-MOVE_LIMITS = Limits(result_chars=12_288, query_batches=1)
+MOVE_LIMITS = Limits(result_chars=12_288, query_batches=2)
 
 MOVE = (
     facts.RULES
     + intent.GUIDE
     + (
         "合法行动按己子起点列编号=终格，胜败从我看。工具中箭头由攻到守，若能动、若为工兵均为假设。"
+        "我的行动效果按当时走前→刚走完列该子可攻目标、指向它的对方普通走法起格（只看线路，不判暗子能否动或胜负）。"
+        '比较多个本军候选用compare，如{"tool":"compare","moves":[1,2]}。各战果是可能性，不按概率排序。先手指下家能在我再走前出手，仍能攻我指同一敌子走前走后都威胁我。可直接落子，缺信息再追查。'
         "攻击表中同一箭头两侧各格均相通。试走从实盘开始，暗子独立推演，未联算数量、后续亮旗和无棋出局。"
         "同军衔的字母跟着同一颗子走。落点〔东5〕指若我子走后留在该格，下家东5可吃或兑它，"
         "仅列无需假定军衔就能走到的攻击者，省略不保证安全。"

@@ -181,8 +181,7 @@ def _agent_submit(row, position, menu, *, agent, conversation, native, publish, 
     previews = set()
 
     def observed(tool, args):
-        if number := player.preview_number(tool, args, menu):
-            previews.add(number)
+        previews.update(player.preview_numbers(tool, args, menu))
 
     def refresh():
         fresh = room_usage.turn_conversation(row["model"])

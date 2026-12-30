@@ -11,6 +11,7 @@ from functools import cached_property
 from aiarena.agents import Rejected
 from games.junqi import engine as g
 from games.junqi import facts
+from games.junqi.effects import square
 from games.junqi.tactics import possible
 
 STILL = {"旗", "地雷"}
@@ -252,6 +253,101 @@ class Variation:
                 if any(outcome >= 0 for outcome, _ in _combat(ranks, nxt.pieces[dst])):
                     replies.add((g.NAMES[nxt.active], origin + 1))
         return replies
+
+    @cached_property
+    def risks(self):
+        """Lines on which the defender could die, including mutual loss."""
+        return {
+            (a, b)
+            for a, b in self.contacts
+            if any(
+                outcome >= 0
+                for outcome, _ in _combat(self.routes[a, b][1], self.pieces[b])
+            )
+        }
+
+    def _counters(self, sources, original, dst):
+        """Classify threats to one survivor by timing, reach and combat outcome."""
+        groups = defaultdict(list)
+        for a in sorted(sources):
+            ranks = self.routes[a, dst][1]
+            outcomes = _combat(ranks, self.pieces[dst])
+            losses = "/".join(
+                text
+                for result, text in ((1, "我单亡"), (0, "同灭"), (-1, "对方单亡"))
+                if (result, False) in outcomes
+            )
+            timing = "先手" if self.pieces[a].side == self.active else "若盘面不变"
+            reach = "能攻落点"
+            if a in original:
+                # A bend may have required an engineer before the move,
+                # while the new route is open to every mobile rank.
+                if set(ranks).issubset(original[a]):
+                    reach = "仍能攻我"
+                else:
+                    reach += "（攻原地需工兵）"
+            key = f"{self._actor(a, dst)}{timing}{reach}，交战{losses}"
+            groups[key].append(a + 1)
+        return {
+            key: ["、".join(map(str, starts)) + f"→{dst + 1}"]
+            for key, starts in groups.items()
+        }
+
+    def compare(self, number, src, dst):
+        """One independent candidate. All branches start from the same view."""
+        side = self.active
+        friends = g.team(side)
+        before = {(a, b) for a, b in self.risks if self.pieces[b].side in friends}
+        original = {a: self.routes[a, b][1] for a, b in before if b == src}
+        targets = {b for a, b in self.contacts if a == src}
+        item = {
+            "编号": number,
+            "走": self.pieces[src].label + square(src) + "→" + square(dst),
+            "原地可能被吃或兑": "营内免攻"
+            if src in g.CAMPS
+            else self.exchanges((a, src) for a in original),
+            "分支": [],
+        }
+        for nxt, event in self.step(src, dst):
+            outcome = {"结果": event["结果"], "后续": event["后续"]}
+            item["分支"].append(outcome)
+            if not nxt:
+                continue
+            after = {(a, b) for a, b in nxt.risks if nxt.pieces[b].side in friends}
+            if dst in nxt.pieces and nxt.pieces[dst].side == side:
+                counter = {a for a, b in after if b == dst}
+                first = {a for a in counter if nxt.pieces[a].side == nxt.active}
+                outcome["下家可吃或兑落子"] = nxt._counters(first, original, dst)
+                if counter - first:
+                    outcome["非下家对落子"] = nxt._counters(
+                        counter - first, original, dst
+                    )
+                if dst in g.CAMPS:
+                    outcome["落点"] = "营内免攻"
+                attacks = {(a, b) for a, b in nxt.contacts if a == dst}
+                gained = sorted(b + 1 for _, b in attacks if b not in targets)
+                outcome["若局面不变该子再走可攻"] = nxt.exchanges(attacks)
+                outcome["比原地新增目标"] = gained
+            # Show changes to stationary allied pieces. A piece lost in
+            # combat must never be counted as one successfully protected.
+            opened = {(a, b) for a, b in after - before if b != dst}
+            removed = {
+                (a, b) for a, b in before - after if b != src and b in nxt.pieces
+            }
+            if opened:
+                outcome["我方其他子新增受攻"] = nxt.exchanges(opened)
+            if removed:
+                outcome["我方其他子解除受攻"] = self.exchanges(removed)
+        branches = item["分支"]
+        if len(branches) > 1:
+            for field in ("我方其他子新增受攻", "我方其他子解除受攻"):
+                if field in branches[0] and all(
+                    r.get(field) == branches[0][field] for r in branches[1:]
+                ):
+                    item["各分支均有的" + field] = branches[0][field]
+                    for r in branches:
+                        del r[field]
+        return item
 
     def simulate(self, move, src, dst):
         result = []
