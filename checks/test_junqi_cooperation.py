@@ -47,7 +47,7 @@ class Conversation(unittest.TestCase):
         ]
         data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
         self.assertIn("对手南进攻你失败，对手南损失一子，你守子存活", data["本步结果"])
-        self.assertIn("我方占优", data["本步结果"])
+        self.assertNotIn("我方占优", data["本步结果"])
         self.assertNotIn("近几轮你损失了几枚", data)
 
     def test_missing_the_flag_overrides_ordinary_win_or_loss(self):

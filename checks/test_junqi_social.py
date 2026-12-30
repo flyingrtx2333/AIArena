@@ -100,7 +100,7 @@ class Reactions(unittest.TestCase):
         for pieces, move, report in (
             ({20: "B营长"}, (20, 21), "对手Kimi行军，已贴住队友MiniMax本部"),
             ({20: "B营长", 21: "A排长"}, (20, 21), "对手Kimi吃掉队友MiniMax一子，已贴住"),
-            ({1: "B司令"}, (1, 0), "对手Kimi吃掉队友MiniMax一子（我方吃亏"),
+            ({1: "B司令"}, (1, 0), "对手Kimi吃掉队友MiniMax一子（本步未亮旗"),
         ):
             st = scenario(pieces)
             st.update(active="B", turn=10)
@@ -160,7 +160,8 @@ class Reactions(unittest.TestCase):
             self.assertNotIn(recall.TRANSCRIPT, data)
             self.assertIn("没人对你说话", data["发言缘由"])
             self.assertIn("对手玩家主动炸掉了" + who + "的司令", data["本步结果"])
-            self.assertIn("我方吃亏", data["本步结果"])
+            self.assertNotIn("我方吃亏", data["本步结果"])
+            self.assertIn(who + "司令阵亡亮旗", data["本步结果"])
             self.assertNotIn("嘴硬", str(data))
             self.assertEqual(social._outcome_mood(st["log"][0], seat), "lose")
             self.assertNotIn("词风参考", data)
@@ -318,9 +319,9 @@ class Reactions(unittest.TestCase):
             data, _, _ = social.context(st, seat, LINEUP, [], names)
             battle = data["本步结果"]
             expected = {
-                "B": "你进攻对手玩家失败，你损失一子，对手玩家守子存活（我方吃亏",
-                "A": "对手MiniMax进攻你失败，对手MiniMax损失一子，你守子存活（我方占优",
-                "C": "对手MiniMax进攻队友玩家失败，对手MiniMax损失一子，队友玩家守子存活（我方占优",
+                "B": "你进攻对手玩家失败，你损失一子，对手玩家守子存活（本步未亮旗",
+                "A": "对手MiniMax进攻你失败，对手MiniMax损失一子，你守子存活（本步未亮旗",
+                "C": "对手MiniMax进攻队友玩家失败，对手MiniMax损失一子，队友玩家守子存活（本步未亮旗",
             }
             self.assertIn(expected[seat], battle)
             if seat == "B":
@@ -355,7 +356,7 @@ class Reactions(unittest.TestCase):
         chat.append(st, {"seat": "B", "to": "C", "quip": "看到了吗"})
         st, _ = g.step(st, {"A": (0, 1)})
         data, parent, _ = social.context(st, "C", LINEUP, [], g.NAMES)
-        self.assertIn("队友南吃掉对手西一子（我方占优", data["本步结果"])
+        self.assertIn("队友南吃掉对手西一子（本步未亮旗", data["本步结果"])
         self.assertNotIn("你的身份", data["本步结果"])
         self.assertNotIn("刚刚", data)
         self.assertIsNone(parent)
@@ -578,6 +579,35 @@ class Reactions(unittest.TestCase):
         finally:
             connections.request_deadline.reset(token)
         self.chat.assert_not_called()
+
+    def test_gate_exchange_uses_public_proof_without_private_rank_words(self):
+        for defender in ("连长", "工兵"):
+            st = scenario({1: "A工兵", 30: "", 51: "B地雷", 46: "B" + defender})
+            st, _ = g.step(st, {"A": [1, 51]})
+            self.assertTrue(social._breach(st["log"][0]))
+            data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
+            self.assertNotRegex(str(data), "地雷|工兵")
+            st, _ = g.step(st, {"B": [46, 51]})
+            for seat in g.SEATS:
+                data, _, _ = social.context(st, seat, LINEUP, [], g.NAMES)
+                self.assertIn("固定防线", data["前因"])
+                self.assertIn("重新占住" if defender == "连长" else "同灭", data["随后"])
+                self.assertNotRegex(str(data), "我方占优|我方吃亏|旧账|亲手解了")
+                if seat != "B":
+                    self.assertNotRegex(str(data), "地雷|工兵")
+                question = dict(seat="A", to=seat, turn=2, quip="看见没")
+                direct = social.direct_context(st, seat, LINEUP, g.NAMES, question, [])
+                self.assertIn("固定防线", direct["前因"])
+            self.assertFalse(social.public_speech(
+                {"speech": "地雷拆了值了"}, str, st, "C", (), []
+            ))
+
+    def test_ambiguous_gate_attack_and_outer_ray_do_not_prove_a_breach(self):
+        st = scenario({50: "A工兵", 51: "B地雷"})
+        st, _ = g.step(st, {"A": [50, 51]})
+        self.assertFalse(social._breach(st["log"][0]))
+        self.assertNotIn("固定防线", social.fact(st["log"][0], g.NAMES, "C"))
+        self.assertFalse(social._breach(dict(hq="gate", path=[5, 0, 34, 39], outcome="攻克")))
 
     def test_own_words_do_not_prime_the_next_topic(self):
         st = scenario({20: "B排长", 22: "A旅长"})

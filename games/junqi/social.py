@@ -265,13 +265,50 @@ def candidates(state, models, *, recent_chat=None):
     return [s for s in dict.fromkeys(seats) if s in eligible][:limit], key or reversal
 
 
+def _breach(event):
+    """Proof from the public endpoints and result alone, even without tracks.
+
+    A legal outer arc isn't proof of a turn. Only a turning engineer can win
+    and survive here, and its only such non-flag victim is a mine.
+    """
+    if event.get("hq") != "gate" or event["outcome"] != "攻克":
+        return False
+    src, dst = event["path"][0], event["path"][-1]
+    return dst not in g.ROAD[src] and not any(dst in ray for ray in g.RAYS[src])
+
+
+def _counter(log):
+    """A gate exchange is public only while the very same piece still holds it."""
+    now = log[0]
+    if not now["enemy"] or now["outcome"] not in ("攻克", "同归于尽"):
+        return None
+    gate = now["path"][-1]
+    for prev in log[1:5]:
+        path = prev["path"]
+        if not path:
+            continue
+        if path[0] == gate:
+            return None
+        if path[-1] == gate and prev["outcome"] != "失利":
+            if prev["seat"] == now["enemy"] and _breach(prev):
+                return prev
+            break
+    return None
+
+
+def _breach_text(event, names):
+    return f"{names[event['seat']]}沿铁路转弯，拆掉了{names[event['enemy']]}本部门口的固定防线"
+
+
 def fact(event, names, seat):
     """Describe only this move, from the reader's side."""
     names = persona.perspective(seat, names)
     actor, enemy = event["seat"], event["enemy"]
     a, b = names[actor], names.get(enemy, "")
     outcome, signal = event["outcome"], event.get("hq")
-    if outcome == "攻克":
+    if _breach(event):
+        text = _breach_text(event, names)
+    elif outcome == "攻克":
         text = f"{a}吃掉{b}一子"
     elif outcome == "失利":
         text = f"{a}进攻{b}失败，{a}损失一子，{b}守子存活"
@@ -306,8 +343,6 @@ def fact(event, names, seat):
         impact.append("我方危急" if owner(event) in g.team(seat) else "对手本部告急")
     elif signal == "miss":
         impact.append("我方试旗扑空" if actor in g.team(seat) else "对手扑空，我方旗位暴露")
-    elif outcome in ("攻克", "失利", "夺旗", "投降") or len(event["reveal"]) == 1:
-        impact.append("我方吃亏" if _outcome_mood(event, seat) == "lose" else "我方占优")
     reveal = "、".join(names[s] for s in event["reveal"])
     impact.append(f"{reveal}司令阵亡亮旗" if reveal else "本步未亮旗")
     return text + "（" + "，".join(impact) + "）"
@@ -448,7 +483,14 @@ def context(state, seat, models, lines, names, *, recent=None):
                 break
     prev = follow(state["log"])
     rows = state["_journal"][:-1]
-    if prev and prev.get("hq") == "gate" and prev["seat"] == now["enemy"]:
+    breach = _counter(state["log"])
+    if breach:
+        data["前因"] = _breach_text(breach, names)
+        data["随后"] = (
+            f"{names[actor]}反吃了刚破门的那颗，重新占住门口"
+            if now["outcome"] == "攻克" else f"{names[actor]}与刚破门的那颗同灭，门口空了"
+        )
+    elif prev and prev.get("hq") == "gate" and prev["seat"] == now["enemy"]:
         if now["outcome"] in ("攻克", "同归于尽"):
             data["转折"] = names[actor] + "清除了贴住本部的敌子"
             if actor == seat and owner(prev) == seat:
@@ -460,7 +502,7 @@ def context(state, seat, models, lines, names, *, recent=None):
         victor, lost = (actor, enemy) if won else (enemy, actor)
         at = now["path"][-1] if won else now["path"][0]
         captured = previous_capture(rows, lost, at, victor)
-        if prev and prev["seat"] == lost and prev["turn"] == turn - 1:
+        if not breach and prev and prev["seat"] == lost and prev["turn"] == turn - 1:
             data["上一手移动的子这手阵亡"] = names[lost]
         # The same opponent can keep winning across moves and in
         # defence. Only the total and the listener's own losses are public
@@ -472,11 +514,11 @@ def context(state, seat, models, lines, names, *, recent=None):
             data["连胜那颗"] = [
                 names[victor], wins, len(record.get("losses", {}).get(seat, ()))
             ]
-        if captured and "公开夺旗机会" not in data:
+        if not breach and captured and "公开夺旗机会" not in data:
             data["旧账"] = (
                 f"{turn - captured}步前{names[lost]}拿这颗吃过{names[victor]}，现在这颗被反吃"
             )
-    if prev and prev["enemy"] and not now.get("hq") and "连胜那颗" not in data:
+    if not breach and prev and prev["enemy"] and not now.get("hq") and "连胜那颗" not in data:
         data["前因"] = fact(prev, raw_names, seat)
         data["关系"] = "同一枚守子刚出手" if prev["seat"] == enemy else "同一枚进攻子"
     if now["outcome"] == "夺旗" or state["result"]:
@@ -507,7 +549,7 @@ def context(state, seat, models, lines, names, *, recent=None):
         data["可能级别，未证实"] = guesses
     parent = _conversation(state, seat, lines, names, data, recent)
     data["本步结果"] = fact(now, raw_names, seat)
-    if loss:
+    if loss and not _breach(now) and not (breach and seat == enemy):
         data["仅你知道的本步损失，禁止明说"] = loss
     persona.focus(data, now, seat, raw_names, models, memory, parent, rows)
     return data, parent, guesses
@@ -523,6 +565,8 @@ def direct_context(state, seat, models, names, question, history):
     data = recall.direct(state, seat, models, names, question, history, settled=just_moved)
     data.update(facts.public_position(g.view(state, None), seat, persona.perspective(seat, names)))
     if latest:
+        if breach := _counter(state["log"]):
+            data["前因"] = _breach_text(breach, persona.perspective(seat, names))
         data["当前最新一手"] = f"第{state['turn']}步" + fact(latest, names, seat)
     if question["turn"] != state["turn"]:
         then = next((e for e in state["log"] if e["turn"] == question["turn"]), None)
