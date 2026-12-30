@@ -131,8 +131,8 @@ def project(state, seat, model):
             view["study"] = book["study"]
     if current := objectives(state, seat, model):
         view["intent"] = current
-    audit = book.get("audit")
-    if audit and audit.get("owner") == model:
+    audit = book.get("audit") or {}
+    if audit.get("owner") == model and {"turn", "dst", "result"} <= audit.keys():
         last = audit["turn"]
         x = audit["dst"]
         gone = audit["result"] in ("失利", "同归于尽") or any(
@@ -149,6 +149,9 @@ def project(state, seat, model):
             view["plan"] = ""
     view["journal"] = state.get("_journal", [])
     view["losses"] = dict(state.get("_losses", {}).get(seat, []))
+    # Local practice consumes the historical record, not an agent prompt.
+    if model == "local":
+        return view
     cutoff = objective_cutoff(state, seat)
     if cutoff:
         current = view.get("intent", {})
@@ -157,7 +160,8 @@ def project(state, seat, model):
         if archived:
             view["archived"] = archived
             view["intent"] = {k: v for k, v in current.items() if k not in archived}
-        observed = audit["turn"] - 1 if audit else book.get("plan_as_of", 0)
+        observed = (view["last_execution"][0] - 1 if "last_execution" in view
+                    else book.get("plan_as_of", 0))
         if observed < cutoff:
             view["plan"] = ""
         if history and history[-1]["步"] <= cutoff:

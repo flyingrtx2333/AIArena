@@ -72,6 +72,16 @@ class Front(unittest.TestCase):
         self.assertNotIn("待解决", observe(state))
         self.assertNotIn("archived", memory.project(state, "A", "other"))
 
+    def test_legacy_book_with_no_turn_is_not_an_agent_decision(self):
+        state = scenario({})
+        state["turn"] = 5
+        state["players"]["D"].update(ko_turn=5, alive=False)
+        state["_books"] = {"A": {"owner": "test", "audit": {"version": 2, "owner": "test"}}}
+        state["_plans"] = {"A": "过期的行军计划"}
+        self.assertNotIn("过期的行军计划", str(observe(state)))
+        memory.store(state, "A", "test", "新写的计划")
+        self.assertIn("新写的计划", str(observe(state)))
+
     def test_only_idle_mobile_and_not_recently_defending(self):
         state = scenario({12: "A军长", **{i: "A连长" for i in g.ROAD[12]}})
         state["_journal"] = [[i, "A", 2, 3, "", "行军"] for i in range(1, 5)]
