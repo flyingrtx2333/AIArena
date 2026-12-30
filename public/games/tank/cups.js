@@ -361,30 +361,49 @@ function skipButton(c, p) {
   return `<button class="cup-row-skip" data-skip-player="${p.id}" aria-label="${label} ${esc(name(p))} #${p.id+1}">${label}</button>`
 }
 
-function compareTrials(c) {
+const chosen = (p,filter) => filter.versions.get(p.id) || 'revision'
+const versionName = v => v === 'draft' ? (english ? 'Draft' : '初稿') : (english ? 'Revision' : '修改稿')
+
+function compareTrials(c,filter) {
   const count = trialCount(c)
   const finished = entrants(c).filter(p => p.trial?.retest?.length === count)
   if (!finished.length) return ''
-  const metrics = reports => {
+  const selection = c.owner && c.status === 'waiting' && c.preparation.stage === 'review'
+  const checks = c.preparation.validationCount
+  const points = reports => reports.reduce((s,r) =>
+    s + (r.outcome === '胜' ? 3 : ['平','平局'].includes(r.outcome) ? 1 : 0),0)
+  const metrics = (reports,extra) => {
     const total = key => reports.reduce((sum,r) => sum + r[key], 0)
     return [
       reports.filter(r => r.outcome === '胜').length + '/' + count,
+      ...(c.owner ? [reports.filter(r => r.kill).length] : []),
       reports.filter(r => r.selfHit || r.outcome.endsWith('自伤')).length,
       pct(total('shots'), total('turns')),
       reports.filter(r => r.outcome === '执行失败').length,
+      ...(checks ? [extra.length === checks ? points(extra) : '—'] : []),
     ]
   }
-  const labels = english ? ['Draft → Revision','Wins','Self-hits','Fire rate','Errors'] :
-    ['初稿 → 修改稿','胜场','自伤','开火率','执行失败']
+  const labels = english ? ['Draft → Revision','Wins','Kills','Self-hits','Fire rate','Errors'] :
+    ['初稿 → 修改稿','胜场','主动击杀','自伤','开火率','执行失败']
+  if (!c.owner) labels.splice(2,1)
+  if (checks) labels.push(english ? 'Validation pts' : '验证积分')
+  if (selection || c.preparation.stage === 'frozen') labels.push(english ? 'Tournament' : '正式赛用稿')
   return table(labels, finished.map(p => {
-    const before = metrics(p.trial.reports)
-    const after = metrics(p.trial.retest)
+    const {reports,retest,validation=[],selected} = p.trial
+    const before = metrics(reports,validation.filter((_,i)=>i%2===0))
+    const after = metrics(retest,validation.filter((_,i)=>i%2===1))
+    let choice = ''
+    if (selection) {
+      const options = ['draft','revision'].map(v =>
+        `<option value="${v}" ${chosen(p,filter)===v ? 'selected' : ''}>${versionName(v)}</option>`).join('')
+      choice = `<select data-version="${p.id}" aria-label="${esc(name(p))} ${labels.at(-1)}">${options}</select>`
+    } else if (selected) choice = versionName(selected)
     return `<tr><td>${player(p)}</td>${before.map((v,i) =>
-      `<td data-label="${labels[i+1]}">${v}<span> → </span><b>${after[i]}</b></td>`).join('')}</tr>`
+      `<td data-label="${labels[i+1]}">${v}<span> → </span><b>${after[i]}</b></td>`).join('')}${choice ? `<td data-label="${labels.at(-1)}">${choice}</td>` : ''}</tr>`
   }), 'cup-detail cup-comparison')
 }
 
-function trials(c) {
+function trials(c,filter) {
   const select = c.owner && c.status === 'waiting' && c.preparation.stage === 'review'
   const labels = english
     ? {queued:'Queued',sending:'Revising',changed:'Revised',kept:'Unchanged',fallback:'Draft kept'}
@@ -394,12 +413,12 @@ function trials(c) {
   const layouts = {'开阔地':'Open', '窄道':'Pass', '多掩体':'Cover', '迷宫':'Maze', '长廊':'Corridor', '密墙':'Dense'}
   const outcomes = {'新弹自伤':'Own new shot','旧弹自伤':'Own old shot','执行失败':'Script error','被对手击毁':'Killed','胜':'Win','负':'Loss','平':'Draw','平局':'Draw'}
   const outcomeTone = outcome => outcome === '胜' ? 'is-win' : ['新弹自伤','旧弹自伤','执行失败'].includes(outcome) ? 'is-bad' : ''
-  return compareTrials(c) + `<div class="cup-trials" data-trial-count="${count}">` + c.players.map(p => {
+  return compareTrials(c,filter) + `<div class="cup-trials" data-trial-count="${count}">` + c.players.map(p => {
     const trial = p.trial
     const duration = trial && p.seconds != null ? ` · ${p.seconds}s` : ''
     const meta = `<small>${p.attempts} ${english ? 'calls' : '次请求'}${duration} · ${tokenCount(p)} Token</small>`
     if (!trial) return `<div class="is-${p.phase}"><div>${player(p)}${meta}</div><div class="cup-trial-empty"></div><div class="cup-trial-choice is-${p.phase}">${phases[p.phase]}</div></div>`
-    const {reports,revision,elapsed,retest,turn} = trial
+    const {reports,revision,elapsed,retest,turn,validation} = trial
     const running = c.status === 'running'
     const time = elapsed == null || !running || (turn == null && revision !== 'sending') ? '' : ' · ' + elapsed + 's'
     const outcome = r => esc(english ? outcomes[r.outcome] || r.outcome : r.outcome)
@@ -414,12 +433,16 @@ function trials(c) {
         <small>${text}</small></span>`
     }).join('')
     const pending = retest && retest.length < count
-    const local = pending || reports.length < count
+    const checkCount = 2*c.preparation.validationCount
+    const checking = validation && validation.length < checkCount
+    const local = checking || pending || reports.length < count
     const phase = !running ? (c.status === 'paused' ? t('已暂停') : '') :
       turn == null ? (english ? 'Queued' : '排队中') :
       turn === 0 ? (english ? 'Warming up' : '预热中') :
       english ? 'Turn ' + turn : '第 ' + turn + ' 回合'
-    const state = pending ? (english ? 'Retest ' : '复测 ') + retest.length + ' / ' + count :
+    const state = checking ? (english ? 'Validating ' : '验证 ') + validation.length + ' / ' + checkCount :
+      trial.selected ? versionName(trial.selected) :
+      pending ? (english ? 'Retest ' : '复测 ') + retest.length + ' / ' + count :
       labels[revision] || (reports.length < count ? `${reports.length} / ${count}` : english ? 'Draft' : '初稿')
     const stateTone = pending ? 'is-pending' : revision ? 'is-' + revision : reports.length < count ? 'is-pending' : 'is-draft'
     const canPick = select && canRevise(c,p)
@@ -428,7 +451,7 @@ function trials(c) {
       const next = retest?.[i]
       if (!next) return `<p>${esc(r.report)}</p>`
       return `<p><b>${english ? 'Draft' : '初稿'}</b> ${esc(r.report)}<br><b>${english ? 'Revision' : '修改稿'}</b> ${esc(next.report)}</p>`
-    }).join('')
+    }).join('') + (validation || []).map((r,i) => `<p><b>${versionName(i%2 ? 'revision' : 'draft')}</b> ${esc(r.report)}</p>`).join('')
     return `<div><div>${player(p)}${skipButton(c,p)}${meta}</div>
       ${c.owner && reports.length === count ? `<details data-trial="${p.id}"><summary>${info}</summary>${details()}</details>` : info}
       <div class="cup-trial-choice ${canPick ? '' : stateTone}">${canPick ? `<label><input data-pick="${p.id}" type="checkbox"
@@ -438,8 +461,8 @@ function trials(c) {
   }).join('') + '</div>'
 }
 
-function programming(c) {
-  if (c.players.some(p => p.trial)) return trials(c)
+function programming(c,filter) {
+  if (c.players.some(p => p.trial)) return trials(c,filter)
   // The API counts receipts. A writing or repairing player also has one open request.
   const requests = p => p.attempts + Number(p.phase === 'writing' || p.phase === 'repairing')
   const retry = c.owner && !c.done && (c.status === 'running' || !c.players.some(p => p.phase === 'pending'))
@@ -528,7 +551,7 @@ async function showUsage(c, modal) {
 
 
 async function showCup(id, modal) {
-  const filter = {pair:null, page:0, seed:'', picks:new Set()}
+  const filter = {pair:null, page:0, seed:'', picks:new Set(), versions:new Map()}
   let c, tab, timer, transition, busy = false, pending = false, userTab = false, lastView = ''
   header('赛事详情')
   const content = find('#cup-content')
@@ -630,6 +653,7 @@ async function showCup(id, modal) {
     revise.disabled = !n
     revise.textContent = english ? 'Revise (' + n + ')' : '确认修改（' + n + '）'
     find('#cup-start').disabled = n > 0
+    if (find('#cup-validate')) find('#cup-validate').disabled = n > 0
   }
 
   let lastAction
@@ -646,7 +670,8 @@ async function showCup(id, modal) {
     const testing = stage === 'testing'
     const revising = stage === 'revising'
     const retesting = stage === 'retesting'
-    const phase = retesting ? (english ? 'Local retest' : '本地复测') : testing ? (english ? 'Local trials' : '本地试跑') : revising ? (english ? 'Revising' : '修改策略') : '编写策略'
+    const validating = stage === 'validating'
+    const phase = validating ? (english ? 'Validation' : '独立验证') : retesting ? (english ? 'Local retest' : '本地复测') : testing ? (english ? 'Local trials' : '本地试跑') : revising ? (english ? 'Revising' : '修改策略') : '编写策略'
     const failed = failures(c).length
     const skip = (c.status === 'failed' || c.status === 'paused') && failed > (stage ? 1 : 0) && ready >= 2 &&
       ready + failed === size && !c.done && !c.games.some(g => g.turn)
@@ -656,6 +681,7 @@ async function showCup(id, modal) {
     const control = c.status === 'running' ? '暂停' : failed ? '重试全部失败' : '继续'
     const action = c.owner ? (finished ? 'new' : waiting ? stage + c.preparation.version : control + skip) : ''
     const eligible = stage === 'review' && revisable(c).length > 0
+    const canCheck = c.preparation?.validationCount && entrants(c).some(p=>p.trial?.retest && !p.trial.validation)
     if (lastAction !== action && !busy) {
       lastAction = action
       find('.cup-actions').innerHTML = !c.owner ? '' : `<button id="cup-usage">AI 用量</button>
@@ -665,6 +691,7 @@ async function showCup(id, modal) {
             eligible ? `<span class="cup-trial-choice"><label><input id="cup-pick-all" type="checkbox"
               aria-label="${english ? 'Select all eligible strategies' : '全选可修改的策略'}">${english ? 'Select all' : '全选'}</label></span>
               <button disabled id="cup-revise"></button>` : ''}
+          ${canCheck ? `<button id="cup-validate">${english ? 'Validate · 0 tokens' : '独立验证 · 0 Token'}</button>` : ''}
           <button id="cup-start" class="${stage === 'draft' ? '' : 'cup-primary'}">${english ? 'Start tournament' : '正式开赛'}</button>` :
           finished ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' :
           `<button class="cup-primary" id="cup-control">${control}</button>`}`
@@ -685,7 +712,9 @@ async function showCup(id, modal) {
     const requested = trials.filter(p => p.revision)
     const revised = requested.filter(p => !['queued','sending'].includes(p.revision))
     const retests = trials.filter(p => p.retest)
+    const checks = trials.filter(p => p.validation)
     const [count, max, label] = prepared ? [done, c.games.length, ''] :
+      validating ? [checks.reduce((n,p) => n + p.validation.length,0), checks.length * 2 * c.preparation.validationCount, english ? 'Validated' : '已验证局数'] :
       retesting ? [retests.reduce((n,p) => n + p.retest.length, 0), retests.length * perPlayer, english ? 'Retested' : '已复测局数'] :
       revising ? [revised.length, requested.length, ''] :
       testing || stage === 'review' ? [tested, size * perPlayer, english ? 'Trials played' : '已试跑局数'] :
@@ -745,13 +774,13 @@ async function showCup(id, modal) {
       if (!c) find('#cup-content').innerHTML = '<a class="cup-link" href="">重新加载</a>'
     } finally {
       pending = false
-      if (c && c.status !== 'finished' && !document.hidden) timer = setTimeout(refresh, c.status === 'running' ? (['testing','retesting'].includes(c.preparation?.stage) ? 750 : 1500) : 5000)
+      if (c && c.status !== 'finished' && !document.hidden) timer = setTimeout(refresh, c.status === 'running' ? (['testing','retesting','validating'].includes(c.preparation?.stage) ? 750 : 1500) : 5000)
     }
   }
   root.onclick = async event => {
     const b = event.target.closest('button')
     if (!b || busy || !c) return
-    if (['cup-trial','cup-revise','cup-start'].includes(b.id) || b.id === 'cup-control' || b.id === 'cup-usage' || b.id === 'cup-skip' || b.hasAttribute('data-retry') || b.hasAttribute('data-skip-player')) {
+    if (['cup-trial','cup-revise','cup-start','cup-validate'].includes(b.id) || b.id === 'cup-control' || b.id === 'cup-usage' || b.id === 'cup-skip' || b.hasAttribute('data-retry') || b.hasAttribute('data-skip-player')) {
       busy = b.disabled = true
       try {
         if (b.id === 'cup-usage') await showUsage(c,modal)
@@ -771,6 +800,12 @@ async function showCup(id, modal) {
           } else if (c.status === 'waiting') {
             body.version = c.preparation.version
             if (b.id === 'cup-trial') body.action = 'cup_trial'
+            else if (b.id === 'cup-validate') {
+              const n = entrants(c).filter(p=>p.trial?.retest && !p.trial.validation).length * 2 * c.preparation.validationCount
+              if (!confirm(english ? `Compare both versions on unseen maps? ${n} local games, no model requests.` :
+                `让初稿和修改稿在 ${c.preparation.validationCount} 张新地图上各打一遍？共 ${n} 局本地验证，不请求模型。`)) return
+              Object.assign(body,{action:'cup_trial',mode:'validation'})
+            }
             else if (b.id === 'cup-revise') {
               body.action = 'cup_revise'
               body.players = [...filter.picks]
@@ -781,8 +816,11 @@ async function showCup(id, modal) {
                 `让 ${names} 根据试跑结果修改策略？将新增 ${n} 次模型请求，每人仅一次。失败保留初稿，不自动重试。`) + extra)) return
             } else if (b.id === 'cup-start') {
               body.action = 'cup_start'
-              if (!confirm(english ? 'Freeze the current strategies and start the tournament?' :
-                (c.preparation.stage === 'draft' ? '跳过试跑，' : '') + '冻结当前策略并正式开赛？开赛后无法再修改。')) return
+              const drafts = entrants(c).filter(p=>p.trial?.retest?.length === trialCount(c) && chosen(p,filter)==='draft')
+              if (drafts.length) body.drafts = drafts.map(p=>p.id)
+              const versions = drafts.length ? (english ? 'Use drafts for ' : '以下选手沿用初稿：') + drafts.map(p=>name(p)+' #'+(p.id+1)).join('、') + '\n' : ''
+              if (!confirm(versions + (english ? 'Freeze the selected strategies and start the tournament?' :
+                (c.preparation.stage === 'draft' ? '跳过试跑，' : '') + '冻结所选策略并正式开赛？开赛后无法再修改。'))) return
             } else return
           } else if (b.id === 'cup-skip') {
             const failed = failures(c)
@@ -827,6 +865,10 @@ async function showCup(id, modal) {
     }
   }
   root.onchange = e => {
+    if (e.target.hasAttribute('data-version')) {
+      filter.versions.set(Number(e.target.dataset.version),e.target.value)
+      return
+    }
     if (e.target.id === 'cup-pick-all') {
       filter.picks.clear()
       if (e.target.checked) {

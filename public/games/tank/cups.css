@@ -486,6 +486,7 @@
 .cup-trials[data-trial-count="6"] details[open] .cup-trial-games { column-gap:24px }
 
 .cup-comparison { font-variant-numeric:tabular-nums }
+#cup-hall .cup-comparison select { padding:0 6px; min-width:80px }
 .cup-comparison td:not(:first-child) span { color:var(--soft) }
 .cup-comparison b, .cup-trials details p b { color:var(--cyan); font-weight:550 }
 .cup-scroll:has(.cup-comparison) + .cup-trials { margin-top:12px }

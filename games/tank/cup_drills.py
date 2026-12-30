@@ -30,7 +30,7 @@ DRILLS = (
                             (4, 7, 6, 7), (7, 6, 7, 8), (9, 6, 9, 7),
                             (10, 6, 10, 7), (10, 7, 12, 7))),
 )
-PARTNERS = {
+LEGACY_PARTNERS = {
     "强攻": """
 function decide(g) {
     const m = g.best(g.moves, p => (p.oldHit ? -1000 : 0) + Math.min(p.gap,1)
@@ -68,6 +68,55 @@ function decide(g) {
 }
 
 
+# Legacy cups must face the same opponents on both passes. New partners use
+# only public SDK calls and never see the other seat's chosen action.
+_PARTNER = """
+function decide(g) {
+    const role = ROLE;
+    const waypoint = g.findPath(g.me,g.enemy)[0] || g.enemy;
+    const relocate = (g.memory.quiet || 0) >= 4;
+    function drive(p) {
+        const advance = -Math.hypot(p.x-waypoint.x,p.y-waypoint.y);
+        const sight = g.lineOfSight(p,g.enemy);
+        const position = relocate ? 4*advance : role === 'rush' ? 3*advance :
+            role === 'guard' ? -Math.abs(p.dist-5) + (sight ? 0 : 1.5) :
+            1.5*advance - Math.abs(p.dist-4);
+        return (p.oldHit ? -10000 + p.oldHit : 0) + position + p.travel
+            + 3*Math.min(p.gap,1) + 2*Math.min(p.nextGap,1.5);
+    }
+    const moves = g.moves.map(p => ({p, score:drive(p)})).sort((a,b)=>b.score-a.score);
+    let m = moves[0].p;
+    if (relocate) {
+        const options = g.moves.filter(p=>!p.oldHit && (p.move%10===0 || p===m));
+        m = g.best(options, p=> -g.pathDistance(p,g.enemy) + .1*p.travel) || m;
+    }
+    if (!m.oldHit && !g.mobility(m.move)) {
+        const alt = moves.slice(1,25).find(({p})=>!p.oldHit && g.mobility(p.move));
+        if (alt) m = alt.p;
+    }
+    function score(t,b,miss) {
+        if (!t) return -miss;
+        const bank = role === 'bank' && b>0 ? 220 : 0;
+        return 500-t+bank-(role==='rush'?10:25)*b;
+    }
+    const shots = [];
+    for (const s of g.shots) {
+        if (role !== 'rush' && !s.hit && !s.leadHit) continue;
+        if (g.selfHit(m.move,s.aim)) continue;
+        const still = score(s.hit,s.bounces,s.miss);
+        const lead = score(s.leadHit,s.leadBounces,s.leadMiss);
+        shots.push({aim:s.aim, value: Math.max(still,lead)});
+    }
+    shots.sort((a,b)=>b.value-a.value);
+    const shot = shots.slice(0,8).find(s=>g.shotMobility(m.move,s.aim)>0);
+    g.memory.quiet = shot ? 0 : (g.memory.quiet || 0)+1;
+    return {move:m.move, aim:shot ? shot.aim : g.bearing, fire:!!shot};
+}
+"""
+PARTNERS = {style: _PARTNER.replace("ROLE", repr(role)) for style, role in
+            (("强攻", "rush"), ("防守", "guard"), ("反弹", "bank"))}
+
+
 def _distance(a, b):
     return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
 
@@ -101,6 +150,7 @@ class Observation:
         self.seed = seed
         self.layout = layout
         self.diagnostic = ""
+        self.exits = None
         self.still = self.longest_still = self.blocked = self.longest_blocked = 0
         self.closest = math.inf
         self.quiet = self.longest = self.approach = self.walls = self.evaded = 0
@@ -150,6 +200,7 @@ class Observation:
         outcome = "胜" if winner == seat else "负" if winner else "平"
         details = []
         self_hit = ""
+        return_hit = False
         if fault:
             outcome = "执行失败"
             details.append(f"第{turns+1}回合执行失败，{self.diagnostic or '未能提交有效动作'}")
@@ -160,11 +211,14 @@ class Observation:
                 cause = ("新弹自伤" if born == turns else "旧弹自伤") if own else "被对手击毁"
                 if own:
                     self_hit = cause
+                    return_hit = born == turns - 1
                 outcome = cause if winner else "平局"
             else:
                 cause = "对手自伤" if own else "击毁对手"
             origin = f'#{hit["shell_id"]}第{born}回合发{aim}°，' if self.style else ""
             details.append(f'第{hit["tick"]}步{cause}，{origin}反弹{hit["bounces"]}次')
+            if hit["seat"] == seat and born < turns and self.exits is not None:
+                details.append(f'末回合开始时按SDK预测，361种走位中{self.exits}种可避开在途弹')
         gap = f"最近回合末车距{self.closest:.2f}" if turns else ""
         if not self.style:
             header = f'{seat}位 {outcome}，{turns}回合，开火{shots}次，移动超过0.08的回合{moved}，{gap}'
@@ -182,7 +236,7 @@ class Observation:
                     evaded=self.evaded, longest=self.longest,
                     kill=bool(stats.get(seat, {}).get("kill")),
                     suicide=bool(stats.get(self.other, {}).get("self")),
-                    selfHit=self_hit, layout=self.layout, longestStill=self.longest_still,
+                    selfHit=self_hit, returnHit=return_hit, layout=self.layout, longestStill=self.longest_still,
                     longestBlocked=self.longest_blocked)
 
 
@@ -203,10 +257,12 @@ def feedback(reports):
         losses = len(reports) - wins - draws - failures
         new_hits = sum(r["selfHit"] == "新弹自伤" for r in reports)
         old_hits = sum(r["selfHit"] == "旧弹自伤" for r in reports)
+        immediate = (f'其中上一回合开火后回飞自伤{total("returnHit")}次。'
+                     if all("returnHit" in r for r in reports) else "")
         maps = "六张不同地图" if reports[0].get("layout") else "各一张图交换出生位"
         intro = (f'赛前试跑结果。三种本地陪练，{maps}。{len(reports)}局'
                  f'{wins}胜{draws}平{losses}负，执行失败{failures}。主动击杀{total("kill")}，'
-                 f'对手自伤{total("suicide")}，新弹自伤{new_hits}，旧弹自伤{old_hits}。共{turns}回合，'
+                 f'对手自伤{total("suicide")}，新弹自伤{new_hits}，旧弹自伤{old_hits}。{immediate}共{turns}回合，'
                  f'开火率{rate("shots")}，有效移动率{rate("moved")}，主动接近率{rate("approach")}。\n'
                  '移动指位移>0.08，其余计停滞，主动接近指相对敌方起点缩短>0.08。受墙阻按实际步数和指令忽略他车估计，'
                  '避旧弹指移动存活且换成原地会中在途弹，均按回合计。末段记录为回合号、起点、动作和事件。')

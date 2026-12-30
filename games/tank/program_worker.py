@@ -21,7 +21,7 @@ def diagnostic(exc, prelude):
     # The first frame may be an SDK helper. Report its caller in the submitted code.
     lines = re.findall(r"\bat [^\n]*?<input>:(\d{1,6})\b", message)
     line = next((n for n in lines if int(n) > prelude), "")
-    arg = re.match(r"sdk:((?:mobility:move|selfHit:(?:move|aim)):"
+    arg = re.match(r"sdk:((?:mobility:move|(?:selfHit|shotMobility):(?:move|aim)):"
                    r"(?:-?\d{1,5}|range|NaN|noninteger|object|string|boolean|undefined|function|symbol|bigint))\n", detail)
     if arg and kind in ("TypeError", "RangeError"):
         return f"{kind}::{line}:{arg[1]}".encode()

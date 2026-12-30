@@ -172,7 +172,7 @@ def _evaluate(source, prelude_lines=0, view=None, sandbox=None):
             raise ScriptError("策略执行失败", "QuickJS 运行异常")
         match = re.fullmatch(
             rb"(ReferenceError|SyntaxError|TypeError|RangeError):([a-zA-Z0-9_$]{0,48}):(\d{0,6})"
-            rb"(?::(mobility|selfHit|field|score):([a-z]{1,8}):([a-zA-Z0-9_$-]{1,48}))?", run.stderr)
+            rb"(?::(mobility|selfHit|shotMobility|field|score):([a-z]{1,8}):([a-zA-Z0-9_$-]{1,48}))?", run.stderr)
         if match:
             kind, name, line, tool, arg, value = match.groups()
             detail = kind.decode()
@@ -298,7 +298,9 @@ def _attempt(route, task, run, repair, revision=None):
             {"role": "assistant", "content": source},
             {"role": "user", "content": (
                 feedback
-                + "\n根据你自己的实战表现，自行决定如何改进跨地图策略。仅此一次修改机会。"
+                + "\n目标是跨地图比赛积分（胜3平1负0）。开火率、移动率仅供诊断。"
+                  "区分主动击杀和对手自伤，检查是否存在反复出现的失误。仅此一次修改机会。"
+                  "证据不足可以保留原稿，修改时尽量保留已验证有效的行为，勿针对练习图硬编码。"
                   "只返回完整的 function decide(g) {...}，保留原策略时原样返回。"
             )},
         ])

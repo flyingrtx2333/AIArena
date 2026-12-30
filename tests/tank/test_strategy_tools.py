@@ -61,6 +61,7 @@ class StrategyTools(unittest.TestCase):
             ("g.selfHit(0,'private')", "g.selfHit 的 aim=string"),
             ("g.selfHit(-2,0)", "g.selfHit 的 move=-2"),
             ("g.selfHit(-1,2.5)", "g.selfHit 的 aim=noninteger"),
+            ("g.shotMobility(-1,360)", "g.shotMobility 的 aim=360"),
             ("answer.move", "answer is not defined"),
         ):
             with self.subTest(call=call), self.assertRaises(program.ScriptError) as caught:
@@ -71,6 +72,30 @@ class StrategyTools(unittest.TestCase):
             self.assertNotIn("private", error.diagnostic)
             self.assertNotIn(expected, str(error))
         self.execute(view, "for (const m of g.moves) {g.mobility(m.move);g.selfHit(m.move,359)}")
+
+    def test_shot_mobility_crosses_turn_boundary_at_launch_speed(self):
+        state = self.state
+        state.update(turn=9, shell_speed=2.6)
+        # The first bounce is late enough for the shooter to survive this turn.
+        state["tanks"]["A"].update(x=1.54)
+        idle = dict(move=None, aim=0, fire=False)
+        for speed, limit in [(2.6, 1), (2.0, 10), (2.6, 0), (4.6, 10)]:
+            state.update(shell_speed=speed, max_bounces=limit)
+            view = program.check_sandbox()(state, "A")
+            result = program.execute("""function decide(g) {
+                g.moves.reverse();
+                return {move:-1,aim:g.shotMobility(-1,180),fire:g.selfHit(-1,180)};
+            }""", view)
+            after, _ = ricochet.step(state, {"A": dict(idle, aim=180, fire=True), "B":idle})
+            safe = 0
+            if not after["result"]:
+                for move in [None,*range(0,360,45)]:
+                    end, _ = ricochet.step(after, {"A":dict(idle,move=move),"B":idle})
+                    safe += int(end["tanks"]["A"]["alive"])
+            self.assertEqual(result["aim"], safe)
+            if speed == 2.6 and limit == 1:
+                self.assertFalse(result["fire"])
+                self.assertEqual(safe, 0)
 
     def test_lazy_mobility_matches_function_even_after_reordering(self):
         self.state["shells"] = [dict(id=1, owner="B", x=5.5, y=1.5, vx=-2.6, vy=0, bounces=0)]

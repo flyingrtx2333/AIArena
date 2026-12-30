@@ -177,28 +177,49 @@ function prepare(g, checking = false) {
   }
   const samples = new Map();
   const positions = g.moves.slice();
-  g.mobility = move => {
-    angle('mobility', 'move', move, -1);
-    if (samples.has(move)) return samples.get(move);
-    const pos = positions[move+1];
-    // Even an unobstructed move cannot reach the closest old shell.
-    if (pos.nextGap > g.moveSpeed + g.hitRadius + 1e-8) return 9;
+  function exits(pos, shot) {
     let count = 0;
     directions: for (const angle of [-1,0,45,90,135,180,225,270,315]) {
       let x=pos.x, y=pos.y;
       const d = angle<0 ? 0 : g.moveSpeed/g.steps;
       const dx=d*Math.cos(rad(angle)), dy=d*Math.sin(rad(angle));
-      for (const points of future) {
+      for (let i=0; i<future.length; i++) {
+        const points = future[i];
         if (free(x+dx,y)) x+=dx;
         if (free(x,y+dy)) y+=dy;
+        const b = shot && shot[i];
+        if (b && b.bounces && (x-b.x)**2+(y-b.y)**2 < g.hitRadius**2) continue directions;
         for (let j=0; j<points.length; j+=2) {
           if ((x-points[j])**2+(y-points[j+1])**2 < g.hitRadius**2) continue directions;
         }
       }
       ++count;
     }
+    return count;
+  }
+  g.mobility = move => {
+    angle('mobility', 'move', move, -1);
+    if (samples.has(move)) return samples.get(move);
+    const pos = positions[move+1];
+    if (pos.nextGap > g.moveSpeed + g.hitRadius + 1e-8) return 9;
+    const count = exits(pos,null);
     samples.set(move,count);
     return count;
+  };
+  // The new shell retains its launch speed across the turn boundary.
+  const returns = new Map();
+  g.shotMobility = (move, aim) => {
+    angle('shotMobility', 'move', move, -1);
+    angle('shotMobility', 'aim', aim, 0);
+    const pos = positions[move+1];
+    if (pos.oldHit || g.selfHit(move,aim)) return 0;
+    if (!returns.has(aim)) {
+      const path = g.raycast(g.me,aim,2).slice(g.steps);
+      returns.set(aim,path.some(b => b.bounces && distance(g.me,b)<=2*g.moveSpeed+g.hitRadius+1e-8)
+        ? path : null);
+    }
+    const shot = returns.get(aim);
+    return shot ? exits(pos,shot) : g.mobility(move);
   };
   // Use the same lazy cache as g.mobility, even when a script sorts g.moves.
   for (const m of positions) {
