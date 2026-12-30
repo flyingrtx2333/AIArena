@@ -457,11 +457,13 @@
 .cup-trial-choice.is-ready { color:#66e4b8 }
 .cup-trial-choice:is(.is-queued,.is-sending) { color:#f0bf70 }
 .cup-trial-choice small { color:#ff9191; font-weight:400 }
+.cup-trial-choice b { display:block; margin-top:4px; font-variant-numeric:tabular-nums }
 .cup-trial-choice label { display:inline-flex; align-items:center; min-height:44px; gap:7px; cursor:pointer }
 #cup-hall .cup-trial-choice input { accent-color:var(--cyan); width:17px; height:17px }
 @media(max-width:760px) {
   .cup-actions:has(#cup-start) { flex-basis:100% }
   .cup-trials>div { grid-template-columns:minmax(0,1fr) minmax(82px,32%); padding-inline:2px }
+  .cup-trials summary { margin-inline:0; padding-inline:0 }
   .cup-trials>div>:nth-child(2) { grid-column:1/-1; grid-row:2 }
   .cup-trials>div>.cup-trial-empty { display:none }
   .cup-trial-choice { grid-area:1/2 }

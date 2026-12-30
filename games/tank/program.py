@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import re
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -93,9 +95,63 @@ def _action_value(value):
     return {str: "string", type(None): "null", list: "array"}.get(type(value), "object")
 
 
-def _evaluate(source, prelude_lines=0, view=None):
+class DuelSeat:
+    """One private sandbox per side of one duel. Never retry a failed action."""
+
+    def __init__(self):
+        self.process = None
+
+    def close(self):
+        if self.process is not None:
+            self.channel.close()
+            self.process.kill()
+            self.process.wait()
+            self.process = None
+
+    def _receive(self, count, deadline):
+        data = bytearray()
+        while len(data) < count:
+            self.channel.settimeout(max(0, deadline - time.monotonic()))
+            chunk = self.channel.recv(count - len(data))
+            if not chunk:
+                raise EOFError
+            data.extend(chunk)
+        return bytes(data)
+
+    def run(self, source, prelude):
+        deadline = time.monotonic() + 5
+        if self.process is None:
+            parent, child = socket.socketpair()
+            try:
+                with child:
+                    self.process = subprocess.Popen(
+                        (*_worker(), "duel"), stdin=child, stdout=child,
+                        stderr=subprocess.DEVNULL, env={}, cwd="/")
+            except BaseException:
+                parent.close()
+                raise
+            self.channel = parent
+        try:
+            self.channel.settimeout(max(0, deadline - time.monotonic()))
+            self.channel.sendall(struct.pack("!II", len(source), prelude) + source)
+            ok, retire, size = struct.unpack("!??I", self._receive(6, deadline))
+            if size > 16384:
+                raise EOFError
+            payload = self._receive(size, deadline)
+        except TimeoutError:
+            self.close()
+            raise BadStrategy("策略执行超时") from None
+        except (EOFError, OSError):
+            self.close()
+            raise BadStrategy("策略执行失败") from None
+        if retire:
+            self.close()
+        return subprocess.CompletedProcess((), 0 if ok else 2, payload if ok else b"", b"" if ok else payload)
+
+
+def _evaluate(source, prelude_lines=0, view=None, sandbox=None):
     try:
-        run = subprocess.run(
+        run = sandbox.run(source.encode(), prelude_lines) if sandbox else subprocess.run(
             (*_worker(), str(prelude_lines)),
             input=source.encode(),
             capture_output=True,
@@ -176,10 +232,15 @@ def check_sandbox():
     return program_view.features
 
 
-def execute(code, view, *, checking=False):
+@lru_cache(maxsize=1)
+def _sdk():
+    return (HERE / "program_sdk.js").read_text()
+
+
+def execute(code, view, *, checking=False, sandbox=None):
     if not code or len(code.encode()) > MAX_CODE:
         raise BadStrategy("策略为空或过长")
-    sdk = (HERE / "program_sdk.js").read_text()
+    sdk = _sdk()
     data = json.dumps(view, separators=(",", ":"), allow_nan=False)
     source = (
         '"use strict";\n'
@@ -190,7 +251,7 @@ def execute(code, view, *, checking=False):
         + code
         + "\nJSON.stringify([decide(observation),observation.memory]);"
     )
-    return _evaluate(source, sdk.count("\n") + 3, view)
+    return _evaluate(source, sdk.count("\n") + 3, view, sandbox)
 
 
 def _code(text, token):

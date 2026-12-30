@@ -1,11 +1,14 @@
 """Manual tournament practice, metering and restart boundaries."""
 import json
+import time
+import unittest
 import zlib
 from unittest.mock import patch
 
 from aiarena.models import usage_audit
-from games.tank import cup_drills, cup_practice, cups, program, ricochet
+from games.tank import cup_drills, cup_pool, cup_practice, cups, program, ricochet
 from tests.tank.test_cups import CODE, CupFixture, USAGE
+from tests.tank.test_program import HAS_JS
 
 
 class Practice(CupFixture):
@@ -36,6 +39,36 @@ class Practice(CupFixture):
 
     def receipts(self):
         return list(self.manager.db.execute("SELECT receipt FROM cup_players ORDER BY player"))
+
+    @unittest.skipUnless(HAS_JS, "Needs tank sandbox")
+    def test_live_trial_turns_and_queued_players_with_one_real_worker(self):
+        self.drafts()
+        self.act("cup_trial")
+        self.cups.active = self.cid
+        with self.manager.db:
+            maps = [ricochet.create(seed, "AB", 3) for seed in (25, 32)]
+            self.manager.db.execute("UPDATE cup_preparation SET openings=?",
+                                    (zlib.compress(json.dumps(maps).encode()),))
+        with cup_pool.open_pool(1) as pool:
+            task = self.pool.submit(self.cups._run, self.cid, pool)
+            seen = False
+            deadline = time.monotonic() + 20
+            while not task.done() and time.monotonic() < deadline:
+                a, b = [player["trial"] for player in self.data(False)["players"]]
+                if a.get("turn", 0) > 0:
+                    self.assertNotIn("turn", b)
+                    seen = True
+                    break
+                time.sleep(.01)
+            task.result(timeout=20)
+            self.assertTrue(seen)
+            self.assertFalse(self.cups.trial_live)
+            self.assertTrue(all("turn" not in p["trial"] for p in self.data()["players"]))
+            self.act("cup_start")
+            self.cups._run(self.cid, pool)
+            self.assertEqual(self.data()["done"], 2)
+            self.assertFalse(any(g["fault"] for g in self.data()["games"]))
+            self.assertEqual(self.chat.call_count, 2)
 
     def test_manual_stops_reports_and_freeze(self):
         self.drafts()
