@@ -153,7 +153,7 @@ async function setup() {
           <label for="cup-name">赛事名称</label>
           <input id="cup-name" placeholder="坦克锦标赛" autocomplete="off" maxlength="60">
         </div>
-        <details class="cup-rules"><summary>比赛规则<span>${english ? '1v1 double round robin' : '1v1 双循环'}</span></summary>
+        <details class="cup-rules" open><summary>比赛规则<span>${english ? '1v1 double round robin' : '1v1 双循环'}</span></summary>
           <div class="cup-ballistics">
             <label>${english ? 'Start speed' : '初始弹速'}
               <input type="number" id="cup-speed" min="2" max="8" step="0.1" value="2.6" required>
