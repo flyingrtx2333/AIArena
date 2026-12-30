@@ -116,8 +116,9 @@ class CupTests(CupFixture):
         self.chat.assert_not_called()
 
     def test_cup_ballistics_are_frozen_in_maps_and_passed_to_authors(self):
-        for setting, value in (("shell_speed", 3.8), ("shell_speed", 2.15), ("shell_speed", "2.6"),
-                               ("max_bounces", True), ("max_bounces", -1), ("max_bounces", 13)):
+        for setting, value in (("shell_speed", 8.1), ("shell_speed", 2.15), ("shell_speed", "2.6"),
+                               ("speed_cap", 2.5), ("speed_cap", 8.1), ("speed_cap", 4.65),
+                               ("max_bounces", True), ("max_bounces", -1), ("max_bounces", 100)):
             with self.subTest(setting=setting, value=value), self.assertRaises(ValueError):
                 self.cups.create({**self.body, setting: value})
         self.chat.assert_not_called()
@@ -136,6 +137,17 @@ class CupTests(CupFixture):
         self.assertEqual(sum(bool(x.kwargs.get("checking")) for x in program.execute.call_args_list), 4)
         self.assertEqual(self.chat.call_count, 2)
         self.assertEqual(self.cups.detail(cid, True)["done"], 4)
+
+    def test_high_speed_and_bounce_limit(self):
+        rules = dict(shell_speed=5.5, speed_cap=8, max_bounces=99)
+        cid = self.cups.create(dict(self.body, **rules))
+        self.restart()
+        self.assertEqual(self.cups.detail(cid, False)["rules"], rules)
+        state = self.cups.frame(cid, 1, 0)["state"]
+        self.assertEqual(ricochet.shell_speed(state), 5.5)
+        self.assertEqual(ricochet.shell_speed(state, ahead=10), 5.7)
+        self.assertEqual(ricochet.shell_speed(state, ahead=30), 8)
+        self.assertEqual(state["max_bounces"], 99)
 
     def test_standins_keep_their_portrait_but_compete_and_bill_by_route(self):
         luna, kimi = self.body["models"]
