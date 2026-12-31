@@ -143,6 +143,15 @@ def get(request, role, game, action, url):
         except (ValueError, OverflowError):
             return request.send({}, 400, cache="private, no-store")
         return request.send(data, compress=True, cache="private, no-store")
+    if game == "moto" and action == "cups":
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            params = parse_qs(url.query, keep_blank_values=True)
+            data = mgr.cups.detail(int(params["id"][0])) if "id" in params else mgr.cups.listing()
+        except (ValueError, OverflowError, KeyError):
+            return request.send({}, 404, cache="private, no-store")
+        return request.send(data, cache="private, no-store", compress=True)
     if game == "moto" and action == "strategies":
         if role != "owner":
             return request.send({}, 403, cache="private, no-store")
@@ -292,7 +301,9 @@ def post(request, control, body):
         result = {"ok": True}
         with request.app.model_lock:
             manager = request.app.controls[control]
-            if control == "/api/games/tank/control" and body.get("action") in (
+            if control == "/api/games/moto/control" and str(body.get("action")).startswith("cup_"):
+                result["cup"] = manager.control(body)
+            elif control == "/api/games/tank/control" and body.get("action") in (
                 "cup_new", "cup_pause", "cup_resume", "cup_retry", "cup_skip",
                 "cup_trial", "cup_revise", "cup_start",
             ):

@@ -49,7 +49,7 @@ def execute(worker, code, view):
     return {"kick": 0, "guard": False, "boost": False, **a}
 
 
-def generate(model, view, stages, save, budget):
+def generate(model, view, stages, save, budget, *, draft=None, trial=None, review=None):
     """Exactly one metered submission, validated inside the same sandbox as race decisions."""
     task = TASK + f"\n本次共{stages}站，整届复用同一函数。输入样例：{json.dumps(view, ensure_ascii=False)}"
 
@@ -60,4 +60,9 @@ def generate(model, view, stages, save, budget):
         finally:
             worker.close()
 
-    strategy.generate("moto", model, 1, [{"role": "user", "content": task}], check, save, None, budget)
+    context = [{"role": "user", "content": task}]
+    if draft:
+        feedback = ("这是另一条赛道上的本地试跑成绩，time 为秒，null 表示未完赛。"
+                    "根据结果修改你的策略，只输出完整的 decide 函数。\n" + json.dumps(trial, ensure_ascii=False))
+        context += [{"role": "assistant", "content": draft}, {"role": "user", "content": feedback}]
+    strategy.generate("moto", model, 1, context, check, save, review, budget)

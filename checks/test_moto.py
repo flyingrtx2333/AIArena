@@ -236,3 +236,106 @@ class Tournament(unittest.TestCase):
             self.assertEqual(sum(r["failed"] for r in audit), 1)
             self.assertEqual(sum(r["input"] + r["output"] for r in audit), 51)
             self.assertTrue(all(bool(r["deleted"]) == deleted for r in audit))
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_cup_writing_retry_trial_freeze_and_start(self):
+        import threading
+        entered, release = threading.Event(), threading.Event()
+
+        def offline(provider, token, request, *_):
+            failing = request["model"] == "two" and not release.is_set()
+            if failing:
+                entered.set()
+                release.wait(6)
+            return {"choices": [{"finish_reason": "stop", "message": {"content": "invalid" if failing else CODE}}],
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 6}}
+
+        self.wire.side_effect = offline
+        m = self.manager()
+        m.start()
+        self.assertFalse(m.cups.listing()["cups"])
+        with self.assertRaises(ValueError):
+            m.control(dict(action="cup_new", stages=1))
+        mid = m.control(dict(action="cup_new", name="岩谷杯", stages=3, models=self.keys, seed=123))
+        self.assertTrue(entered.wait(5))
+        try:
+            progress = m.cups.detail(mid)
+            self.assertEqual(progress["phase"], "writing")
+            self.assertEqual(progress["players"][1]["phase"], "writing")
+            self.assertEqual(progress["players"][2]["author"], "A")
+            self.assertNotIn(CODE, json.dumps(progress))
+            with self.assertRaises(ValueError):
+                m.control(dict(action="cup_start", target=mid))
+        finally:
+            release.set()
+        self.wait(m)
+        self.assertEqual(m.cups.detail(mid)["phase"], "failed")
+        self.assertEqual(m.cups.listing()["cups"][0]["name"], "岩谷杯")
+        for act in ("resume", "cup_trial", "cup_start"):
+            with self.assertRaises(ValueError):
+                m.control(dict(action=act, target=mid))
+        m.control(dict(action="cup_retry", target=mid))
+        self.wait(m)
+        self.assertEqual(m.cups.detail(mid)["phase"], "ready")
+        self.assertEqual(m.cups.detail(mid)["players"][1]["tokens"], 34)
+        m.control(dict(action="cup_trial", target=mid))
+        self.wait(m)
+        self.assertEqual(m.match_info(mid)["latest"], 0)
+        m.close()
+        m = self.manager()
+        m.start()
+        self.assertEqual(len(m.cups.detail(mid)["trial"]), 3)
+        self.assertFalse(m.cups.detail(mid)["scores"])
+        m.control(dict(action="cup_start", target=mid))
+        self.wait(m)
+        self.assertEqual(m.cups.detail(mid)["phase"], "finished")
+        self.assertEqual(len(m.cups.detail(mid)["scores"]), 3)
+        self.assertEqual(self.wire.call_count, 3)
+        self.assertEqual(len(self.audit(m)), 3)
+        m.control(dict(action="delete", target=mid))
+        self.assertFalse(m.db.execute("SELECT 1 FROM moto_cups").fetchone())
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_cup_revision_shares_and_retests_once_without_losing_draft(self):
+        better = CODE.replace("g.me.x", "0")
+        fault = CODE.replace("gas:1", "gas:g.t>0?2:1")
+
+        def offline(provider, token, request, *_):
+            code = CODE
+            if len(request["messages"]) > 1:
+                code = better if request["model"] == "one" else fault
+            return {"choices": [{"finish_reason": "stop", "message": {"content": code}}],
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 6}}
+
+        self.wire.side_effect = offline
+        m = self.manager()
+        m.start()
+        mid = m.control(dict(action="cup_new", stages=6, models=self.keys, seed=42))
+
+        def revise(seat):
+            m.control(dict(action="cup_revise", target=mid, seat=seat))
+            self.wait(m)
+
+        self.wait(m)
+        with self.assertRaises(ValueError):
+            revise("A")
+        m.control(dict(action="cup_trial", target=mid))
+        self.wait(m)
+        with self.assertRaises(ValueError):
+            revise("C")
+        revise("A")
+        before = m.cups.detail(mid)["trial"]
+        self.assertEqual(m.strategies(mid), {"A": better, "B": CODE, "C": better})
+        revise("B")
+        detail = m.cups.detail(mid)
+        self.assertEqual(detail["trial"], before)
+        self.assertEqual(detail["latest"], 0)
+        self.assertEqual([p["revision"] for p in detail["players"]], ["adopted", "kept", "adopted"])
+        self.assertEqual(m.strategies(mid)["B"], CODE)
+        m.close()
+        m = self.manager()
+        for seat in "ABC":
+            with self.assertRaises(ValueError):
+                revise(seat)
+        self.assertEqual(self.wire.call_count, 4)
+        self.assertEqual(len(self.audit(m)), 4)

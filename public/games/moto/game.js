@@ -1,5 +1,6 @@
 import { replayId, replayPaused, replayTurn } from '/shared/replay.js'
 import { localPath } from '/shared/locale.js'
+import { openCups } from './cups.js'
 import { venue } from './scene.js'
 import { $, tr, api, panels } from './panels.js'
 import { hud, motor } from './hud.js'
@@ -42,7 +43,7 @@ function controls() {
   $('camera').querySelector('span').textContent = cameras[camera]
   $('rate').textContent = speeds[rate] + '×'
   $('play').disabled = $('seek').disabled = !display
-  $('cup').disabled = $('btn-new').disabled = app.status.busy || app.status.running
+  $('btn-new').disabled = app.status.busy || app.status.running
 }
 
 function render() {
@@ -114,6 +115,12 @@ async function select(status, id) {
   changing = false
   app.status = status
   app.match = match
+  const cup = match.config.max_turns > 1 && !status.spectator
+  $('home').href = cup ? '?cup=' + match.id : localPath('/')
+  $('home').setAttribute(
+    'aria-label',
+    cup ? tr('返回锦标赛', 'Back to championship') : tr('返回大厅', 'Back to lobby'),
+  )
   app.frame = null
   app.follow = Math.min(1, match.config.seats.length - 1)
   updateAudio(0, 0, false, t)
@@ -187,6 +194,8 @@ function animate(now) {
 async function start() {
   const status = await api('status')
   app.status = status
+  const cup = new URLSearchParams(location.search).get('cup')
+  if (cup !== null) return openCups(app, cup)
   menu = panels(app)
   updateAudio = motor()
   try {
@@ -245,6 +254,12 @@ async function start() {
       render()
     }
   })
+  // Keep an unfinished championship on its own desk, out of the sprint viewer.
+  const current = status.matches.find((m) => m.id === status.id)
+  if (!pinned && current?.config.max_turns > 1) {
+    pinned = status.matches.find((m) => m.config.max_turns === 1 && m.latest)?.id
+    if (!pinned) return location.replace('?cup=' + status.id)
+  }
   await select(status, pinned ?? status.id)
   requestAnimationFrame(animate)
   // Follow incomplete events without repeatedly pulling the whole archive during replay.

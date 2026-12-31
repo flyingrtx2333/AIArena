@@ -40,8 +40,12 @@ from aiarena.models import connections
 connections.profiles['openai']={'token':'','models':['offline-1','offline-2']}
 connections.token_for=lambda *_:''
 def offline(provider,token,payload,*_):
+    import time
+    time.sleep(2.4)
     assert provider=='openai' and payload['model'].startswith('offline-')
-    code='function decide(g) { return {x:g.me.x,gas:1,boost:g.me.nitro>12} }'
+    code='function decide(g) { return {x:0,gas:1,boost:g.me.nitro>12} }'
+    if len(payload['messages']) > 1:
+        code=code.replace('>12','>8')
     return {'choices':[{'finish_reason':'stop','message':{'content':code}}],
             'usage':{'prompt_tokens':30,'completion_tokens':20}}
 connections.call=offline
@@ -67,6 +71,7 @@ main()`,
   await p.goto(url)
   await p.waitForSelector('#all-games [data-game=moto][aria-disabled=true]')
   assert.equal((await p.request.get(url + '/api/games/moto/strategies?id=1')).status(), 403)
+  assert.equal((await p.request.get(url + '/api/games/moto/cups')).status(), 403)
   await signIn(p, env.ORBIT_OWNER_FILE)
   await p.waitForSelector('#all-games [data-game=moto][href="/games/moto"]')
   session = await p.context().storageState()
@@ -183,8 +188,8 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
         }),
       ),
     )
-    await p.click('#cup')
-    assert.equal(await p.inputValue('#stages'), '3')
+    await p.click('#btn-new')
+    assert.equal(await p.inputValue('#stages'), '1')
     await p.keyboard.press('Escape')
   }
   // Mobile lighting is selected on startup. Resizing the desktop scene alone won't cover it.
@@ -202,6 +207,18 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
 test('two offline model submissions, three stages, standings, history and usage', async (t) => {
   const p = await game(t, base)
   await p.click('#cup')
+  await p.waitForURL(/\?cup$/)
+  await p.waitForSelector('#cup-new')
+  await snap(p, 'lobby')
+  await p.click('#cup-new')
+  await p.fill('#cup-name', '峡谷挑战赛')
+  assert.equal(await p.inputValue('#stages'), '3')
+  await p.selectOption('#stages', '6')
+  assert.equal(await p.locator('#mc-preview .mc-leg').count(), 6)
+  await p.setViewportSize({ width: 390, height: 844 })
+  await snap(p, 'create-mobile')
+  await p.setViewportSize({ width: 1440, height: 900 })
+  await p.selectOption('#stages', '3')
   await p.selectOption('#count', '4')
   await p.fill('#nm-seed', '6314')
   for (const [seat, route] of [
@@ -215,14 +232,59 @@ test('two offline model submissions, three stages, standings, history and usage'
   assert.match(await p.innerText('#estimate'), /2 个模型各写 1 次/)
   await snap(p, 'grid')
   await p.click('#launch')
-  await p.waitForFunction(() => document.querySelector('#stage').textContent.includes('1 / 3'))
-  await p.waitForFunction(() => !document.querySelector('#cup').disabled)
+  await p.waitForURL(/\?cup=\d+$/)
+  await p.waitForSelector('.mc-meter [data-state=writing]')
+  await snap(p, 'writing')
+  await p.waitForSelector('[data-do=start]')
+  await p.click('[data-source="0"]')
+  await p.waitForSelector('#thought-modal:visible')
+  assert.match(await p.innerText('#code'), /g\.me\.nitro/)
+  await p.keyboard.press('Escape')
+  await p.click('[data-usage]')
+  await p.waitForSelector('#shared-usage-modal:visible')
+  await p.click('[data-um="tab-calls"]')
+  assert.equal(await p.locator('#shared-usage-modal .um-item').count(), 2)
+  await p.keyboard.press('Escape')
+  await p.click('[data-do=trial]')
+  await p.waitForFunction(() => document.querySelectorAll('.mc-table').length === 2)
+  await snap(p, 'trial')
+  assert.equal(await p.locator('[data-do=revise]').count(), 2)
+  p.once('dialog', (d) => d.accept())
+  await p.click('[data-rider="A"]')
+  await p.waitForSelector('.mc-meter [data-state=revising]')
+  await p.waitForSelector('[data-do=start]')
+  assert.match(await p.innerText('#mc-content'), /已复测/)
+  await p.click('[data-source="2"]')
+  await p.waitForSelector('#thought-modal:visible')
+  assert.match(await p.innerText('#code'), /g\.me\.nitro>8/)
+  await p.keyboard.press('Escape')
+  p.once('dialog', (d) => d.accept())
+  await p.click('[data-do=start]')
+  await p.waitForSelector('.mc-meter [data-state=finished]')
+  await snap(p, 'finished')
+  assert.equal(await p.locator('a.mc-leg').count(), 3)
+  await p.setViewportSize({ width: 390, height: 844 })
+  await snap(p, 'cup-mobile')
+  assert.ok(await p.evaluate(() => document.querySelector('#mc').scrollWidth <= innerWidth))
+  assert.ok(
+    await p.evaluate(() =>
+      Array.from(document.querySelectorAll('.mc-table')).every((el) => el.scrollWidth <= el.clientWidth),
+    ),
+  )
+  await p.click('.mc-top a[aria-current]')
+  await p.waitForSelector('.mc-entry')
+  await snap(p, 'archive')
+  await p.click('.mc-entry')
+  await p.setViewportSize({ width: 1440, height: 900 })
+  await p.click('a.mc-leg')
+  await p.waitForSelector('.rank')
+  assert.match(await p.innerText('#stage'), /1 \/ 3/)
   const status = await (await p.request.get(url + '/api/games/moto/status')).json()
   const m = status.matches.find((m) => m.id === status.id)
   assert.ok(m.result)
   assert.equal(m.latest, 3)
-  assert.equal(m.usage.count, 2)
-  assert.equal(m.usage.tokens, 100)
+  assert.equal(m.usage.count, 3)
+  assert.equal(m.usage.tokens, 150)
   await p.click('#strategy')
   await p.click('[data-seat=A]')
   assert.match(await p.innerText('#code'), /g\.me\.nitro/)
@@ -230,7 +292,7 @@ test('two offline model submissions, three stages, standings, history and usage'
   await p.click('#usage')
   await p.waitForSelector('#shared-usage-modal:visible')
   await p.click('[data-um="tab-calls"]')
-  assert.equal(await p.locator('#shared-usage-modal .um-item').count(), 2)
+  assert.equal(await p.locator('#shared-usage-modal .um-item').count(), 3)
   await p.click('[data-um="row-0"]')
   await p.waitForSelector('.um-exchange pre')
   await p.locator('.um-exchange').getByText('回复', { exact: true }).click()
