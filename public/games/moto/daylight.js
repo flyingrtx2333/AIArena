@@ -21,6 +21,9 @@ function backdrop(texture, sun) {
       depthWrite: false,
       uniforms: {
         plate: { value: texture },
+        mountains: { value: 0 },
+        overcast: { value: 0 },
+        skyDrift: { value: 0 },
         tint: { value: new T.Color() },
         sunDir: { value: sun },
         warmth: { value: new T.Color() },
@@ -31,23 +34,26 @@ function backdrop(texture, sun) {
       fragmentShader: `uniform sampler2D plate;
         uniform vec3 tint, sunDir, warmth;
         uniform bool probe;
+        uniform float mountains,overcast,skyDrift;
         varying vec3 ray;
         void main(){
           vec3 dir=normalize(ray);
           // Rejoin different parts of the plate behind the camera. Mirroring
           // at a right angle to the grid made the mountains form perfect Vs.
-          float u=fract(.5+atan(dir.x,-dir.z)/3.14159265);
-          vec2 uv=vec2(u*.91+.045,clamp(.186+asin(dir.y)*.94,.005,.997));
-          float h=.186+asin(dir.y)*.94;
+          float u=fract(.5+atan(dir.x,-dir.z)/3.14159265+skyDrift*.00021*smoothstep(.29,.52,dir.y));
+          float h=mix(.186,.126,mountains)+asin(dir.y)*.94;
+          vec2 uv=vec2(u*.91+.045,clamp(h,.005,.997));
           vec3 c=textureLod(plate,uv,0.).rgb;
           if(u<.05) c=mix(textureLod(plate,uv+vec2(.91,0.),0.).rgb,c,smoothstep(-.05,.05,u));
           if(u>.95) c=mix(c,textureLod(plate,uv-vec2(.91,0.),0.).rgb,smoothstep(.95,1.05,u));
-          c=mix(vec3(.37,.215,.122),c,smoothstep(.0,.115,h));
+          vec3 land=mix(vec3(.37,.215,.122),vec3(.024,.067,.088),mountains);
+          c=mix(land,c,smoothstep(.0,.115,h));
           // Aerial perspective at the far ridges and a cooler zenith.
           float horizon=1.-smoothstep(.245,.48,h);
           c=pow(max(c,vec3(.001)),vec3(1.18))*vec3(.84,1.,1.12);
-          c=mix(c*tint,vec3(.48,.59,.71)*tint,.48*horizon);
-          c=mix(c,vec3(.062,.203,.435),smoothstep(.86,1.1,h));
+          c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),overcast);
+          c=mix(c*tint,vec3(.48,.59,.71)*tint,(.48-.29*mountains)*horizon);
+          c=mix(c,vec3(.062,.203,.435)*tint,smoothstep(.86,1.1,h));
           float a=length(dir-sunDir);
           float air=exp(-3.3*a);
           c+=warmth*(air*.33+.021/(a*a+.036));
@@ -58,7 +64,7 @@ function backdrop(texture, sun) {
             // around its perimeter. Keep the disc out of the diffuse convolution.
             float ridge=.07+.09*sin(11.*dir.x+2.*dir.z)+.062*sin(31.*dir.z-5.*dir.x);
             float lit=smoothstep(-.9,.6,dot(dir.xz,-sunDir.xz));
-            vec3 ground=mix(vec3(.045,.042,.041),vec3(.37,.17,.082)*(.16+lit),smoothstep(-.42,-.08,dir.y));
+            vec3 ground=mix(vec3(.045,.042,.041),land*(.16+lit),smoothstep(-.42,-.08,dir.y));
             c=mix(ground,c,smoothstep(ridge-.01,ridge+.01,dir.y));
             c=mix(ground,min(c,vec3(5.2)),smoothstep(-.065,.08,dir.y));
           }
@@ -116,7 +122,7 @@ const cascades = begin
       // Project broken cloud cover in world metres, stable through camera cuts.
       vec3 wp=cameraPosition+(vec4(geometryPosition,0.)*viewMatrix).xyz;
       vec3 L=(vec4(directionalLight.direction,0.)*viewMatrix).xyz;
-      vec2 p=wp.xz-L.xz*(wp.y/L.y);
+      vec2 p=wp.xz-L.xz*(wp.y/L.y)-vec2(.72,.29)*skyDrift;
       float cloud=sin(p.x*.036+p.y*.022)+.56*cos(p.y*.075-p.x*.034)+.23*sin(dot(p,vec2(.11,.097)));
       directionalLight.color *= 1.-.60*smoothstep(.78,1.57,cloud);
       #if NUM_DIR_LIGHT_SHADOWS == 2
@@ -128,7 +134,7 @@ const cascades = begin
   )
 
 const done = new WeakSet()
-function applyCascades(root) {
+function applyCascades(root, skyDrift) {
   root.traverse(({ material: m }) => {
     if (!(m?.isMeshStandardMaterial || m?.isMeshLambertMaterial || m?.isMeshPhongMaterial) || done.has(m))
       return
@@ -137,7 +143,10 @@ function applyCascades(root) {
     const key = m.customProgramCacheKey()
     function inject(shader, renderer) {
       compile.call(this, shader, renderer)
-      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', cascades)
+      shader.uniforms.skyDrift = skyDrift
+      shader.fragmentShader =
+        'uniform float skyDrift;\n' +
+        shader.fragmentShader.replace('#include <lights_fragment_begin>', cascades)
     }
     m.onBeforeCompile = inject
     m.customProgramCacheKey = () => key + '/cascades'
@@ -175,17 +184,28 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
     scene.add(light, light.target)
     return { light, radius, texel }
   })
-  function set(kind, world) {
+  let nominal = 1
+  function atmosphere(intensity, flash) {
+    // Both directional shadow cascades share one sun.
+    for (const { light } of lamps) light.intensity = nominal * (1 - 0.16 * intensity) + flash
+    scene.environmentIntensity = 0.79 - 0.06 * intensity
+  }
+  function set(kind, world, ridge) {
     const palette = ['coast', 'city', 'forest', 'pass', 'snow', 'dunes'].indexOf(world)
     kind = palette < 0 ? kind + 6 : palette
+    sky.material.uniforms.skyDrift.value = 0
     scene.fog.density = 0.00335
     const [vec, tint, power, blue, earth, haze, skyTint] = stages[kind]
+    sky.material.uniforms.plate.value = ridge || plate
+    sky.material.uniforms.mountains.value = ridge ? 1 : 0
+    sky.material.uniforms.overcast.value = world === 'pass' ? 0.87 : world === 'snow' ? 0.36 : 0
+    nominal = power
+    atmosphere(0, 0)
     direction.fromArray(vec).normalize()
     right.crossVectors(T.Object3D.DEFAULT_UP, direction).normalize()
     up.crossVectors(direction, right)
     for (const { light } of lamps) {
       light.color.set(tint)
-      light.intensity = power
     }
     bounce.color.set(blue)
     bounce.groundColor.set(earth)
@@ -195,7 +215,8 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
     scene.fog.color.set(haze).multiplyScalar(0.7)
     scene.environment = environment(kind)
   }
-  function move(eye, anchor) {
+  function move(eye, anchor, time) {
+    sky.material.uniforms.skyDrift.value = time
     sky.position.copy(eye)
     // Snap the shadows in light space. The track travels up to 78 m/s.
     for (const { light, radius, texel } of lamps) {
@@ -207,5 +228,12 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
       light.position.copy(p).addScaledVector(direction, radius + 75)
     }
   }
-  return { direction, set, move, prepare: applyCascades, sun: lamps.at(-1).light }
+  return {
+    direction,
+    set,
+    move,
+    atmosphere,
+    prepare: (root) => applyCascades(root, sky.material.uniforms.skyDrift),
+    sun: lamps.at(-1).light,
+  }
 }

@@ -1,4 +1,5 @@
 import * as T from '/three.module.min.js'
+import { newBlock } from './architecture.js'
 import { paint, seeded } from './textures.js'
 
 const { sin, cos, PI } = Math
@@ -80,7 +81,10 @@ function enamel(text, color, guide = false) {
   })
 }
 
-export function highway(group, path, track, batch, strip, asphalt) {
+export function highway(group, path, track, batch, strip, asphalt, art) {
+  if (track.world === 'city' || track.world === 'coast') return []
+  const blocks = newBlock(art.village, false)
+  const alpine = ['forest', 'pass', 'snow'].includes(track.world)
   const rnd = seeded(track.sun + 433)
   const wood = [],
     steel = [],
@@ -211,30 +215,41 @@ export function highway(group, path, track, batch, strip, asphalt) {
     const put = (along, x, y, w, h, depth, tint) =>
       buildings.push([place(s + along, d * x, y), w, h, depth, 0, tint])
     // Each module has its own tangent and foundations sunk into the bank.
-    const walls = ['#ebca99', '#bce0d6', '#ddb48a', '#d3c5ac', '#cb8663']
     for (let j = -1; j <= 1; j++) {
       const a = j * 12
-      const h = 3.64 + (j === 1 && id !== 0 ? 2.68 : 0)
-      put(a, 22, h * 0.5 - 0.64, 7, h + 1.28, 11.5, walls[id])
-      put(a, 22, h + 0.12, 7.42, 0.23, 11.95, color)
-      put(a, 18.35, 0.52, 0.23, 1.08, 11.62, color)
-      for (let n = 0; n < 2; n++) {
-        const b = a + (n ? 2.42 : -2.42)
-        put(b, 18.33, 1.91, 0.17, 2.08, 3.53, '#233442')
-        put(b, 18.17, 1.91, 0.13, 2.14, 0.099, '#d1c7a9')
-        put(b, 18.17, 0.87, 0.24, 0.15, 3.89, '#ddcdba')
-        put(b, 17.91, 3.14, 1.35, 0.22, 3.94, color)
-        if (h > 5) put(b, 18.37, 4.86, 0.23, 1.45, 3.08, '#253847')
+      const kind = (alpine ? 2 : 0) + ((i + j + 3) % 2)
+      const h = (kind === 0 ? 4.7 : 6.85) + rnd() * 1.12
+      const depth = 9.76 + rnd() * 1.45
+      const setback = 21.6 + rnd() * 0.97
+      const at = place(s + a, d * setback, h * 0.5 - 0.3)
+      blocks.add(kind, at, 7.42, h + 0.58, depth, rnd() < 0.35 ? '#d3d3bd' : '#f0ebe1')
+      // Ridge, downspouts and a recessed footing cast shadows on the elevation.
+      const front = setback - 3.71
+      put(a, setback, -0.61, 7.59, 1.42, depth + 0.07, '#756f63')
+      for (const q of [-1, 1]) {
+        put(a + q * (depth * 0.5 - 0.26), front - 0.08, h * 0.5, 0.145, h, 0.135, '#654d38')
       }
-      put(a, 18.24, 1.24, 0.15, 2.68, 1.32, '#44322b')
-      put(a, 21, h + 0.49, 1.44, 0.86, 1.85, '#b5a28c')
-      for (let l = 0; l < 6; l++) put(a, 20.26, h + 0.32 + l * 0.081, 0.053, 0.046, 1.58, '#464849')
-      put(a, 18.14, 3.42, 0.23, 0.12, 11.45, '#ecd5aa')
-      if (j === -1) {
-        for (let n of [-1, 1]) {
-          put(a - 5.78, 22 + n * 1.87, 1.89, 2.18, 1.72, 0.069, '#2c3841')
-          put(a - 5.82, 22 + n * 1.87, 2.92, 2.5, 0.178, 0.8, color)
-          put(a - 5.825, 22 + n * 1.87, 1.89, 0.12, 1.81, 0.069, '#e7d7aa')
+      if (alpine) {
+        const cap = track.world === 'snow' ? '#e7edf5' : j % 2 ? '#542c1f' : '#453e35'
+        for (const q of [-1, 1]) {
+          const roof = place(s + a, d * setback + q * 2.18, h + 0.83)
+          buildings.push([roof, 4.87, 0.32, depth + 1.17, 0, cap, -q * 0.42])
+          put(a, setback + q * 4.19, h - 0.15, 0.26, 0.24, depth + 1.04, '#4e4131')
+        }
+        for (let k = 0; k < 10; k++)
+          put(a, setback, h + 0.092 + 0.177 * k, 7.52 - 0.734 * k, 0.19, depth, '#78543e')
+        put(a - 1.57, setback + 2, h + 1.95, 0.68, 2.07, 0.78, '#75685b')
+        put(a - 1.57, setback + 2, h + 3.03, 0.91, 0.19, 0.99, cap)
+        if (kind === 2) put(a, front - 0.44, h * 0.476, 1.08, 0.19, depth, '#483626')
+      } else {
+        put(a, setback, h + 0.09, 7.89, 0.24, depth + 0.57, '#e0cca4')
+        put(a, setback, h + 0.37, 7.38, 0.39, depth - 0.13, color)
+        put(a - 1.6, setback, h + 1, 1.74, 1.18, 1.92, '#a39988')
+        for (let k = 0; k < 7; k++)
+          put(a - 1.6, setback - 0.89, h + 0.66 + k * 0.098, 0.08, 0.045, 1.64, '#4f534d')
+        if (kind === 0) {
+          for (const q of [-1, 1]) put(a + q * 4.03, front - 1.46, 1.85, 0.09, 4.1, 0.09, '#564239')
+          put(a, front - 0.89, h * 0.8, 2.07, 0.23, depth + 0.4, color)
         }
       }
     }
@@ -279,17 +294,20 @@ export function highway(group, path, track, batch, strip, asphalt) {
     const sign = s - 22
     post(sign + 0.26, d * 12, 2.66, 0.31, 5.67, 0.31, '#6c6756')
     board(sign, d * 12, 6.35, 5.55, enamel(places[id], color), -d * 0.25)
-    for (const offset of [-28, -19, 18, 25]) {
-      const h = 6.4 + rnd() * 5.3,
-        x = d * ((offset === -28 ? 18.5 : 16.4) + rnd() * 1.65)
-      pipes.push([place(s + offset, x, h * 0.5 - 0.2), 0.16, h + 0.49, 0.16, 0, '#805638'])
-      crowns.push([place(s + offset, x, 0), h, h, h, rnd() * 6.28, '#d1ddaf'])
-    }
+    if (!alpine)
+      for (const offset of [-28, -19, 18, 25]) {
+        const h = 6.4 + rnd() * 5.3,
+          x = d * ((offset === -28 ? 18.5 : 16.4) + rnd() * 1.65)
+        pipes.push([place(s + offset, x, h * 0.5 - 0.2), 0.16, h + 0.49, 0.16, 0, '#805638'])
+        crowns.push([place(s + offset, x, 0), h, h, h, rnd() * 6.28, '#d1ddaf'])
+      }
   }
   batch(group, box, new T.MeshStandardMaterial({ roughness: 0.91 }), wood, true)
   batch(group, box, new T.MeshStandardMaterial({ roughness: 0.46, metalness: 0.36 }), steel, true)
   batch(group, tube, new T.MeshStandardMaterial({ roughness: 0.69 }), pipes, true)
-  batch(group, palm(), new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }), crowns, true)
+  if (!alpine)
+    batch(group, palm(), new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }), crowns, true)
   batch(group, box, stucco, buildings, true)
+  blocks.build(group, batch)
   return parked
 }

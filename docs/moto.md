@@ -123,13 +123,16 @@ PY
 
 车手回头、受击、挑衅、压弯擦地、点火和赛后动作由赛况驱动。车身刮痕、后视镜和尾灯破损、排气变形、护栏凹陷等按接触时间和方向重建。观众、路边动物、气流、积水飞溅和泥印只影响表现，不额外改变抓地力、判罚或模型输入。喇叭、擦地、点火和观众反应使用浏览器合成音效，共用静音开关。
 
-路面和峡谷使用 Poly Haven 的 CC0 扫描材质，已转为 WebP 随游戏分发。
+沥青、轮迹、裂缝、标线和积水共用赛道坐标。雨夜街区和雷雨山路根据主车处的坡度渲染一次低分辨率镜像，混合强度由积水深浅、法线和视角决定。高空机位省略此渲染，移动端将镜像宽度限制在 336 像素。路灯沿街分布，只有附近的四盏参与动态照明。森林按 112 米分段裁剪，近处分别构建枝叶、树干和林下植被，远山用成组树冠补全林线。新贴图按赛道加载，在当前页面内复用。
 
-- [Asphalt 04](https://polyhaven.com/a/asphalt_04) 用于沥青颜色和法线。
+路面、林地和峡谷使用 [Poly Haven 的 CC0 扫描材质](https://polyhaven.com/license)，已转为 WebP 随游戏分发。
+
+- [Asphalt 04](https://polyhaven.com/a/asphalt_04) 用于沥青颜色、法线、[环境遮蔽与粗糙度](../public/games/moto/asphalt_04_arm.webp)。
+- [Forest Ground 04](https://polyhaven.com/a/forest_ground_04) 用于林地[颜色](../public/games/moto/forest_ground_04_diff.webp)和[法线](../public/games/moto/forest_ground_04_nor_gl.webp)。
 - [Cliff Side](https://polyhaven.com/a/cliff_side) 用于砂岩颜色和法线。
 - [Sandy Gravel 02](https://polyhaven.com/a/sandy_gravel_02) 用于路肩砂砾。
 
-车手、摩托、公路、护栏、来车、沿途商铺、电线杆、热气球和路面标线由 Three.js 与 Canvas 在运行时构建。下列两张静态贴图由内置 imagegen 生成并转为 WebP。大厅封面取自实际赛道渲染。
+车手、摩托、公路、护栏、来车、沿途商铺、电线杆、热气球和路面标线由 Three.js 与 Canvas 在运行时构建。下列静态贴图由内置 imagegen 生成并转为 WebP。大厅封面取自实际赛道渲染。
 
 ### [山谷远景](../public/games/moto/sierra.webp)
 
@@ -141,4 +144,34 @@ Use case: photorealistic-natural. A cinematic panoramic background texture for a
 
 ```text
 A square game vegetation atlas on transparent background, four separate ultra photorealistic nature photographer cutout assets arranged in an exact evenly spaced 2 columns x 2 rows grid. Each asset centered inside its quadrant leaving small transparent margins on all sides. No overlap and no clipping. All viewed from the side at ground level in the sunlit Baja Mexico desert. Beautiful warm late afternoon sunlight from the upper right, detailed natural leaves, vivid natural colors, high detail accurate silhouettes, no ground plane. Upper left quadrant: one spreading mature green desert mesquite tree, airy fine small green leaves in a wide multilayered crown, visible gnarled trunk underneath. Upper right: a group of three tall upright branching multi arm green saguaro cacti of varying heights, fluted ridges. Bottom left: One dense round grouping of spiky blue green agaves, sunlit straw colored dry brush and a few yellow wildflowers with realistic thin blades. Bottom right: a large grouping of angular orange sienna sandstone boulders sharply stratified, weathered cliffs and small rocks. All isolated on alpha, each separate item with space all around. Textures for realistic 3D racing game. No borders, grid lines, text, people, labels, background or drop shadows.
+```
+
+### [针叶、灌木与林下草丛](../public/games/moto/canopy.webp)
+
+```text
+A production vegetation texture atlas, square image with genuinely transparent alpha, made of 4 separate photorealistic plant cutouts centered individually in an evenly spaced 2 by 2 grid. Each plant fills its quadrant with small clear margins on all sides, no overlap or clipping. Extreme botanical realism, natural muted forest greens with slight color variation, flat diffuse outdoor daylight, fine irregular silhouettes, high resolution. UPPER LEFT is a single wide heavy Norwegian spruce bough with multiple densely needled fan-shaped side branchlets. Seen flat from above, cut base at bottom center of its quadrant, long central twig pointing straight to the top, dark green silvery needles radiating out. UPPER RIGHT is the same spread of fir boughs with uneven clumps of fresh alpine snow dusting the needles from above, stem points down and all tips radiate up. LOWER LEFT is a whole wild roadside alder shrub, airy green sunlit leaves on a mass of brown twisted branches, seen in elevation at ground level, wider than tall. LOWER RIGHT a wide dense clump of wild mountain grasses with straw-colored seed heads interspersed with a few tiny white flowers, many thin wisps, side elevation, no soil. All 4 distinct separated assets on transparent alpha. No scenery, ground, shadows, vignette, words, labels, borders, frames, grid lines, background, icons, or objects from other quadrants.
+```
+
+### [针叶林线、覆雪林线与阔叶树](../public/games/moto/treeline.webp)
+
+```text
+A professional square vegetation texture atlas on genuinely transparent alpha, for an original high fidelity 3D environment. Four beautiful fine detailed natural photo cutouts arranged in a precise, even 2x2 grid. In each quadrant a complete separate botanical subject framed with a narrow fully transparent margin all around it. Never touch the next image. FRONT VIEW straight level, realistic diffuse daytime lighting, very subtle contrast, no shadows on the ground, each trunk base visible. The top left quadrant: a dense GROVE of three or four tall naturally irregular alpine conifers on a common ground line, some with bare trunks, asymmetrical canopy, drooping needles, forest green forest firs of varied height. Top right quadrant: grove of tall alpine firs draped in heavy fresh powder snow on boughs, on a common ground line, side-lit, cool blue shadows in snow, varied heights. Lower left quadrant: a beautiful tall deciduous mountain aspen with a branching pale trunk and an uneven crown of sunlit yellow-green leaves and grey-green dense foliage. Lower right quadrant: one spreading mature dusty green mesquite tree with gnarled brown multiple branches, airy open sage green feathery foliage at tips, arid and natural. Each cutout fills its quadrant as much as possible without clipping. Transparent between individual branches. No vignettes or halos, no landscape, no roots, no textures behind them and no sky, no ground plane, grass, labels, people, frames, border or grid.
+```
+
+### [高山远景](../public/games/moto/ridge.webp)
+
+```text
+A wide 3:1 panoramic skybox background photograph for an original open-road racing simulation. Photographic alpine mountain landscape seen from the floor of a wooded valley. EXACT composition: the top 70 percent of the image is a vast natural daylight sky, pale blue near horizon and desaturated deeper blue at the top with broken banks of layered grey-white cumulus clouds, delicate wisps and atmospheric moisture, and a patch of clear blue. Small fluffy clouds on horizon. The bottom 30 percent is a sweeping chain of very distant alpine granite peaks and a saddle of deep green evergreen forested mountain slopes. A distinctive sharp main summit off center with seams of snow in the gullies, rich detail on eroded rock, receding layers of mountains separated by blue luminous haze. Side-light filtered through broken clouds, soft patches of warm light on slopes. Extremely realistic sharp natural mountain photography, deep focus, subtle atmospheric perspective, absolutely no oversaturation or illustration. No sun in frame, no foreground, no near trees or buildings, no roads, no lakes, no people, no signs, no text or borders. Horizon level.
+```
+
+### [夜间店铺和楼宇立面](../public/games/moto/district.webp)
+
+```text
+A professional square architectural facade texture atlas for an original 3D driving game, made of EXACTLY FOUR uniform rectangular photographic building texture samples packed in an exact 2 by 2 grid. Breathtaking real night urban photography, tack sharp aged physical materials, flat front-facing orthographic elevations, absolutely parallel vertical and horizontal lines, no perspective or corner views. Each square filled to its edges with facade, all four quadrants touch exactly, no gutters or frames. Upper left square a detailed modern deep navy glass office skyscraper curtain wall, a repeating grid of around 10 floors of narrow elegant cool blue-gray office windows with visible white fluorescent strips, venetian blinds, indoor ceilings and desks, only some rooms lit, most windows dark with night city reflections. Upper right square dense modern apartment building facade at night, a regular stack of 8 floors of slightly weathered concrete balconies with glass railings, deep shadow and random tungsten-lit interiors, AC units, curtains and plants. Lower left quadrant a warm amber glow late night commercial corner cafe facade strictly front view, two stories with many large illuminated windows divided by dark metal frames, espresso counters and furniture visible inside, striped fabric awning, wet red brick, vintage warm incandescent details. Lower right quadrant a dark contemporary blue steel and glass two-storey street shop facade with an inset entrance trendy motorcycle showroom, bright cool cyan lighting strips over door, workshop objects behind lit windows, subtle touches of deep red neon. No sky, no rooftop, no ground, no people, no cars, no typography, NO lettering, branding or signs. Every quadrant is a flat detailed real-world photo for UV mapping, cropped flush at the facade edges.
+```
+
+### [山间木屋与沙漠沿街建筑](../public/games/moto/village.webp)
+
+```text
+Create a square high definition photographic building facade texture atlas for an original 3D racing game. Exact evenly spaced 2x2 grid of FOUR edge-to-edge square photographs of realistic sun-faded roadside buildings, flat front elevations only. Orthographic architectural material scans in diffuse daylight, strictly parallel horizontal and vertical lines, no perspective. Every quadrant completely filled with textured wall from pavement level to just below the eaves, no roofs, no sky, no ground, no trees, no people, no vehicles, no legible text or brands. TOP LEFT Mexican desert adobe workshop facade, weathered pale ochre stucco with hairline cracks and stains, large faded muted green corrugated roller garage door, wooden side door and two narrow dirty windows, exposed electrical conduits. TOP RIGHT sun-faded turquoise painted two-story stone and plaster house, deep-set multipane windows, wooden shutters, wrought iron grilles, electric meter, grime and warm cream trim. BOTTOM LEFT alpine mountain lodge facade, rough-hewn dark brown plank timber top floor with carved wooden balcony, irregular warm granite stone masonry lower walls with 3 windows and timber entry door. BOTTOM RIGHT second mountain village house facade, pale weather-stained cream plaster two stories, small windows with charming muted red wooden shutters, flower boxes, downspouts, aged gray stone foundation. Aim for maximum photographic realism, natural colors, fine surface detail, soft ambient shadows. NO border, no gaps, no margins or dividing lines. No labels. Each facade exactly the same square dimensions.
 ```

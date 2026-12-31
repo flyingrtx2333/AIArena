@@ -112,13 +112,12 @@ function wearMask(seed) {
   return mask
 }
 
-// Asphalt 04 by Sergej Majboroda & Jenelle van Heerden, Poly Haven, CC0.
-// https://polyhaven.com/a/asphalt_04 (1K diffuse + OpenGL normal, WebP)
-function pavement(seed, map, normalMap, world) {
+// Poly Haven Asphalt 04. The worn rubber, stone and road paint use different
+// normal amplitudes and roughness. All coordinates below are measured along the road.
+function pavement(seed, map, normalMap, arm, mirror, weather) {
   const wear = wearMask(seed)
   map.colorSpace = T.SRGBColorSpace
-  normalMap.colorSpace = T.NoColorSpace
-  for (const t of [map, normalMap]) {
+  for (const t of [map, normalMap, arm]) {
     t.wrapS = t.wrapT = T.RepeatWrapping
     t.anisotropy = 8
   }
@@ -127,66 +126,123 @@ function pavement(seed, map, normalMap, world) {
   mat.addEventListener('dispose', () => {
     normalMap.dispose()
     wear.dispose()
+    arm.dispose()
   })
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.wear = { value: wear }
-    shader.uniforms.surface = {
-      value: new T.Vector3(
-        ['city', 'pass'].includes(world) ? 1 : 0,
-        world === 'snow' ? 1 : 0,
-        world === 'city' ? 1 : 0,
-      ),
-    }
+    Object.assign(shader.uniforms, mirror, {
+      wear: { value: wear },
+      armMap: { value: arm },
+      weather: { value: weather },
+      roadSeed: { value: seed },
+    })
     shader.fragmentShader =
-      'uniform sampler2D wear; uniform vec3 surface;\n' +
+      `
+    uniform sampler2D wear,armMap,mirrorImage;
+    uniform vec3 weather;
+    uniform float roadSeed,mirrorStrength;
+    uniform mat4 mirrorVP;
+    float hashRoad(vec2 p){
+      vec3 q=fract(p.xyx*vec3(.1099,.11369,.13787));
+      q+=dot(q,q.yzx+19.19);
+      return fract((q.x+q.y)*q.z);
+    }
+    float erosion(vec2 p){
+      vec2 i=floor(p),f=fract(p);
+      f=f*f*(3.-2.*f);
+      return mix(mix(hashRoad(i),hashRoad(i+vec2(1,0)),f.x),
+                 mix(hashRoad(i+vec2(0,1)),hashRoad(i+1.),f.x),f.y);
+    }
+    ` +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
           `
-        vec3 marks = texture2D(wear,vMapUv).rgb;
-        vec3 grit = texture2D(map,vNormalMapUv).rgb;
-        float grain = dot(grit,vec3(1.7));
-        float cloud = texture2D(map,vNormalMapUv*.243+0.71).g;
-        float mottle = texture2D(map,vNormalMapUv*vec2(.47,.049)+.29).r;
-        float fleck = texture2D(map,vNormalMapUv*2.73).g;
-        float rubber = marks.g*(.76+1.34*mottle);
-        float dust = clamp(marks.b*(.22+cloud*4.),0.,1.);
-        float stripe = marks.r*smoothstep(.29,.88,grain)*(.78+.22*smoothstep(.12,.24,fleck));
-        vec3 pigment = abs(vMapUv.x-.5)<.035 ? vec3(.79,.38,.023) : vec3(.71,.7,.61);
-        vec3 tar = grit * vec3(.30,.31,.326) * (.30+cloud*2.29+fleck*.63+mottle*.89);
-        tar = mix(tar,pigment*(.76+grain*.21),stripe);
-        tar *= 1.-.72*min(1.,rubber);
-        diffuseColor.rgb = mix(tar,grit*vec3(1.1,.69,.315),dust);
-        float puddle=surface.x*smoothstep(.17,.40,cloud+.41*mottle);
-        float frost=surface.y*smoothstep(.16,.32,mottle+.43*cloud)*max(0.,1.-rubber-.6*stripe);
-        diffuseColor.rgb *= 1.-puddle*.48;
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.75,.83),frost*.73);
-        float pool=pow(max(0.,cos(vMapUv.y*6.2831853*3.+mottle)),6.)*pow(abs(vMapUv.x-.5)*2.,1.65);
-        diffuseColor.rgb+=surface.z*pool*(.6+puddle)*mix(vec3(.04,.62,1.),vec3(1.,.04,.2),step(.5,vMapUv.x));
+        vec2 metres=(vMapUv-vec2(.5,0.))*vec2(${width.toFixed(1)},${length.toFixed(1)});
+        vec2 tile=vNormalMapUv;
+        vec3 marks=texture2D(wear,vMapUv).rgb;
+        vec3 grit=texture2D(map,tile).rgb;
+        vec2 arm=texture2D(armMap,tile).rg;
+        float roughScan=clamp((arm.g-.93)*21.,-.36,.36);
+        float ao=clamp(1.+(arm.r-.97)*7.,.56,1.);
+        float fine=texture2D(map,tile*2.739+.13).g;
+        float flecks=texture2D(map,tile.yx*vec2(.94,1.38)+.14).r;
+        float seams=erosion(metres*vec2(.59,.14)+roadSeed);
+        float grain=clamp((grit.g-.22)*3.5+(fine-.22)*1.9+(flecks-.22)*.8,-.55,1.);
+        float swell=erosion(metres*vec2(.95,.42))+.28*erosion(metres*2.3)+grain*.16;
+        float dust=clamp(marks.b*(.4+1.4*seams)+smoothstep(6.3,7.5,abs(metres.x))*.35*swell,0.,1.);
+        float rubber=clamp(marks.g*(.4+.9*swell+.57*seams),0.,1.);
+        float paint=marks.r*smoothstep(-.54,-.13,grain)*(.97-.3*smoothstep(.84,1.16,swell));
+        float lane=step(.46,abs(metres.x));
+        vec3 pigment=mix(vec3(.785,.41,.044),vec3(.76,.754,.701),lane);
+        vec3 tar=grit*vec3(.305,.321,.34)*(.74+.38*seams+.45*grain+.09*swell);
+        tar*=1.-.83*rubber;
+        tar=mix(tar,pigment*(.79+.35*grain),paint);
+        vec3 verge=weather.y>0.?vec3(.5,.54,.58):vec3(.22,.15,.089);
+        diffuseColor.rgb=mix(tar,verge*(1.+grain),dust)*ao;
+        // Position matches the spray crossings in story.js. The irregular
+        // shore is part of the asphalt, so it also follows grade and camber.
+        float waterS=138.+317.*floor((metres.y-138.)/317.+.5);
+        vec2 delta=metres-vec2(2.35+1.48*sin(waterS+roadSeed),waterS);
+        float shore=length(delta*vec2(.55,.47))-.34*swell-.16*grain;
+        float wetSpot=(1.-smoothstep(.85,1.06,shore))*step(0.,waterS);
+        float wet=clamp(weather.x*(.5+.69*swell+.21*seams)+wetSpot*.74,0.,1.);
+        float puddle=smoothstep(.63,.98,wet);
+        float frost=weather.y*smoothstep(.25,.87,swell+.39*dust-.86*rubber-.28*paint);
+        diffuseColor.rgb*=1.-wet*.52;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.56,.63,.7)*(1.+grain*.4),frost*.91);
       `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `
-        float roughnessFactor=clamp(.78+.20*(grain-1.)-.44*rubber-.12*stripe+.21*dust,.44,.95);
-        roughnessFactor=mix(roughnessFactor,.165,puddle);
+        float roughnessFactor=clamp(.79+roughScan*.41+.14*grain-.72*rubber-.18*paint+.1*dust,.38,.97);
+        roughnessFactor=mix(roughnessFactor,.265-.14*puddle,wet);
+        roughnessFactor=mix(roughnessFactor,.78,frost);
       `,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `
-        vec3 aggregate = texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        aggregate.xy += .26*(texture2D(normalMap,vNormalMapUv*2.73).xy*2.-1.);
-        aggregate.xy *= 1.28-.35*stripe-.19*rubber;
-        normal = normalize(tbn*aggregate);
+        vec3 aggregate=texture2D(normalMap,tile).xyz*2.-1.;
+        aggregate.xy+=.51*(texture2D(normalMap,tile*2.739+.13).xy*2.-1.);
+        aggregate.xy*=1.49-.65*paint-.53*rubber;
+        vec2 micro=aggregate.xy;
+        aggregate.xy*=1.-.8*puddle;
+        normal=normalize(tbn*aggregate);
+      `,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+        if(mirrorStrength>0. && wet>.03){
+          vec3 worldPoint=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+          vec4 projected=mirrorVP*vec4(worldPoint,1.);
+          vec2 uv=.5+.5*projected.xy/max(.001,projected.w);
+          vec2 edge=min(uv,1.-uv);
+          float dist=length(vViewPosition);
+          float valid=smoothstep(.0,.07,min(edge.x,edge.y))*(1.-smoothstep(31.,85.,dist));
+          float facing=clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+          float fresnel=.054+.84*pow(1.-facing,4.);
+          float ripples=sin(metres.y*178.+weather.z*9.+seams*112.)*.0014;
+          uv+=vec2(micro.x*.021,micro.y*.062+ripples)*(.35+1.45*(1.-puddle));
+          float mip=.62+(1.-puddle)*2.16;
+          vec3 ref=textureLod(mirrorImage,uv,mip).rgb;
+          vec3 trail=textureLod(mirrorImage,uv+vec2(0.,.024),mip+1.).rgb;
+          trail+=textureLod(mirrorImage,uv-vec2(0.,.024),mip+1.).rgb;
+          ref=mix(ref,.5*trail,.27+.28*(1.-puddle));
+          outgoingLight=mix(outgoingLight,ref,valid*wet*clamp(.12+.33*puddle+.67*fresnel,.0,.83));
+        }
+        #include <opaque_fragment>
       `,
         )
   }
   return mat
 }
 
-export function layRoad(group, path, end, track, strip, albedo, normals) {
-  strip(
+export function layRoad(group, path, end, track, strip, albedo, normals, arm, mirror) {
+  const rain = ['city', 'pass'].includes(track.world)
+  const weather = new T.Vector3(rain ? 0.78 : 0, track.world === 'snow' ? 1 : 0, 0)
+  const road = strip(
     group,
     path,
     -80,
@@ -195,10 +251,15 @@ export function layRoad(group, path, end, track, strip, albedo, normals) {
       [-7, 0],
       [7, 0],
     ],
-    pavement(track.sun, albedo, normals, track.world),
+    pavement(track.sun, albedo, normals, arm.clone(), mirror, weather),
     length,
   )
-  const margin = new T.MeshStandardMaterial({ map: albedo, color: '#8f8072', roughness: 0.97 })
+  road.userData.rain = rain
+  road.userData.weather = weather
+  group.userData.asphalt = road
+  const edgeMap = albedo.clone()
+  edgeMap.repeat.set(0.23, 1)
+  const margin = new T.MeshStandardMaterial({ map: edgeMap, color: '#8f8072', roughness: 0.97 })
   for (const d of [-1, 1]) {
     const edge = [
       [6.98, 0.003],

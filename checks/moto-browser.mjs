@@ -308,6 +308,43 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   assert.match(await p.innerText('#rules'), /Slipstream/)
 })
 
+test('asphalt stays lit and textured across dry, wet and snowy courses', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  const replay = await (await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')).json()
+  await p.route('**/api/games/moto/frame?*', (route) => route.fulfill({ json: replay }))
+  const results = []
+  // Same replay, same lens. At 52.8 s the inner lane left of the bike fills
+  // this patch. A working sky, rider and HUD can mask a black pavement shader.
+  for (const world of ['demo', 'city', 'snow']) {
+    if (world !== 'demo') {
+      Object.assign(replay.state.course, { world, phase: 0.24 })
+      await p.reload()
+      await p.waitForSelector('#order .rank', { timeout: 30000 })
+    }
+    await seek(p, 52.8)
+    const patch = await p.evaluate(() => {
+      const gl = document.querySelector('#race').getContext('webgl2')
+      document.querySelector('#seek').dispatchEvent(new Event('input'))
+      const w = gl.drawingBufferWidth,
+        h = gl.drawingBufferHeight
+      const data = new Uint8Array(96 * 64 * 4)
+      gl.readPixels(Math.floor(w * 0.31), Math.floor(h * 0.19), 96, 64, gl.RGBA, gl.UNSIGNED_BYTE, data)
+      const luma = []
+      for (let i = 0; i < data.length; i += 4) luma.push((data[i] + 2 * data[i + 1] + data[i + 2]) / 4)
+      luma.sort((a, b) => a - b)
+      const at = (q) => luma[Math.floor(luma.length * q)]
+      return { error: gl.getError(), median: at(0.5), contrast: at(0.95) - at(0.05) }
+    })
+    assert.equal(patch.error, 0)
+    assert.ok(
+      patch.median > (world === 'city' ? 7 : 23) && patch.contrast >= 3,
+      world + ' asphalt ' + JSON.stringify(patch),
+    )
+    results.push(patch)
+  }
+  assert.ok(results[1].median < results[0].median, 'Rainy night should be darker than dry daylight')
+})
+
 test('roadside camera, restart, cooldown gestures and rewind keep the recorded stage intact', async (t) => {
   const p = await game(t, base + '?match=1&replay&paused=1')
   const { state, events } = await (await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')).json()

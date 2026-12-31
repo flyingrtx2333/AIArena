@@ -176,7 +176,7 @@ export function shutter(renderer) {
     material.uniforms.sunDir.value.copy(sun).transformDirection(lens.matrixWorldInverse)
     frame.setSize(renderer.domElement.width, renderer.domElement.height)
     material.uniforms.projection.value.copy(lens.projectionMatrix)
-    material.uniforms.strength.value = clamp((speed - 18) / 60, 0, 1) * 0.0092
+    material.uniforms.strength.value = clamp((speed - 18) / 60, 0, 1) * 0.0046
     renderer.setRenderTarget(frame)
     renderer.render(scene, lens)
     air.setSize(Math.ceil(frame.width / 4), Math.ceil(frame.height / 4))

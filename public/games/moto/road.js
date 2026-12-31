@@ -135,13 +135,13 @@ function balloon(group, path, s, side, alt, size, colors) {
   group.add(body)
 }
 
-export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
+export function buildRoad(scene, track, path, atlas, albedo, normals, scans, art, mirror) {
   const group = new T.Group()
   scene.add(group)
   const rand = seeded(track.sun)
   const end = track.length + 260
-  layRoad(group, path, end, track, strip, albedo, normals)
-  const parked = highway(group, path, track, batch, strip, albedo)
+  layRoad(group, path, end, track, strip, albedo, normals, art.arm, mirror)
+  const parked = highway(group, path, track, batch, strip, albedo, art)
   group.userData.vehicles = [...(track.traffic || []), ...parked]
   const metal = new T.MeshStandardMaterial({ color: 0xffffff, metalness: 0.34, roughness: 0.43 })
   const sections = [],
@@ -402,7 +402,7 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
   )
   if (!track.world || track.world === 'dunes') canyon(group, path, track, rand, atlas, strip, batch, scans)
   else atlas.dispose()
-  if (track.world) scenery(group, track, path, strip, batch, scans)
+  if (track.world) scenery(group, track, path, strip, batch, scans, art)
   if (track.world && track.world !== 'dunes') return group
   const palette = [
     ['#f12451', '#fc7d05', '#fff7c4', '#f42762'],
