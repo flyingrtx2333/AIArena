@@ -60,15 +60,6 @@ final class RoundTests: XCTestCase {
   @MainActor func testGalaxy() throws { try step("starorbit", 6, 4, "FleetBattle", 1.54) }
   @MainActor func testTiles() throws { try step("tetris", 26, 119, "BlocksClear", 0.32) }
   @MainActor func testFlags() throws { try step("junqi", 2, 7, "FlagClash", 0.69) }
-  @MainActor func testSignal() {
-    let app = open("sanguo")
-    let demo = app.buttons["demo-sanguo"]
-    XCTAssertTrue(demo.waitForExistence(timeout: 10))
-    demo.tap()
-    XCTAssertTrue(app.buttons["stage-next"].waitForExistence(timeout: 12))
-    picture("SignalDuel", 1.34)
-    XCTAssertTrue(app.staticTexts["general-role"].waitForExistence(timeout: 6))
-  }
   @MainActor func testStory() {
     let app = open("mystery")
     let game = app.buttons["game-mystery"]
@@ -86,27 +77,6 @@ final class RoundTests: XCTestCase {
     XCTAssertTrue(
       app.staticTexts["东堤哨册"].firstMatch.exists
         || app.staticTexts.matching(NSPredicate(format: "label CONTAINS '东堤'")).firstMatch.exists)
-  }
-  @MainActor func testAscend() {
-    let app = open("tiandao")
-    app.buttons["featured"].tap()
-    let summit = app.buttons["summit-duel"]
-    XCTAssertTrue(summit.waitForExistence(timeout: 25))
-    picture("Realm", 1.24)
-    let camera = app.buttons["stage-camera"]
-    if camera.label == "开启自动运镜" { camera.tap() }
-    summit.tap()
-    XCTAssertTrue(
-      app.staticTexts.matching(
-        NSPredicate(format: "identifier == 'stage-position' AND label BEGINSWITH '10 /'")
-      ).firstMatch.waitForExistence(timeout: 25))
-    picture("SummitFilm", 1.4)
-    app.buttons["stage-play"].tap()
-    camera.tap()
-    XCTAssertTrue(camera.wait(for: \.label, toEqual: "开启自动运镜", timeout: 4))
-    picture("SummitMap")
-    camera.tap()
-    XCTAssertEqual(app.buttons["stage-play"].label, "播放")
   }
   @MainActor func testArmor() throws {
     let app = open("tank")

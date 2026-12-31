@@ -87,10 +87,10 @@ enum ReplayGenre: String, CaseIterable {
   func contains(_ game: Game?) -> Bool {
     guard let game else { return false }
     switch self {
-    case .strategy: return [.starorbit, .junqi, .tiandao, .sanguo].contains(game)
+    case .strategy: return [.starorbit, .junqi].contains(game)
     case .action: return [.tank, .bubble].contains(game)
     case .casual: return [.tetris, .bubble, .tycoon].contains(game)
-    case .deduction: return [.mafia, .mystery, .sanguo].contains(game)
+    case .deduction: return [.mafia, .mystery].contains(game)
     }
   }
 }
@@ -135,7 +135,7 @@ struct HistoryEntry: Identifiable {
   private let teamMode: Bool?
   private let winningTeam: TankSide?
   var outcome: String {
-    if let kind = replay.kind, [Game.mafia, .sanguo, .junqi, .mystery].contains(kind) { return gameText(result) }
+    if let kind = replay.kind, [Game.mafia, .junqi, .mystery].contains(kind) { return gameText(result) }
     if replay.kind == .tank, let winningTeam {
       return winningTeam.title + tr("胜出", " wins")
     }
@@ -244,16 +244,10 @@ struct HistoryEntry: Identifiable {
           metrics = tr(
             "地产 \(p["plots"].int)   租金 \(p["income"].int)",
             "Plots \(p["plots"].int)   Rent \(p["income"].int)")
-        case .tiandao:
-          metrics = gameText(p["realm"].text) + tr("   灵石 ", "   Stones ") + String(p["stones"].int)
         case .mystery:
           let culprit = winners.count == 1 ? winners.contains(seat) : !winners.contains(seat)
           let role = culprit ? tr("真凶", "Culprit") : tr("调查者", "Investigator")
           metrics = p["name"].text + " · " + (row["result"].text.isEmpty || winners.isEmpty ? p["job"].text : role)
-        case .sanguo:
-          metrics =
-            gameText(p["name"].text) + " · " + gameText(p["role"].text) + tr(" · 体力 ", " · HP ")
-            + "\(p["hp"].int)/\(p["max_hp"].int)"
         case .tetris:
           let rank = (ranked.firstIndex(of: seat) ?? i) + 1
           metrics = tr(

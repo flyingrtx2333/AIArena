@@ -496,7 +496,7 @@ import SwiftUI
         stage = nil
         screen = 0
         select(link.game)
-        if link.practice || link.demo { launch(link.game, practice: link.practice, book: link.book) }
+        if link.practice { launch(link.game, practice: true, book: link.book) }
       }
       return
     }

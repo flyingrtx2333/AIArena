@@ -54,7 +54,7 @@ final class MemberRoomAccessTests: XCTestCase {
   }
 
   func testStationOnlyGamesDoNotOfferPlayerInvites() {
-    for game in [Game.tycoon, .sanguo, .mystery] {
+    for game in [Game.tycoon, .mystery] {
       let rules = RoomGovernance(room: room(game))
       XCTAssertFalse(rules.canInviteByCode)
       XCTAssertNil(rules.action(for: "D"))

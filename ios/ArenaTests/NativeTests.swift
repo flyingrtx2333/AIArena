@@ -68,14 +68,9 @@ final class NativeTests: XCTestCase {
 
   @MainActor func testPracticeRoundPayloads() {
     let clock = RoundPlayback()
-    let log = [["card": "杀", "seat": "A", "target": "B"]]
-    clock.load(.sanguo, previous: Field(), frame: Field(["turn": 1, "log": log]),
-               film: false, animate: true)
-    XCTAssertEqual(clock.events.first?["target"].text, "B")
-    XCTAssertEqual(clock.advance(3).map(\.clip), ["paper", "clash"])
     clock.load(.tycoon, previous: Field(),
                frame: Field(["state": ["turn": 1], "events": [["steps": 3, "fee": 5]]]),
-               film: false, animate: true)
+               animate: true)
     XCTAssertEqual(clock.advance(4).map(\.clip), ["bay-roll", "bay-fee"])
     XCTAssertTrue(clock.advance(4).isEmpty)
   }

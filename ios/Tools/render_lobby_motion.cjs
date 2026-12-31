@@ -12,7 +12,7 @@ const file = id => path.join(output, 'stage-' + id + '.mp4')
 // Game.rawValue order is not used for atlas indexing. See LobbyArtwork.swift.
 const periods = {
   mafia: 2 / .18, junqi: 8.8, tank: 8.56, tetris: 5.2, starorbit: 13.4,
-  bubble: 3, tycoon: 8 / 1.1, tiandao: 5.15, sanguo: 1 / .11, mystery: 6,
+  bubble: 3, tycoon: 8 / 1.1, mystery: 6,
 }
 const games = Object.keys(periods)
 const args = process.argv.slice(2)
@@ -50,10 +50,6 @@ function periodic(source, name, id) {
   if (name === '/hub-stars.js') {
     replace('12 + (i % 3) * 1.4', String(periods.starorbit))
     replace('t * 0.21', 't * ' + frequency(1))
-  }
-  if (name === '/games/sanguo/showcase.js') {
-    replace('time * .4', 'time * ' + frequency(1))
-    replace('time * 1.8', 'time * ' + frequency(3))
   }
   if (name === '/games/tycoon/showcase.js') {
     for (const [f, n] of [[1.5, 2], [2, 2], [3, 3]]) replace('t * ' + f, 't * ' + frequency(n))
@@ -174,7 +170,7 @@ function directory() {
       ',fps=30,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame=270[v' + i + ']')
   }
   const tiles = games.map((_, i) => '[v' + i + ']').join('')
-  filters.push(tiles + 'xstack=inputs=10:grid=2x5:shortest=1[out]')
+  filters.push(tiles + `xstack=inputs=${games.length}:grid=2x${games.length / 2}:shortest=1[out]`)
   execFileSync('ffmpeg', ['-v', 'error', '-y', ...inputs,
     '-filter_complex_threads', '4', '-filter_complex', filters.join(';'), '-map', '[out]',
     '-an', ...codec, file('directory')])
@@ -185,7 +181,6 @@ async function main() {
   try {
     for (const id of targets) {
       if (id === 'directory') directory()
-      else if (id === 'tiandao') fs.copyFileSync(path.join(root, 'games/tiandao/preview.mp4'), file(id))
       else if (games.includes(id)) await bake(browser, id)
       else throw Error('Unknown scene ' + id)
       console.log(id, fs.statSync(file(id)).size)

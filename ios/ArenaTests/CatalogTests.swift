@@ -43,7 +43,7 @@ final class CatalogTests: XCTestCase {
 
   @MainActor func testLocalLobbyMotion() async throws {
     XCTAssertEqual(Set(LobbyArtwork.tiles), Set(Game.allCases))
-    XCTAssertEqual(LobbyArtwork.tiles.count, 10)
+    XCTAssertEqual(LobbyArtwork.tiles.count, Game.allCases.count)
     for key in Game.allCases.map(\.id) + ["directory"] {
       let url = try XCTUnwrap(Bundle.main.url(forResource: "stage-" + key, withExtension: "mp4"))
       let clip = AVURLAsset(url: url)
@@ -59,14 +59,14 @@ final class CatalogTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fps, 59, key)
         XCTAssertGreaterThanOrEqual(size.width, 1200, key)
       }
-      if key == "directory" { XCTAssertEqual(size, CGSize(width: 832, height: 1040)) }
+      if key == "directory" { XCTAssertEqual(size, CGSize(width: 832, height: 832)) }
     }
   }
 
   @MainActor func testPublicCatalogAndArtwork() throws {
-    XCTAssertEqual(Game.allCases.count, 10)
+    XCTAssertEqual(Game.allCases.count, 8)
     XCTAssertEqual(Game.mafia.title, tr("狼人杀", "Werewolf"))
-    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .sanguo, .mystery])
+    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .mystery])
     for g in Game.allCases {
       XCTAssertEqual(Game.from(g.url()), g)
       XCTAssertNotNil(UIImage(named: "stage-" + g.id + ".webp"))
@@ -76,6 +76,7 @@ final class CatalogTests: XCTestCase {
     for path in [
       "http://arena.flyingrtx.com/games/mafia", "https://arena.flyingrtx.com:999/games/mafia",
       "https://other.test/games/junqi", "https://arena.flyingrtx.com/games/strike",
+      "https://arena.flyingrtx.com/games/sanguo", "https://arena.flyingrtx.com/en/games/tiandao",
       "https://arena.flyingrtx.com/games/chess", "https://arena.flyingrtx.com/en/games/mafia/extra",
     ] {
       XCTAssertNil(Game.from(try XCTUnwrap(URL(string: path))))
@@ -117,7 +118,7 @@ final class CatalogTests: XCTestCase {
     b.launch(.junqi, practice: true)
     XCTAssertEqual(b.stage?.practice, true)
     b.stage = nil
-    b.launch(.tiandao)
+    b.launch(.tycoon)
     XCTAssertNil(b.stage)
     XCTAssertEqual(b.message, tr("敬请期待", "Coming soon"))
     b.clearHistory()
@@ -218,12 +219,13 @@ final class CatalogTests: XCTestCase {
       XCTAssertEqual(link.position, 46)
       XCTAssertTrue(link.paused)
       XCTAssertEqual(GameLink(g.url(practice: true))?.practice, g.practice)
+      XCTAssertNil(GameLink(URL(string: url.absoluteString + "&demo=1")!))
       XCTAssertNil(GameLink(URL(string: url.absoluteString + "&match=2")!))
       XCTAssertNil(GameLink(URL(string: url.absoluteString + "&room=private")!))
     }
     XCTAssertNil(GameLink(URL(string: "https://arena.flyingrtx.com/games/mafia?match=1&node=-1")!))
     XCTAssertEqual(
-      GameLink(URL(string: "https://arena.flyingrtx.com/en/games/sanguo?play")!)?.practice, true)
+      GameLink(URL(string: "https://arena.flyingrtx.com/en/games/junqi?play")!)?.practice, true)
   }
 
   @MainActor func testFourPrivateDeployments() throws {
@@ -247,7 +249,5 @@ final class CatalogTests: XCTestCase {
     XCTAssertEqual(BlocksView.title(2), tr("双人对决", "2 players"))
     XCTAssertEqual(BlocksView.title(3), tr("三人混战", "3 players"))
     XCTAssertEqual(BlocksView.title(4), tr("四人混战", "4 players"))
-    XCTAssertNotNil(UIImage(named: "generals.webp"))
-    XCTAssertNotNil(UIImage(named: "river.webp"))
   }
 }

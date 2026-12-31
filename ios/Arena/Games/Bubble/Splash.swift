@@ -48,7 +48,7 @@ struct SplashPractice: View {
     let events = game.step(action)
     snapshot = game.field
     let frame = Field(["turn": game.turn, "events": events, "result": game.result])
-    s.round.load(.bubble, previous: before, frame: frame, film: false, animate: true)
+    s.round.load(.bubble, previous: before, frame: frame, animate: true)
     if !game.result.isEmpty { auto = false }
   }
   var body: some View {
@@ -74,7 +74,7 @@ struct SplashPractice: View {
               auto = false
               game = SplashEngine(seed: Int.random(in: 1...999999))
               snapshot = game.field
-              s.round.load(.bubble, previous: Field(), frame: snapshot, film: false, animate: false)
+              s.round.load(.bubble, previous: Field(), frame: snapshot, animate: false)
               s.audio.pause()
             }
             .font(.caption.bold()).padding(9).foregroundStyle(.black).background(

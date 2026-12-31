@@ -82,8 +82,8 @@ final class PageInteractionTests: XCTestCase {
   }
 
   func testNoReplayActionsOnlyOfferSupportedModes() {
-    XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .practice }, [.junqi, .bubble, .tycoon, .sanguo])
-    XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .demo }, [.tiandao, .mystery])
+    XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .practice }, [.junqi, .bubble, .tycoon])
+    XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .demo }, [.mystery])
     XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .history }, [.mafia, .tank, .starorbit, .tetris])
   }
 

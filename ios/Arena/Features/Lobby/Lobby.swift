@@ -95,7 +95,7 @@ enum LobbyFallback {
   case practice, demo, history
 
   init(_ game: Game) {
-    if game == .tiandao || game == .mystery { self = .demo }
+    if game == .mystery { self = .demo }
     else if game.practice { self = .practice }
     else { self = .history }
   }
@@ -209,10 +209,6 @@ struct GameStage: View {
         Button(action: showRanks) {
           Text(tr("查看战绩", "Stats")).frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("game-ranks")
-        if game == .sanguo && row == nil && !live {
-          Button(tr("观看演示", "Demo")) { library.launch(.sanguo) }.accessibilityIdentifier(
-            "demo-sanguo")
-        }
         if game.practice && (row != nil || live || game == .mystery) {
           Button {
             library.launch(game, practice: true)

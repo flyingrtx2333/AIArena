@@ -63,10 +63,10 @@ struct LobbyArtwork: View {
   let player: AVPlayer?
   var directory = false
 
-  // Fixed 2 x 5 atlas from render_lobby_motion.cjs, independent of the
+  // Two-column atlas from render_lobby_motion.cjs, independent of the
   // server's catalog order and of which titles the current user can open.
   static let tiles: [Game] = [
-    .mafia, .junqi, .tank, .tetris, .starorbit, .bubble, .tycoon, .tiandao, .sanguo, .mystery,
+    .mafia, .junqi, .tank, .tetris, .starorbit, .bubble, .tycoon, .mystery,
   ]
 
   var body: some View {
@@ -100,7 +100,7 @@ private struct PreviewLayer: UIViewRepresentable {
       if let tile {
         let w = bounds.width, h = bounds.height
         video.frame = CGRect(x: -CGFloat(tile % 2) * w, y: -CGFloat(tile / 2) * h,
-          width: w * 2, height: h * 5)
+          width: w * 2, height: h * CGFloat(LobbyArtwork.tiles.count / 2))
       } else {
         video.frame = bounds
       }

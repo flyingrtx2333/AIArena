@@ -70,9 +70,9 @@ final class ArcadeTests: XCTestCase {
     try pair("Tank")
     app.buttons["all-games"].tap()
     XCTAssertTrue(app.buttons["choose-tetris"].waitForExistence(timeout: 5))
-    try pair("Directory", cards: ["mafia", "junqi", "tank", "starorbit"])
+    try pair("Directory", cards: ["mafia", "junqi", "tank", "tetris"])
     app.buttons["choose-tank"].swipeUp()
-    try pair("More", cards: ["bubble", "tycoon", "tiandao", "tetris", "sanguo", "mystery"])
+    try pair("More", cards: ["starorbit", "bubble", "tycoon", "mystery"])
     app.buttons["choose-tetris"].tap()
     XCTAssertTrue(app.buttons["game-tetris"].wait(for: \.isSelected, toEqual: true, timeout: 5))
     try pair("Tetris")
@@ -316,14 +316,16 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.buttons["practice-junqi"].waitForExistence(timeout: 5))
     capture("FlagsHome")
     app.buttons["all-games"].tap()
-    XCTAssertTrue(app.buttons["choose-tiandao"].waitForExistence(timeout: 6))
-    XCTAssertFalse(app.buttons["choose-tiandao"].isEnabled)
+    XCTAssertTrue(app.buttons["choose-bubble"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["choose-bubble"].isEnabled)
+    XCTAssertFalse(app.buttons["choose-sanguo"].exists)
+    XCTAssertFalse(app.buttons["choose-tiandao"].exists)
     for game in ["mafia", "junqi", "tank", "tetris"] {
       let card = app.buttons["choose-" + game]
       XCTAssertTrue(card.exists && card.isEnabled, game)
     }
     capture("Directory")
-    XCTAssertLessThan(app.buttons["choose-tetris"].frame.minY, app.buttons["choose-tiandao"].frame.minY)
+    XCTAssertLessThan(app.buttons["choose-tetris"].frame.minY, app.buttons["choose-bubble"].frame.minY)
     app.buttons["choose-tetris"].tap()
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["featured"].label.contains("俄罗斯方块"))
@@ -442,7 +444,7 @@ final class ArcadeTests: XCTestCase {
       let play = app.buttons["stage-play"]
       XCTAssertTrue(play.waitForExistence(timeout: 24))
       if play.label == "暂停" { play.tap() }
-      if game != "tiandao" { XCTAssertTrue(app.buttons["stage-bookmark"].exists) }
+      XCTAssertTrue(app.buttons["stage-bookmark"].exists)
       let counter = app.staticTexts["stage-position"]
       if ["mafia", "junqi"].contains(game) {
         app.buttons["stage-start"].tap()
@@ -710,7 +712,6 @@ final class ArcadeTests: XCTestCase {
   @MainActor func testIsland() { exercise("bubble") }
   @MainActor func testOrbit() { exercise("starorbit") }
   @MainActor func testTycoon() { exercise("tycoon", "practice-tycoon") }
-  @MainActor func testAscension() { exercise("tiandao") }
   @MainActor func testBlocks() { exercise("tetris") }
 
   @MainActor func testHistoryDialog() {
@@ -919,32 +920,6 @@ final class ArcadeTests: XCTestCase {
     XCTAssertEqual(app.buttons["stage-speed"].label, "1.5×")
   }
 
-  @MainActor func testSignalFires() {
-    let app = openApp("sanguo")
-    let practice = app.buttons["practice-sanguo"]
-    (practice.exists ? practice : app.buttons["featured"]).tap()
-    let role = app.staticTexts["general-role"]
-    XCTAssertTrue(role.waitForExistence(timeout: 25))
-    capture("SignalPractice")
-    app.buttons["换将开局"].firstMatch.tap()
-    let chosen = app.buttons["choose-general-赵云"]
-    XCTAssertTrue(chosen.waitForExistence(timeout: 8))
-    capture("ChooseGeneral")
-    chosen.tap()
-    XCTAssertTrue(
-      app.staticTexts.matching(
-        NSPredicate(format: "identifier == 'general-role' AND label CONTAINS '赵云'")
-      ).firstMatch.waitForExistence(timeout: 16))
-    app.segmentedControls.buttons["蓄势"].firstMatch.tap()
-    let play = app.buttons["general-move-蓄势"]
-    XCTAssertTrue(play.waitForExistence(timeout: 5))
-    play.tap()
-    XCTAssertTrue(
-      app.staticTexts.matching(NSPredicate(format: "label CONTAINS '赵云 · 蓄势'")).firstMatch
-        .waitForExistence(timeout: 16))
-    capture("SignalMove")
-  }
-
   @MainActor func testArchiveOutsideRecentMatches() {
     let app = openApp("tetris")
     app.buttons["搜索"].firstMatch.tap()
@@ -966,14 +941,14 @@ final class ArcadeTests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = [
-      "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-selectedGame", "sanguo",
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-selectedGame", "junqi",
     ]
     app.launch()
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 15))
-    let practice = app.buttons["practice-sanguo"]
+    let practice = app.buttons["practice-junqi"]
     (practice.exists ? practice : app.buttons["featured"]).tap()
-    XCTAssertTrue(app.staticTexts["general-role"].waitForExistence(timeout: 25))
-    XCTAssertTrue(app.buttons["Choose a new general"].firstMatch.exists)
+    XCTAssertTrue(app.buttons["flags-start"].waitForExistence(timeout: 25))
+    XCTAssertEqual(app.buttons["flags-start"].label, "Deploy")
     capture("EnglishPractice")
     app.buttons["stage-close"].tap()
     app.tabBars.buttons["Library"].tap()

@@ -22,17 +22,15 @@
 - [四国军棋](Arena/Games/Junqi/Flags.swift)支持观战和试玩。棋盘、四军角标、站点、行营、大本营与棋子均用 [SwiftUI 和 Core Graphics](Arena/Games/Junqi/FlagBoard.swift) 绘制。按头像在全局明棋和单军视角间切换，布阵解读可查看开局雷区、军旗与主力分布，点一军的解读即可高亮该军。AI 思考与行军记录随落子更新。
 - [行军时序](Arena/Games/Junqi/FlagDirector.swift)使用服务端给出的完整路径，按距离插值并沿四条二次曲线拐弯。行军时保持上一步的余子数和战报，落点再显示结算帧。短途走子、长途铁路、入营、攻克、失利、同级对消、炸弹、地雷、排雷、亮旗、夺旗和胜负使用[原生特效](Arena/Games/Junqi/FlagEffects.swift)与分段音效。对战支持战场推镜、棋手反应和分阶段配乐。隐藏兵种按可见信息选择特效。系统“减弱动态效果”保留路线和战果，关闭飞行、爆炸粒子和翻棋。
 - 观赛可暂停、变速、逐步播放和重播当前一步。第 2 局的 90 个公开局面收录在 [junqi-2.json](Arena/Resources/junqi-2.json)，可离线观看。只有局号、开局时间和步数一致的完赛记录才会使用本机样本。试玩可换阵、交换棋子、保存与载入阵型、出征、走棋。合法落点和胜负来自服务器。“复看本轮”重放内存中已结算的回合，不再发送行棋请求。
-- [三国烽火](Arena/Games/Sanguo/SignalFires.swift)支持选将、选择身份、出牌、抵御和救援。试玩、公开回放和真人房间共用原生牌桌，试玩和真人房间只使用本席数据。更新服务端时需同时部署 aiarena/identity/player_identity.py 和 public/shared/member-cloud.js 以支持三国收藏及进度同步。
 - [泡岛突围](Arena/Games/Bubble/Splash.swift)支持观看和本机试玩。对战、连锁爆破、护盾、涨潮和寻路在 [SplashEngine](Arena/Games/Bubble/SplashEngine.swift) 中运行，无需服务器开局。点击方向或放泡执行一步，中间按钮原地等待，下方播放键自动推进。回放按事件展示移动轨迹、泡泡破裂、破箱、拾取、护盾、淘汰和涨潮，并在关键位置推近。
 - [星海博弈](Arena/Games/StarOrbit/Galaxy.swift)支持旋转、缩放、星系详情和战报。[舰队](Arena/Games/StarOrbit/FleetAction.swift)按公开事件进场、交火并显示战损和占领，私信不进入镜头或声音队列。
 - [方块观赛](Arena/Games/Tetris/Blocks.swift)根据上一盘面、形状和朝向计算落点，依次播放预览、下落、锁定、消行和垃圾行攻击。多人同步操作时合并重复的落地与消行音效。
 - [海湾大富翁](Arena/Games/Tycoon/Bay.swift)支持掷骰、跟随走格、结算特写、明暗切换和地图缩放。[路线](Arena/Games/Tycoon/BayJourney.swift)优先使用实际路径，旧版单环地图仅在起点、步数和终点一致时补出中间格。
-- [天道争锋](Arena/Games/Tiandao/Ascension.swift)演示可点「天门之战」直达第 10 轮。满足相同阵容、地点、背叛、合击和打断条件时，开启自动运镜会播放[官网过场](Arena/Games/Tiandao/SummitFilm.swift)和原声，最高 2 倍速。其余场景按实际事件在地图上表现。网络不可用时，演示回退到公开接口 `/api/games/tiandao/demo?seed=1` 的[本地快照](Arena/Resources/summit-1.json)。
-- [三国出牌](Arena/Games/Sanguo/GeneralDuel.swift)展示攻守双方、牌面和命中反应。[剧本杀](Arena/Games/Mystery/MysteryReplay.swift)展示发言、搜证翻牌、指认、投票和结案，点角色可筛选相关记录。两款游戏的本地演示由[样本工具](Tools/pack_table_demos.py)使用电脑策略生成，只保留观众可见字段，和线上比赛分开。
-- [回放时序](Arena/Shared/Playback/RoundPlayback.swift)按回合推进动作和声音，支持单步、暂停、变速、静音和切换自动运镜。系统“减弱动态效果”关闭推镜。海湾和天道以预渲染布景叠加原生动画，保留平移缩放或俯瞰切换。网页的自由三维镜头、完整角色骨骼动画和本机语音服务未移植。界面支持中英文，模型发言和部分动态战报保留原文。
+- [剧本杀](Arena/Games/Mystery/MysteryReplay.swift)展示发言、搜证翻牌、指认、投票和结案，点角色可筛选相关记录。本地演示由[样本工具](Tools/pack_table_demos.py)使用电脑策略生成，只保留观众可见字段，和线上比赛分开。
+- [回放时序](Arena/Shared/Playback/RoundPlayback.swift)按回合推进动作和声音，支持单步、暂停、变速、静音和切换自动运镜。系统“减弱动态效果”关闭推镜。海湾以预渲染布景叠加原生动画。网页的自由三维镜头、完整角色骨骼动画和本机语音服务未移植。界面支持中英文，模型发言和部分动态战报保留原文。
 - [线上接口](https://arena.flyingrtx.com/api/games/tank/status)仅进行访客读取。钢铁防线内含第 13、14、19 局，可在无网冷启动时观看。除四场比赛样本和内置演示外，其他比赛需要网络。公开观赛不会触发开局或模型计费，登录后会同步回放进度。
-- 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 需与仓库的 [apple-app-site-association](apple-app-site-association) 同步。仓库包含十款游戏的中英文路径，带房间或邀请参数的链接留在网页。1.0 (12) 发布时，线上关联文件尚未包含剧本杀路径。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
-- 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出天道、海湾的布景、角色和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。集锦封面来自 `public/highlights`。
+- 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 需与仓库的 [apple-app-site-association](apple-app-site-association) 同步。仓库包含八款游戏的中英文路径，带房间或邀请参数的链接留在网页。1.0 (12) 发布时，线上关联文件尚未包含剧本杀路径。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
+- 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出海湾的布景和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。集锦封面来自 `public/highlights`。
 - [大厅动态预览](Arena/Features/Lobby/LobbyArtwork.swift)使用本地无声循环，主图离屏或进入游戏时释放播放器。「全部游戏」共用一个播放器，各卡片按游戏 ID 裁切。开启「减弱动态效果」时显示静态封面。用 `node ios/Tools/render_lobby_motion.cjs` 从网页场景重建动画，另需带 libx265 的 FFmpeg。只更新军棋及目录可运行 `node ios/Tools/render_lobby_motion.cjs junqi directory`。新增游戏时同步更新脚本的排列顺序和 `LobbyArtwork.tiles`。
 
 ## 玩家账号与真人房间
@@ -43,7 +41,7 @@
 - 在「我的」进入账号页领取赠分、查看流水。首次默认领取 100 分，每周默认补至 150 分，实际额度跟随站主设置。狼人杀和四国军棋满 1 分可开局，按云模型调用量和成本倍率扣分。局内显示余额与本局消耗，低于 5 分提醒，耗尽后暂停，补分后可恢复。已消耗积分不退。具体规则见[玩家积分公测](../README.md#玩家积分公测)，本阶段不接支付。
 - 站主可在「积分与 Pro 试用管理」发放或取消试用，在「经营看板」核对每日预算、实收、每局模型费和退款费用。在「今日概览」的「积分设置」中可调整新人赠分、每周补分目标、每日赠分用量上限、基础和 Pro 成本倍率及积分折算价，已领余额和已开局折价不变。「调整预算」与网页同步，默认每日 50 元，达到预算后暂停新开积分局。计费范围与换模试算见[经营看板与每日预算](../README.md#经营看板与每日预算)。
 - 普通玩家登录后同步昵称、头像、收藏、观看记录和回放进度。游客记录保留在本机，退出登录后恢复。云端保留最多 500 条对局记录，收藏优先。清空观看记录会作用于所有设备。
-- 从首页或「我的」打开真人房间，可建房、开放座位、用六位房间号选座和返回已加入的房间。列表显示房主头像与昵称、建房时间和最近一局的结束时间。军棋可布阵、选子并按高亮的合法落点行军。狼人杀显示本人身份、发言席和药剂。三国显示本人的手牌和武将，其他席位遵循服务端可见范围。
+- 从首页或「我的」打开真人房间，可建房、开放座位、用六位房间号选座和返回已加入的房间。列表显示房主头像与昵称、建房时间和最近一局的结束时间。军棋可布阵、选子并按高亮的合法落点行军。狼人杀显示本人身份、发言席和药剂。
 - 四国军棋将本人一侧转到底边。棋桌消息独立滚动，输入栏固定在键盘上方。输入 `@` 可按头像选人，点消息可引用回复。聊天始终全桌可见。点暗子可私人标注至多三个军衔，聊天引用暗子只发送棋子标识。已选中己方棋子时，点合法目标优先走棋。试玩也可标注和清除。
 - 狼人杀夜间等待时可预写发言，草稿只保留在当前房间视图中。白天轮到本人公开发言时可手动插入。进入下一夜或离开房间后清空。
 - 服务端在运行服务的 Python 环境执行 `python -m pip install -r requirements-identity.txt`。会员数据库启动时自动加表。Apple 授权须由服务端使用 Apple 公钥验证签名、发行方、客户端、有效期和一次性随机数。
@@ -77,7 +75,7 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
-[回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
+[回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、反弹点及音频解码和停止。[游戏界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐沿用项目媒体。
 
 ## TestFlight 1.0 (30)
 

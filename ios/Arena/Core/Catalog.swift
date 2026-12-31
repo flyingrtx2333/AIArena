@@ -2,7 +2,7 @@ import Foundation
 
 // Each entry has an iPhone presentation. Never navigate to a server-supplied URL.
 enum Game: String, Codable, CaseIterable, Identifiable {
-  case mafia, junqi, tank, starorbit, bubble, tycoon, tiandao, tetris, sanguo, mystery
+  case mafia, junqi, tank, starorbit, bubble, tycoon, tetris, mystery
   var id: String { rawValue }
   var title: String {
     switch self {
@@ -12,9 +12,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .starorbit: tr("星海博弈", "Star Orbit")
     case .bubble: tr("泡岛突围", "Splash Blitz")
     case .tycoon: tr("海湾大富翁", "Tycoon Bay")
-    case .tiandao: tr("天道争锋", "Ascension")
     case .mystery: tr("剧本杀", "Murder Mystery")
-    case .sanguo: tr("三国烽火", "Signal Fires")
     case .tetris: tr("俄罗斯方块", "Tetris Arena")
     }
   }
@@ -26,9 +24,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .starorbit: tr("银河战略 · 2–8 国", "4X · 2–8 empires")
     case .bubble: tr("水泡爆破 · 2 / 4 人", "Bubble battle · 2 / 4 players")
     case .tycoon: tr("海岛经营 · 2–4 人", "Island trading · 2–4 players")
-    case .tiandao: tr("修仙斗法 · 4 人", "Cultivation · 4 players")
     case .mystery: tr("搜证还原 · 六人推理", "Evidence · 6 players")
-    case .sanguo: tr("五人身份局 · 杀闪桃", "Five roles · Strike, Dodge, Peach")
     case .tetris: tr("同步竞速 · 2–4 人", "Race · 2–4 players")
     }
   }
@@ -36,10 +32,10 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     self == .mafia ? tr("阶段", "phases") : self == .junqi ? tr("步", "moves") : tr("回合", "rounds")
   }
   var isPlayerGame: Bool { self == .junqi || self == .mafia || self == .tank || self == .tetris }
-  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .sanguo || self == .mystery }
+  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .mystery }
   func apiPath(_ endpoint: String) -> String { "/api/games/\(id)/" + endpoint }
   var path: String { tr("", "/en") + "/games/" + id }
-  func url(number: Int? = nil, turn: Int = 0, practice: Bool = false, demo: Bool = false) -> URL {
+  func url(number: Int? = nil, turn: Int = 0, practice: Bool = false) -> URL {
     var c = URLComponents(url: Hub.origin, resolvingAgainstBaseURL: false)!
     c.path = path
     if let number {
@@ -59,8 +55,6 @@ enum Game: String, Codable, CaseIterable, Identifiable {
       c.queryItems = parts
     } else if practice && self.practice {
       c.query = self == .mystery ? "demo=1" : "play"
-    } else if demo && self == .tiandao {
-      c.query = "demo=1"
     }
     return c.url!
   }
@@ -293,7 +287,7 @@ struct GameLink {
   let book: MysteryBook?
   let match: Int?
   let position: Int
-  let practice, demo, paused: Bool
+  let practice, paused: Bool
   init?(_ url: URL) {
     guard let g = Game.from(url), g != .tank,
       let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -302,8 +296,8 @@ struct GameLink {
     var params = [String: String]()
     let key = g == .mafia ? "node" : "turn"
     for item in items {
-      guard ["match", key, "paused", "replay", "play", "demo"].contains(item.name)
-          || g == .mystery && ["script", "practice"].contains(item.name),
+      guard ["match", key, "paused", "replay", "play"].contains(item.name)
+          || g == .mystery && ["script", "practice", "demo"].contains(item.name),
         params[item.name] == nil
       else { return nil }
       params[item.name] = item.value ?? ""
@@ -314,24 +308,21 @@ struct GameLink {
       guard Set(params.keys).isSubset(of: ["script", "demo", "play", "practice"]),
         params["script"] == nil || book != nil, params.count - (book == nil ? 0 : 1) <= 1 else { return nil }
       practice = true
-      demo = false
       match = nil
       position = 0
       paused = false
       return
     }
-    guard params["script"] == nil, params["practice"] == nil else { return nil }
+    guard params["script"] == nil, params["practice"] == nil, params["demo"] == nil else { return nil }
     practice = params["play"] != nil
-    demo = params["demo"] != nil
-    guard !practice || g.practice && items.count == 1, !demo || g == .tiandao && items.count == 1
-    else { return nil }
+    guard !practice || g.practice && items.count == 1 else { return nil }
     if let id = params["match"] {
       guard let n = Int(id), n > 0, let pos = Int(params[key] ?? "0"), pos >= 0 else { return nil }
       match = n
       position = pos
       paused = pos > 0 || params["paused"] == "1"
     } else {
-      guard items.isEmpty || practice || demo else { return nil }
+      guard items.isEmpty || practice else { return nil }
       match = nil
       position = 0
       paused = false

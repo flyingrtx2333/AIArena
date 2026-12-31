@@ -11,7 +11,7 @@ struct OwnerMatch {
 
   init(_ game: Game) {
     self.game = game
-    count = game == .mafia ? 8 : game == .mystery ? 6 : game == .sanguo ? 5 : 4
+    count = game == .mafia ? 8 : game == .mystery ? 6 : 4
   }
 
   var counts: [Int] {
@@ -21,9 +21,8 @@ struct OwnerMatch {
     case .bubble, .tycoon: [2, 4]
     case .tetris: [2, 3, 4]
     case .starorbit: Array(2...8)
-    case .junqi, .tiandao: [4]
+    case .junqi: [4]
     case .mystery: [6]
-    case .sanguo: [5]
     }
   }
   var seats: [String] { "ABCDEFGHIJKL".prefix(count).map(String.init) }

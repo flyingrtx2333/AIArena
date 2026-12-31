@@ -46,7 +46,7 @@ import XCTest
     ]
     let frame = Field(["state": state, "events": events] as [String: Any])
     for hz in [30, 60, 120] {
-      clock.load(.tetris, previous: previous, frame: frame, film: false, animate: true)
+      clock.load(.tetris, previous: previous, frame: frame, animate: true)
       let turn = try XCTUnwrap(clock.blocks)
       let move = try XCTUnwrap(turn.lanes["A"]?.move)
       XCTAssertEqual(move.cells.map { move.landing + $0[1] }, [19, 19, 19, 19])
@@ -64,13 +64,13 @@ import XCTest
       }
       XCTAssertEqual(turn.phase, .settled)
       XCTAssertEqual(sounds, clock.cues)
-      clock.load(.tetris, previous: Field(), frame: Field(["state": state]), film: false, animate: false)
+      clock.load(.tetris, previous: Field(), frame: Field(["state": state]), animate: false)
       XCTAssertFalse(clock.blocks === turn)
       XCTAssertEqual(clock.blocks?.phase, .settled)
       XCTAssertNil(clock.blocks?.lanes["A"]?.move)
       XCTAssertEqual(clock.blocks?.lanes["A"]?.garbage, 0)
     }
-    clock.load(.bubble, previous: Field(), frame: Field(), film: false, animate: false)
+    clock.load(.bubble, previous: Field(), frame: Field(), animate: false)
     XCTAssertNil(clock.blocks)
   }
 
@@ -99,7 +99,7 @@ import XCTest
       ["type": "clear", "seat": "C", "lines": 4], ["type": "garbage_in", "seat": "A", "count": 1],
     ]
     let frame = Field(["state": ["turn": 23], "events": events] as [String: Any])
-    clock.load(.tetris, previous: Field(), frame: frame, film: false, animate: true)
+    clock.load(.tetris, previous: Field(), frame: frame, animate: true)
     XCTAssertEqual(clock.advance(0), [])
     XCTAssertEqual(clock.advance(0.5 * clock.duration).map(\.clip), ["blocks-drop"])
     let halfway = clock.progress
@@ -109,7 +109,7 @@ import XCTest
       clock.advance(10).map(\.clip),
       ["blocks-lock", "blocks-clear4", "blocks-send", "blocks-combo", "blocks-hit"])
     XCTAssertTrue(clock.advance(1).isEmpty)
-    clock.load(.tetris, previous: Field(), frame: frame, film: false, animate: false)
+    clock.load(.tetris, previous: Field(), frame: frame, animate: false)
     XCTAssertTrue(clock.complete)
     XCTAssertTrue(clock.advance(2).isEmpty)
   }
@@ -129,7 +129,7 @@ import XCTest
     let clock = RoundPlayback()
     clock.load(
       .tetris, previous: Field(),
-      frame: Field(["state": ["turn": 120, "result": "B"] as [String: Any]]), film: false,
+      frame: Field(["state": ["turn": 120, "result": "B"] as [String: Any]]),
       animate: true)
     XCTAssertEqual(clock.duration, 0.64)
     XCTAssertEqual(clock.advance(0.63), [])
@@ -198,38 +198,19 @@ import XCTest
     let s: [String: Any] = ["turn": 5, "events": events]
     let clock = RoundPlayback()
     clock.load(
-      .starorbit, previous: Field(), frame: Field(["state": s]), film: false, animate: true)
+      .starorbit, previous: Field(), frame: Field(["state": s]), animate: true)
     XCTAssertEqual(clock.events.count, 1)
     XCTAssertEqual(clock.cues.map(\.clip), ["bell"])
   }
-  func testSummitCastMustMatch() {
-    let events: [[String: Any]] = [
-      ["type": "betray", "seat": "B", "target": "C"],
-      ["type": "fight", "seat": "A", "target": "C", "success": true, "group": ["A", "B", "D"]],
-      ["type": "interrupt", "seat": "C"],
-    ]
-    let state: [String: Any] = [
-      "players": ["C": ["location": "天门"]], "seats": ["A", "B", "C", "D"],
-    ]
-    let scene = Field(["state": state, "events": events] as [String: Any])
-    XCTAssertTrue(SummitFilm.matches(scene, models: ["deepseek", "claude", "gpt", "gemini"]))
-    XCTAssertFalse(SummitFilm.matches(scene, models: ["claude", "deepseek", "gpt", "gemini"]))
-    XCTAssertFalse(SummitFilm.matches(scene, models: ["deepseek", "claude", "gpt", "mimo"]))
-    XCTAssertTrue(
-      FileManager.default.fileExists(
-        atPath: Bundle.main.path(forResource: "betrayal", ofType: "mp4") ?? ""))
-  }
   func testPublicDemoBoundaries() {
-    for game in ["mystery", "sanguo"] {
-      let frames = Field.load(game + "-demo").rows
-      XCTAssertGreaterThan(frames.count, 10)
-      for (turn, frame) in frames.enumerated() {
-        let state = frame["state"]
-        XCTAssertEqual(state["turn"].int, turn)
-        XCTAssertFalse(state["private"].exists || state["mine"].exists || state["roles"].exists)
-        XCTAssertEqual(state["result"].text.isEmpty, turn < frames.count - 1)
-        if turn < frames.count - 1 { XCTAssertFalse(state["solution"].exists) }
-      }
+    let frames = Field.load("mystery-demo").rows
+    XCTAssertGreaterThan(frames.count, 10)
+    for (turn, frame) in frames.enumerated() {
+      let state = frame["state"]
+      XCTAssertEqual(state["turn"].int, turn)
+      XCTAssertFalse(state["private"].exists || state["mine"].exists || state["roles"].exists)
+      XCTAssertEqual(state["result"].text.isEmpty, turn < frames.count - 1)
+      if turn < frames.count - 1 { XCTAssertFalse(state["solution"].exists) }
     }
   }
   func testReboundFromLegacyTrack() throws {

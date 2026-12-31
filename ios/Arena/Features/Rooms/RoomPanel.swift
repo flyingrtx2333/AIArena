@@ -65,19 +65,19 @@ struct RoomPanel: View {
   private static let fallbackGames: [RoomGameOption] = [
     RoomGameOption(id: "mafia", title: "狼人杀", sizes: [6, 8, 12]),
     RoomGameOption(id: "junqi", title: "四国军棋", sizes: [4]),
-    RoomGameOption(id: "sanguo", title: "三国烽火", sizes: [5]),
     RoomGameOption(id: "tycoon", title: "海湾大富翁", sizes: [2, 3, 4]),
     RoomGameOption(id: "mystery", title: "剧本杀", sizes: [6]),
   ]
 
   private func mayChoose(_ key: String) -> Bool {
-    account.isOwner || Game(rawValue: key)?.isPlayerGame == true
+    guard let game = Game(rawValue: key) else { return false }
+    return account.isOwner || game.isPlayerGame
   }
 
   private var gameOptions: [RoomGameOption] {
     guard games.exists else { return Self.fallbackGames.filter { mayChoose($0.id) } }
     let keys = games.keys.filter(mayChoose)
-    let order = ["mafia", "junqi", "sanguo", "tycoon", "mystery"]
+    let order = ["mafia", "junqi", "tycoon", "mystery"]
     let sorted = keys.sorted {
       let a = order.firstIndex(of: $0) ?? 99
       let b = order.firstIndex(of: $1) ?? 99
@@ -94,7 +94,7 @@ struct RoomPanel: View {
 
   private var sortedRooms: [Field] {
     let weight = ["playing": 0, "lobby": 1, "finished": 2]
-    return index["rooms"].rows.sorted {
+    return index["rooms"].rows.filter { mayChoose($0["game"].text) }.sorted {
       (weight[$0["phase"].text] ?? 3) < (weight[$1["phase"].text] ?? 3)
     }
   }
@@ -1023,14 +1023,10 @@ struct RoomPanel: View {
     let mystery = MysteryCase(room: room)
     let session = room["match"].text + "/" + seat
 
-    if !state["result"].text.isEmpty && key != "sanguo" && key != "mystery" {
+    if !state["result"].text.isEmpty && key != "mystery" {
       Text(gameText(state["result"].text)).font(.headline).bold()
     }
-    if key == "sanguo" {
-      SignalTable(
-        state: state, me: seat, moves: prompt["moves"],
-        label: { room["seats"][$0]["name"].text }, choose: { act($0, "") })
-    } else if key == "tycoon" {
+    if key == "tycoon" {
       BayRoom(room: room, busy: busy) { act($0, "") }.id(session)
     } else if key == "mystery" {
       MysteryHeader(game: mystery).id(session)
@@ -1047,7 +1043,7 @@ struct RoomPanel: View {
     } else if prompt.exists && key == "mystery" {
       MysteryActions(game: mystery, prompt: prompt, busy: busy, act: act)
         .id(session + "-" + prompt["ticket"].text)
-    } else if prompt.exists && key != "sanguo" && key != "tycoon" {
+    } else if prompt.exists && key != "tycoon" {
       Text(gameText(prompt["title"].text)).font(.headline)
       if !prompt["hint"].text.isEmpty {
         Text(gameText(prompt["hint"].text)).foregroundStyle(Color.dim)
@@ -1062,7 +1058,7 @@ struct RoomPanel: View {
 
     if key == "mystery" {
       MysteryRecords(game: mystery).id("records-" + session)
-    } else if key != "sanguo" {
+    } else {
       let entries = state["log"].rows
       ForEach(entries.indices, id: \.self) { i in
         let event = entries[i]

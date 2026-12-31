@@ -20,20 +20,18 @@ struct RoundCue: Equatable {
   private(set) var progress = 1.0
   private(set) var blocks: BlockTurn?
   private(set) var duration = 1.0
-  private(set) var film = false
   private(set) var cues = [RoundCue]()
   var complete: Bool { progress >= 1 }
   var single = false
 
-  func load(_ game: Game, previous: Field, frame: Field, film: Bool, animate: Bool) {
+  func load(_ game: Game, previous: Field, frame: Field, animate: Bool) {
     let state = frame["state"].exists ? frame["state"] : frame
     before = previous
     events = (game == .starorbit ? state : frame)["events"].rows
     if game == .starorbit { events.removeAll { !$0["private"].text.isEmpty } }
-    if [.sanguo, .mystery].contains(game), events.isEmpty, let line = state["log"].rows.first {
+    if game == .mystery, events.isEmpty, let line = state["log"].rows.first {
       events = [line]
     }
-    self.film = film
     var sounds = [RoundCue]()
     let result = !state["result"].text.isEmpty || !state["result"]["reason"].text.isEmpty
     let types = Set(events.map { $0["type"].text })
@@ -81,23 +79,6 @@ struct RoundCue: Equatable {
           .init(0.7, e["fee"].int > 0 ? "bay-fee" : e["cost"].int > 0 ? "bay-buy" : "bay-pass"),
         ]
       }
-    case .tiandao:
-      duration =
-        film
-        ? 5.166 : types.isDisjoint(with: ["fight", "ascend", "interrupt", "thunder"]) ? 2.8 : 4.2
-      if !film {
-        sounds = [
-          .init(0.12, "swipe"),
-          .init(
-            0.53,
-            types.contains("fight")
-              ? "clash"
-              : types.contains("thunder") || types.contains("interrupt") ? "blast" : "bell"),
-        ]
-        if types.contains("realm") || types.contains("ascend") {
-          sounds.append(.init(0.72, "blocks-combo"))
-        }
-      }
     case .starorbit:
       let kinds = Set(events.map { $0["kind"].text })
       duration = kinds.contains("battle") ? 3.9 : 2.55
@@ -108,19 +89,6 @@ struct RoundCue: Equatable {
       if kinds.contains("claim") { sounds.append(.init(0.79, "bell")) }
       if !kinds.isDisjoint(with: ["war", "ally", "treaty", "anomaly"]) {
         sounds.append(.init(0.27, "pulse"))
-      }
-    case .sanguo:
-      let card = events.first?["card"].text ?? ""
-      duration = 2.15
-      if !card.isEmpty {
-        sounds = [
-          .init(0.03, "paper"),
-          .init(
-            0.48,
-            [
-              "杀": "clash", "闪": "swipe", "桃": "bell", "承受": "rebuff", "战鼓": "gavel", "不救": "knell",
-            ][card] ?? "pulse"),
-        ]
       }
     case .mystery:
       duration = types.contains("speech") ? 4.4 : 3.1
@@ -133,7 +101,7 @@ struct RoundCue: Equatable {
     if state["turn"].int == 0 {
       duration = game == .mystery ? 4 : 0.8
       sounds = []
-    } else if result && !film {
+    } else if result {
       sounds.append(
         .init(
           game == .tetris ? 1 : 0.89,

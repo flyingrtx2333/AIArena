@@ -63,22 +63,10 @@
             "/": "/en/games/tycoon"
           },
           {
-            "/": "/games/tiandao"
-          },
-          {
-            "/": "/en/games/tiandao"
-          },
-          {
             "/": "/games/mystery"
           },
           {
             "/": "/en/games/mystery"
-          },
-          {
-            "/": "/games/sanguo"
-          },
-          {
-            "/": "/en/games/sanguo"
           }
         ]
       }

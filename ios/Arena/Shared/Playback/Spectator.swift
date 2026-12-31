@@ -112,8 +112,7 @@ import Observation
       let delta = min(0.22, elapsed)
       if !round.complete {
         tail = 0
-        let rate = round.film && directed ? min(2, speed) : speed
-        for cue in round.advance(delta * rate) where library.sound { audio.play(cue) }
+        for cue in round.advance(delta * speed) where library.sound { audio.play(cue) }
       } else if round.single || (position == last && !live) {
         tail += delta
         if !audio.playing || tail >= 1.2 {
@@ -225,12 +224,9 @@ import Observation
       }
     }
   }
-  var accentName: [String] {
-    game == .tiandao
-      ? ["deepseek", "claude", "gpt", "gemini"] : ["deepseek", "grok", "gpt", "gemini"]
-  }
+  let accentName = ["deepseek", "grok", "gpt", "gemini"]
   func model(_ seat: String) -> String {
-    if match == nil && [.mystery, .sanguo].contains(game) { return seat }
+    if match == nil && game == .mystery { return seat }
     let list = match?.players ?? accentName
     if let i = seats.firstIndex(of: seat), list.indices.contains(i) { return list[i] }
     return seat
@@ -304,21 +300,13 @@ import Observation
       if practice {
         if game == .junqi { try await flags(token.isEmpty ? "new" : "resume") }
         if game == .tycoon { try await trade(moves) }
-        if game == .sanguo { try await cards(token.isEmpty ? "new" : "resume") }
         return
       }
       if route.followLive || (match == nil && !route.demo) {
         live = true
         try await refreshLive()
-      } else if match == nil && [.mystery, .sanguo].contains(game) {
+      } else if match == nil && game == .mystery {
         demo = Field.load(game.id + "-demo").rows
-        guard !demo.isEmpty else { throw ArenaError.invalid }
-        last = demo.count - 1
-      } else if match == nil && game == .tiandao {
-        do { demo = try await MatchService.shared.read(game, "demo?seed=\(seed)").rows } catch {
-          try Task.checkCancellation()
-          demo = Field.load("summit-1").rows
-        }
         guard !demo.isEmpty else { throw ArenaError.invalid }
         last = demo.count - 1
       } else if let match {
@@ -485,10 +473,8 @@ import Observation
         previous = try await fetch(i - 1)["state"]
       }
       try Task.checkCancellation()
-      let film =
-        game == .tiandao && SummitFilm.matches(newFrame, models: match?.players ?? accentName)
       round.load(
-        game, previous: previous, frame: newFrame, film: film, animate: playing && (!live || ready))
+        game, previous: previous, frame: newFrame, animate: playing && (!live || ready))
       prepareNextTurn(after: i)
     }
     frame = newFrame
@@ -524,21 +510,6 @@ import Observation
       }
     } else {
       seek(position + 1, play: true)
-    }
-  }
-  func watchSummit() {
-    guard route.demo && game == .tiandao else { return }
-    stop()
-    seed = 1
-    run { [self] in
-      let frames = Field.load("summit-1").rows
-      try Task.checkCancellation()
-      guard frames.indices.contains(10) else { throw ArenaError.invalid }
-      demo = frames
-      last = frames.count - 1
-      round.single = false
-      playing = !suspended
-      try await display(10)
     }
   }
   func restart() {
@@ -627,31 +598,6 @@ import Observation
       try await playFlags(Array(flagsStage.round.dropFirst()))
     }
   }
-  func deal(_ hero: String, _ role: String) {
-    run { [self] in
-      var options = ["hero": hero]
-      if !role.isEmpty { options["role"] = role }
-      try await cards("new", options)
-    }
-  }
-  func playCard(_ key: String) {
-    guard practice, game == .sanguo, !busy, choices[key].exists else { return }
-    run { [self] in try await cards("move", ["choice": key]) }
-  }
-  private func cards(_ action: String, _ options: [String: String] = [:]) async throws {
-    var body: [String: Any] = ["action": action, "turn": state["turn"].int, "token": token]
-    for (key, value) in options { body[key] = value }
-    let result = try await MatchService.shared.read(game, "practice", post: body)
-    try Task.checkCancellation()
-    let frames = result["frames"].rows
-    guard !result["token"].text.isEmpty, frames.last?["players"]["A"]["hand"].exists == true else {
-      throw ArenaError.invalid
-    }
-    token = result["token"].text
-    choices = Field()
-    try await animate(frames, moving: action == "move")
-    choices = result["moves"]
-  }
   func choose(_ choice: String) { run { [self] in try await trade(moves + choice) } }
   private func trade(_ history: String) async throws {
     let result = try await MatchService.shared.read(game, "practice?seed=\(seed)&moves=\(history)")
@@ -672,7 +618,7 @@ import Observation
       frame = next
       position = state["turn"].int
       let adjacent = previous["turn"].exists && position == previous["turn"].int + 1
-      round.load(game, previous: previous, frame: next, film: false, animate: moving && adjacent)
+      round.load(game, previous: previous, frame: next, animate: moving && adjacent)
       try await finishPracticeRound()
     }
   }

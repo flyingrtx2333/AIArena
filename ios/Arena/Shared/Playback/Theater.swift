@@ -226,7 +226,7 @@ struct Theater: View {
           ShareLink(
             item: s.game.url(
               number: s.match?.id, turn: s.canonicalPosition,
-              practice: s.practice, demo: route.demo)
+              practice: s.practice)
           ) {
             Image(systemName: "square.and.arrow.up").frame(width: 34, height: 40)
           }.accessibilityIdentifier("stage-share").accessibilityLabel(tr("分享当前回合", "Share round"))
@@ -276,7 +276,7 @@ struct Theater: View {
             }
             .foregroundStyle(tint).accessibilityIdentifier("council-reveal")
           }
-          if s.game == .tiandao && s.match == nil || s.practice {
+          if s.practice {
             StageButton("arrow.triangle.2.circlepath", tr("换一局", "New game")) { s.restart() }
               .disabled(s.busy)
           }
@@ -316,14 +316,12 @@ struct Theater: View {
           matchNumber: s.match?.id,
           isDemo: route.demo,
           shareURL: s.game.url(
-            number: s.match?.id, turn: s.canonicalPosition, practice: s.practice, demo: route.demo)
+            number: s.match?.id, turn: s.canonicalPosition, practice: s.practice)
         )
       case .starorbit: GalaxyView(s: s)
       case .bubble: SplashReplay(s: s)
-      case .tiandao: AscensionView(s: s)
       case .tycoon: BayView(s: s)
       case .tetris: BlocksView(s: s, focus: $blockFocus)
-      case .sanguo: SignalFires(s: s)
       case .mystery: MysteryReplay(s: s)
       case .tank: EmptyView()
       }
@@ -336,7 +334,6 @@ struct Theater: View {
     switch s.game {
     case .junqi: Color(rgb: 0x15275b)
     case .mafia: Color(rgb: 0x0e101a)
-    case .tiandao: Color(rgb: 0x141e2c)
     case .bubble: Color(rgb: 0x082034)
     case .tycoon: Color(rgb: 0xfffbf1)
     default: Color(rgb: 0x040509)
