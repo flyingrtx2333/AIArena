@@ -1,4 +1,4 @@
-"""The 120-day campaign. All durable state belongs to the snapshot, never to a model."""
+"""Civilization campaigns. All durable state belongs to the snapshot, never to a model."""
 
 from random import Random
 
@@ -321,6 +321,9 @@ def finish(s):
     campaign.assembly(s, live)
     groups = countries(s)
     s["influence"] = {c: score(s, c) for c in live}
+    if s["age"].get("mode")=="eternal":
+        s["science"]={"levels":research_levels(s),"days":0}
+        return "", ""
     if len(groups) <= 1:
         return (groups[0], "军事统一") if groups else ("", "平局")
     levels = research_levels(s)
@@ -330,7 +333,7 @@ def finish(s):
             return winners, why
     else:
         s["science"] = {"levels": levels, "days": 0}
-    if s["turn"] >= s["deadline"]:
+    if s["deadline"] and s["turn"] >= s["deadline"]:
         scores = {g: sum(s["influence"][c] for c in g) / len(g) for g in groups}
         top = [g for g in groups if scores[g] == max(scores.values())]
         return (top[0], "文明胜利") if len(top) == 1 else ("", "平局")

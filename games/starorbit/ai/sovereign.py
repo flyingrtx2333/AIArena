@@ -28,7 +28,7 @@ from games.starorbit.simulation.world import (
     pact,
     pair,
 )
-from games.starorbit.ai import directives
+from games.starorbit.ai import directives, admiralty
 from games.starorbit.ai.strategy import route
 
 WEAPONS = ("光束", "动能", "鱼雷")
@@ -84,7 +84,7 @@ def unique_name(c, name, used):
     if name and name not in used:
         return name
     default = ("苍岚", "曜川", "赤翎", "星槎", "云帆", "玄钟", "青宸", "流光")[
-        ord(c) - ord("A")
+        (ord(c) - ord("A")) % 8
     ]
     while default in used:
         default += "邦"
@@ -122,6 +122,9 @@ def cause(s, c):
     crisis = s["age"]["crisis"]
     if s["ruleset"] >= 24 and crisis and a["since"] <= crisis["start"] and elapsed >= 4:
         return "银河危机"
+    if admiralty.long_game(s):
+        interval=admiralty.interval(s,c)
+        return (a.get("interrupt") or "任期复盘") if elapsed>=interval else ""
     if a.get("interrupt") and elapsed >= (
         4 if a["interrupt"] in ("首都迁移", "收到外交提案") else 6
     ):
@@ -355,7 +358,7 @@ def _send(s, c, d, body, events):
             value = names.get(m[0], m[0])
             return "" if words.startswith(value, m.end()) else value
 
-        words = re.sub(r"(?<![A-Za-z])[A-H](?![A-Za-z])", reference, words)
+        words = re.sub(r"(?<![A-Za-z])[A-ZΓΔΘΛΣΩ](?![A-Za-z])", reference, words)
     return letter(s, c, "信 " + d + " " + words[:70], events)
 
 
@@ -407,7 +410,7 @@ def apply(s, c, text, cause, events):
             else:
                 a.pop("project", None)
             school = a["school"]
-        else:
+        elif s["ruleset"]<30:
             a.pop("project", None)
     if school == "沿用":
         school = a["school"]
@@ -424,7 +427,7 @@ def apply(s, c, text, cause, events):
     )
     a.pop("ship", None)
     for item in args:
-        if item.isdecimal() and len(item) <= 3 and str(int(item)) in n["known"]:
+        if item.isdecimal() and len(item) <= 4 and str(int(item)) in n["known"]:
             a["target"] = int(item)
         if item in WEAPONS:
             a["weapon"] = item
@@ -511,6 +514,12 @@ def apply(s, c, text, cause, events):
             )
             if dest in peers:
                 sent = _send(s, c, dest, "".join(values[1:]), events)
+    if s["ruleset"]>=30:
+        admiralty.mandate(n,s["turn"],rows(text,ruleset=s["ruleset"]))
+        goal=a["strategy"].get("target")
+        if goal is not None and a["target"] is None and str(goal) in n["known"]:
+            if n["known"][str(goal)]["owner"]!=c:a["target"]=goal
+            else:a["strategy"].pop("target",None)
     if attached and not sent:
         _send(s, c, a["mandate"][1], attached, events)
     a.setdefault("vision", a["goal"])
@@ -591,6 +600,8 @@ def execute(s, c, seq):
     if (vote := a.pop("vote", "")) and not any(line.startswith("议 ") for line in seq):
         seq.append(vote)
     ships = fleet(s, c)
+    modern_fleet=s["ruleset"]>=30
+    if modern_fleet:admiralty.organize(s,c,ships)
     groups = Counter(f["at"] for f in ships)
     home = n["home"]
     story = incidents.pending(s, c)
@@ -632,6 +643,7 @@ def execute(s, c, seq):
     designs = [k for k in designs if k not in technology.UNIQUE or k not in serving]
     preferred = a.get("ship")
     if s["ruleset"] >= 29:
+        if modern_fleet:preferred=admiralty.construction(s,c,ships,designs,preferred)
         order = a.get("commission")
         if order and order["until"] > day and not preferred:
             preferred = order["hull"]
@@ -661,6 +673,9 @@ def execute(s, c, seq):
                 and e["rare"] >= rare
                 and ore >= sum(stats) // 2
             ):
+                if modern_fleet and hull in technology.UNIQUE:
+                    build=admiralty.dock(s,c,ready,groups)
+                    if admiralty.threat(s,c,build)>groups[build]:break
                 seq.append(f"船 {build} {hull}")
                 fuel -= 3
                 ore -= sum(stats) // 2
@@ -681,7 +696,9 @@ def execute(s, c, seq):
             mission = (
                 "破坏" if n.get("agents", {}).get(str(target)) == enemy else "渗透"
             )
-            if mission == "破坏" and not s["stars"][target].get("vein"):
+            if mission == "破坏" and not s["stars"][target].get("vein") and not (
+                modern_fleet and n["known"][str(target)]["turn"]==day and any(f["name"]=="焚天神兵" for f in fleet(s,enemy,target))
+            ):
                 mission = "窃取"
             seq.append(f"谍 {target} {mission}")
             fuel -= 5
@@ -695,8 +712,9 @@ def execute(s, c, seq):
             for j in links
             if (k := n["known"].get(str(j))) and k["turn"] == day and not k["owner"]
         ]
-        route_to = route(s, c, i, target) if i != target else []
-        if neutral and (a["policy"] == "开拓" or not route_to or day < 5):
+        dest=admiralty.destination(s,c,i,target) if modern_fleet else target
+        route_to = route(s, c, i, dest) if i != dest else []
+        if dest==target and neutral and (a["policy"] == "开拓" or not route_to or day < 5):
             j = max(
                 neutral,
                 key=lambda j: (j == target, bool(s["stars"][j].get("vein")), -j),
@@ -729,7 +747,11 @@ def execute(s, c, seq):
         if amount < 1:
             continue
         tactic = "侦察" if j in neutral else "集火" if amount >= 2 else "撤退"
-        seq.append(f"进 {i} {j} {amount} {tactic}")
+        if modern_fleet and a.get("fleet"):
+            order,amount=admiralty.dispatch(s,c,ships,i,j,amount,tactic)
+            if not order:continue
+            seq.append(order)
+        else:seq.append(f"进 {i} {j} {amount} {tactic}")
         fuel -= amount * 3
     if not seq:
         seq.append("待")
@@ -744,6 +766,8 @@ def review(before, s, c):
         if not visible(s, c, e):
             continue
         kind = e["kind"]
+        if s["ruleset"]>=30 and kind=="build" and e.get("hull") in technology.UNIQUE:
+            alerts.append("主力交付" if e["c"]==c else "超级武器曝光")
         if kind in ("mail", "offer") and e.get("to") == c:
             if s["ruleset"] < 24:
                 a["inbox"] = (a.get("inbox", []) + [e["text"][:90]])[-4:]
@@ -785,6 +809,10 @@ def review(before, s, c):
         a["interrupt"] = next((p for p in priority if p in combined), alerts[0])
     land = len(owned(s, c))
     ships = len(fleet(s, c))
+    if s.get("ruleset",1)>=30:
+        previous=a.get("fleet",{})
+        group=admiralty.organize(s,c,fleet(s,c))
+        if group and group["leader"]==previous.get("leader"):group["mission"]=previous["mission"]
     baseline = a["baseline"]
     reached = a["target"] in owned(s, c)
     change = f"领土{land - baseline[0]:+} 舰{ships - baseline[1]:+} 科研+{n['research']['count'] - baseline[2]}"
@@ -860,6 +888,8 @@ def govern(s, config, ai, progress, saved):
         if remaining is not None and models[c] != "local":
             need = ai.reservation(prompt, ai.request_budget(models[c], prompt))
             if remaining < need + 2400 and s["turn"]:
+                if admiralty.long_game(s) and not requests and not replies:
+                    raise ValueError("整局预算保护 · 已暂停，可调整预算后续玩")
                 continue  # A signed standing policy remains in force. No simulated AI reply.
             remaining -= need
         requests[c] = prompt
@@ -883,7 +913,8 @@ def simulate(s):
         )
         text = f"国策 {policy} {list(technology.TREE)[(p + i) % 10]} 自动 {WEAPONS[i % 3]} {PLATING[i % 2]} 甲"
         peers = diplomatic_peers(s, c)
-        buddy = chr(ord("A") + (i ^ 1))
+        from games.starorbit.simulation.founding import SLOTS
+        buddy = SLOTS[i ^ 1]
         if buddy in peers and not alliance(s, c) and s["turn"] > 20:
             text += f"\n外交 盟 {buddy}"
             if s["ruleset"] >= 24 and c not in s["age"]["treaties"]:

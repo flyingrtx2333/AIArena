@@ -16,7 +16,7 @@ export function arrayRace(s) {
 }
 
 export function arrayUnlocked(s) {
-  if (s.ruleset >= 23) return s.turn >= (s.age?.arrayDay ?? 96)
+  if (s.ruleset >= 23) return s.age?.arrayDay!==null && s.turn >= (s.age?.arrayDay ?? 96)
   return s.ruleset >= 21 && Object.values(s.science?.levels || {}).filter(v => v >= 5).length >= 2
 }
 

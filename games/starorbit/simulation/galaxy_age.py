@@ -257,11 +257,17 @@ def _collect(s, event, live, *, standby=False):
 def crisis(s):
     age, day = s["age"], s["turn"]
     live = [c for c in s["nations"] if active(s, c)]
-    if day in (27, 58, 87) and live:
-        topic = CRISES[(s["seed"] + (27, 58, 87).index(day) * 5) % len(CRISES)]
+    from .epochs import next_crisis
+    opening=None
+    if "nextCrisis" in age:
+        opening=next_crisis(s,live,CRISES)
+    elif day in (27,58,87) and live:
+        opening=CRISES[(s["seed"]+(27,58,87).index(day)*5)%len(CRISES)],6*len(live)
+    if opening:
+        topic,need=opening
         at = (day * 13 + s["seed"]) % len(s["stars"])
         age["crisis"] = dict(
-            name=topic, start=day, end=day + 9, at=at, aid={}, need=6 * len(live)
+            name=topic, start=day, end=day + 9, at=at, aid={}, need=need
         )
         if s.get("ruleset", 1) >= 24:
             age["crisis"]["pledges"] = {}
@@ -327,6 +333,9 @@ def crisis(s):
             col["guard"] = max(0, col["guard"] - 5)
         elif topic == "巨构争夺" and x["owner"] == c:
             e["project"] = min(20, e["project"] + 2)
+        elif topic not in CRISES:
+            from .epochs import shock
+            shock(s,topic,c,col)
     total = sum(event["aid"].values())
     if total < event["need"] and day < event["end"]:
         return
@@ -347,6 +356,7 @@ def crisis(s):
     if "sector" in event:
         industries.recovery(s, event, live)
     age["history"].append(event)
+    if "nextCrisis" in age:del age["history"][:-12]
     age["crisis"] = None
     result = "联合干预成功" if success else "救援失败 · 损失晶体与合金"
     emit(s, "crisis", f"{topic} · {result} · 援助 {total}/{event['need']}", at=at)

@@ -313,15 +313,17 @@ export function researchViewer() {
     for (const el of [tab, basic]) el.setAttribute('aria-pressed', String(el.dataset.page === page))
     get('.rd-date').textContent = '第 ' + s.turn + ' 天' + (n.dead ? ' · 已覆灭' : '')
     const next = yard.next
+    const frontier = next==='前沿研究'
     const namesInPath = s.age.tree[next]
     const index = namesInPath ? topicIndex(s, n, yard, next, r.tree[next].length + 1) : -1
-    const caption = namesInPath ? namesInPath[index] : next
+    const works = ['环世界','戴森球','空间封锁','时空星门','物质重构','维度跃迁']
+    const caption = frontier ? (works[r.cycles] || '前沿 '+(r.cycles-5)) : namesInPath ? namesInPath[index] : next
     get('.rd-queue').innerHTML =
       !next || n.dead
         ? n.dead
           ? '研究终止'
           : '研究已完成'
-        : `<button ${namesInPath ? 'data-topic="' + esc(next) + '-' + index + '"' : 'data-hull="' + esc(next) + '"'} title="研究点储备 ${r.points} · 定位当前研究">
+        : `<button ${frontier?'data-page="topics"':namesInPath ? 'data-topic="' + esc(next) + '-' + index + '"' : 'data-hull="' + esc(next) + '"'} title="研究点储备 ${r.points} · 定位当前研究">
         <span>在研　<b>${esc(caption)}</b></span>
         <progress aria-label="研究进度" value="${Math.min(r.points, yard.cost[0])}" max="${yard.cost[0]}"></progress>
         <span>${Math.min(r.points, yard.cost[0])} / ${yard.cost[0]}　${n.bank[2] < yard.cost[1] ? '缺晶' : '+' + (n.economy.science || 0) + '/日'}</span></button>`
@@ -330,6 +332,11 @@ export function researchViewer() {
     matrix.innerHTML = graph ? fleetGraph(s, n, yard, catalog, current) : branchGraph(s, n, yard, topic)
     details.innerHTML = graph ? detail(s, c, yard, catalog, current) : topicDetail(s, n, yard, catalog, topic)
     get('.rd-hangar').hidden = !graph
+    if(!graph && r.era){
+      details.innerHTML+='<div class="rd-requires"><label>时代</label>'+esc(r.era)+'</div>'+
+        '<div class="rd-requires"><label>前沿</label>'+works.map((k,i)=>'<span class="'+(r.wonders.includes(k)?'lit':'')+'">'+(r.wonders.includes(k)?'✓ ':'')+k+'</span>').join('')+'</div>'+
+        (frontier?'<p>完成六项工程后可持续研发。新舰攻击与矿产按研究轮次的平方根递增。</p>':'')
+    }
     if (graph) {
       hangar ||= createHangar(get('.rd-hangar'))
       hangar.show(current, colors[c], yard.designs[current][0])

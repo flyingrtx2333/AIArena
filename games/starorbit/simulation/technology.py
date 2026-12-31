@@ -131,6 +131,8 @@ def advance(s, c, points):
     r["points"] += points
     path = next_research(n)
     if not path:
+        from .epochs import frontier_research
+        frontier_research(s,c)
         return
     required, crystals = price(n, path)
     r.update(next=path, price=required)
@@ -171,6 +173,9 @@ def design(n, hull):
     stats[2] += engines // 2 + knows(n, "瞬跃")
     stats[3] += int(guns >= 3)
     stats[4] += level(n, "电子") // 2 + 2 * knows(n, "先知阵列")
+    from math import isqrt
+    stats[0]+=isqrt(max(0,n["research"].get("cycles",0)-6))
+    if "维度跃迁" in n["research"].get("wonders",[]):stats[2]+=1
     if knows(n, "蜂群船坞"):
         ingot = max(1, ingot * 2 // 3)
     if n["civil"]["kind"] == "虚空":
@@ -230,10 +235,11 @@ def shipyard(s):
     for c, n in s["nations"].items():
         path = next_research(n)
         unlocked = available(n)
+        extra=n["research"].get("cycles") if not path else None
         yards[c] = dict(
-            next=path,
+            next=path or ("前沿研究" if extra is not None else None),
             fork=doctrine_choice(n),
-            cost=price(n, path) if path else None,
+            cost=price(n, path) if path else ((80+20*extra,12+2*int(extra**.5)) if extra is not None else None),
             available=unlocked,
             routes={
                 hull: bill

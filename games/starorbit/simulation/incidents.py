@@ -110,7 +110,7 @@ def forecast(s):
     """Advertise a one-day opening at a live front before anyone chooses orders."""
     s.pop("front_event", None)
     day = s["turn"]
-    if (day < s.get("next_front", 2) or day >= s["deadline"] or s["result"]
+    if (day < s.get("next_front", 2) or day >= (s["deadline"] or float("inf")) or s["result"]
             or len(s.get("incidents", ())) >= 2):
         return
     occupied = {e["at"] for e in s.get("incidents", ())}
@@ -199,7 +199,7 @@ def eligible(s, x, topic):
 
 def spawn(s):
     day = s["turn"]
-    if day < s.get("next_story", 3) or day + 2 > s["deadline"] or len(s.get("incidents", ())) >= 2:
+    if day < s.get("next_story", 3) or day + 2 > (s["deadline"] or float("inf")) or len(s.get("incidents", ())) >= 2:
         return
     # A dedicated stream keeps combat rolls and archive playback independent.
     rng = random.Random(f"stories:{s['seed']}:{day}")
@@ -212,7 +212,7 @@ def spawn(s):
                 t for t in deck if t not in ("meteor", "signal", "revolt")
             ]
     for topic in deck:
-        if topic in NEXT and day + 4 > s["deadline"]:
+        if topic in NEXT and day + 4 > (s["deadline"] or float("inf")):
             continue
         sites = [x for x in s["stars"] if eligible(s, x, topic)]
         if not sites:
@@ -342,7 +342,7 @@ def advance(s):
             due = max(e["due"], s["turn"] + 1)
             last_day = due + (2 if e["topic"] in NEXT else 0)
             if (owner and owner not in busy and "from" not in e and e["topic"] != "revolt"
-                    and last_day <= s["deadline"]):
+                    and last_day <= (s["deadline"] or float("inf"))):
                 busy.add(owner)
                 e["from"] = e["c"]
                 e.update(c=owner, start=s["turn"], due=due)

@@ -6,7 +6,7 @@ from games.starorbit.simulation.founding import prepare, roster
 from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
-RULESET = 29
+RULESET = 30
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -61,12 +61,20 @@ def start(seed, config=None):
         config = {"models": {c: "local" for c in IDS}}
     ids = roster(len(config["models"]))
     width = config.get("width", 6)
+    civil=config.get("civilizations")
+    if not civil and len(ids)>8:
+        raise ValueError("经典战役最多 8 国")
+    size=config.get("size") if civil else None
+    shape=config.get("shape","盘状") if civil else "盘状"
+    stars=layout(seed,len(ids),width,size=size,shape=shape)
+    if size is not None:
+        width=(size-1)//len(ids)
     s = {
         "seed": seed,
         "ruleset": RULESET if config.get("civilizations") else min(22, RULESET),
         "turn": 0,
         "serial": 0,
-        "stars": layout(seed, len(ids), width),
+        "stars": stars,
         "ships": [],
         "nations": {},
         "allies": [],
@@ -109,6 +117,9 @@ def start(seed, config=None):
     if s["ruleset"] >= 23:
         from games.starorbit.simulation.civilization import initialize
         initialize(s)
+        if s["ruleset"]>=30:
+            from .epochs import configure
+            configure(s,config,width,shape)
     observe(s)
     return s
 
@@ -121,6 +132,9 @@ def reach(s, at, dist):
 
 
 def observe(s):
+    garrisons={}
+    for ship in s["ships"]:
+        garrisons.setdefault(ship["at"],Counter())[ship["of"]]+=1
     for c, n in s["nations"].items():
         seen = set(n["scans"])
         for i in owned(s, c):
@@ -139,7 +153,7 @@ def observe(s):
                 "turn": s["turn"],
                 "owner": x["owner"],
                 "guard": x["guard"],
-                "ships": dict(Counter(f["of"] for f in fleet(s, at=i))),
+                "ships": dict(garrisons.get(i,{})),
                 "works": len(x["works"]),
                 **(
                     {"port": x.get("population", 1)}
@@ -256,7 +270,7 @@ def cost(n, price):
 
 def numbers(args, lo=0, hi=999):
     require(
-        all(x.isdecimal() and len(x) <= 5 and lo <= int(x) <= hi for x in args),
+        all(x.isdecimal() and len(x) <= max(5, len(str(hi))) and lo <= int(x) <= hi for x in args),
         "数值超出范围",
     )
     return list(map(int, args))
@@ -311,6 +325,9 @@ VICTORY = (
 
 
 def victory_rule(s):
+    if "age" in s and s["age"].get("mode") in ("eternal","conquest","long"):
+        from .epochs import GOALS
+        return GOALS[s["age"]["mode"]]
     if "age" in s:
         return "统一银河，或第96日起满六项基础能力并维持银心阵列三天。第120日文明分最高胜，联邦取均值。"
     if s.get("ruleset", 1) >= 22:
@@ -322,7 +339,7 @@ def array_unlocked(s, levels=None):
     if s.get("ruleset", 1) < 21:
         return False
     if "age" in s:
-        return s["turn"] >= s["age"]["arrayDay"]
+        return bool(s["age"]["arrayDay"]) and s["turn"] >= s["age"]["arrayDay"]
     if levels is None:
         levels = research_levels(s)
     return sum(v >= 5 for v in levels.values()) >= 2
