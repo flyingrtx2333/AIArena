@@ -1,5 +1,5 @@
 import { $, tr, rider, raceName } from './panels.js'
-import { paints } from './bike.js'
+import { paints, bikeIndex } from './bike.js'
 
 const pad = (n) => String(n).padStart(2, '0')
 function clock(t) {
@@ -24,7 +24,7 @@ const labels = {
   fault: tr('策略异常 · 退赛', 'script error · retired'),
 }
 
-function mapTrace(path, riders, follow, course, t) {
+function mapTrace(path, riders, follow, course, t, colors) {
   const c = $('map').getContext('2d')
   c.clearRect(0, 0, 450, 364)
   const p = riders[follow],
@@ -81,7 +81,7 @@ function mapTrace(path, riders, follow, course, t) {
     if (i === follow) return
     c.beginPath()
     c.arc(...coords(r.point.pos), 10, 0, Math.PI * 2)
-    c.fillStyle = paints[i]
+    c.fillStyle = colors[i]
     c.strokeStyle = '#192342'
     c.lineWidth = 4
     c.stroke()
@@ -117,6 +117,7 @@ dial()
 export function hud(app, events, path) {
   const { match, frame } = app
   const { course, seats } = frame
+  const colors = seats.map((k) => paints[bikeIndex(k)])
   const names = seats.map((k) => rider(match, k))
   const routes = tr(['赤岩峡谷', '风蚀山脊', '落日山口'], ['Red Canyon', 'Wind Ridge', 'Sunset Pass'])
   $('track').textContent = routes[course.kind]
@@ -129,7 +130,7 @@ export function hud(app, events, path) {
   const rows = seats.map((k, i) => {
     const b = document.createElement('button')
     b.className = 'rank'
-    b.style.setProperty('--bike', paints[i])
+    b.style.setProperty('--bike', colors[i])
     b.innerHTML = '<b></b><span></span><small></small>'
     b.children[1].textContent = names[i]
     b.title = tr('跟随 ', 'Follow ') + k + ' · ' + names[i]
@@ -142,7 +143,7 @@ export function hud(app, events, path) {
   const tags = names.map((n, i) => {
     const el = document.createElement('span')
     el.textContent = n
-    el.style.setProperty('--bike', paints[i])
+    el.style.setProperty('--bike', colors[i])
     return el
   })
   $('order').replaceChildren(...rows)
@@ -154,7 +155,7 @@ export function hud(app, events, path) {
   const message = (e) => {
     const el = document.createElement('div')
     const i = seats.indexOf(e.seat)
-    el.style.setProperty('--bike', paints[i])
+    el.style.setProperty('--bike', colors[i])
     const b = document.createElement('b')
     b.textContent = labels[e.kind]
     el.append(names[i], b, e.other ? names[seats.indexOf(e.other)] : '')
@@ -227,7 +228,7 @@ export function hud(app, events, path) {
       $('events').replaceChildren(...recent.map(message))
       lastEvents = key
     }
-    mapTrace(path, riders, f, course, t)
+    mapTrace(path, riders, f, course, t, colors)
   }
 }
 

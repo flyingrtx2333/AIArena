@@ -458,3 +458,79 @@ test('rewrite a failed author and batch the rest without changing successful sub
   assert.equal(detail.latest, 0)
   assert.equal(await p.locator('[data-do=retry]').count(), 0)
 })
+
+test('compact eight-rider grid skips failures and replays the retained seat numbers', async (t) => {
+  const p = await browser.newPage({ storageState: session, viewport: { width: 1366, height: 768 } })
+  t.after(() => p.close())
+  p.setDefaultTimeout(15000)
+  p.on('pageerror', (e) => errors.push(e.message))
+  const models = {
+    A: 'openai|offline-1',
+    B: 'openai|offline-rewrite-beta',
+    C: 'local',
+    D: 'openai|offline-2',
+    E: 'local',
+    F: 'openai|offline-rewrite-gamma',
+    G: 'local',
+    H: 'local',
+  }
+  const created = await p.request.post(url + '/api/games/moto/control', {
+    headers: { Origin: url },
+    data: { action: 'cup_new', name: '赤岩峡谷公开赛', models, seed: 723493, stages: 3 },
+  })
+  assert.ok(created.ok(), await created.text())
+  const { cup } = await created.json()
+  await p.goto(url + base + '?cup=' + cup)
+  const start = '[data-do=skip]'
+  await p.waitForSelector(start)
+  const fits = () =>
+    p.evaluate(() =>
+      ['#mc', '.mc-table'].every(
+        (s) => document.querySelector(s).scrollWidth <= document.querySelector(s).clientWidth + 1,
+      ),
+    )
+  assert.ok(await fits())
+  assert.ok(
+    await p.evaluate(
+      () => document.querySelector('.mc-table tr:last-child').getBoundingClientRect().bottom < innerHeight,
+    ),
+  )
+  await snap(p, 'desk')
+  await p.click(start)
+  assert.deepEqual(await p.locator('#mc-rewrite .mc-player b').allTextContents(), ['B', 'F'])
+  assert.match(await p.innerText('#mc-rewrite'), /6 名车手/)
+  await snap(p, 'skip')
+  await p.click('#mc-rewrite [value=cancel]')
+  for (const width of [1024, 390, 320]) {
+    await p.setViewportSize({ width, height: 844 })
+    await snap(p, 'desk-' + width)
+    assert.ok(await fits(), 'overflow at ' + width)
+  }
+  await p.click(start)
+  await p.click('#mc-rewrite [value=skip]')
+  await p.waitForSelector('.mc-meter [data-state=finished]')
+  await p.setViewportSize({ width: 1366, height: 768 })
+  await snap(p, 'after-skip')
+  assert.equal(await p.locator('.mc-table [data-state=skipped]').count(), 2)
+  assert.equal(await p.locator('.mc-ranking tbody tr').count(), 6)
+  assert.equal(await p.locator('[data-do=retry]').count(), 0)
+  await p.click('[data-source="2"]')
+  await p.waitForSelector('#thought-modal:visible')
+  assert.equal(await p.getAttribute('#authors [aria-selected=true]', 'data-seat'), 'D')
+  await p.keyboard.press('Escape')
+  await p.click('[data-usage]')
+  await p.waitForSelector('#shared-usage-modal:visible')
+  await p.click('[data-um="tab-calls"]')
+  assert.equal(await p.locator('#shared-usage-modal .um-item').count(), 4)
+  await p.keyboard.press('Escape')
+  await p.click('a.mc-leg')
+  await p.waitForSelector('.rank')
+  await seek(p, 0.7)
+  await checkTrack(p)
+  assert.equal(await p.locator('.rank').count(), 6)
+  assert.deepEqual(
+    await p.locator('.rank').evaluateAll((rows) => rows.map((r) => r.style.getPropertyValue('--bike'))),
+    ['#ff321a', '#ffbf00', '#b44bff', '#38e381', '#e6f1ff', '#1760ff'],
+  )
+  await snap(p, 'replay-skip')
+})

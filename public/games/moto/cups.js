@@ -2,7 +2,7 @@ import { escHtml as esc } from '/shared/providers-modal.js'
 import { replayLink } from '/shared/replay.js'
 import { $, api, panels, rider, tr } from './panels.js'
 import { setupCup } from './cup-form.js'
-import { paints } from './bike.js'
+import { paints, bikeIndex } from './bike.js'
 
 const tracks = tr(['赤岩峡谷', '风蚀山脊', '落日山口'], ['Red Canyon', 'Wind Ridge', 'Sunset Pass'])
 const lengths = ['1,850', '2,110', '2,360']
@@ -13,6 +13,7 @@ const phases = {
   ready: tr('策略就绪', 'Ready'),
   local: tr('本地策略', 'Local'),
   failed: tr('编写失败', 'Failed'),
+  skipped: tr('已跳过', 'Skipped'),
   racing: tr('比赛进行中', 'Racing'),
   testing: tr('本地试跑中', 'Testing'),
   paused: tr('已暂停', 'Paused'),
@@ -32,7 +33,7 @@ const field = (m) =>
     `${m.config.seats.length} riders · ${m.config.max_turns} stages`,
   )
 function player(m, k) {
-  return `<span class="mc-player"><b style="--paint:${paints[m.config.seats.indexOf(k)]}">${k}</b>${esc(rider(m, k))}</span>`
+  return `<span class="mc-player"><b style="--paint:${paints[bikeIndex(k)]}">${k}</b>${esc(rider(m, k))}</span>`
 }
 function progress(n, total, label) {
   return `<div class="mc-progress"><small>${label} <strong>${n} / ${total}</strong></small><progress value="${n}" max="${total}"></progress></div>`
@@ -40,7 +41,6 @@ function progress(n, total, label) {
 
 function events({ cups, busy }) {
   return `<div class="mc-banner">
-      <div class="mc-eyebrow">SIERRA RUN　/　CHAMPIONSHIP</div>
       <h1>${heading}</h1>
       <div class="mc-actions">${busy ? `<span>${tr('当前赛事进行中', 'Event in progress')}</span>` : newCup}</div>
     </div>
@@ -83,7 +83,7 @@ function schedule(n, c) {
   }).join('')
 }
 
-function controls(c) {
+function controls(c, ready) {
   const disabled = c.busy && !running(c.phase)
   const button = (action, label, primary = true) =>
     `<button class="${primary ? 'mc-go' : ''}" data-do="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`
@@ -96,7 +96,12 @@ function controls(c) {
     case 'writing':
     case 'failed': {
       const count = c.players.filter((p) => p.can_retry).length
-      return count ? button('retry', tr(`重写全部失败项（${count}）`, `Rewrite all failed (${count})`)) : ''
+      const skip = !c.busy && c.phase === 'failed' && ready >= 2
+      return (
+        (count
+          ? button('retry', tr(`重写全部失败项（${count}）`, `Rewrite all failed (${count})`), !skip)
+          : '') + (skip ? button('skip', tr('跳过失败并开赛', 'Skip failed and start')) : '')
+      )
     }
     case 'racing':
       return button('pause', tr('本站后暂停', 'Pause after stage'), false)
@@ -113,7 +118,7 @@ function controls(c) {
 }
 
 function submissions(c) {
-  const row = (p, i) => {
+  const row = (p) => {
     const shared = p.seat !== p.author
     const error = p.error ? `<small class="mc-error">${esc(p.error)}</small>` : ''
     let note = ''
@@ -133,7 +138,7 @@ function submissions(c) {
       shared ? '—' : p.attempts,
       shared || p.tokens == null ? '—' : p.tokens.toLocaleString(),
       ['ready', 'local'].includes(p.phase)
-        ? `<button data-source="${i}">${tr('代码', 'Code')}</button> ${edit}`
+        ? `<button data-source="${c.config.seats.indexOf(p.seat)}">${tr('代码', 'Code')}</button> ${edit}`
         : retry,
     ]
   }
@@ -186,13 +191,13 @@ function detail(c) {
   const report = `<h2>${tr('策略编写', 'Strategies')}</h2>${submissions(c)}`
   return `<div class="mc-wrap">
     <div class="mc-lead">
-      <div><div class="mc-eyebrow">SIERRA RUN　/　#${c.id}</div>
-        <h1>${title(c)}</h1><small>${stamp(c)}　·　${field(c)}　·　${tr('种子', 'Seed')} ${c.seed}</small></div>
-      <div class="mc-actions"><button data-usage>${tr('AI 用量', 'AI usage')}</button>${controls(c)}</div>
+      <div class="mc-event"><h1>${title(c)}</h1><small>${stamp(c)}　·　${field(c)}　·　${tr('种子', 'Seed')} ${c.seed}</small></div>
+      <div class="mc-actions"><button data-usage>${tr('AI 用量', 'AI usage')}</button>${controls(c, ready)}</div>
     </div>
     <div class="mc-meter">${badge(c.phase)}
       ${preparation ? progress(ready, c.players.length, tr('车手就绪', 'Riders ready')) : progress(c.latest, c.config.max_turns, tr('分站', 'Stages'))}
     </div>
+    ${c.phase === 'failed' && ready < 2 ? `<p class="mc-error">${tr('至少 2 名车手就绪后可跳过失败项开赛。', 'At least 2 ready riders are needed to start.')}</p>` : ''}
     ${c.error ? `<p class="mc-error" role="alert">${esc(c.error)}</p>` : ''}
     ${c.busy && !running(c.phase) && !c.result ? `<p>${tr('其他赛事正在进行', 'Another event is running')}</p>` : ''}
     <div class="mc-grid">
@@ -207,7 +212,44 @@ function detail(c) {
 
 // Keep confirmation outside the polling table so timers cannot reset the
 // selection or change the list of chargeable requests under the user's finger.
-function confirmRetry(root, cup, seat) {
+function confirmRoster(root, title, body, action) {
+  const dialog = document.createElement('dialog')
+  dialog.id = 'mc-rewrite'
+  dialog.setAttribute('aria-labelledby', 'mc-rewrite-title')
+  dialog.innerHTML = `<form method="dialog">
+    <h2 id="mc-rewrite-title">${title}</h2>
+    ${body}
+    <div class="mc-actions">
+      <button value="cancel" autofocus>${tr('取消', 'Cancel')}</button>
+      <button value="${action}" class="mc-go">${action === 'skip' ? tr('确认开赛', 'Start championship') : tr('确认重写', 'Confirm rewrite')}</button>
+    </div>
+  </form>`
+  root.append(dialog)
+  return new Promise((resolve) => {
+    dialog.onclose = () => {
+      const limit = Number(dialog.querySelector('select')?.value || 0)
+      dialog.remove()
+      resolve(dialog.returnValue === action ? { limit } : null)
+    }
+    dialog.showModal()
+  })
+}
+
+async function confirmSkip(root, cup) {
+  const failed = cup.players.filter((p) => p.phase === 'failed').map((p) => p.seat)
+  const count = cup.config.seats.length - failed.length
+  const confirmed = await confirmRoster(
+    root,
+    tr('跳过失败车手并开赛', 'Skip failed riders and start'),
+    `
+    <div class="mc-authors">${failed.map((k) => player(cup, k)).join('')}</div>
+    <small>${tr(`跳过以上车手，锁定其余 ${count} 名车手的策略并直接开赛。本届无法再补入车手。`, `Skip these riders and start with the other ${count}. The lineup and strategies will be locked for this championship.`)}</small>`,
+    'skip',
+  )
+  return confirmed ? { failed } : null
+}
+
+async function confirmRetry(root, cup, seat) {
   const authors = cup.players.filter((p) => p.can_retry && (!seat || p.seat === seat))
   const attempts = Object.fromEntries(authors.map((p) => [p.seat, p.attempts]))
   const count = authors.length
@@ -215,11 +257,10 @@ function confirmRetry(root, cup, seat) {
   const limitLabel = fixed
     ? tr('未设上限的模型', 'Models without a limit')
     : tr('本次输出上限', 'Output limit per request')
-  const dialog = document.createElement('dialog')
-  dialog.id = 'mc-rewrite'
-  dialog.setAttribute('aria-labelledby', 'mc-rewrite-title')
-  dialog.innerHTML = `<form method="dialog">
-    <h2 id="mc-rewrite-title">${tr('重写策略', 'Rewrite strategies')}</h2>
+  const result = await confirmRoster(
+    root,
+    tr('重写策略', 'Rewrite strategies'),
+    `
     <div class="mc-authors">${authors.map((p) => `<div>${player(cup, p.seat)}${p.retry_limit ? `<small>${p.retry_limit.toLocaleString()} Token</small>` : ''}</div>`).join('')}</div>
     ${
       fixed === count
@@ -233,20 +274,10 @@ function confirmRetry(root, cup, seat) {
       </select></label>`
     }
     <small>${tr(`将新增 ${count} 次模型请求，已就绪策略保持不变。`, `${count} additional model ${count === 1 ? 'request' : 'requests'}. Ready strategies stay unchanged.`)}</small>
-    <div class="mc-actions">
-      <button value="cancel" autofocus>${tr('取消', 'Cancel')}</button>
-      <button value="retry" class="mc-go">${tr('确认重写', 'Confirm rewrite')}</button>
-    </div>
-  </form>`
-  root.append(dialog)
-  return new Promise((resolve) => {
-    dialog.onclose = () => {
-      const limit = Number(dialog.querySelector('select')?.value || 0)
-      dialog.remove()
-      resolve(dialog.returnValue === 'retry' ? { attempts, limit } : null)
-    }
-    dialog.showModal()
-  })
+    `,
+    'retry',
+  )
+  return result ? { attempts, limit: result.limit } : null
 }
 
 export async function openCups(app, route) {
@@ -324,10 +355,12 @@ export async function openCups(app, route) {
     if (b.dataset.source != null) return menu.strategy(+b.dataset.source)
     if (!b.dataset.do) return
     const seat = b.dataset.rider
-    let retry
-    if (b.dataset.do === 'retry') {
-      retry = await confirmRetry(root, app.match, seat)
-      if (!retry) return
+    let selection
+    if (['retry', 'skip'].includes(b.dataset.do)) {
+      selection = await (b.dataset.do === 'skip'
+        ? confirmSkip(root, app.match)
+        : confirmRetry(root, app.match, seat))
+      if (!selection) return
     } else if (seat) {
       const who = rider(app.match, seat)
       if (
@@ -348,7 +381,7 @@ export async function openCups(app, route) {
     sending = true
     b.disabled = true
     try {
-      await api('control', { action: 'cup_' + b.dataset.do, target: id, seat, ...retry })
+      await api('control', { action: 'cup_' + b.dataset.do, target: id, seat, ...selection })
       sending = false
       await refresh()
     } catch (error) {
