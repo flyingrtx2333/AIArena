@@ -288,3 +288,21 @@ test('front forecasts stay local, and combat highlights use recorded effects onl
   frames[2].state.events[0].action.field.hits = []
   assert.notEqual(headline(view(2), frames[2].state, () => '逐光').tag, '救援拖船')
 })
+
+test('a lane clash is distinct from its endpoints and hidden when out of sight', async () => {
+  const { campaignAt, headline } = await director
+  const lane = { ...fight, at: -6, lane: [1, 2], forces: { A: 6, B: 6 }, lost: { A: 4, B: 4 } }
+  const frames = [snapshot(0), snapshot(1, [
+    lane, { kind: 'move', c: 'A', src: 1, at: 2, num: 6, encounter: -6, arrived: 0 },
+    { ...fight, at: 1 },
+  ])]
+  const shot = campaignAt(frames, 1, show, '')
+  assert.equal(shot.main.at, -6)
+  assert.equal(shot.main.star.name, '星1 ↔ 星2')
+  assert.equal(shot.second.at, 1)
+  assert.equal(shot.actions.get(-6).lost, 8)
+  assert.equal(headline(shot, frames[1].state, c => c).tag, '航道遭遇')
+  const filtered = campaignAt(frames, 1, (_, e) => !e.lane, 'A')
+  assert.equal(filtered.actions.has(-6), false)
+  assert.equal(filtered.second, undefined)
+})

@@ -14,7 +14,7 @@ def game(seed):
 class ArraySkirmish(unittest.TestCase):
     def test_ordinary_orders_can_start_interrupt_and_finish_the_array(self):
         phases, missions = set(), set()
-        s = game(4)
+        s = game(13)
         while not s["result"]:
             previous = s
             s, trace = skirmish.step(previous)

@@ -1416,53 +1416,20 @@
 #rail .country[aria-pressed='true'] {
   background: linear-gradient(90deg, color-mix(in srgb, var(--c) 26%, #07131f), transparent);
 }
-.leader-face {
-  width: 32px;
-  height: 32px;
-  flex: none;
-  object-fit: cover;
-  border: 1px solid color-mix(in srgb, var(--c, var(--signal)) 62%, #203247);
-  background: radial-gradient(ellipse at bottom, var(--c, var(--signal)), #101e32 88%);
-  border-radius: 6px;
-}
-#rail .standard:has(.leader-face) { width: 29px; height: 29px; margin-left: -3px }
-#rail .leader-face { width: 100%; height: 100% }
+#rail .country .standard { width: 24px; height: 24px; margin-left: -1px }
+#rail .country .standard .seal { filter: drop-shadow(0 1px 3px #01070fcc) }
 #rail .country.unknown .standard { border: 1px dashed var(--c); border-radius: 50%; color: var(--c) }
 #rail .country.unknown .identityName strong { color: #abb9cb }
-.ruler {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  margin-block: 10px;
-  border-block: 1px solid #90bcef26;
-  background: linear-gradient(105deg, color-mix(in srgb, var(--c) 22%, #102033), transparent);
-}
-.ruler > .leader-portrait {
-  /* Neutral pose in the first cell of the shared 3 × 2 character sheet. */
-  flex: none;
-  width: min(40%, 138px);
-  aspect-ratio: 418 / 558;
-  background: no-repeat left top / 300% auto;
-  margin-top: 6px;
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--c) 25%, transparent));
-}
-.ruler > .seal {
-  width: 112px;
-  height: 112px;
-  flex: none;
-  padding: 22px;
-  color: var(--c);
-}
-.ruler > div, .first-contact > span { display: grid; gap: 4px; min-width: 0 }
-.ruler small, .first-contact small, .first-contact time { color: #aec2d6; font-size: 12px }
-.ruler strong { font-size: 21px; line-height: 1.25; overflow-wrap: anywhere }
+.first-contact > span { display: grid; gap: 4px; min-width: 0 }
+.first-contact small, .first-contact time { color: #aec2d6; font-size: 12px }
+.ruler { margin-block: 8px }
 .ruler button {
   display: flex;
   gap: 6px;
   align-items: center;
-  width: fit-content;
-  margin-top: 3px;
-  padding: 5px 9px;
+  justify-content: center;
+  width: 100%;
+  padding: 7px 9px;
   border: 1px solid color-mix(in srgb, var(--c) 50%, #122238);
   color: color-mix(in srgb, var(--c) 72%, white);
   border-radius: 5px;
@@ -2235,3 +2202,43 @@
 @media (max-height: 545px) {
   body:not(.immersive,.in-system) #broadcast:is(.final,.meeting):not([hidden]) { display: flex }
 }
+
+.sound-toggle.silent .waves, .sound-toggle:not(.silent) .cross { display: none }
+.sound-toggle[aria-expanded=true] { color: var(--gold) }
+.sound-toggle svg { width: 17px; height: 17px; fill: none }
+.local-top .sound-toggle { flex: none; padding: 0 6px }
+#sound-panel {
+  position: fixed; z-index: 200; width: 224px; padding: 10px 14px;
+  border-radius: 10px; border: 1px solid #7396b464;
+  background: #0b1826f7; color: #dbeafa; box-shadow: 0 8px 36px #0009;
+  font-size: 13px;
+}
+#sound-panel label { display: flex; align-items: center; gap: 12px; height: 36px }
+#sound-panel input { flex: 1; min-width: 0; width: 0; cursor: pointer; accent-color: #efcd91 }
+#sound-mute { width: 100%; margin-top: 5px; justify-content: center; color: #efcd91; background: #efcd9114 }
+
+/* Keep the chart legible over the illuminated dust arms. */
+#labels .tag:not(.unexplored) {
+  background: linear-gradient(90deg, transparent, #030a17a6 12% 88%, transparent);
+  text-shadow: 0 1px 2px #000, 0 0 4px #010714;
+  font-weight: 550;
+}
+#labels .tag:hover { background: #061222ed; outline: 1px solid var(--c) }
+#labels .tag.capital { color: #ffebc4 }
+#labels .tag.nucleus { color: #ffda99; border-color: #dfb67180; letter-spacing: .1em }
+
+/* National cabinet and the two exclusive discoveries at the end of each path. */
+.civilization { margin-block: 12px 20px; overflow-wrap: anywhere }
+.national-policy { border-left: 2px solid var(--side); padding: 6px 12px; margin: 12px 0; background: linear-gradient(90deg, #7fbac211, transparent) }
+.national-policy b { color: var(--side); font-size: 14px }
+.national-policy small { margin-left: 12px; color: #afbdcc }
+.national-policy p { margin: 6px 0 0; color: #f4f5ef; font-size: 14px; line-height: 1.65 }
+.civil-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 6px; margin: 14px 0 }
+.civil-stats span { font-size: 12px; color: #a6bdcd }
+.civil-stats b { display: block; margin-top: 3px; color: #eff8fa; font-size: 18px; font-variant-numeric: tabular-nums }
+.civilization details { border-block-start: 1px solid #93b7d11f }
+.civilization summary { padding-block: 11px; color: #c8e7f4; font-size: 13px; cursor: pointer }
+.research-path { display: flex; flex-wrap: wrap; gap: 6px 10px; color: #93a2b7; font-size: 12px; margin-bottom: 14px }
+.research-path b { flex-basis: 100%; color: #eef4ff }
+.research-path .learned { color: #78dfbd }
+.research-path .excluded { text-decoration: line-through; opacity: .64 }

@@ -212,7 +212,7 @@ def wake(s, c):
         if (
             rolling
             and kind == "battle"
-            and event.get("at") not in protected
+            and not protected.intersection(event.get("lane", [event.get("at")]))
             and sum(event.get("lost", {}).values()) < 3
         ):
             continue
@@ -539,7 +539,7 @@ def remember(s, c):
         if e["kind"] == "battle" and c in e["participants"]:
             record["battles"] += 1
             record["lost"] += e["lost"].get(c, 0)
-            record["last"] = [s["turn"], e["at"], e["lost"].get(c, 0)]
+            record["last"] = [s["turn"], e.get("lane", e["at"]), e["lost"].get(c, 0)]
         other = e.get("other")
         if not other or c not in (other, e["c"]):
             continue
@@ -565,7 +565,8 @@ def history(n):
     facts = [f"交战{h['battles']}损舰{h['lost']}"]
     if "last" in h:
         day, star, losses = h["last"]
-        facts.append(f"最近第{day}日于{star}星损{losses}舰")
+        place = f"{star[0]}↔{star[1]}航道" if isinstance(star, list) else f"{star}星"
+        facts.append(f"最近第{day}日于{place}损{losses}舰")
     for peer, counts in sorted(h["contacts"].items()):
         facts.append(peer + "".join(k + str(v) for k, v in counts.items()))
     if len(h["goals"]) > 1:

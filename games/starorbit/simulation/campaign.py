@@ -355,8 +355,8 @@ def science_race(s):
     best, second = ranked[:2]
     array = array_unlocked(s, levels)
     if array:
-        if not array_unlocked(s, old.get("levels", {})):
-            emit(s, "race", "两个阵营科技达到5项，银心阵列开放", mode="array", phase="unlocked")
+        if ("age" in s and s["turn"] == s["age"]["arrayDay"]) or not array_unlocked(s, old.get("levels", {})):
+            emit(s, "race", "银心阵列开放" if "age" in s else "两个阵营科技达到5项，银心阵列开放", mode="array", phase="unlocked")
         best = array_holder(s, levels)
     elif levels[best] < len(BRANCHES) or levels[best] - levels[second] < 2:
         best = ""
@@ -594,6 +594,8 @@ def navy(s, c):
     n = s["nations"][c]
     linked = sum(bool(s["stars"][i].get("linked")) for i in owned(s, c))
     supported = 6 + 3 * linked + (4 if "航母" in n.get("branches", []) else 0)
+    if "age" in s:
+        supported = min(24, supported + int(n["civil"]["ideal"] == "秩序") * 2)
     maximum = supported + supported // 2
     count = len(fleet(s, c))
     excess = max(0, count - supported)

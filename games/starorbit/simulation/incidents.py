@@ -117,7 +117,7 @@ def forecast(s):
     occupied.update(e["at"] for e in s["events"] if e["kind"] == "anomaly")
     choices = []
     for battle in s["events"]:
-        if battle["kind"] != "battle" or battle["at"] in occupied:
+        if battle["kind"] != "battle" or battle.get("lane") or battle["at"] in occupied:
             continue
         i = battle["at"]
         x = s["stars"][i]
@@ -287,7 +287,7 @@ def resolve_story(s, e, x, ships):
         bank[0] += 12
     elif topic in ("vault", "refugees"):
         if key == "民生":
-            people = min(6 - x["population"], 2)
+            people = max(0, min(6 - x["population"], 2))
             morale = min(100 - x["morale"], 15 if topic == "vault" else 10)
             x["population"] += people
             x["morale"] += morale

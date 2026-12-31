@@ -266,6 +266,8 @@ class Archive:
                     "wars",
                 ),
             )
+            if "age" in state:
+                day["age"] = pick(state["age"], ("arrayDay", "crisis", "history"))
             day["stars"] = [
                 pick(x, ("owner", "name", "vein", "focus", "population")) for x in state["stars"]
             ]
@@ -283,8 +285,10 @@ class Archive:
                         "branches",
                         "dead",
                         "first_contacts",
+                        "civil",
                     ),
                 )
+                | ({"discoveries": n["research"]["count"]} if "research" in n else {})
                 | {
                     # Only same-day observations are visible in history and previous-day targets.
                     "known": {

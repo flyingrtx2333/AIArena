@@ -188,7 +188,7 @@ export function createRoutes(canvas) {
     for (const [index, e] of moves.entries()) {
       if (!positions[e.src] || !positions[e.at]) continue
       const [x, y, r] = positions[e.src]
-      const [u, v, t] = positions[e.at]
+      const [u, v, t] = positions[e.encounter] || positions[e.at]
       const len = Math.hypot(u - x, v - y)
       const end = len - t - (e.at === 0 ? 11 : 5)
       if (end < r + 13) continue
@@ -214,7 +214,7 @@ export function createRoutes(canvas) {
       ctx.lineTo(end - 9, 4)
       ctx.fill()
       ctx.restore()
-      if (small || len < 64 || e.num < 2 || !labelsLeft ||
+      if ((e.encounter && time >= 1.5) || small || len < 64 || e.num < 2 || !labelsLeft ||
           (zoom < 1.65 && battles.some((battle) => battle.at === e.at))) continue
       const [a, b] = leaders[index]
         ? [Math.round(leaders[index][0]), Math.round(leaders[index][1]) - 19]
@@ -273,7 +273,7 @@ export function createRoutes(canvas) {
     }
     for (const e of battles) {
       if (!positions[e.at]) continue
-      engagement(e, time, point, colors, zoom)
+      engagement(e, e.lane ? 2.35 + (time - 1.5) * 1.44 : time, point, colors, zoom)
       const [x, y, r] = positions[e.at]
       const radius = r + (small ? 5 : 10) + 1.4 * Math.sin(clock * 3)
       const arc = (Math.PI * 2) / e.participants.length

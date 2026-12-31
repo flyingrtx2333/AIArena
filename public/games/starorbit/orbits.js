@@ -41,10 +41,11 @@ function closeup(root, uniforms, name) {
 
 const vertex = `
   varying vec2 tex;
-  varying vec3 worldNormal, point;
+  varying vec3 worldNormal, point, axis;
   void main(){
     tex=uv;
     worldNormal=mat3(modelMatrix)*normal;
+    axis=normalize(modelMatrix[1].xyz);
     vec4 p=modelMatrix*vec4(position,1.);
     point=p.xyz;
     gl_Position=projectionMatrix*viewMatrix*p;
@@ -52,7 +53,7 @@ const vertex = `
 
 const surface = `
   varying vec2 tex;
-  varying vec3 worldNormal, point;
+  varying vec3 worldNormal, point, axis;
   uniform sampler2D albedo, cloud, night, bandsMap;
   uniform vec3 sun, air, tint;
   uniform bool water, storms, rock, ice, rings;
@@ -94,27 +95,46 @@ const surface = `
       a=mix(a,vec3(.72,.89,.98),f*f*.31);
     }
     if(water){
-      vec2 q=vec2(tex.x+time*.0007,tex.y);
-      float fog=texture2D(cloud,q).r;
+      // Offset the cloud deck towards the eye and project its shadow along
+      // the sunlight. Parallax increases near the limb and stops at the poles.
+      vec3 east=cross(axis,n);
+      float lat=length(east);
+      east/=max(lat,.001);
+      vec3 north=cross(n,east);
+      vec2 scale=vec2(.00064/max(lat,.23),.00128)*smoothstep(.015,.28,lat);
+      vec2 q=tex+vec2(time*.0007,0.);
+      vec2 sight=scale*vec2(dot(v,east),dot(v,north))/max(.32,facing);
+      vec2 cloudOffset=scale*vec2(dot(l,east),dot(l,north))/max(.23,day);
+      float fog=texture2D(cloud,q+sight).r;
+      float thin=texture2D(cloud,q+1.68*sight+vec2(.001*time,0.)).r;
+      float shadow=texture2D(cloud,q+cloudOffset).r;
       float sea=smoothstep(.035,.15,a.b-a.r);
-      a=mix(a,vec3(.012,.110,.26)+a*.47,sea);
-      float shadow=texture2D(cloud,q+vec2(.0016,-.0008)).r;
-      a*=1.-.52*shadow;
-      a+=sea*pow(max(dot(reflect(-l,n),v),0.),95.)*vec3(.89,.81,.69);
-      a=mix(a,vec3(1.,.994,.985),smoothstep(.055,.90,fog)*.98);
-      city=pow(texture2D(night,tex).rgb,vec3(1.46))*vec3(2.8,2.12,1.32)
-        *(1.-smoothstep(-.27,.02,day))*(1.-fog*.63);
+      float glint=clamp(dot(reflect(-l,n),v),0.,1.);
+      a=mix(a,vec3(.004,.056,.17)+a*.63,sea);
+      a*=1.-.59*shadow;
+      a+=sea*(1.-fog)*(.32*pow(glint,23.)+.92*pow(glint,156.))*vec3(1.,.91,.76);
+      float cover=smoothstep(.035,.89,fog+.25*thin);
+      float silver=smoothstep(.01,.32,fog-texture2D(cloud,q+sight+cloudOffset*.75).r);
+      vec3 vapour=mix(vec3(.98,.58,.36),vec3(.89,.93,1.),smoothstep(-.08,.32,day));
+      a=mix(a,vapour*(.89+.32*silver+.12*thin),cover);
+      city=pow(texture2D(night,tex).rgb,vec3(1.34))*vec3(3.3,2.14,1.15)
+        *(1.-smoothstep(-.27,.03,day))*(1.-cover*.64);
     }
     float sunlit=pow(clamp((day+.135)/1.135,0.,1.),.54);
     if(rings){
-      vec3 axis=normalize(vec3(.304,.948,.09));
       float denom=dot(l,axis);
       float t=-dot(n,axis)/(abs(denom)<.001?.001:denom);
       float d=length(n+t*l);
       float occ=smoothstep(1.22,1.32,d)*(1.-smoothstep(2.24,2.34,d))*smoothstep(.014,.046,abs(d-1.98));
       if(t>0.) sunlit*=1.-.42*occ*(.92+.08*cos(d*75.));
     }
-    vec3 color=a*(vec3(.069,.087,.128)+vec3(1.11,1.06,1.0)*sunlit)+city;
+    vec3 color=a*(vec3(.046,.062,.104)+vec3(1.12,1.075,1.04)*sunlit)+city;
+    if(water){
+      float distanceToLimb=1.-facing;
+      float scatter=pow(distanceToLimb,1.45)*smoothstep(-.22,.48,day);
+      color=mix(color,vec3(.18,.48,.96),.34*scatter);
+      color+=vec3(.69,.21,.048)*exp(-17.*abs(day+.02))*(.095+rim*.72);
+    }
     if(!rock){
       float haze=(.12+1.38*smoothstep(-.27,.61,day))*(rim+.15*pow(1.-facing,1.6));
       color+=air*haze+vec3(.76,.84,1.)*pow(1.-facing,9.)*sunlit*.53;
@@ -184,8 +204,11 @@ export function planet(parent, name, radius, pos, sun, variant = 0) {
         void main(){
           vec3 n=normalize(worldNormal);
           float d=abs(dot(n,normalize(cameraPosition-point)));
-          float shade=smoothstep(-.52,.52,dot(n,normalize(sun-point)));
-          gl_FragColor=vec4(air,pow(smoothstep(.015,.29,d),3.)*(.11+shade*.77));
+          float sunward=dot(n,normalize(sun-point));
+          float shade=smoothstep(-.36,.5,sunward);
+          float edge=pow(smoothstep(.0,.285,d),3.);
+          vec3 hue=mix(air,vec3(1.,.45,.15),.6*exp(-12.*abs(sunward)));
+          gl_FragColor=vec4(hue,edge*(.14+shade*.89));
         }`,
         }),
       ),
@@ -217,7 +240,11 @@ export function planet(parent, name, radius, pos, sun, variant = 0) {
           float cover=length(p-l*min(dot(p,l),0.));
           band*=.19+.81*smoothstep(.94,1.04,cover);
           shade*=.6+.4*smoothstep(1.34,1.56,d);
-          gl_FragColor=vec4(vec3(1.,.85,.67)*band,shade*.9);
+          float grain=.5+.5*sin(d*967.+1.6*sin(d*295.));
+          band*=1.-.12*grain*(1.-smoothstep(.001,.006,aa));
+          float frost=smoothstep(1.37,1.78,d)*(1.-smoothstep(1.92,2.29,d));
+          vec3 ice=mix(vec3(.84,.67,.56),vec3(1.,.935,.84),frost);
+          gl_FragColor=vec4(ice*band,shade*(.68+.3*frost));
         }`,
       }),
     )
@@ -252,9 +279,12 @@ export function star(parent, radius, tint, pos, halo) {
         float n=texture2D(albedo,u).g;
         float f=texture2D(albedo,u*vec2(3.,1.)-vec2(time*.001,0.)).g;
         float core=clamp(dot(normalize(worldNormal),normalize(cameraPosition-point)),0.,1.);
-        float v=smoothstep(.17,.89,n*.8+f*.2);
-        vec3 c=mix(hue*hue*hue*hue*.49,hue*1.06,v)+.09*core+.19*pow(1.-core,4.);
-        c+=.15*smoothstep(.75,1.,v);
+        float v=smoothstep(.16,.84,n*.79+f*.21);
+        float grain=texture2D(albedo,u*vec2(5.,2.)+vec2(.0,f*.008)).g;
+        float penumbra=smoothstep(.1,.5,n);
+        vec3 c=mix(hue*hue*hue*hue*.41,hue*1.15,v)*(.94+.18*grain);
+        c*=.79+.25*sqrt(core);
+        c+=.14*core+.27*pow(1.-core,5.)+.18*smoothstep(.61,.98,v)*penumbra;
         gl_FragColor=vec4(c,1.);
       }`,
   })
@@ -262,8 +292,8 @@ export function star(parent, radius, tint, pos, halo) {
   root.add(new T.Mesh(new T.SphereGeometry(radius, 160, 96), mat))
   const haloColor = hue.clone().multiply(hue)
   halo(root, haloColor, radius * 10, 0.46)
-  halo(root, haloColor, radius * 22, 0.15)
-  halo(root, tint, radius * 11, 0.58).scale.y = radius * 0.2
+  halo(root, haloColor, radius * 23, 0.2)
+  halo(root, tint, radius * 17, 0.64).scale.y = radius * 0.17
   const glow = new T.Mesh(
     new T.PlaneGeometry(4 * radius, 4 * radius),
     new T.ShaderMaterial({
@@ -273,12 +303,19 @@ export function star(parent, radius, tint, pos, halo) {
       uniforms: mat.uniforms,
       vertexShader: `varying vec2 p;void main(){p=4.*(uv-.5);gl_Position=projectionMatrix*(modelViewMatrix*vec4(0.,0.,0.,1.)+vec4(position.xy,0.,0.));}`,
       fragmentShader: `
-      varying vec2 p; uniform vec3 hue; uniform float time;
+      varying vec2 p; uniform vec3 hue; uniform float time; uniform sampler2D albedo;
       void main(){
         float r=length(p),a=atan(p.y,p.x);
-        float w=sin(a*39.+sin(11.*a+time)*2.5+r*7.)*.08+sin(a*14.+time)*.09+.83;
         float fall=max(0.,r-1.);
-        gl_FragColor=vec4(hue*hue,(exp(-fall*11.)*.66+exp(-fall*2.7)*.22)*w*(1.-smoothstep(1.45,2.,r)));
+        float twist=a+fall*.16*sin(9.*a+.23*time);
+        vec2 polar=vec2(cos(twist),sin(twist));
+        float plasma=texture2D(albedo,vec2(.5)+polar*(.24+fall*.16)+vec2(time*.0013,0.)).g;
+        float tufts=texture2D(albedo,vec2(.5)+polar*(.42+fall*.011)+vec2(-time*.004,0.)).g;
+        float corona=exp(-fall*10.)*(.65+plasma)+exp(-fall*2.8)*(.08+.52*tufts*tufts);
+        float loops=abs(fall-.25*sin(8.*twist+time*.09)*sin(15.*twist));
+        float arc=exp(-loops*97.)*smoothstep(.46,.74,plasma)*(1.-smoothstep(.9,1.3,r));
+        vec3 color=mix(hue*hue,vec3(1.,.37,.098),.6*smoothstep(.02,.2,fall));
+        gl_FragColor=vec4(color,(corona+.56*arc)*(1.-smoothstep(1.42,2.,r)));
       }`,
     }),
   )
@@ -333,12 +370,13 @@ export function debris(parent, radius, seed) {
     }),
     1800,
   )
+  const scale = radius / 13.35
   const rock = new T.Object3D()
   for (let i = 0; i < rocks.count; i++) {
     const a = rand() * Math.PI * 2,
-      r = radius + (rand() + rand() - 1) * 1.65,
-      size = 0.007 + Math.pow(rand(), 6) * 0.043
-    rock.position.set(r * Math.cos(a), (rand() - 0.5) * 0.44, r * Math.sin(a))
+      r = radius + (rand() + rand() - 1) * 1.65 * scale,
+      size = (.008 + Math.pow(rand(), 6) * .056) * scale
+    rock.position.set(r * Math.cos(a), (rand() - 0.5) * .44 * scale, r * Math.sin(a))
     rock.scale.set(size, size * (0.4 + rand() * 0.5), size * (0.66 + rand()))
     rock.rotation.set(rand() * 6, rand() * 5, rand() * 4)
     rock.updateMatrix()

@@ -4,20 +4,21 @@ import { openingGet } from '/shared/opening.js'
 import { providerSync, cachedModels, cacheModels } from '../../shared/provider-sync.js'
 import { confirmAction, confirmRemoveProvider } from '../../shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
-import { roster, speakerText, standIn, family } from '../../shared/model-names.js'
-import { portraitFor } from '../../shared/portraits.js'
+import { standIn, family } from '../../shared/model-names.js'
 import { routingControls, limitButton, editLimits, providerButton, editProviders } from '../../shared/router-settings.js'
 import { localPath, english } from '../../shared/locale.js'
 import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from '../../shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '../../shared/speed-menu.js'
-import { arrayRace, arraySites, arrayUnlocked, campaignAt, headline, countryTitle, finalOutcome, firstContacts } from './director.js'
+import { battleSite, arrayRace, arraySites, arrayUnlocked, campaignAt, headline, countryTitle, finalOutcome, firstContacts } from './director.js'
 import { metrics, historyMetrics, leaderboard, recap, seasons, settlement } from './reports.js'
 import { createUsageFilters } from '../../shared/usage-filters.js'
 import { fillHistoryCosts, historySummaries } from '../../shared/history-costs.js'
 import { modelPlanets } from './system.js'
+import { bindSound, soundDay } from './audio.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
 import { BRAND_SVGS, matchModelBrand, brandSvg } from '../../logos.js'
 const $ = (id) => document.getElementById(id)
+bindSound()
 const esc = (v) =>
   String(v ?? '').replace(
     /[&<>"']/g,
@@ -102,8 +103,9 @@ const crest = (c) => {
   if (!identified(c)) return '<span class="seal" aria-hidden="true">?</span>'
   const n = nations()[c] || {}
   const key = match()?.config?.models?.[c] || n.prefix || ''
-  const slug = standIn(key) || matchModelBrand(key) || (n.brand && BRAND_SVGS[n.brand] ? n.brand : '')
-  if (slug && BRAND_SVGS[slug]) return brandSvg(slug, 'seal')
+  // Keep the actual model silhouette, with the realm's colour even in mirror matches.
+  const slug = standIn(key) || matchModelBrand(key) || matchModelBrand(seatModelName(c)) || n.brand
+  if (Object.hasOwn(BRAND_SVGS, slug)) return brandSvg(slug, 'seal mark-' + slug, 'var(--c, currentColor)')
   return (
     '<svg class="seal" viewBox="0 0 40 40" aria-hidden="true"><path fill-rule="evenodd" d="' +
     (insignia[n.logo] || marks[c]) +
@@ -118,6 +120,7 @@ let ids = [],
   draft = null,
   lastProvider = 'flyingrtx'
 const names = {
+  crisis: '银河危机', policy: '国策', encounter: '遭遇', society: '社会', wonder: '巨构',
   mail: '私信',
   broadcast: '公告',
   offer: '提案',
@@ -153,7 +156,6 @@ let status,
   at = 0,
   fog = '',
   encounters = new Map(),
-  leaders = {},
   settled = false,
   panel = '',
   arg = '',
@@ -182,7 +184,7 @@ const visible = (s, e) => {
   if (!fog) return true
   if (e.private) return e.private.includes(fog)
   return (
-    ['war', 'fall', 'pact', 'extra', 'end', 'broadcast', 'race', 'council'].includes(e.kind) ||
+    ['war', 'fall', 'pact', 'extra', 'end', 'broadcast', 'race', 'council', 'crisis', 'wonder'].includes(e.kind) ||
     [e.c, e.old, ...(e.participants || [])].includes(fog) ||
     s.nations[fog].known[e.at]?.turn === s.turn
   )
@@ -519,20 +521,8 @@ const resolveNames = (text, n = nations()) => {
       return keys.map((key) => empireName(key, n)).join('、') + (id ? '·' + id : '')
     })
 }
-// Messages address players. Fleet IDs, star names and map labels retain their own vocabulary.
-const dialogueByMatch = new WeakMap()
-function dialogue(text) {
-  const models = match()?.config?.models
-  if (!text || !models) return resolveNames(text)
-  if (!dialogueByMatch.has(models)) {
-    const players = Object.fromEntries(Object.entries(models).map(([seat, key]) => [seat, key === 'local' ? seatModelName(seat) : key]))
-    dialogueByMatch.set(models, speakerText(players, { numbered: false }))
-  }
-  return resolveNames(dialogueByMatch.get(models)(resolveStars(text)))
-}
 function displayEvent(e) {
   const t = e.text
-  if (e.kind === 'mail' || e.kind === 'broadcast') return dialogue(t)
   if (e.kind === 'invalid' && t.includes(' · ')) {
     const [command,...issues]=t.split(' · ')
     const [cmd]=parseCommands(command)
@@ -569,7 +559,7 @@ function displayEvent(e) {
       state().stars[e.at].name +
       ' · ' +
       e.num +
-      ' 艘'
+      ' 艘' + (e.encounter ? '，' + e.arrived + ' 艘通过航道' : '')
     )
   return resolveNames(t)
 }
@@ -643,7 +633,7 @@ for (const tab of updateTabs) {
 }
 
 const totalForce = (e) =>
-  e.kind === 'battle' ? Object.values(e.forces).reduce((a, b) => a + b, 0) : e.num
+  e.kind === 'battle' ? Object.values(e.forces).reduce((a, b) => a + b, 0) : e.arrived ?? e.num
 
 // Keep the last visible row whole. Overflow stays reachable by scrolling.
 function fitUpdates() {
@@ -671,7 +661,7 @@ const storyTime = (e, day) => e.topic === 'front' ? '明日' : e.phase === 'clos
 
 function renderContacts(s, events) {
   const ordered = ['battle', 'move'].flatMap((kind) =>
-    events.filter((e) => e.kind === kind).sort((a, b) => totalForce(b) - totalForce(a)),
+    events.filter(e => e.kind === kind && e.arrived !== 0).sort((a, b) => totalForce(b) - totalForce(a)),
   )
   const priority = e => e.at === shot?.main?.at ? 0 : e.at === shot?.second?.at ? 1 : 2
   ordered.sort((a,b)=>priority(a)-priority(b))
@@ -686,13 +676,13 @@ function renderContacts(s, events) {
       .join('')
     const featured = battle && contacts.length === 0
     const lost = battle ? Object.values(e.lost).reduce((n, v) => n + v, 0) : 0
-    const stars = esc(s.stars[e.at].name)
+    const stars = esc(battleSite(s, e.at).name)
     const title = esc(displayEvent(e))
     contacts.push(
       featured
         ? `
       <button class="contact spotlight" data-act="news" data-key="${e.at}" title="${title}">
-        <span class="clash">${icon('clash')} 交战</span>
+        <span class="clash">${icon('clash')} ${e.lane ? '遭遇' : '交战'}</span>
         <strong>${stars}</strong>
         <span class="combatants">${emblems}</span>
         <span class="dispatch">${totalForce(e)} 艘参战　${e.action?'跟随舰队':'损失 '+lost+' 艘'}</span>
@@ -736,12 +726,6 @@ function seriesGraph(values, max, label) {
 }
 
 const standard = (c) => `<span class="standard" aria-hidden="true">${crest(c)}</span>`
-function leaderFace(c, portrait = false) {
-  const actor = portraitFor(match().config.models[c], seatModelName(c), ids.indexOf(c))
-  if (!actor) return crest(c)
-  if (portrait) return `<span class="leader-portrait" aria-hidden="true" style="background-image:url('/shared/actors/poses/${actor}.webp')"></span>`
-  return `<img class="leader-face" src="/shared/actors/faces/${actor}.webp" alt="">`
-}
 function contactsFor(c) {
   return c === fog ? encounters : firstContacts(frames, at, c)
 }
@@ -760,7 +744,7 @@ function contactEntry(record) {
   const { other, turn, via, at: site } = record
   const where = site == null ? via : state().stars[site].name + ' · ' + via
   return `<button class="first-contact" data-act="intel" data-key="${other}" style="--c:${color(other)}">
-    ${leaderFace(other)}<span><strong>${esc(empireName(other))} · ${esc(leaders[other])}</strong>
+    ${crest(other)}<span><strong>${esc(empireName(other))}</strong>
     <small>${esc(where)}</small></span><time>第 ${turn} 日</time>${icon('more')}</button>`
 }
 function contactList(c) {
@@ -770,10 +754,7 @@ function contactList(c) {
 function ruler(c) {
   const active = fog === c
   return `<div class="ruler" style="--c:${color(c)}">
-    ${leaderFace(c, true)}
-    <div><small>国家领导人</small><strong>${esc(leaders[c])}</strong>
-      <button data-act="fog" data-key="${active ? '' : c}">${icon('eye')}${active ? '切回全知' : '切换到该国视角'}</button>
-    </div>
+    <button data-act="fog" data-key="${active ? '' : c}">${icon('eye')}${active ? '切回全知视角' : '切换到该国视角'}</button>
   </div>`
 }
 let rosterSort = ''
@@ -839,11 +820,11 @@ function renderRoster(s) {
         <span></span><b>—</b><span class="force">—</span>
       </button></div>`
     const model = seatModelName(c)
-    const detail = model + (n.dead ? ' · 已覆灭' : '')
+    const detail = model + (n.civil && (!fog || identified(c)) ? ' · ' + n.civil.kind : '') + (n.dead ? ' · 已覆灭' : '')
     const preview = seriesGraph(series, max, trailLabel + ' · ' + samples.length + ' 天')
     return `<div class="empire-card${n.dead ? ' dead' : ''}" data-seat="${c}" data-stars="${count}" data-ships="${ships ?? -1}" style="--c:${color(c)}">
     <button data-act="nation" data-key="${c}" title="${esc(label(c))} · ${fog===c?'查看档案':'切换视角'}" class="country" aria-pressed="${fog===c}">
-      <span class="standard" aria-hidden="true">${leaderFace(c)}</span>
+      ${standard(c)}
       <span class="identityName"><strong>${esc(empireName(c))}</strong><small>${esc(detail)}</small></span>
       ${preview}
       <b aria-label="${count} 星系" title="星系数与当日净变化">${count}${change(series.length>1 ? count-series.at(-2) : 0)}</b>
@@ -985,8 +966,8 @@ function broadcast(s, shot) {
     const sides = skirmish.participants.map((seat) =>
       '<span style="--c:' + color(seat) + '">' + crest(seat) + esc(empireName(seat)) + ' <b>' + skirmish.forces[seat] + '</b></span>'
     ).join(icon('clash'))
-    encounter.innerHTML = '<strong>' + esc(s.stars[skirmish.at].name) + ' · 交战</strong><span class="sides">' + sides + '</span>' + icon('play')
-    encounter.title = '进入' + s.stars[skirmish.at].name + '战场'
+    encounter.innerHTML = '<strong>' + esc(battleSite(s, skirmish.at).name) + (skirmish.lane ? ' · 遭遇' : ' · 交战') + '</strong><span class="sides">' + sides + '</span>' + icon('play')
+    encounter.title = '进入' + battleSite(s, skirmish.at).name + '战场'
   }
   const title=headline(shot,s,empireName)
   const meetings = meetingsToday()
@@ -998,7 +979,7 @@ function broadcast(s, shot) {
     box.hidden = false
     box.style.setProperty('--signal', color(other))
     box.innerHTML = `<button class="verdict" data-act="intel" data-key="${other}">
-      ${leaderFace(other)}<strong>首次接触 · ${esc(pair)}</strong>
+      ${crest(other)}<strong>首次接触 · ${esc(pair)}</strong>
       <span>${esc(details)}</span>${icon('more')}</button>`
     return
   }
@@ -1053,10 +1034,11 @@ function render(animate = true) {
   const justEnded = !!s.result && !settled
   settled = !!s.result
   encounters = fog ? firstContacts(frames, at, fog) : new Map()
-  leaders = roster(match().config.models)
   if (!settled && panel === 'settlement') close()
   const n = s.nations,
     events = s.events.filter((e) => visible(s, e))
+  soundDay(mid, s, events, animate)
+  if (panel === 'star' && arg < 0 && !events.some(e => e.at === arg && e.lane)) close()
   ids = Object.keys(n)
   document.body.classList.toggle('crowded', ids.length >= 6)
   const identities = Object.fromEntries(
@@ -1240,13 +1222,13 @@ function chronicle() {
     }
     const events = s.events.filter(e=>visible(s,e))
     for (const e of events) {
-      const c=e.c, x=s.stars[e.at], name=empireName(c)
+      const c=e.c, x=battleSite(s, e.at), name=empireName(c)
       if (e.kind === 'anomaly' && e.phase === 'resolved')
         add(e.topic === 'revolt' && !x.owner ? 89 : 64, x.name + ' · ' + e.title, name + '　' + e.detail, c, e.at)
       if (e.kind === 'battle') {
         const lost = Object.values(e.lost).reduce((n,v)=>n+v,0)
         if (firstContact || lost >= 3 || totalForce(e) >= 8)
-          add(firstContact?86:Math.min(88,51+lost*4), x.name+(firstContact?' · 首次交火':'之战'),
+          add(firstContact?86:Math.min(88,51+lost*4), x.name+(e.lane?' · 航道遭遇':firstContact?' · 首次交火':'之战'),
             e.participants.map(k=>empireName(k)).join(' × ')+'　参战 '+totalForce(e)+' 艘，损失 '+lost+' 艘',c,e.at,true)
         firstContact = false
       }
@@ -1371,7 +1353,7 @@ function eventPanel(mail) {
       .map(([i,record])=>{
         const {dates,first,fights,lost,transfers}=record
         const last=dates.at(-1)
-        const name=state().stars[i].name+(dates.length>1?'争夺战':fights?'之战':'易主')
+        const name=battleSite(frames[last].state, i).name+(i<0?' · 航道遭遇':dates.length>1?'争夺战':fights?'之战':'易主')
         const days=dates.map(day=>{
           const s=frames[day].state
           const fight=s.events.some(e=>e.at===i && e.kind==='battle' && visible(s,e))
@@ -1416,6 +1398,54 @@ function eventPanel(mail) {
       .join('') || info('当前没有记录'))
   )
 }
+function civilizationPanel(s, c) {
+  const n = s.nations[c], a = n.agent, r = n.research, e = n.economy
+  const crisis = s.age.crisis
+  const stats = [
+    ['粮食', e.food], ['合金', e.alloy], ['稀有元素', e.rare],
+    ['人口', e.population ?? 3], ['商路', e.routes || 0], ['繁荣', e.prosperity],
+  ]
+  const fold = (label, body) => '<details><summary>' + esc(label) + '</summary>' + body + '</details>'
+  const relations = Object.entries(a.relations).map(([d, m]) =>
+    row(empireName(d), '信任 ' + m.trust + ' · ' + m.history.at(-1), d)).join('')
+  const diary = a.diary.slice().reverse().map(d =>
+    row(stardate(d.day), d.reason + ' · ' + d.policy + ' / ' + d.school, c) + info(resolveNames(d.goal)) + (d.outcome ? info(d.outcome) : '')).join('')
+  const tech = Object.entries(s.age.tree).map(([path, choices]) => {
+    const known = r.tree[path]
+    return '<div class="research-path"><b>' + esc(path) + '</b>' +
+      choices.map((name, i) => '<span class="' + (known.includes(name) ? 'learned' : i > 4 && known.length === 6 ? 'excluded' : '') + '">' +
+        (i > 4 ? (i === 5 ? '甲 ' : '乙 ') : '') + esc(name) + '</span>').join('') + '</div>'
+  }).join('')
+  return '<div class="civilization" style="--side:' + color(c) + '">' +
+    section(n.civil.origin + ' · ' + n.civil.kind + ' / ' + n.civil.ideal) +
+    info(n.civil.trait) +
+    (a.vision ? row('立国使命', resolveNames(a.vision), c) : '') +
+    (crisis ? row(crisis.name, '救援 ' + Object.values(crisis.aid).reduce((x, y) => x + y, 0) + ' / ' + crisis.need + ' · 至第 ' + crisis.end + ' 日', c) : '') +
+    '<div class="national-policy"><b>' + esc(a.policy + ' · ' + a.school) + '</b><small>' +
+    esc(a.since ? stardate(a.since) + '　' + a.alert : '建国前夕') + '</small><p>' + esc(resolveNames(a.goal)) + '</p></div>' +
+    (a.review ? row('任内变化', a.review, c) : '') +
+    (a.operation != null ? row('行动目标', s.stars[a.operation].name, c) : '') +
+    row('新舰配装', [a.ship || '自动选型', a.weapon, a.plating].join(' · ')) +
+    fold('决策履历 · ' + a.reviews + ' 次', diary + (relations ? section('外交记忆') + relations : '')) +
+    '<div class="civil-stats">' + stats.map(([name, value]) => '<span>' + name + '<b>' + esc(value) + '</b></span>').join('') + '</div>' +
+    fold('施政支持 · ' + n.legitimacy + '%', Object.entries(n.factions).map(([k, v]) => row(k, v + '%', c)).join('') +
+      row('环日天梯', e.project + ' / 20') + row('救灾贡献', e.relief) + row('研究产出', (e.science || 0) + ' / 日')) +
+    fold('科技树 · ' + r.count + ' / 60' + (r.last ? '　' + r.last : ''),
+      (r.next ? row(r.next, r.points + ' / ' + r.price + ' 研究点') : '') + tech) +
+    '</div>'
+}
+
+function civilizationRules() {
+  return '<p><b>军事统一</b>　成为唯一幸存国。两国可以组成联邦，分别指挥，共享胜利。</p>' +
+    '<p><b>银心阵列</b>　第 96 日起，完成六项基础科技，连续 3 天连通银心和至少两处运转晶脉。联邦可分头控制。</p>' +
+    '<p><b>文明胜利</b>　第 120 日按连通星系 × 4、科技 × 2、繁荣每三点、天梯进度和救灾贡献计分。联邦取成员均值，同分并列第一则平局。</p>' +
+    section('国家决策') +
+    '<p>各国独立观察和记忆，通常每 8 天复盘。首都迁移、外交提案等会提前召集内阁。每日按国策执行生产、调动和研究，预算不足时继续执行常令。</p>' +
+    '<p>十条科技路线各有五级研究和一次二选一。火控、舰工、防护、电子、工业、动力各达到二级可解锁基础科技。光束克装甲，动能克力场，鱼雷克重舰。敌对舰队沿同一航道相向行进时会在途中交火。</p>' +
+    '<p>殖民地的粮食、宜居度与民心影响人口和迁徙，动乱可能导致分离。机械文明消耗能源维生。环日天梯建成后每天增产能源与稀有元素。</p>' +
+    '<p>条约提案保留 12 天。附庸以矿产换取保护，也可争取独立。银河危机期间，各国可共同投入合金救灾。</p>'
+}
+
 function victoryProgress(s, c) {
   if (s.nations[c].dead) return row('已覆灭', '失去全部星系')
   const bloc = countryOf(s, c)
@@ -1423,6 +1453,7 @@ function victoryProgress(s, c) {
   const level = key => Math.max(...[...key].map(d => s.nations[d].branches?.length || 0))
   const best = Math.max(0, ...others.map(level))
   const days = s.science?.bloc === bloc ? s.science.days : 0
+  if (s.age && !arrayUnlocked(s)) return row('银心阵列', '第 96 日开放 · 基础科技 ' + level(bloc) + ' / 6', c) + row('在场对手', others.length + ' 国')
   let progress = days ? row('领先至少两项', days + ' / 3 天', c) : ''
   if (arrayUnlocked(s)) {
     const sites = arraySites(s, bloc, fog)
@@ -1441,6 +1472,8 @@ function empirePaths(s, c) {
   if (!s.council) return ''
   const n = s.nations[c],
     paths = n.branches || []
+  if (n.research) return section('文明竞赛') + row('文明分', s.influence?.[c] ?? 0, c) +
+    row('基础科技', paths.join(' · ') || '尚未解锁') + victoryProgress(s, c)
   const tree = [
     ['激光', '隐身'],
     ['导弹', '航母'],
@@ -1542,13 +1575,14 @@ function empire(c) {
   let html =
     banner(
       c,
-      n.paint ? n.paint + ' · ' + n.logo : '帝国',
+      n.paint || '帝国',
       empireName(c),
       metrics,
       home ? modelPlanets(home)[1]?.[3] : null,
     ) +
     ruler(c) +
-    (n.motto ? '<blockquote class="oath" style="--side:'+color(c)+'">「'+esc(dialogue(n.motto))+'」</blockquote>' : '') +
+    (n.agent ? civilizationPanel(s, c) : '') +
+    (n.motto ? '<blockquote class="oath" style="--side:'+color(c)+'">「'+esc(resolveNames(n.motto))+'」</blockquote>' : '') +
     (n.defaults?.length ? info('系统补选 ' + n.defaults.join('、')) : '') +
     '<div class="seat-model-row"><div class="seat-model-info" title="' +
     esc(match().config.versions?.[c] || status.models[seatKey] || seatKey) +
@@ -1589,14 +1623,14 @@ function empire(c) {
     (live() && status.opening ? info('外交已保存，尚未完成军令结算。') : '') +
     '<h3>战略目标' + action('thought', '决策记录 ›', c) + '</h3>' +
     '<p>' +
-    esc(dialogue(n.plan) || '等待首次决策') +
+    esc(resolveNames(n.plan) || '等待首次决策') +
     '</p>'
   if (t) {
     if (t.preflight)
       html += row('军令预检', t.repaired ? '修订通过' : t.kept_valid ? '修订未通过，仅保留有效军令' : '修订未通过，保留原令') + info(resolveNames(t.preflight))
     if (t.action?.quick) html += row('推理方式', 'AI 自选快决')
-    if (t.scheduled) html += row('执行预令', stardate(t.scheduled) + ' · 另确认报价')
-    if (t.executed) html += row('执行预令', stardate(t.executed) + ' · 无调用')
+    if (t.scheduled) html += row(n.agent ? '内阁执行' : '执行预令', stardate(t.scheduled) + ' · 另确认报价')
+    if (t.executed) html += row(n.agent ? '内阁执行' : '执行预令', stardate(t.executed) + ' · 无调用')
     if (t.wake) html += row('重新决策', resolveNames(t.wake))
     if (n.standing) {
       html += section('后续计划')
@@ -1844,6 +1878,14 @@ function system(i) {
   const x = s.stars[i]
   const k = fog ? nations()[fog].known[i] : x
   const battle = s.events.find((e) => e.kind === 'battle' && e.at === i && visible(s, e))
+  if (battle?.lane) {
+    const routes = battle.participants.map(c => {
+      const alive = battle.action.tracks.filter(t => t.of === c && !t.death)
+      const back = alive.filter(t => t.returned).length
+      return row(empireName(c), '通过 ' + (alive.length - back) + ' 艘　返航 ' + back + ' 艘', c)
+    }).join('')
+    return firingLine(battle) + '<div id="after-action" hidden>' + battleReport(battle) + routes + '</div>'
+  }
   const tint = spectra[x.kind]?.[0] || '#bbcdec'
   const seat = k?.owner
   const bodies = modelPlanets(x)
@@ -1869,12 +1911,18 @@ function system(i) {
   )
   if (fog && k) html += row('上次确认', stardate(k.turn) + (k.source ? ' · 来自 ' + empireName(k.source) : ''))
   html += incidentPanel(s, i)
+  if (s.age && (!fog || k)) {
+    html += row('宜居度', x.habitat + '%')
+    if (x.enclave && (!fog || k.turn === s.turn)) html += row('当地势力', x.enclave)
+    if (x.owner && (!fog || x.owner === fog)) html += row('岗位', x.jobs + ' · 动乱 ' + x.unrest + ' 日') +
+      (x.culture ? row('文化归属', empireName(x.culture), x.culture) : '')
+  }
   if (battle) html += battleReport(battle)
   const suspended = (!fog || k?.turn === s.turn) && x.shutdown >= s.turn
   html += panelTitle('layers', '星系资源') + stores(suspended ? [0, 0, 0] : x.prod)
   if (!fog || k?.turn === s.turn) {
     if (x.shutdown >= s.turn) html += row('基础产出暂停', stardate(x.shutdown + 1) + ' 恢复')
-    if (x.landmark) html += row(x.landmark.name, '连通时每日 +' + (x.landmark.bonus[2] ? '1 晶' : '2 能'))
+    if (x.landmark) html += row(x.landmark.name, '连通时每日 ' + x.landmark.bonus.map((v, i) => v ? '+' + v + ' ' + '矿能晶'[i] : '').filter(Boolean).join(' '))
   }
   if (x.vein && s.deadline) {
     const known = k && (!fog || k.turn === s.turn)
@@ -2020,6 +2068,8 @@ function parseCommands(response, s = state()) {
     .filter(Boolean)
     .map((line) => {
       let m
+      if ((m = line.match(/^船\s+(\d+)\s+(\S+)$/))) return {tag:'造舰', text:starName(m[1])+' · '+m[2], cls:'cmd-build'}
+      if ((m = line.match(/^国策\s+(.+)$/))) return {tag:'国策', text:m[1], cls:'cmd-gold'}
       if ((m = line.match(/^([互通密联])\s+([A-H]+)$/)))
         return {
           tag: pactLabel[m[1]] || '多国联盟',
@@ -2028,7 +2078,7 @@ function parseCommands(response, s = state()) {
         }
       if ((m = line.match(/^商\s+([A-H])\s+(\S+)\s+(\S+)$/)))
         return {tag:'三日商约', text:empireName(m[1])+' · '+m[2]+' ⇄ '+m[3], cls:'cmd-diplo'}
-      if ((m = line.match(/^誓言\s+(.+)$/))) return {tag:'开国誓言',text:dialogue(m[1]),cls:'cmd-gold'}
+      if ((m = line.match(/^誓言\s+(.+)$/))) return {tag:'开国誓言',text:resolveNames(m[1]),cls:'cmd-gold'}
       if ((m = line.match(/^守\s+(\d+)\s+(\S+)$/)))
         return { tag:'驻舰战术', text:starName(m[1])+' · '+m[2], cls:'cmd-move' }
       if ((m = line.match(/^调\s+(\S+)\s+(\d+)$/)))
@@ -2053,9 +2103,9 @@ function parseCommands(response, s = state()) {
       if ((m = line.match(/^建\s+(\d+)\s+(.+)$/)))
         return { tag: '设施', text: `${starName(m[1])} ${m[2]}`, cls: 'cmd-build' }
       if ((m = line.match(/^研\s+(.+)$/))) return { tag: '研发', text: m[1], cls: 'cmd-tech' }
-      if ((m = line.match(/^信\s+全\s+(.+)$/))) return { tag: '公告', text: dialogue(m[1]), cls: 'cmd-comm' }
+      if ((m = line.match(/^信\s+全\s+(.+)$/))) return { tag: '公告', text: resolveNames(m[1]), cls: 'cmd-comm' }
       if ((m = line.match(/^信\s+([A-H]+)\s+(.+)$/)))
-        return { tag: '密信', text: `→ ${dialogue(m[1])}　${dialogue(m[2])}`, cls: 'cmd-comm' }
+        return { tag: '密信', text: `→ ${resolveNames(m[1])}　${resolveNames(m[2])}`, cls: 'cmd-comm' }
       if ((m = line.match(/^(?:报|换)\s+(.+)$/)))
         return { tag: '提案', text: resolveNames(m[1]), cls: 'cmd-diplo' }
       if ((m = line.match(/^收\s+(.+)$/))) return { tag: '接受', text: '#' + m[1], cls: 'cmd-ok' }
@@ -2107,13 +2157,13 @@ function showThoughts() {
     }
     const cls = r?.active ? 'live' : r?.failed ? 'err' : 'done'
     card.dataset.decision = cls
-    const phase = r?.active ? '决策中' : r?.failed ? '中断' : t?.executed || t?.scheduled ? '预令' : t?.replan ? '重议' : t?.command?.diagnostics?.dispatch ? '军令' : '决策'
+    const phase = r?.active ? '决策中' : r?.failed ? '中断' : t?.executed || t?.scheduled ? n.agent ? '常令' : '预令' : t?.replan ? '重议' : t?.command?.diagnostics?.dispatch ? '军令' : '决策'
     const summary =
       (n.rationale?.day === at && n.rationale.text) ||
       (t?.command?.diagnostics?.dispatch && t.orders?.length ? parseCommands(t.orders.join('\n')).map(({tag,text}) => tag === '待命' ? text : tag+' '+text).join(' · ') : '') ||
       n.plan ||
       (t?.orders?.length ? t.orders.length + ' 条军令' : '等待决策')
-    const text = esc(dialogue(summary))
+    const text = esc(resolveNames(summary))
     rows.push(
       `<button type="button" class="rt-btn ${cls}" style="--c:${color(c)}" data-act="thought" data-key="${c}" title="${text}">
         <strong>${crest(c)}${esc(empireName(c))}</strong>
@@ -2288,7 +2338,7 @@ function decisionPanel(c) {
   const statusText = active
     ? '决策中'
     : t.executed
-      ? '执行预令'
+      ? n.agent ? '内阁执行' : '执行预令'
       : elapsed
         ? '调用合计 ' + elapsed.toFixed(1) + 's'
         : ''
@@ -2317,10 +2367,11 @@ function decisionPanel(c) {
     `<div class="decision-panel" style="--c:${color(c)}">
     <div class="decision-head">${crest(c)}<strong>${esc(seatModelName(c))}</strong><time>${esc(stardate(at))}</time></div>` +
     usage +
-    (n.motto && at===1?record('开国誓言',note('「'+dialogue(n.motto)+'」')):'') +
+    (n.motto && at===1?record('开国誓言',note('「'+n.motto+'」')):'') +
     branchControls(c, failed) +
-    record(t.executed || t.scheduled || (!t.replan && t.command?.diagnostics?.dispatch) ? '既定目标' : '战略目标', note(dialogue(n.plan)) || info('尚未提交目标'), statusText) +
-    record('决策依据', n.rationale?.day === at ? note(dialogue(n.rationale.text)) : '') +
+    record(t.executed || t.scheduled || (!t.replan && t.command?.diagnostics?.dispatch) ? '既定目标' : '战略目标', note(n.plan) || info('尚未提交目标'), statusText) +
+    (n.agent ? record('本期复盘', note(t.review), t.alert) : '') +
+    record('决策依据', n.rationale?.day === at ? note(n.rationale.text) : '') +
     record('调动目标', targets.map((text) => '<p>' + esc(text) + '</p>').join(''), '出发时归属') +
     record('重新决策', note(t.wake)) +
     record(
@@ -2328,7 +2379,7 @@ function decisionPanel(c) {
       (incoming.length === 1 ? list(incoming) : brief('收到的消息', incoming)) +
         brief('发出的消息与提案', sent),
     ) +
-    record('行动依据', note(dialogue(t.explanation))) +
+    record('行动依据', note(t.explanation)) +
     record(decision, ballot ? '<strong>' + esc(resolveNames(ballot)) + '</strong>' + highlight : '') +
     record(
       '执行军令',
@@ -2371,7 +2422,7 @@ function thoughtText(r) {
       String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'),
     )
   }
-  return `<div class="subhead">${esc(parts.join(' · '))}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(dialogue(r.thought))}</pre>`
+  return `<div class="subhead">${esc(parts.join(' · '))}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(resolveNames(r.thought))}</pre>`
 }
 let preferences,
   providerRouting = 'price',
@@ -2393,6 +2444,7 @@ function captureDraftIfNew() {
   if (panel === 'new' && $('count')) {
     draft = {
       count: +$('count').value,
+      era: $('era')?.value,
       width: +$('width').value,
       seed: $('seed').value,
       style: $('gameStyle').value,
@@ -2803,7 +2855,7 @@ async function manage(act, targetModel) {
 const seats = [...'ABCDEFGH']
 const newIds = () => seats.slice(0, +$('count').value)
 function modelLogo(key, providerId) {
-  const slug = standIn(key) || matchModelBrand(key)
+  const slug = standIn(key) || matchModelBrand(key === 'local' ? 'qwen' : key)
   if (slug && BRAND_SVGS[slug]) return brandSvg(slug, `m-logo mark-${slug}`)
   return providerLogo(providerId)
 }
@@ -2911,6 +2963,7 @@ function mapOptions(count, width) {
   }).join('')
 }
 function mapGoal(count, width) {
+  if (status.ruleset >= 23 && ($('era')?.value || draft?.era || 'civil') === 'civil') return '军事统一 · 成为唯一幸存国\n银心阵列 · 第 96 日起，完成六项基础科技并连续 3 天连通银心和两处运转晶脉\n文明胜利 · 第 120 日文明分最高'
   if (status.ruleset >= 21) return '军事统一 · 成为唯一幸存国\n科技胜利 · 满 6 项，连续 3 天领先至少 2 项\n对手达 5 项后，改为满科技并连续 3 天连通银心、维持至少 2 处晶脉运转'
   if (status.ruleset >= 17) return '军事统一 · 成为唯一幸存国\n科技胜利 · 点满 6 项，连续 3 天领先至少 2 项'
   const total = count * width + 1
@@ -2929,6 +2982,8 @@ function newGame() {
   return (
     '<div class="setup-fields">' +
     '<button class="quick-match" data-act="demo">' + icon('play') + '快速观战<span>本机四国对战</span></button>' +
+    (status.ruleset >= 23 ? '<label class="row">战役<select id="era"><option value="civil">文明战役 · 120 天</option><option value="classic" ' +
+      (draft?.era === 'classic' ? 'selected' : '') + '>经典战役 · 36 天</option></select></label>' : '') +
     '<div class="setup-map"><label class="row">帝国数量<select id="count">' +
     seats
       .slice(1)
@@ -2969,7 +3024,7 @@ function newGame() {
       })
       .join('') +
     styleField('gameStyle', draft?.style || 'quality') +
-    '<label class="row">整局云端预算<select id="targetTokens">'+budgetOptions(draft?.targetTokens??150000)+'</select></label>' +
+    '<label class="row">整局云端预算<select id="targetTokens">'+budgetOptions(draft?.targetTokens??(status.ruleset >= 23 ? 100000 : 150000))+'</select></label>' +
     '<label class="row">云端并发上限<select id="parallel">' +
     seats
       .map(
@@ -2984,7 +3039,7 @@ function newGame() {
     '</select></label>' +
     '<label class="row">本地单次 Token 上限<select id="limit">' +
     [48, 64, 72, 96, 128, 192, 256]
-      .map((k) => '<option ' + (k === (draft?.limit ?? 72) ? 'selected' : '') + '>' + k + '</option>')
+      .map((k) => '<option ' + (k === (draft?.limit ?? (status.ruleset >= 23 ? 192 : 72)) ? 'selected' : '') + '>' + k + '</option>')
       .join('') +
     '</select></label>' +
     '<label class="row">星图种子<input id="seed" type="number" min="1" max="2147483647" value="' +
@@ -3038,7 +3093,7 @@ function drawPanel() {
     html = empire(arg)
   }
   if (panel === 'star') {
-    title = '星系情报'
+    title = arg < 0 ? '航道遭遇战' : '星系情报'
     html = system(arg)
   }
   if (panel === 'mail' || panel === 'log') {
@@ -3153,7 +3208,7 @@ function drawPanel() {
     title = '观察视角'
     html =
       ['', ...ids]
-        .map((c) => c ? `<button data-act="fog" data-key="${c}" class="row fog-choice ${fog === c ? 'active' : ''}" style="--c:${color(c)}">${leaderFace(c)}${esc(seatName(c))}<small>${esc(seatModelName(c))}</small></button>` : action('fog','全知视角',c, 'row ' + (!fog ? 'active' : '')))
+        .map((c) => c ? `<button data-act="fog" data-key="${c}" class="row fog-choice ${fog === c ? 'active' : ''}" style="--c:${color(c)}">${crest(c)}${esc(seatName(c))}<small>${esc(seatModelName(c))}</small></button>` : action('fog','全知视角',c, 'row ' + (!fog ? 'active' : '')))
         .join('') + info('战争迷雾下，暗色星系为历史情报，问号表示尚未侦察。')
   }
   if (panel === 'layers') {
@@ -3181,9 +3236,10 @@ function drawPanel() {
     title = '观战指南'
     html =
       section('胜利条件') +
-      (state().ruleset >= 17 ?
+      (state().age ? civilizationRules() : state().ruleset >= 17 ?
         '<p><b>军事统一</b>　夺取其他国家的全部星系，成为唯一幸存国。</p>' +
         '<p><b>科技胜利</b>　点满 6 项科技，连续 3 天领先最强对手至少 2 项。每天最多研究 1 项。</p>' +
+        (state().ruleset >= 22 ? '<p><b>航道遭遇</b>　敌对舰队同日对向航行，先在途中交火。拦截者全灭或撤退后，幸存舰带伤抵达，继续面对星防。仍受阻的舰队返航。条约伙伴可交错通行。</p>' : '') +
         (state().ruleset >= 21 ? '<p><b>银心阵列</b>　最强对手达到 5 项后，满科技的国家改为争夺银心（0 号星系）。连续 3 天保持银心连通、至少 2 处晶脉运转，即获科技胜利。联邦成员可分头控制银心和晶脉。切换途径或条件中断后重新计时。</p>' : '') +
         '<p>双方同意结盟后组成一个联邦，共享视野、分别指挥、共同获胜。科技取两方较高值，成员变更后重新计时。联邦限两名成员，最后两国不能合并。</p>' +
         '<p>第 ' + state().deadline + ' 天结束仍未分出胜负则平局。</p>' :
@@ -3204,17 +3260,17 @@ function drawPanel() {
       (state().ruleset >= 19 ? '<p>事件期间交火会受当地环境影响。交战前线还可能出现仅持续一天的战术机会。每场各国限触发一次，最多改变 2 点伤害。战斗时间轴上的金色标记可定位触发时刻。</p>' : '') +
       section('操作') +
       '<p>点击国家或星图国名，切换到该国视角并查看领导人。问号代表尚未侦察，暗色星系保留上次情报。点击眼睛可切回全知。</p>' +
-      (state().ruleset >= 20 ? '<p>首次接触按各国分别记录。发现对方领地、舰队，交火或收到对方通讯后，次日可对其定向外交。全体广播始终可用，收到的报价可当日接受。</p>' : '') +
+      (!state().age && state().ruleset >= 20 ? '<p>首次接触按各国分别记录。发现对方领地、舰队，交火或收到对方通讯后，次日可对其定向外交。全体广播始终可用，收到的报价可当日接受。</p>' : '') +
       '<p>拖动平移，滚轮或双指缩放，右键拖动旋转。点击星系深入观察。</p><p>空格播放或暂停，方向键逐日查看，F 隐藏或显示界面，Esc 关闭面板或回到全景。右下角的跟随按钮可自动追踪战事。</p>' +
       section('对局时间') +
       '<p>星历从 2200.01.01 开始，每月 30 天，每年 12 个月。时间轴短柱表示当日交火场次，青色标出关键回合。从战报的「转折」可跳转到整局关键事件。拖动时间轴可回看，后台继续运行。暂停时，已开始的推理会继续完成。倍速只影响动画与回放。</p>' +
       section('战局规则') +
-      (state().ruleset >= 7 ? '<p>云端合并军令时，同一天完全相同的造舰或调动只执行一次。原始指令仍可在决策记录里查看。</p>' : '') +
+      (!state().age && state().ruleset >= 7 ? '<p>云端合并军令时，同一天完全相同的造舰或调动只执行一次。原始指令仍可在决策记录里查看。</p>' : '') +
       (state().ruleset >= 8 ? '<p>舰队从航道方向进场。突击包抄近射，集火优先高攻击目标，侦察绕行拉开射程，防御守距减伤，撤退在半血时返回相邻安全星系。每个交战日最多 64 步，未脱离战斗的舰艇次日从原位置继续。</p>' : '') +
-      (state().ruleset >= 5 ? '<p>第五项科技额外消耗 16 矿、12 能、18 晶，第六项额外消耗 24 矿、18 能、36 晶。</p><p>发现对方星系后可提出三日商约。首日即交割，双方每日生产后互换资源，各得 2 能奖励。无条约时同时签订互不侵犯。毁约、交战或库存不足会中断交割。</p>' : '') +
-      (state().ruleset >= 4 ? '<p>首次研究激光、导弹或护盾，分别获得突袭舰、长弓舰或重盾舰蓝图。每国只赠送一张。其余可通过研发、交易或窃取获得。</p>' : '') +
-      (state().deadline ? '<p>◆ 标记稀有晶脉。有限战争夺取目标后双方停战三天，也可以协商赔款、割地或附属。附属期四天，每日进贡矿能净产出的两成。</p>' : '') +
-      '<p>纯云端' + (state().deadline ? '质量优先与' : '') + '省量模式合并外交与军令，普通来信次日回复，收到正式报价可当日确认。其他模式先谈判再下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每天沿一条航道移动，无条约的帝国相遇即交战。互不侵犯禁止入境，军事通行或秘密同盟允许借道。与首都断开补给的星系暂停生产。</p>'
+      (!state().age && state().ruleset >= 5 ? '<p>第五项科技额外消耗 16 矿、12 能、18 晶，第六项额外消耗 24 矿、18 能、36 晶。</p><p>发现对方星系后可提出三日商约。首日即交割，双方每日生产后互换资源，各得 2 能奖励。无条约时同时签订互不侵犯。毁约、交战或库存不足会中断交割。</p>' : '') +
+      (!state().age && state().ruleset >= 4 ? '<p>首次研究激光、导弹或护盾，分别获得突袭舰、长弓舰或重盾舰蓝图。每国只赠送一张。其余可通过研发、交易或窃取获得。</p>' : '') +
+      (!state().age && state().deadline ? '<p>◆ 标记稀有晶脉。有限战争夺取目标后双方停战三天，也可以协商赔款、割地或附属。附属期四天，每日进贡矿能净产出的两成。</p>' : '') +
+      (state().age ? '' : '<p>纯云端' + (state().deadline ? '质量优先与' : '') + '省量模式合并外交与军令，普通来信次日回复，收到正式报价可当日确认。其他模式先谈判再下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每天沿一条航道移动，无条约的帝国相遇即交战。互不侵犯禁止入境，军事通行或秘密同盟允许借道。与首都断开补给的星系暂停生产。</p>')
   }
   const headingEl = $('heading').querySelector('h2')
   headingEl.textContent = title
@@ -3334,7 +3390,7 @@ document.addEventListener('change', (e) => {
     providerRouting = e.target.value
     return saveProvider()
   }
-  if (['count', 'width'].includes(e.target.id)) {
+  if (['count', 'width', 'era'].includes(e.target.id)) {
     const count = +$('count').value,
       width = +$('width').value
     if (e.target.id === 'count') $('width').innerHTML = mapOptions(count, width)
@@ -3588,7 +3644,7 @@ document.addEventListener('click', async (e) => {
     if (filter==='story') revealChapter()
   }
   if (act === 'news') {
-    if (/^\d+$/.test(key)) {
+    if (/^-?\d+$/.test(key)) {
       follow(false)
       const fight = state().events.some(e=>e.kind==='battle' && e.at===+key && visible(state(),e))
       open('star', +key, fight?'fleet':'orbit')
@@ -3627,7 +3683,8 @@ document.addEventListener('click', async (e) => {
     if (
       await control('new', {
         seed,
-        config: act === 'demo' ? { demo: true } : {
+        config: act === 'demo' ? { demo: true, civilizations: $('era')?.value === 'civil' } : {
+          civilizations: $('era')?.value === 'civil',
           models,
           style: $('gameStyle').value,
           targetTokens: +$('targetTokens').value,
@@ -3760,6 +3817,7 @@ if (frame() && (query.has('turn') || query.has('replay'))) {
       state().events.find((e) => e.kind === 'battle' && visible(state(), e))
     if (fight) open('star', fight.at, 'fleet')
   }
+  if (query.has('replay') && replayPaused) galaxy.playback(false)
   if (query.has('replay') && !replayPaused && at < latest()) {
     replay = true
     stream = false

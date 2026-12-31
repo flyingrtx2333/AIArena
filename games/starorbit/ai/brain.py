@@ -813,6 +813,9 @@ def command_turn(
 
 
 def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=None):
+    if "age" in snapshot:
+        from games.starorbit.ai.sovereign import govern
+        return govern(snapshot, config, ai, progress, (saved or {}).get("command") or {})
     models = config["models"]
     limit = config["limit"]
     countries = [c for c in snapshot["nations"] if active(snapshot, c)]

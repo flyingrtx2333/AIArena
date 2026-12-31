@@ -9,6 +9,7 @@ from games.starorbit.simulation.engine import visible
 from games.starorbit.simulation.world import (
     BASE,
     active,
+    address_book,
     alliance,
     alliance_brief,
     array_unlocked,
@@ -275,7 +276,7 @@ def proposals(s, c):
     unlocked = array_unlocked(s)
     lost = {
         e["at"]: e["lost"][c] for e in s["events"]
-        if modern and e["kind"] == "battle" and e.get("lost", {}).get(c) and visible(s, c, e)
+        if modern and e["kind"] == "battle" and not e.get("lane") and e.get("lost", {}).get(c) and visible(s, c, e)
     }
     n = s["nations"][c]
     own = set(owned(s, c))
@@ -1080,7 +1081,10 @@ def briefing(s, c, choices, tomorrow, weak, risks, shield, mines, ports, quota, 
     if modern:
         recipients = diplomatic_peers(s, c)
         follow = "如2续1" if tomorrow else ""
-        rows.append(f"单选{follow}或重议。可另行「说明 取舍」≤20字、「信 国或全 内容」限{'/'.join([*recipients, '全'])}")
+        rows.append(
+            f"单选{follow}或重议。可另行「说明 取舍」≤20字、「信 国或全 内容」限{'/'.join([*recipients, '全'])}"
+            + address_book(s, c)
+        )
     elif strategic:
         follow = "，可续如2续1" if tomorrow else ""
         rows.append(f"单选1~{len(choices)}{follow}，次行「说明 取舍」≤20字。自拟只写「重议」")

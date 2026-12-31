@@ -61,18 +61,27 @@ const nebula = gas + `
     float n=mix(mist(q-drift*.31),mist(alt+drift*.31),mixSky);
     float f=mix(mist(1.86*q+vec2(.72,.49)+drift*.32),mist(1.86*alt+.67),mixSky);
     float dust=mix(mist(q*5.7+.38),mist(alt*5.7+.38),mixSky);
-    float ridge=d.y-.4*d.x-.42*d.z+.42+.43*(n-.5)+.18*(f-.5);
-    float band=exp(-3.6*abs(ridge));
-    float lit=smoothstep(.21,.86,n*.56+f*.44);
-    float veil=smoothstep(.30,.85,f+.32*(dust-.5));
-    vec3 cold=mix(vec3(.075,.29,.56),vec3(.42,.19,.52),smoothstep(.16,.88,mist(uv*.6+.67)));
-    vec3 glow=mix(cold,vec3(.06,.48,.64),smoothstep(-.2,.72,-d.x));
-    vec3 c=vec3(.006,.011,.027)+cold*(.027+.085*lit);
-    c+=glow*(.08+.72*band)*lit*(.25+veil);
-    c+=vec3(.44,.66,.88)*pow(veil,4.)*band*(.12+.24*dust);
+    // Broad backlit gas, a grazing ionisation front and a nearer absorbing layer.
+    // Each uses a different scale and drift to keep the clouds from sliding as one sheet.
+    float ridge=d.y-.38*d.x-.43*d.z+.43+.49*(n-.5)+.21*(f-.5);
+    float band=exp(-4.3*abs(ridge));
+    float lit=smoothstep(.19,.84,n*.56+f*.44);
+    float veil=smoothstep(.28,.88,f+.36*(dust-.5));
     float shadow=mix(mist(q*1.6-.24),mist(alt*1.6-.24),mixSky);
-    c*=1.-.76*smoothstep(.54,.94,shadow+.23*(dust-.5))*band;
-    gl_FragColor=vec4(c,1.);
+    float grain=mix(mist(q*14.5+.22),mist(alt*14.5+.22),mixSky);
+    float cloud=shadow+.28*(dust-.5)+.105*(grain-.5);
+    float ion=exp(-23.*abs(cloud-.59))*(.45+.9*grain);
+    float knots=pow(clamp(veil*.74+grain*.26,0.,1.),4.);
+    vec3 cold=mix(vec3(.046,.26,.53),vec3(.31,.23,.52),smoothstep(.23,.75,mist(uv*.6+.67)));
+    vec3 glow=mix(cold,vec3(.04,.44,.58),smoothstep(-.18,.7,-d.x));
+    float amber=smoothstep(.51,.96,mix(mist(q*.91+.31),mist(alt*.91+.31),mixSky));
+    glow=mix(glow,vec3(.68,.34,.21),amber*.84);
+    vec3 c=vec3(.005,.012,.027)+cold*(.022+.057*lit);
+    c+=(glow*(.16+veil)+vec3(.36,.59,.76)*knots)*lit*(.16+1.26*band);
+    c+=mix(vec3(.34,.61,.74),vec3(.94,.54,.31),amber)*ion*lit*band*.55;
+    c*=exp(-2.35*smoothstep(.54,.92,cloud)*(.36+.64*band));
+    c+=vec3(.95,.58,.31)*exp(-9.*abs(ridge+.12))*knots*.31;
+    gl_FragColor=vec4(c/(1.+.88*c),1.);
   }`
 
 // Density waves move more slowly than the individual stars. Sample the
@@ -94,20 +103,27 @@ const arms = gas + `
     float a=3.*(theta-curve)+2.7*(w-.5)+1.8*(cloud-.5);
     float stream=.5+.5*cos(a+.51*sin(2.*theta+r*.15));
     float lace=.5+.5*cos(a*2.+5.4*w+4.*grain);
-    float density=(.17+pow(stream,2.1)*.83)*(.28+.72*lace);
-    float band=smoothstep(.25,.87,cloud+.32*(w-.5));
-    float dust=smoothstep(.3,.81,mist(u*2.7)+.24*(grain-.5));
-    float fall=1.-smoothstep(11.,24.,r+3.*(w-.5));
-    vec3 blue=mix(vec3(.14,.42,.79),vec3(.41,.29,.72),smoothstep(.2,.82,w));
-    vec3 hue=mix(vec3(1.,.55,.26),blue,smoothstep(1.3,8.4,r+3.*(w-.5)));
-    vec3 c=hue*density*(.07+band*.77);
-    c+=vec3(.62,.84,1.)*density*pow(band,3.)*.43;
-    c+=vec3(.86,.18,.28)*pow(density*grain,3.)*.74;
-    c+=vec3(1.,.59,.32)*(.28+.5*cloud)*exp(-.38*r);
-    c*=1.-.77*dust;
-    c+=vec3(1.,.81,.59)*.38*exp(-.68*r);
-    c+=vec3(.22,.38,.57)*density*pow(grain,4.)*.61;
-    gl_FragColor=vec4(c,fall*opacity);
+    float fine=mist(u*12.4+.37);
+    float foam=mist(u*26.+grain*.021);
+    float density=(.12+pow(stream,1.85)*.88)*(.38+.62*lace);
+    float band=smoothstep(.19,.89,cloud+.26*(w-.5));
+    float dust=mist(u*2.7)+.26*(grain-.5)+.09*(fine-.5);
+    float dark=smoothstep(.43,.89,dust);
+    float fall=1.-smoothstep(12.,24.,r+3.*(w-.5));
+    float filament=pow(clamp(.52*grain+.32*fine+.16*foam,0.,1.),3.);
+    float knots=pow(max(.0,stream*lace*band),2.);
+    vec3 blue=mix(vec3(.11,.44,.77),vec3(.46,.32,.68),smoothstep(.24,.8,w));
+    vec3 hue=mix(vec3(1.,.54,.25),blue,smoothstep(1.7,8.8,r+3.*(w-.5)));
+    vec3 c=hue*density*(.08+band*.89);
+    c+=vec3(.68,.84,1.)*(density*filament*1.18+knots*.42);
+    c+=vec3(.98,.22,.37)*knots*grain*1.24;
+    // Old, red stars form a thicker bulge inside the fine, blue spiral arms.
+    c+=vec3(1.,.5,.22)*(.42+.7*cloud)*exp(-.30*r);
+    c+=vec3(1.,.73,.48)*.94*exp(-.82*r);
+    c*=exp(-2.24*dark*(.55+.65*stream));
+    c+=vec3(.82,.61,.40)*exp(-38.*abs(dust-.50))*density*filament;
+    c+=vec3(.6,.82,1.)*knots*pow(foam,4.)*1.6;
+    gl_FragColor=vec4(c/(1.+.72*c),fall*opacity);
   }`
 
 const pointsVertex = `
@@ -127,13 +143,13 @@ const pointsVertex = `
       float c=cos(angle),s=sin(angle);
       p.xz=mat2(c,s,-s,c)*p.xz;
       gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-      light=spectrum.rgb*twinkle*opacity*(.08+.38*power);
-      size=(1.35+power*2.3)*pixel;
+      light=spectrum.rgb*twinkle*opacity*(.12+.65*power);
+      size=(1.5+power*2.2+9.*pow(power,24.))*pixel;
     #else
       vec3 v=mat3(viewMatrix)*p;
-      gl_Position=vec4(v.xy/lens,-v.z*.999,-v.z);
-      light=spectrum.rgb*twinkle*(.22+power*.95);
-      size=(1.6+3.6*power+7.*pow(power,10.))*pixel;
+      gl_Position=vec4(v.xy/lens+projectionMatrix[2].xy*v.z,-v.z*.99999,-v.z);
+      light=spectrum.rgb*twinkle*(.32+power*1.18);
+      size=(1.9+4.1*power+17.*pow(power,20.))*pixel;
     #endif
     gl_PointSize=size;
   }`
@@ -145,7 +161,9 @@ const pointsFragment = `
     float d=dot(q,q);
     float halo=exp(-d*4.8);
     float core=exp(-d*max(5.,size*2.));
-    gl_FragColor=vec4(light,core+.13*halo);
+    vec2 axis=abs(q);
+    float spike=exp(-65.*min(axis.x,axis.y)-3.8*max(axis.x,axis.y))*smoothstep(7.,21.,size);
+    gl_FragColor=vec4(light,core+.15*halo+.43*spike);
   }`
 
 function stars(scene, uniforms, random, disk) {
@@ -166,7 +184,7 @@ function stars(scene, uniforms, random, disk) {
     }
     const warm = random() < (disk && r < 5 ? 0.83 : 0.17)
     const b = random()
-    const brightness = random() ** 6
+    const brightness = random() ** 5
     spectra.push(warm ? 1 : .42 + .38 * b, .58 + .31 * b, warm ? .49 : 1, brightness)
   }
   const geometry = new T.BufferGeometry()
@@ -194,6 +212,7 @@ export function cosmos(scene, disk = false) {
     return seed / 4294967296
   }
   field ??= turbulence(random)
+  seed = disk ? 398531 : 739039
   const uniforms = {
     field: { value: field },
     lens: { value: new T.Vector2() },
@@ -208,7 +227,7 @@ export function cosmos(scene, disk = false) {
       uniform vec2 lens;
       varying vec3 ray;
       void main(){
-        ray=vec3(position.xy*lens,-1.)*mat3(viewMatrix);
+        ray=vec3((position.xy+projectionMatrix[2].xy)*lens,-1.)*mat3(viewMatrix);
         gl_Position=vec4(position.xy,1.,1.);
       }`,
     fragmentShader: nebula,
@@ -242,7 +261,7 @@ export function cosmos(scene, disk = false) {
     uniforms.lens.value.set(height * aspect, height)
     uniforms.sector.value = sector * 2.4
     uniforms.pixel.value = pixel
-    uniforms.opacity.value = T.MathUtils.clamp(1.13 - zoom * .23, .35, 1)
+    uniforms.opacity.value = T.MathUtils.clamp(1.14 - zoom * .24, .32, 1)
     if (!reduced.matches) uniforms.time.value += dt
   }
 }

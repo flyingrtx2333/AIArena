@@ -10,18 +10,24 @@ from games.starorbit.simulation.orders import diplomacy, issue
 from games.starorbit.simulation.world import Invalid, fleet
 
 
-def _outcome(s, c, destination):
+def _outcome(s, c, destination, src):
     x = s["stars"][destination]
     battle = next(
         (e for e in s["events"] if e["kind"] == "battle" and e["at"] == destination), {}
     )
-    losses = battle.get("lost", {})
+    losses = Counter(battle.get("lost", {}))
+    forces = Counter(battle.get("forces", {}))
+    for e in s["events"]:
+        if e.get("lane") == sorted([src, destination]) and c in e["participants"]:
+            losses.update(e["lost"])
+            landed = {t["id"] for t in battle.get("action", {}).get("tracks", ())}
+            forces.update(t["of"] for t in e["action"]["tracks"] if t["id"] not in landed)
     return {
         "owner": x["owner"],
         "linked": x["linked"],
         "lost": losses.get(c, 0),
         "other": sum(v for k, v in losses.items() if k != c),
-        "forces": battle.get("forces", {}),
+        "forces": dict(forces),
         "result": s["result"],
         "progress": {
             d: n["progress"] for d, n in s["nations"].items() if n.get("progress")
@@ -74,7 +80,15 @@ def variants(before, frame, c, index, destination, tactic=""):
             answers[seat] = {
                 "text": "\n".join(cabinet.canonical(x, seat) for x in lines)
             }
-    start, events, offers = brain.open_round(before, answers)
+    if "age" in before:
+        from games.starorbit.ai.sovereign import prepare
+
+        decisions = {d: t.get("simulated") or t["command"]["text"] for d, t in trace.items()
+                     if "command" in t or "simulated" in t}
+        start, _, events = prepare(before, decisions, {d: trace[d]["alert"] for d in decisions})
+        offers = {}
+    else:
+        start, events, offers = brain.open_round(before, answers)
     baseline = engine.resolve(start, orders, offers, events)
     if any(
         baseline[key] != after[key]
@@ -101,7 +115,7 @@ def variants(before, frame, c, index, destination, tactic=""):
         if _failures(s, c) - original_errors:
             # An unaffordable detour must not silently invalidate a later order.
             break
-        results.append(_outcome(s, c, destination))
+        results.append(_outcome(s, c, destination, src))
     if not results:
         raise ValueError("该航线受限或没有可调动的舰艇")
     return {
@@ -111,6 +125,6 @@ def variants(before, frame, c, index, destination, tactic=""):
         "tactic": tactic,
         "original_tactic": original_tactic,
         "count": amount,
-        "actual": _outcome(baseline, c, destination),
+        "actual": _outcome(baseline, c, destination, src),
         "variants": results,
     }

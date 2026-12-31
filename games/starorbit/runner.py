@@ -142,11 +142,12 @@ class StarOrbitManager(Supervisor):
             if action == "new" and body["config"].get("demo") is True:
                 from games.starorbit.tools import skirmish
 
-                mid = skirmish.create(self.archive, int(body["seed"]))
+                mid = skirmish.create(self.archive, int(body["seed"]), civilizations=body["config"].get("civilizations") is True)
             elif action == "new":
                 data = body["config"]
                 conf = {
                     "models": data["models"],
+                    "civilizations": data.get("civilizations", True) is True,
                     "style": style(data.get("style", "quality")),
                     "width": data.get("width", 6),
                     "parallel": data.get("parallel", 8),
@@ -254,17 +255,20 @@ class StarOrbitManager(Supervisor):
                 )
                 ensure_active()
 
+        self.ai.remaining = None
         self.ai.pace = 2000
         # Scope the default reply allowance to budgeted campaigns. An explicit
         # per-game setting, including provider default, still takes precedence.
         self.ai.budgeted_campaign = bool(
             match["config"].get("targetTokens") and s.get("ruleset", 1) >= 21
-            and cabinet.eligible(s, match["config"])
+            and ("age" in s or cabinet.eligible(s, match["config"]))
         )
         if match["config"].get("targetTokens") and s.get("deadline"):
             seats = sum(not n["dead"] for n in s["nations"].values())
             remaining = match["config"]["targetTokens"] - match["usage"]["tokens"]
             self.ai.pace = remaining // max(1, (s["deadline"] - s["turn"]) * seats)
+            if "age" in s:
+                self.ai.remaining = remaining
         self.ai.preflight = preflight
         self.ai.reserve = reserve
         self.ai.retry_wait = retry_wait
