@@ -104,14 +104,14 @@ enum FlagImpact: String {
   case place, shelter, capture, rebuff, clash, blast, mine, defuse
   var label: String {
     switch self {
-    case .place: "行军"
-    case .shelter: "入营"
-    case .capture: "攻克"
-    case .rebuff: "失利"
-    case .clash: "同归于尽"
-    case .blast: "爆炸"
-    case .mine: "触雷"
-    case .defuse: "排雷"
+    case .place: FlagText.outcome("行军")
+    case .shelter: FlagText.outcome("入营")
+    case .capture: FlagText.outcome("攻克")
+    case .rebuff: FlagText.outcome("失利")
+    case .clash: FlagText.outcome("同归于尽")
+    case .blast: FlagText.outcome("爆炸")
+    case .mine: FlagText.outcome("触雷")
+    case .defuse: FlagText.outcome("排雷")
     }
   }
 }
@@ -128,18 +128,21 @@ enum FlagVision {
   }
   static func rank(_ piece: String) -> String {
     switch piece.dropFirst() {
-    case "旗": "军旗"
-    case "?": "暗子"
-    default: String(piece.dropFirst())
+    case "旗": gameText("军旗")
+    case "?": gameText("暗子")
+    default: gameText(String(piece.dropFirst()))
     }
   }
   static func name(_ piece: String) -> String {
-    (FlagMap.names[String(piece.prefix(1))] ?? "") + rank(piece)
+    guard let army = FlagMap.names[String(piece.prefix(1))] else { return "" }
+    return army + tr("", " ") + rank(piece)
   }
   static func location(_ index: Int) -> String {
-    guard (0..<120).contains(index) else { return "中央" }
-    return ["南", "西", "北", "东"][index / 30]
-      + (FlagMap.camps.contains(index) ? "营" : FlagMap.bases.contains(index) ? "本部" : "阵")
+    guard (0..<120).contains(index) else { return tr("中央", "Center") }
+    let side = gameText(["南", "西", "北", "东"][index / 30])
+    if FlagMap.camps.contains(index) { return side + tr("营", " camp") }
+    if FlagMap.bases.contains(index) { return side + tr("本部", " HQ") }
+    return side + tr("阵", " field")
   }
 }
 
@@ -159,8 +162,8 @@ struct FlagMove {
   var highlight: String {
     let out = event["out"]
     return
-      (out.keys.map { (FlagMap.names[$0] ?? "") + out[$0].text }
-      + event["reveal"].strings.map { (FlagMap.names[$0] ?? "") + "亮旗" }).joined(separator: " · ")
+      (out.keys.map { FlagText.loss($0, out[$0].text) }
+      + event["reveal"].strings.map { FlagText.loss($0, "亮旗") }).joined(separator: " · ")
   }
 
   init?(before: Field, after: Field, viewer: String) {
@@ -203,8 +206,8 @@ struct FlagMove {
   var target: String { combat ? FlagVision.name(defender) : FlagVision.location(route.end) }
   var caption: String { "\(FlagVision.name(attacker)) → \(target)" }
   var verdict: String {
-    if takesFlag { return "夺旗" }
-    if impact == .blast { return "爆炸 · 同归于尽" }
+    if takesFlag { return FlagText.outcome("夺旗") }
+    if impact == .blast { return tr("爆炸 · 同归于尽", "Blast · Both lost") }
     return impact.label
   }
 }

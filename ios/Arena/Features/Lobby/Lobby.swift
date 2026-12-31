@@ -125,6 +125,7 @@ struct GameStage: View {
   let previewEnabled: Bool
   let showRanks: () -> Void
   let showHistory: () -> Void
+  let playInRoom: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduce
   private var game: Game { library.selection }
   private var row: Replay? { library.feature(game) }
@@ -152,6 +153,7 @@ struct GameStage: View {
           ? tr("节点 \(position)", "Node \(position)") : "\(position) / \(row.turns) \(game.unit)"
         return "#\(row.id) · \(progress)"
       }
+      if library.showingSamples && game != .tank { return tr("精选示例", "Featured sample") }
       return tr("完赛 #\(row.id)", "Match #\(row.id)")
     }
     return LobbyFallback(game).status
@@ -187,7 +189,7 @@ struct GameStage: View {
             Label(tr("新建对局", "New match"), systemImage: "plus.circle.fill")
               .font(.subheadline.bold()).foregroundStyle(Color.ice).frame(minHeight: 44)
           }.accessibilityIdentifier("owner-new")
-        } else if let count = library.hub.live?[game.id]?.matches, count > 0, !library.hubOffline {
+        } else if !library.showingSamples, let count = library.hub.live?[game.id]?.matches, count > 0, !library.hubOffline {
           Text(tr("\(count) 场", "\(count) matches")).font(.subheadline).foregroundStyle(Color.dim)
         }
       }.padding(.top, 4)
@@ -198,7 +200,7 @@ struct GameStage: View {
         Text(game == .mafia ? tr("6 / 8 / 12 人", "6 / 8 / 12 players") : game.info)
       }.font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1).minimumScaleFactor(0.76)
         .padding(.top, 6).padding(.bottom, 10)
-      HStack(spacing: 12) {
+      HStack(spacing: 8) {
         if !historyOnly {
           Button(action: showHistory) {
             Image(systemName: "clock.arrow.circlepath")
@@ -207,16 +209,20 @@ struct GameStage: View {
             .accessibilityLabel(tr("历史对局", "Match history")).accessibilityIdentifier("game-history")
         }
         Button(action: showRanks) {
-          Text(tr("查看战绩", "Stats")).frame(minHeight: 44).contentShape(Rectangle())
+          Image(systemName: "chart.bar.fill").frame(width: 40, height: 44).contentShape(Rectangle())
+            .accessibilityLabel(tr("查看战绩", "Stats"))
         }.accessibilityIdentifier("game-ranks")
-        if game.practice && (row != nil || live || game == .mystery) {
-          Button {
-            library.launch(game, practice: true)
-          } label: {
-            Text(tr("亲自上场", "Play")).foregroundStyle(Color.ice).frame(minHeight: 44)
-          }.accessibilityIdentifier("practice-" + game.id)
-        }
         Spacer(minLength: 0)
+        if game == .mafia || (game.practice && (row != nil || live || game == .mystery)) {
+          Button {
+            if game == .mafia { playInRoom() }
+            else { library.launch(game, practice: true) }
+          } label: {
+            Text(tr("亲自上场", "Play")).fontWeight(.bold).foregroundStyle(.black)
+              .padding(.horizontal, 9).frame(maxWidth: .infinity, minHeight: 46)
+              .background(Color.ice, in: RoundedRectangle(cornerRadius: 11))
+          }.accessibilityIdentifier(game == .mafia ? "play-mafia" : "practice-" + game.id)
+        }
         Button {
           if historyOnly { showHistory() }
           else { library.launch(game, replay: row, practice: LobbyFallback(game) == .practice && !live && row == nil) }
@@ -224,7 +230,7 @@ struct GameStage: View {
           HStack(spacing: 8) {
             Text(action)
             Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .medium))
-          }.fontWeight(.bold).fixedSize().foregroundStyle(.black).padding(.horizontal, 17).frame(
+          }.fontWeight(.bold).foregroundStyle(.black).padding(.horizontal, 13).frame(
             height: 46
           )
           .background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: 11))
@@ -275,7 +281,13 @@ private struct FilmPoster: View {
   var body: some View {
     ZStack {
       Color.panel
-      if let thumbnail = image ?? UIImage(named: item.cover + ".webp") {
+      if ArenaLanguage.isEnglish, let game = item.gameKind {
+        if let cover = UIImage(named: "film-en-" + item.id + ".webp") {
+          Image(uiImage: cover).resizable().scaledToFill()
+        } else {
+          Artwork(name: "stage-" + game.id)
+        }
+      } else if let thumbnail = image ?? UIImage(named: item.cover + ".webp") {
         Image(uiImage: thumbnail).resizable().scaledToFit()
       } else {
         Image(systemName: "play.rectangle").font(.title2).foregroundStyle(Color.dim)
@@ -284,7 +296,7 @@ private struct FilmPoster: View {
     .accessibilityHidden(true)
     .task(id: item.posterURL) {
       image = nil
-      guard let url = item.posterURL else { return }
+      guard !(ArenaLanguage.isEnglish && item.gameKind != nil), let url = item.posterURL else { return }
       var request = URLRequest(url: url)
       request.setValue(Hub.origin.absoluteString + "/", forHTTPHeaderField: "Referer")
       do {
@@ -312,13 +324,17 @@ struct MovieRow: View {
           .clipShape(RoundedRectangle(cornerRadius: 10))
           .frame(maxWidth: .infinity)
         VStack(alignment: .leading, spacing: 7) {
-          Text("\(item.game)  ·  \(item.episode)").font(.caption).foregroundStyle(Color.dim)
-          Text(item.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+          Text(item.seriesTitle).font(.caption).foregroundStyle(Color.dim)
+          Text(item.localizedTitle).font(.system(size: 15, weight: .semibold)).lineLimit(3)
             .minimumScaleFactor(0.8)
             .multilineTextAlignment(.leading)
           HStack(spacing: 7) {
             Image(systemName: "play.fill").font(.system(size: 9)).frame(width: 22, height: 22)
               .background(Color(white: 0.14), in: Circle())
+            if ArenaLanguage.isEnglish && item.captioned {
+              Image(systemName: "captions.bubble.fill").font(.caption).foregroundStyle(Color.ice)
+                .accessibilityLabel("English captions")
+            }
             Text(String(format: "%02d:%02d", item.duration / 60, item.duration % 60))
               .monospacedDigit().font(.caption).foregroundStyle(Color.dim)
           }
@@ -613,6 +629,7 @@ struct Lobby: View {
   @State private var ranking: Game?
   @State private var showingMember = false
   @State private var showingRooms = false
+  @State private var preferredRoom: Game?
   @State private var history: (game: Game, tab: HistoryDialog.Tab)?
   @State private var confirm = false
   @State private var clearOwner = ""
@@ -711,6 +728,9 @@ struct Lobby: View {
         }
       } showHistory: {
         history = (library.selection, .all)
+      } playInRoom: {
+        preferredRoom = .mafia
+        showingRooms = true
       }
       RoomEntry { showingRooms = true }
       Divider()
@@ -727,7 +747,7 @@ struct Lobby: View {
             Text(
               library.hubOffline
                 ? tr("离线 · 仅可浏览目录", "Offline · Catalog only")
-                : tr("全部 \(films.count) 部", "All \(films.count)")
+                : library.showingSamples ? tr("查看全部", "View all") : tr("全部 \(films.count) 部", "All \(films.count)")
             ).font(.caption)
             Image(systemName: "chevron.right").font(.caption.bold())
           }.foregroundStyle(.white).frame(minHeight: 35).contentShape(Rectangle())
@@ -753,7 +773,7 @@ struct Lobby: View {
           }.accessibilityIdentifier("recent-cups")
         }
       }.buttonStyle(.plain)
-      let recent = MatchFeed.combine(Array(library.allReplays.prefix(8)), cups: library.tankCups) { $0 }
+      let recent = MatchFeed.discover(library.allReplays, cups: library.tankCups, selected: library.selection)
       ReplayList(library: library, rows: Array(recent.prefix(8))).padding(.top, -12)
     }
   }
@@ -1047,9 +1067,9 @@ struct Lobby: View {
           }
       }.presentationBackground(Color.ink).tint(.ice)
     }
-    .fullScreenCover(isPresented: $showingRooms) {
+    .fullScreenCover(isPresented: $showingRooms, onDismiss: { preferredRoom = nil }) {
       NavigationStack {
-        RoomPanel(library: library)
+        RoomPanel(library: library, preferredGame: preferredRoom)
       }
       .preferredColorScheme(.dark)
       .tint(.ice)
@@ -1211,6 +1231,9 @@ private struct ReplayOptions {
       includes(.tank, cup.created) && cup.matches(query)
         && (status.isEmpty || cup.state == status)
         && (model.isEmpty || cup.players?.contains(model) == true)
+    }
+    if query.isEmpty && game == nil && labels.isEmpty {
+      return MatchFeed.discover(games, cups: cups, selected: library.selection)
     }
     return MatchFeed.combine(games, cups: cups) { $0 }
   }

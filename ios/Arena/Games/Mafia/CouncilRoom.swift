@@ -51,7 +51,7 @@ struct CouncilRoom: View {
     "seer": "预言家",
     "witch": "女巫",
     "hunter": "猎人",
-    "fool": "白痴",
+    "fool": "愚者",
   ]
 
   private static let roleHints: [String: String] = [
@@ -65,6 +65,7 @@ struct CouncilRoom: View {
 
   private func seatLabel(_ key: String) -> String {
     let pos = seats[key]["position"].text
+    if let number = Int(pos.prefix(while: \.isNumber)) { return CouncilText.seat(number) }
     return pos.isEmpty ? key : gameText(pos)
   }
 
@@ -84,7 +85,7 @@ struct CouncilRoom: View {
     let wolves = lineup["wolves"].int
     let villagers = lineup["villagers"].int
     let specials = lineup["specials"].strings
-    let counts = "\(wolves) " + tr("狼", "W") + " · \(villagers) " + tr("民", "V") + " · \(specials.count) " + tr("神", "S")
+    let counts = CouncilText.lineup(wolves: wolves, villagers: villagers, specials: specials.count)
     let specialText = specials.map { gameText(Self.specialNames[$0] ?? $0) }.joined(separator: " · ")
     return (counts, specialText)
   }
@@ -114,16 +115,9 @@ struct CouncilRoom: View {
       if lastPhaseKey != phaseKey {
         lastPhaseKey = phaseKey
         lastLogCount = 0
-        let lineup = lineupSummary()
         director.playLive(
           [
-            CouncilBeat(
-              .phase,
-              tr("真人 VS AI", "Human VS AI"),
-              day: 1,
-              night: true,
-              text: lineup.counts
-            )
+            CouncilBeat(.phase, "选人", day: 0)
           ],
           still: true
         )
@@ -260,7 +254,7 @@ struct CouncilRoom: View {
         .frame(width: min(88, height * 0.79), height: min(110, height)).clipped()
       VStack(alignment: .leading, spacing: 4) {
         Text(member.name).font(.subheadline.bold()).foregroundStyle(Color.sand).lineLimit(1)
-        Text(gameText(line)).font(.subheadline).foregroundStyle(.white.opacity(0.9))
+        Text(line).font(.subheadline).foregroundStyle(.white.opacity(0.9))
           .lineLimit(height >= 100 ? 3 : 2)
       }
       Spacer(minLength: 0)
@@ -339,7 +333,7 @@ struct CouncilRoom: View {
         Button(action: onRefresh) {
           HStack(spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-            Text(error + (disconnected ? tr(" · 重试", " · Retry") : ""))
+            Text(gameText(error) + (disconnected ? tr(" · 重试", " · Retry") : ""))
               .lineLimit(2)
           }
           .font(.footnote.weight(.semibold))
@@ -382,6 +376,9 @@ struct CouncilRoom: View {
         offers: room["offers"], pro: room["credit"]["pro"].flag,
         canSwap: canEditLobby,
         canApplyAll: canEditLobby && room["models"].keys.count > 1,
+        onMix: room["canMixModels"].flag ? {
+          onAction("mix_models", ["seat": key])
+        } : nil,
         onPick: { modelKey, applyAll in
           onAction("model", ["seat": key, "model": modelKey, "all": applyAll])
         },
@@ -469,7 +466,7 @@ struct CouncilRoom: View {
           .overlay(Circle().stroke(.white.opacity(0.24), lineWidth: 1))
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(tr("房间大厅", "Rooms hall"))
+      .accessibilityLabel(tr("房间大厅", "Rooms"))
 
       RoomPeopleButton()
 
@@ -748,7 +745,7 @@ struct CouncilRoom: View {
           let invalid = host && aiSeatInvalid(key)
           let subtitle: String = {
             if p["reserved"].flag {
-              return p["byCode"].flag ? tr("等待房号加入", "Waiting for code") : tr("等待好友加入", "Waiting for invite")
+              return p["byCode"].flag ? tr("等待房号加入", "Open by code") : tr("等待好友加入", "Invite pending")
             }
             if p["human"].flag {
               if p["host"].flag { return tr("房主", "Host") }
@@ -756,12 +753,12 @@ struct CouncilRoom: View {
             }
             let offer = room["offers"][room["models"][key].text]
             if offer.exists { return (offer["pro"].flag ? "Pro · " : "") + ArenaCredits.offerLabel(offer) }
-            return p["detail"].text.isEmpty ? (invalid ? tr("请先选择模型", "Select a model") : "AI") : p["detail"].text
+            return p["detail"].text.isEmpty ? (invalid ? tr("请先选择模型", "Select a model") : "AI") : gameText(p["detail"].text)
           }()
 
           HStack(spacing: 9) {
             Text(seatLabel(key))
-              .font(.system(size: 12, weight: .bold))
+              .font(.system(size: 12, weight: .bold)).lineLimit(1).minimumScaleFactor(0.72)
               .foregroundStyle(key == me ? Color.ice : Color.sand.opacity(0.85))
               .frame(width: 36, alignment: .leading)
 
@@ -770,7 +767,7 @@ struct CouncilRoom: View {
                 faces.face(key, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(spacing: 4) {
-                    Text(p["reserved"].flag ? tr("真人", "Player") : p["name"].text)
+                    Text(p["reserved"].flag ? tr("真人", "Player") : Cast.roomName(p))
                       .font(.system(size: 13, weight: .semibold))
                       .foregroundStyle(.white)
                       .lineLimit(1)
@@ -846,7 +843,7 @@ struct CouncilRoom: View {
 
       VStack(alignment: .leading, spacing: 3) {
         Toggle(
-          tr("自由插话", "Free interruptions"),
+          tr("自由插话", "Allow interruptions"),
           isOn: Binding(
             get: { room["free_interruption"].flag },
             set: { onAction("free_interruption", ["enabled": $0]) }
@@ -857,7 +854,7 @@ struct CouncilRoom: View {
         Text(
           tr(
             "关闭时按顺序发言，AI 仍会旁听并更新判断",
-            "When off, turns stay ordered and AI still listens and updates its assessment."
+            "When off, players take turns. AI still listens between turns."
           )
         )
         .font(.caption)
@@ -876,7 +873,7 @@ struct CouncilRoom: View {
               : humanWaiting
                 ? tr("等待好友准备", "Waiting for ready")
                 : tr("开始游戏", "Start game")
-        FlagGoldButton(
+        RoomStartButton(room: room,
           title: ArenaCredits.start(label, room),
           minHeight: 48,
           fontSize: 16,
@@ -1000,7 +997,7 @@ struct CouncilRoom: View {
       if limit > 0 {
         Image(systemName: "mic.fill").foregroundStyle(Color.sand).accessibilityHidden(true)
       }
-      Text(gameText(prompt["title"].text)).font(.subheadline.bold()).foregroundStyle(.white)
+      Text(CouncilText.prompt(prompt["title"].text, seats: seats, saveTarget: prompt["saveTarget"].text)).font(.subheadline.bold()).foregroundStyle(.white)
       Spacer(minLength: 0)
       if prompt["listenMs"].exists {
         let seconds = (prompt["listenMs"].int + 999) / 1000
@@ -1010,7 +1007,7 @@ struct CouncilRoom: View {
       if limit > 0 { RoomSpeechCounter(message: message) }
     }
     if !prompt["hint"].text.isEmpty {
-      Text(gameText(prompt["hint"].text)).font(.caption).foregroundStyle(Color(rgb: 0xc4d5f2))
+      Text(CouncilText.prompt(prompt["hint"].text, seats: seats)).font(.caption).foregroundStyle(Color(rgb: 0xc4d5f2))
     }
     if limit > 0 && state["phase"].text == "day_speech" && !prompt["text"].text.isEmpty
       && speech.isEmpty && !nightDraft.isEmpty {
@@ -1052,11 +1049,13 @@ struct CouncilRoom: View {
 
   private func actionButton(_ option: String, message: RoomSpeech, inline: Bool = false) -> some View {
     let choice = prompt["choices"][option].text
+    let label = CouncilText.prompt(choice, seats: seats, option: option, saveTarget: prompt["saveTarget"].text)
     let disabled = busy || !message.canSend(required: prompt["required"].flag)
     return Button {
       onAct(option, message.line)
     } label: {
-      Text(choice.isEmpty ? tr("确认", "Confirm") : gameText(choice))
+      Text(choice.isEmpty ? tr("确认", "Confirm") : label)
+        .lineLimit(2).minimumScaleFactor(0.76).multilineTextAlignment(.center)
         .font(.subheadline.bold()).foregroundStyle(Color(rgb: disabled ? 0xb4bdd0 : 0x2c2010))
         .padding(.horizontal, 12)
         .frame(minWidth: 80, maxWidth: inline ? 116 : .infinity, minHeight: 44)
@@ -1087,7 +1086,7 @@ struct CouncilRoom: View {
           Text(
             room["pause_reason"].text.isEmpty
               ? tr("已暂停", "Paused")
-              : room["pause_reason"].text
+              : gameText(room["pause_reason"].text)
           )
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(Color.sand)
@@ -1179,7 +1178,7 @@ struct CouncilRoom: View {
               ForEach(entries.indices.reversed(), id: \.self) { i in
                 let event = entries[i]
                 let s = event["seat"].text
-                let name = seats[s]["name"].text
+                let name = scene.name(s)
                 let secret = event["secret"].flag
                 let tag: String = {
                   let kind = event["type"].text
@@ -1211,7 +1210,7 @@ struct CouncilRoom: View {
                         }
                       }
                     }
-                    Text(gameText(event["text"].text))
+                    ArenaOriginalText(scene.entry(event))
                       .font(.system(size: 13))
                       .foregroundStyle(.white.opacity(0.92))
                   }
@@ -1241,7 +1240,7 @@ struct CouncilRoom: View {
                   faces.face(key, size: 32)
                   VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                      Text(seatLabel(key) + " · " + p["name"].text)
+                      Text(seatLabel(key) + " · " + Cast.roomName(p))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                       if key == me {

@@ -1,4 +1,5 @@
 import AuthenticationServices
+import Observation
 import SwiftUI
 
 struct PlayerFace: View {
@@ -66,8 +67,8 @@ struct MemberCard: View {
         }
         VStack(alignment: .leading, spacing: 7) {
           HStack(spacing: 6) {
-            Text(account.signedIn ? account.profile["name"].text : tr("登录 / 注册", "Sign in / Join"))
-              .font(.title3.bold()).lineLimit(account.signedIn || typeSize.isAccessibilitySize ? 2 : 1)
+            Text(account.signedIn ? account.profile["name"].text : tr("登录 / 注册", "Sign in / Sign up"))
+              .font(.title3.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
               .minimumScaleFactor(0.85)
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.ice)
           }
@@ -82,9 +83,11 @@ struct MemberCard: View {
               systemImage: account.syncing ? "arrow.triangle.2.circlepath" : "checkmark.icloud"
             ).font(.subheadline).foregroundStyle(Color.ice)
           } else {
-            Text(tr("Apple 账户 · 账号密码", "Apple · Password"))
-              .font(.footnote).foregroundStyle(.white.opacity(0.78))
-              .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
+            ViewThatFits(in: .horizontal) {
+              Text(tr("Apple · 邮箱验证码 · 密码", "Apple · Email code · Password")).fixedSize()
+              Text(tr("Apple · 邮箱", "Apple · Email"))
+            }
+            .font(.footnote).foregroundStyle(.white.opacity(0.78))
           }
         }
         Spacer(minLength: 0)
@@ -108,6 +111,11 @@ struct MemberCard: View {
   }
 }
 
+// Mail limits are per address across all purposes. Never share the code itself.
+@Observable final class EmailCodeCooldown {
+  fileprivate var deadlines: [String: Date] = [:]
+}
+
 struct LoginDraft {
   var identifier = "" {
     didSet {
@@ -115,7 +123,11 @@ struct LoginDraft {
     }
   }
   var code = ""
-  private var deadlines: [String: Date] = [:]
+  private let cooldowns: EmailCodeCooldown
+
+  init(cooldowns: EmailCodeCooldown = EmailCodeCooldown()) {
+    self.cooldowns = cooldowns
+  }
 
   private static func normalized(_ value: String) -> String {
     value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -132,11 +144,12 @@ struct LoginDraft {
   var canSignIn: Bool {
     validEmail && code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) }
   }
-  var resend: Date { deadlines[email] ?? .distantPast }
+  var resend: Date { cooldowns.deadlines[email] ?? .distantPast }
 
   mutating func cooldown(for address: String, retry: TimeInterval, now: Date = .now) {
     guard retry > 0 else { return }
-    deadlines[Self.normalized(address)] = now.addingTimeInterval(retry)
+    cooldowns.deadlines = cooldowns.deadlines.filter { $0.value > now }
+    cooldowns.deadlines[Self.normalized(address)] = now.addingTimeInterval(retry)
   }
 
   mutating func sent(to address: String, retry: TimeInterval, now: Date = .now) {
@@ -195,7 +208,7 @@ struct MemberPanel: View {
   private var account: PlayerAccount { library.account }
   @State private var busy = false
   @State private var preparingAppleLogin = false
-  @State private var draft = LoginDraft()
+  @State private var draft: LoginDraft
   @State private var useCode = false
   private enum LoginField { case identifier, password, code }
   @FocusState private var loginField: LoginField?
@@ -204,7 +217,7 @@ struct MemberPanel: View {
   @State private var setupPassword = false
   @State private var savedPasswordFor = ""
   @State private var beforeDeletion = false
-  @State private var verification = LoginDraft()
+  @State private var verification: LoginDraft
   @State private var edits = ProfileDraft()
   @State private var error = ""
   @State private var info = ""
@@ -213,6 +226,12 @@ struct MemberPanel: View {
   @State private var deleting = false
   @State private var confirm = false
   @State private var authorizedAt = Date.distantPast
+  init(library: Library) {
+    self.library = library
+    _draft = State(initialValue: LoginDraft(cooldowns: library.account.emailCooldown))
+    _verification = State(initialValue: LoginDraft(cooldowns: library.account.emailCooldown))
+  }
+
   private let avatars = [
     "deepseek", "qwen", "kimi", "zhipu", "gemini", "doubao", "openai", "claude",
     "minimax", "grok", "hunyuan", "nvidia", "baichuan", "cohere", "mistral", "meta", "stepfun", "mimo", "solar", "inkling",
@@ -232,10 +251,7 @@ struct MemberPanel: View {
   }
   private func openPasswordSetup(beforeDeletion: Bool) {
     password = ""
-    if verification.email != account.profile["email"].text {
-      verification = LoginDraft()
-      verification.identifier = account.profile["email"].text
-    }
+    verification.identifier = account.profile["email"].text
     self.beforeDeletion = beforeDeletion
     setupPassword = true
   }
@@ -313,7 +329,7 @@ struct MemberPanel: View {
   }
   private func loginMethod(code: Bool) -> some View {
     let selected = useCode == code
-    let title = code ? tr("验证码登录 / 注册", "Email code") : tr("密码 / 站主登录", "Password")
+    let title = code ? tr("验证码登录 / 注册", "Sign up / Email code") : tr("密码 / 站主登录", "Password")
     return Button {
       guard !selected else { return }
       if loginField != nil { loginField = .identifier }
@@ -329,6 +345,7 @@ struct MemberPanel: View {
         .background(selected ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
         .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityIdentifier(code ? tr("验证码登录 / 注册", "Email code") : title)
   }
 
   private var sendCode: some View {
@@ -342,6 +359,8 @@ struct MemberPanel: View {
           do {
             let data = try await account.post("member/code", ["email": address, "purpose": "login"])
             draft.sent(to: address, retry: data["retry"].double)
+            loginField = .code
+            info = tr("验证码已发送，5 分钟内有效", "Code sent. It expires in 5 minutes.")
           } catch let error as MemberError {
             draft.cooldown(for: address, retry: error.retryAfter)
             throw error
@@ -413,6 +432,10 @@ struct MemberPanel: View {
         loginMethod(code: true)
       }.padding(3).plate(14)
       loginInputs
+      if useCode && !compactLogin {
+        Text(tr("首次验证邮箱会自动注册账号。", "Verifying a new email creates an account."))
+          .font(.footnote).foregroundStyle(Color.dim)
+      }
       Button {
         loginField = nil
         work {
@@ -429,7 +452,7 @@ struct MemberPanel: View {
           try await refresh()
         }
       } label: {
-        Text(useCode ? tr("登录 / 注册", "Sign in / Join") : tr("登录", "Sign in"))
+        Text(useCode ? tr("登录 / 注册", "Sign in / Sign up") : tr("登录", "Sign in"))
       }
       .buttonStyle(FormSubmitStyle()).disabled(!ready).accessibilityIdentifier("member-submit")
     }
@@ -630,7 +653,7 @@ struct MemberPanel: View {
       .navigationTitle(
         deleting
           ? tr("注销账号", "Delete account")
-          : account.signedIn ? tr("个人中心", "Profile") : tr("登录 / 注册", "Sign in / Join")
+          : account.signedIn ? tr("个人中心", "Profile") : tr("登录 / 注册", "Sign in / Sign up")
       )
       .navigationBarTitleDisplayMode(.inline)
       .sheet(isPresented: $setupPassword, onDismiss: {

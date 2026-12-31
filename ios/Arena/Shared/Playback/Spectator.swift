@@ -39,12 +39,18 @@ import Observation
   var error: Bool { failure != nil }
   var ready: Bool { state["turn"].exists }
   var practice: Bool { route.practice }
+  var activeFlagPractice: Bool {
+    game == .junqi && practice && ready && !setup && state["result"].text.isEmpty
+  }
   var nodes: [CouncilNode] = []
   var journal: [Field] = []
   var reveal = true
   let director = CouncilDirector()
   let councilAudio = CouncilAudio()
   private var councilSingle = false
+  // A public view can project a private node onto an earlier visible one.
+  // Keep the full timeline position until the viewer actually moves.
+  private var projectedCouncilPosition: Int?
   var seed = Int.random(in: 1...999999)
   var setup = false
   var legal = Field()
@@ -244,7 +250,8 @@ import Observation
     ]
     return labels.first { raw.lowercased().hasPrefix($0.key) }?.value ?? Hub.label(raw)
   }
-  init(_ route: StageRoute, _ library: Library) {
+  init(_ route: StageRoute, _ library: Library, frames: [Field] = []) {
+    demo = frames
     self.route = route
     self.library = library
     game = route.game ?? .tank
@@ -325,13 +332,16 @@ import Observation
       } else {
         throw ArenaError.missing
       }
-      let start =
-        ready
-        ? position
-        : live
-          ? last : route.paused ? min(last, route.start) : route.start >= last ? 0 : route.start
+      let publicStart = game == .mafia && !reveal && !live && !ready
+      let end = publicStart ? fullCouncil.count - 1 : last
+      let start = ready ? position : live ? last :
+        route.paused ? min(end, route.start) : route.start >= end ? 0 : route.start
       playing = !suspended && !route.paused && (start == 0 || live || game == .mafia || roundGame)
-      try await display(start)
+      if publicStart {
+        try await display(publicIndex(for: start), projected: start)
+      } else {
+        try await display(start, projected: ready ? projectedCouncilPosition : nil)
+      }
     }
   }
   private func refreshLive() async throws {
@@ -397,7 +407,7 @@ import Observation
   private func council() async throws {
     guard let match, (0...5000).contains(match.turns) else { throw ArenaError.invalid }
     let end = try await fetch(match.turns)
-    journal = end["state"]["log"].rows
+    journal = ReplaySubtitles.display(end["state"]["log"].rows, for: match)
     nodes = CouncilNode.timeline(journal, match.turns, reveal: reveal)
     last = nodes.count - 1
     if !live {
@@ -406,31 +416,43 @@ import Observation
         end: reveal ? last : CouncilNode.timeline(journal, match.turns, reveal: true).count - 1)
     }
   }
+  private var fullCouncil: [CouncilNode] {
+    CouncilNode.timeline(journal, match?.turns ?? 0, reveal: true)
+  }
+  private func publicIndex(for original: Int) -> Int {
+    let full = fullCouncil
+    guard full.indices.contains(original) else { return 0 }
+    let old = full[original]
+    return nodes.lastIndex { n in
+      n.turn < old.turn || (n.turn == old.turn && (n.line ?? Int.max) <= (old.line ?? Int.max))
+    } ?? 0
+  }
   var canonicalPosition: Int {
-    guard game == .mafia, !reveal, let match, nodes.indices.contains(position) else {
-      return position
-    }
-    return CouncilNode.timeline(journal, match.turns, reveal: true).firstIndex {
+    guard game == .mafia, !reveal, nodes.indices.contains(position) else { return position }
+    if let projectedCouncilPosition { return projectedCouncilPosition }
+    return fullCouncil.firstIndex {
       $0.line == node.line && $0.turn == node.turn
     } ?? position
   }
   func flipPerspective() {
-    let old = node
+    guard game == .mafia, !busy else { return }
+    let original = canonicalPosition
     playing = false
+    councilSingle = false
     director.clear()
     reveal.toggle()
     nodes = CouncilNode.timeline(journal, match?.turns ?? 0, reveal: reveal)
     last = nodes.count - 1
-    let newIndex =
-      nodes.lastIndex { n in
-        n.turn < old.turn || (n.turn == old.turn && (n.line ?? Int.max) <= (old.line ?? Int.max))
-      } ?? 0
-    seek(newIndex)
+    let target = reveal ? original : publicIndex(for: original)
+    run { [self] in
+      try await display(target, projected: reveal ? nil : original, save: false)
+    }
   }
-  private func display(_ index: Int) async throws {
+  private func display(_ index: Int, projected: Int? = nil, save: Bool = true) async throws {
     let i = min(last, max(0, index))
     let t = nodes.indices.contains(i) ? nodes[i].turn - (nodes[i].line == nil ? 0 : 1) : i
     let newFrame = try await fetch(t)
+    try Task.checkCancellation()
     if game == .mafia {
       let turn = nodes[i].turn
       let before = t == max(turn - 1, 0) ? newFrame : try await fetch(turn - 1)
@@ -479,7 +501,8 @@ import Observation
     }
     frame = newFrame
     position = i
-    if let match { library.save(match, turn: canonicalPosition) }
+    projectedCouncilPosition = projected
+    if save, let match { library.save(match, turn: canonicalPosition) }
 
   }
   func seek(_ index: Int, play: Bool = false) {

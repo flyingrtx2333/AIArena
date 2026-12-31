@@ -428,6 +428,7 @@ final class ArcadeTests: XCTestCase {
       review.tap()
       XCTAssertTrue(app.staticTexts["本轮回看"].waitForExistence(timeout: 5))
       XCTAssertTrue(review.waitForExistence(timeout: 26))
+      XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: 8))
       XCTAssertEqual(app.staticTexts["flags-action"].label, last)
     } else if game == "tycoon" {
       let roll = app.buttons["bay-roll"]
@@ -473,7 +474,22 @@ final class ArcadeTests: XCTestCase {
       }
     }
     XCTAssertFalse(app.webViews.firstMatch.exists)
-    app.buttons["stage-close"].tap()
+    let close = app.buttons["stage-close"]
+    XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    close.tap()
+    if button == "practice-junqi" {
+      let keepPlaying = app.alerts.buttons["flags-cancel-exit"].firstMatch
+      XCTAssertTrue(keepPlaying.waitForExistence(timeout: 10))
+      capture("FlagsConfirmExit")
+      keepPlaying.tap()
+      XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8))
+      XCTAssertTrue(app.buttons["flags-round"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+      close.tap()
+      let leave = app.alerts.buttons["flags-confirm-exit"].firstMatch
+      XCTAssertTrue(leave.waitForExistence(timeout: 10))
+      leave.tap()
+      XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+    }
     XCTAssertTrue(
       app.buttons[button.hasPrefix("film") ? button : "featured"].waitForExistence(timeout: 8))
   }
@@ -949,8 +965,21 @@ final class ArcadeTests: XCTestCase {
     (practice.exists ? practice : app.buttons["featured"]).tap()
     XCTAssertTrue(app.buttons["flags-start"].waitForExistence(timeout: 25))
     XCTAssertEqual(app.buttons["flags-start"].label, "Deploy")
+    let tile = app.buttons["station-0"]
+    XCTAssertTrue(tile.label.hasPrefix("South "))
+    tile.tap()
+    let selection = app.staticTexts.matching(
+      NSPredicate(format: "identifier == 'flags-detail' AND label CONTAINS 'selected'"))
+    XCTAssertTrue(selection.firstMatch.waitForExistence(timeout: 4))
     capture("EnglishPractice")
+    app.buttons["More actions"].tap()
+    app.buttons["Rules"].tap()
+    XCTAssertTrue(app.staticTexts["Teams and victory"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons["Close"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["stage-close"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["stage-close"].tap()
+    // Until deployment, leaving does not discard a running game.
+    XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 6))
     app.tabBars.buttons["Library"].tap()
     XCTAssertTrue(app.switches["Game sounds"].firstMatch.waitForExistence(timeout: 8))
     capture("EnglishLibrary")

@@ -93,7 +93,7 @@ extension CouncilScene.Member {
   @MainActor @ViewBuilder func portrait(
     index: Int, cue: StageCue, playing: Bool, speed: Double
   ) -> some View {
-    if human || reserved {
+    if human || reserved || actor == "unassigned" {
       GeometryReader { geo in
         face(size: min(geo.size.width, geo.size.height) * 0.94)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -199,7 +199,7 @@ struct CouncilStage: View {
                 Color.clear.frame(
                   width: max(44, shot.size * d / 1000), height: max(44, shot.size * d / 830)
                 ).contentShape(Rectangle())
-              }.accessibilityLabel(member.name + " " + member.role).accessibilityIdentifier(
+              }.accessibilityLabel(member.name + " " + gameText(member.role)).accessibilityIdentifier(
                 "seat-" + member.id
               )
               .position(x: w / 2 + (pos.x - 500) * d / 1000, y: h / 2 + (pos.y - 500) * d / 1000)
@@ -227,18 +227,21 @@ struct CouncilStage: View {
                 ? "黑夜行动"
                 : scene.beat.kind == .dawn || scene.beat.kind == .speech ? "白天发言" : scene.beat.title
               Image(
-                systemName: voting
+                systemName: scene.waiting ? "person.2" : voting
                   ? "checkmark.seal" : daylight ? "sun.max.fill" : "moon.stars.fill"
               ).foregroundStyle(shot.tint)
-              Text("第 \(scene.beat.day) \(daylight ? "天":"夜") · \(phase)").lineLimit(1)
+              Text(scene.waiting ? scene.heading
+                : CouncilText.round(scene.beat.day, night: !daylight) + " · " + gameText(phase)).lineLimit(1)
                 .minimumScaleFactor(0.68)
                 .foregroundStyle(shot.tint).accessibilityLabel(scene.heading)
                 .accessibilityIdentifier("council-phase")
               Spacer()
-              Label(
-                "\(scene.people.filter(\.alive).count) / \(scene.people.count)",
-                systemImage: "person.2"
-              ).fixedSize()
+              if !scene.waiting {
+                Label(
+                  "\(scene.people.filter(\.alive).count) / \(scene.people.count)",
+                  systemImage: "person.2"
+                ).fixedSize()
+              }
               if director.stillFrame || !scene.beat.transition {
                 Color.clear.frame(
                   width: scene.people.allSatisfy { !$0.role.isEmpty } && scene.beat.kind != .finish
@@ -376,6 +379,12 @@ extension CouncilShot {
     discLayer.stroke(
       disc(center, 220), with: .color(Color.sand.opacity(0.24)),
       style: StrokeStyle(lineWidth: 16, dash: [1.5, 15.7]))
+    if scene.waiting {
+      ctx.draw(Image(systemName: "person.2"), in: CGRect(x: 469, y: center.y - 102, width: 62, height: 46))
+      label(&ctx, tr("选人", "Lineup"), center, 46, .sand)
+      label(&ctx, scene.composition, center.moved(0, 60), 33, .dim)
+      return
+    }
     if scene.thinkingSeat != nil {
       // Keep the inner ring clear for the timer, including the lower seats.
       label(&ctx, "白天发言", center.moved(0, -26), 36, .sand)
@@ -398,7 +407,7 @@ extension CouncilShot {
         Image(systemName: icon), in: CGRect(x: 475, y: center.y - 136, width: 50, height: 50))
       label(&ctx, header, center.moved(0, -55), 27, tint)
       label(&ctx, text, center.moved(0, 3), text.count > 6 ? 35 : 45, .sand)
-      let line = beat.kind == .finish && scene.landed ? beat.text : scene.composition
+      let line = beat.kind == .finish && scene.landed ? gameText(beat.text) : scene.composition
       label(&ctx, line, center.moved(0, 68), 28, .dim)
     } else if beat.kind == .speech || beat.kind == .farewell {
       let wave = beat.kind == .farewell ? "遗言" : beat.title
@@ -482,7 +491,7 @@ extension CouncilShot {
     let point = pos.moved(0, size * 0.51)
     let name = (m.sheriff ? "♛ " : "") + m.name
     let fs = min(size * 0.221, 33.0)
-    let caption = m.role
+    let caption = gameText(m.role)
     if !m.alive && !speaker {
       pill(&c, m.cause, pos.moved(size * 0.43, 0), fs * 0.82, Color(rgb: 0xff928c))
     }
@@ -551,7 +560,7 @@ extension CouncilShot {
     let verdict = beat.kind == .speech ? (beat.target.isEmpty ? "发言中" : beat.outcome) : scene.result
     if !verdict.isEmpty {
       pill(
-        &ctx, verdict, CGPoint(x: 756, y: 710), 46, verdict == "狼人" ? Color(rgb: 0xff968e) : tint)
+        &ctx, verdict, CGPoint(x: 756, y: 710), 46, beat.outcome == "狼人" ? Color(rgb: 0xff968e) : tint)
     }
   }
 }

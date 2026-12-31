@@ -34,11 +34,17 @@ extension CouncilShot {
       style: StrokeStyle(lineWidth: width, lineCap: .round))
   }
   func label(
-    _ c: inout GraphicsContext, _ s: String, _ point: CGPoint, _ size: Double, _ color: Color
+    _ c: inout GraphicsContext, _ s: String, _ point: CGPoint, _ size: Double, _ color: Color,
+    verbatim: Bool = false
   ) {
-    let text = Text(gameText(s)).font(.system(size: size, weight: .bold))
-    c.draw(text.foregroundColor(.black.opacity(0.78)), at: point.moved(0, 3))
-    c.draw(text.foregroundColor(color), at: point)
+    let text = Text(verbatim: verbatim ? s : gameText(s)).font(.system(size: size, weight: .bold))
+    let width = c.resolve(text).measure(in: CGSize(width: 4000, height: 160)).width
+    let scale = min(1, 398 / max(1, width))
+    var fitted = c
+    fitted.translateBy(x: point.x, y: point.y)
+    fitted.scaleBy(x: scale, y: scale)
+    fitted.draw(text.foregroundColor(.black.opacity(0.78)), at: CGPoint(x: 0, y: 3))
+    fitted.draw(text.foregroundColor(color), at: CGPoint.zero)
   }
   func pill(_ c: inout GraphicsContext, _ s: String, _ at: CGPoint, _ size: Double, _ color: Color)
   {
@@ -191,7 +197,7 @@ extension CouncilShot {
           kind.ballot && !target.isEmpty
           ? subject + " → " + target
           : [target, scene.result].filter { !$0.isEmpty }.joined(separator: " · ")
-        label(&ctx, value, center.moved(0, 70), value.count > 13 ? 23 : 28, tint)
+        label(&ctx, value, center.moved(0, 70), value.count > 13 ? 23 : 28, tint, verbatim: true)
       }
     }
     if scene.landed && kind != .speech && kind != .proposal && !(kind == .dawn && hitTime > 0.28) {

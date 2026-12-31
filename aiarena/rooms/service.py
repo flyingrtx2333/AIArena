@@ -240,6 +240,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
             data["invites"] = room.get("invites", {}).copy()
             data["sizes"] = game.sizes
             data["canManageModels"] = can_manage
+            if offered and len(models) > 1:
+                data["canMixModels"] = sum(not pricing.premium(k) for k in offered) >= 2
             host = os.environ.get("ORBIT_PUBLIC_HOST")
             if host:
                 data["origin"] = "https://" + host
@@ -1253,6 +1255,16 @@ class Rooms:
         elif action == "remove" and target in members and target != host:
             del members[target]
             room["invite"] = ""
+        elif action == "mix_models" and pricing.payer(room) and target in _desk(room):
+            # Only the current public basic roster can be mixed. Invitations
+            # and human seats are never replaced, even when the room is full.
+            pool = [k for k in pricing.routes(room) if not pricing.premium(k)]
+            if len(pool) < 2:
+                raise ValueError("请选择可用的模型")
+            secrets.SystemRandom().shuffle(pool)
+            for index, key in enumerate(_desk(room)):
+                room["models"][key] = pool[index % len(pool)]
+            _unready(room)
         elif (
             action == "model"
             and target in _desk(room)

@@ -116,7 +116,7 @@ enum FlagArt {
         disk(41, 0xf5feff, 0x28617a, 4)
         disk(34, 0xd5f0f6, 0x8cbfcf, 2)
         c.draw(
-          Text(gameText("营")).font(.system(size: 44, weight: .heavy)).foregroundColor(
+          Text(tr("营", "CP")).font(.system(size: 44, weight: .heavy)).foregroundColor(
             Color(rgb: 0x154965)),
           at: p)
       } else if FlagMap.bases.contains(i) {
@@ -148,7 +148,7 @@ enum FlagArt {
   )
     -> Image
   {
-    let key = "\(unit)-\(camp)-\(base)-\(finish)" as NSString
+    let key = "\(ArenaLanguage.code)-\(unit)-\(camp)-\(base)-\(finish)" as NSString
     if let cached = tiles.object(forKey: key) { return Image(uiImage: cached) }
     let style = UIGraphicsImageRendererFormat()
     style.scale = 1.5
@@ -183,7 +183,7 @@ enum FlagArt {
         color(0x215b74).setFill()
         UIBezierPath(roundedRect: CGRect(x: 20, y: 8, width: 80, height: 78), cornerRadius: 21)
           .fill()
-        label("营", 33, CGPoint(x: 60, y: 29), .white)
+        label(tr("营", "CP"), 33, CGPoint(x: 60, y: 29), .white)
       }
       c.saveGState()
       c.translateBy(x: 0, y: 7)
@@ -245,7 +245,7 @@ enum FlagArt {
         c.fillPath()
       } else {
         label(
-          FlagVision.rank(unit), camp ? 39 : 41, CGPoint(x: 60, y: rect.midY - 1),
+          FlagText.tile(String(unit.dropFirst())), camp ? 39 : 41, CGPoint(x: 60, y: rect.midY - 1),
           ink)
       }
     }

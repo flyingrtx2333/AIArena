@@ -23,8 +23,38 @@ private struct RoomGameOption: Identifiable {
   let sizes: [Int]
 }
 
+enum RoomLoginIntent: Equatable {
+  case join
+  case create(game: String, size: Int)
+}
+
+struct RoomSignIn {
+  var presented = false {
+    didSet { if !presented { pending = nil } }
+  }
+  private var pending: RoomLoginIntent?
+  private var ready: RoomLoginIntent?
+
+  mutating func begin(_ intent: RoomLoginIntent? = nil) {
+    ready = nil
+    pending = intent
+    presented = true
+  }
+
+  mutating func accountChanged(from previous: String, to current: String) {
+    ready = previous.isEmpty && !current.isEmpty ? pending : nil
+    presented = false
+  }
+
+  mutating func resume() -> RoomLoginIntent? {
+    defer { ready = nil }
+    return ready
+  }
+}
+
 struct RoomPanel: View {
   let library: Library
+  var preferredGame: Game? = nil
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
   private var account: PlayerAccount { library.account }
@@ -39,7 +69,8 @@ struct RoomPanel: View {
   @State private var closing = ""
   @State private var closingRoom = Field()
   @State private var removal: RoomRemoval?
-  @State private var login = false
+  @State private var signIn = RoomSignIn()
+  private var login: Bool { signIn.presented }
   @State private var showJoin = false
   @State private var showWatch = false
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -209,6 +240,21 @@ struct RoomPanel: View {
     error = ""
   }
 
+  private func enter(_ intent: RoomLoginIntent) {
+    if account.signedIn {
+      Task { await perform(intent) }
+    } else {
+      signIn.begin(intent)
+    }
+  }
+
+  private func perform(_ intent: RoomLoginIntent) async {
+    switch intent {
+    case .join: showJoin = true
+    case .create(let game, let size): await load("create", ["game": game, "size": size])
+    }
+  }
+
   private func leaveView() {
     resetRoom()
     if account.signedIn { send("index") }
@@ -223,7 +269,7 @@ struct RoomPanel: View {
       .toolbar {
         if !account.signedIn {
           ToolbarItem(placement: .topBarLeading) {
-            Button(tr("登录 / 注册", "Sign in")) { login = true }
+            Button(tr("登录 / 注册", "Sign in / Sign up")) { signIn.begin() }
               .accessibilityIdentifier("rooms-login")
           }
         }
@@ -231,8 +277,8 @@ struct RoomPanel: View {
           Button(tr("完成", "Done")) { dismiss() }
         }
       }
-      .navigationDestination(isPresented: $login) {
-        MemberPanel(library: library).arenaSwipeBack { login = false }
+      .navigationDestination(isPresented: $signIn.presented) {
+        MemberPanel(library: library).arenaSwipeBack { signIn.presented = false }
       }
       .navigationDestination(
         isPresented: Binding(
@@ -299,15 +345,18 @@ struct RoomPanel: View {
         ArenaCredits.ending(closingRoom, fallback: closePrompt),
         isPresented: closeDialog(inRoom: false), titleVisibility: .visible
       ) { closeButton(closingRoom["id"].text) }
-      .onChange(of: account.ref) { _, _ in
-        leaveView()
+      .onChange(of: account.ref) { previous, current in
+        signIn.accountChanged(from: previous, to: current)
+        resetRoom()
         index = Field()
-        login = false
         showJoin = false
         showWatch = false
       }
-      .task(id: account.ref + id + String(phase == .active)) {
-        guard phase == .active, account.signedIn, id.isEmpty else { return }
+      .task(id: account.ref + id + String(phase == .active) + String(login)) {
+        guard phase == .active, account.signedIn, id.isEmpty, !login, !Task.isCancelled else { return }
+        // Resume just once, after the login destination has closed. A poll must
+        // not supersede the first create request or interrupt its navigation.
+        if let intent = signIn.resume() { await perform(intent) }
         while !Task.isCancelled && id.isEmpty {
           await load("index", poll: true)
           try? await Task.sleep(for: .seconds(10))
@@ -334,7 +383,7 @@ struct RoomPanel: View {
       ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
     return layout {
       Button {
-        if account.signedIn { showJoin = true } else { login = true }
+        enter(.join)
       } label: {
         Label(tr("加入房间", "Join room"), systemImage: "number")
           .foregroundStyle(Color.ink).frame(maxWidth: .infinity, minHeight: 52)
@@ -353,6 +402,10 @@ struct RoomPanel: View {
   private var hallView: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
+        let featured = gameOptions.first { $0.id == preferredGame?.id }
+        if let featured {
+          gameCard(featured, player: nil)
+        }
         roomActions
 
         if !error.isEmpty && id.isEmpty {
@@ -390,7 +443,7 @@ struct RoomPanel: View {
 
         VStack(alignment: .leading, spacing: 10) {
           HStack {
-            Text(tr("新建房间", "Create a room"))
+            Text(featured == nil ? tr("新建房间", "Create a room") : tr("其他游戏", "Other games"))
               .font(.title3.bold())
               .foregroundStyle(Color(rgb: 0xf5f5f7))
             Spacer()
@@ -439,7 +492,7 @@ struct RoomPanel: View {
 
           LobbyMotion(name: "directory", enabled: id.isEmpty && !login && !showJoin && !showWatch) { player in
             VStack(spacing: 14) {
-              ForEach(gameOptions) { option in
+              ForEach(gameOptions.filter { $0.id != featured?.id }) { option in
                 gameCard(option, player: player)
               }
             }
@@ -592,13 +645,10 @@ struct RoomPanel: View {
     let game = Game(rawValue: option.id)
     let sizes = option.sizes.map(String.init).joined(separator: " / ") + tr(" 人", " players")
     let accent: Color = game == .mafia ? .sand : .ice
+    let featured = preferredGame?.id == option.id
     let shape = RoundedRectangle(cornerRadius: 18)
     return Button {
-      if account.signedIn {
-        send("create", ["game": option.id, "size": option.sizes.first ?? 4])
-      } else {
-        login = true
-      }
+      enter(.create(game: option.id, size: option.sizes.first ?? 4))
     } label: {
       HStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 10) {
@@ -607,6 +657,10 @@ struct RoomPanel: View {
           if !option.sizes.isEmpty {
             Label(sizes, systemImage: "person.2.fill")
               .font(.subheadline.weight(.medium)).foregroundStyle(accent)
+          }
+          if featured {
+            Label(tr("新建房间", "Create a room"), systemImage: "plus.circle.fill")
+              .font(.subheadline.bold()).foregroundStyle(accent)
           }
         }
         .fixedSize(horizontal: false, vertical: true).padding(.leading, 18).padding(.vertical, 16)
@@ -636,7 +690,7 @@ struct RoomPanel: View {
         }
       }
       .background(LinearGradient(colors: [accent.opacity(0.12), .black], startPoint: .topLeading, endPoint: .trailing))
-      .clipShape(shape).overlay(shape.stroke(accent.opacity(0.22)))
+      .clipShape(shape).overlay(shape.stroke(accent.opacity(featured ? 0.8 : 0.22)))
       .contentShape(shape)
     }
     .buttonStyle(.plain).accessibilityIdentifier("create-" + option.id)
@@ -992,7 +1046,8 @@ struct RoomPanel: View {
       }
 
       if host {
-        FlagGoldButton(
+        RoomStartButton(
+          room: room,
           title: canFill
             ? tr("AI 补齐并开始", "Fill with AI & Start")
             : pendingNonCode
@@ -1192,7 +1247,7 @@ struct JoinRoomSheet: View {
     } catch {
       guard !Task.isCancelled, pending?.id == request.id else { return }
       failure = error.localizedDescription
-      if request.joining && failure.contains("昵称") {
+      if request.joining && (error as? MemberError)?.nicknameIssue == true {
         editingName = true
       } else {
         offers = Field()

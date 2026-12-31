@@ -91,6 +91,8 @@ struct FirstPassword: View {
             Text(tr("请输入 6 位数字", "Enter six digits")).foregroundStyle(.orange)
           } else if sent {
             Text(tr("验证码已发送", "Code sent"))
+          } else {
+            Text(tr("设置密码需要新的邮箱验证码。", "Request a new email code to set your password."))
           }
         }
         Section {

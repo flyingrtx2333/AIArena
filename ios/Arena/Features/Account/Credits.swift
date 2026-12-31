@@ -23,14 +23,43 @@ enum ArenaCredits {
 
   static func offerLabel(_ offer: Field) -> String {
     guard offer["rate"].exists else { return amount(offer["points"].int) }
-    return offer["rate"].int == 0 ? tr("暂不扣积分", "No credit charge") : rate(offer["rate"])
+    guard offer["rate"].int > 0 else { return tr("暂不扣积分", "No credit charge") }
+    return rate(offer["rate"]) + tr(" 积分消耗", " credit rate")
   }
 
   static func start(_ title: String, _ room: Field) -> String {
     if room["credit"]["noCharge"].flag { return title + tr(" · 暂不扣积分", " · No credit charge") }
     let points = room["credit"]["points"].int
-    if room["credit"]["metered"].flag && points > 0 { return title + tr(" · 按量计费", " · Pay per use") }
+    if room["credit"]["metered"].flag && points > 0 {
+      let credit = room["credit"]
+      if requiresTrial(room) || (credit["trial"].double > 0 && credit["gift"].double == 0) {
+        return title + tr(" · 使用 Pro 试用积分", " · Uses Pro trial credits")
+      }
+      if credit["trial"].double > 0 {
+        // Basic models draw from free credits first and may also use trial credits.
+        return title + tr(" · 使用积分", " · Uses credits")
+      }
+      return title + tr(" · 使用免费积分", " · Uses free credits")
+    }
     return points > 0 ? title + " · " + amount(points) : title
+  }
+
+  static func requiresTrial(_ room: Field) -> Bool {
+    room["models"].keys.contains { room["offers"][room["models"][$0].text]["pro"].flag }
+  }
+
+  static func startRequirement(_ credit: Field) -> String? {
+    let error = credit["error"].text
+    if !error.isEmpty {
+      if error == "余额满 1 积分可开局", credit["reward"].double >= 1 {
+        return tr("开局至少需要 1 积分，请先领取免费积分。", "Claim free credits to start. You need at least 1 credit.")
+      }
+      return memberMessage(error)
+    }
+    if credit["metered"].flag && credit["points"].int > 0 {
+      return tr("开局至少需要 1 积分", "1 credit minimum to start")
+    }
+    return nil
   }
 
   static func ending(_ room: Field, fallback: String) -> String {
@@ -60,8 +89,8 @@ enum ArenaCredits {
     default: title = tr("试用到期", "Trial expired")
     }
     switch row["game"].text {
-    case "mafia": return tr("狼人杀", "Mafia") + " · " + title
-    case "junqi": return tr("四国军棋", "Junqi") + " · " + title
+    case "mafia": return Game.mafia.title + " · " + title
+    case "junqi": return Game.junqi.title + " · " + title
     default: return title
     }
   }
@@ -98,20 +127,24 @@ struct RoomCreditLine: View {
     if credit.exists {
       VStack(alignment: .leading, spacing: 4) {
         HStack {
-          Label((credit["pro"].flag ? "Pro · " : "") + tr("余额 ", "Balance ") + ArenaCredits.number(credit["balance"].double),
+          Label(tr("余额 ", "Balance ") + ArenaCredits.number(credit["balance"].double),
                 systemImage: "circle.hexagongrid.fill")
           Spacer()
           if credit["reward"].double > 0 {
-            Button(tr("领取", "Claim") + " +\(ArenaCredits.number(credit["reward"].double))", action: claim)
+            Button(tr("免费领取", "Claim free") + " +\(ArenaCredits.number(credit["reward"].double))", action: claim)
               .buttonStyle(.bordered).tint(Color.sand).accessibilityIdentifier("room-claim")
-          } else if credit["metered"].flag, credit["points"].int > 0 {
-            Text(tr("满 1 分可开局", "1 credit minimum"))
-          } else if credit["error"].text.isEmpty, credit["points"].int > 0 {
+          } else if !credit["metered"].flag, credit["error"].text.isEmpty, credit["points"].int > 0 {
             Text(tr("开局后 ", "After start ") + String(credit["balance"].int - credit["points"].int))
           }
         }
-        if !credit["error"].text.isEmpty {
-          Text(credit["error"].text).foregroundStyle(.orange)
+        if credit["pro"].flag {
+          let gift = ArenaCredits.number(credit["gift"].double)
+          let trial = ArenaCredits.number(credit["trial"].double)
+          Text(tr("免费 \(gift) · Pro 试用 \(trial)", "Free \(gift) · Pro trial \(trial)"))
+            .font(.caption).foregroundStyle(Color.dim)
+        }
+        if let requirement = ArenaCredits.startRequirement(credit) {
+          Text(requirement).font(.footnote).foregroundStyle(credit["error"].text.isEmpty ? Color.dim : Color.orange)
         }
       }.font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(Color.sand)
     }
@@ -157,7 +190,7 @@ struct CreditWallet: View {
       if !error.isEmpty { Text(error).foregroundStyle(.orange) }
       if wallet.exists {
         let gift = ArenaCredits.number(wallet["gift"].double), trial = ArenaCredits.number(wallet["trial"].double)
-        Text(tr("赠分 \(gift)   ·   Pro \(trial)", "Free \(gift)   ·   Pro \(trial)"))
+        Text(tr("免费 \(gift)   ·   Pro 试用 \(trial)", "Free \(gift)   ·   Pro trial \(trial)"))
           .font(.subheadline).foregroundStyle(Color.dim)
         if let held = ArenaCredits.held(wallet) {
           Label(held, systemImage: "lock.fill").font(.subheadline.monospacedDigit())

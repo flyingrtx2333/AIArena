@@ -118,7 +118,7 @@ struct RoomHistory: View {
                     Text(replay.created, format: .dateTime.year().month().day().hour().minute())
                       .font(.footnote).foregroundStyle(.secondary)
                   }
-                  Text(replay.seats.keys.map { replay.seats[$0]["name"].text }.joined(separator: " · "))
+                  Text(replay.seats.keys.map { Cast.roomName(replay.seats[$0]) }.joined(separator: " · "))
                     .font(.subheadline).lineLimit(3)
                   Text("\(replay.last) " + replay.game.unit).font(.caption).foregroundStyle(Color.sand)
                 }.padding(.vertical, 5)

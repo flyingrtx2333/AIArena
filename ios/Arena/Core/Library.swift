@@ -50,6 +50,7 @@ import SwiftUI
   var stage: StageRoute?
   var mysterySession: MysteryPracticeSession?
   var hub = Hub.initial
+  private(set) var showingSamples = true
   var availableGames: [Game] {
     hub.games.filter { account.isOwner || $0.isPlayerGame }
   }
@@ -148,6 +149,7 @@ import SwiftUI
     syncedEnds = [:]
     if localPrefix == "owner." || ref == "owner" {
       hub = .initial
+      showingSamples = true
       archivedCups = []
       matches = ArenaAPI.samples
       liveID = nil
@@ -293,6 +295,7 @@ import SwiftUI
         archivedCups = TankCup.merge(archivedCups, with: recent)
       }
       hub = fresh
+      showingSamples = false
       hubOffline = false
       if !availableGames.contains(selection), let first = availableGames.first { select(first) }
     } catch {

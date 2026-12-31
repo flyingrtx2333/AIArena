@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from aiarena.identity import owner
-from aiarena.identity.member_mail import address
+from aiarena.identity.member_mail import address, preferred_language
 from aiarena.paths import RETIRED_ARCHIVES
 
 APP = "com.flyingrtx.AIArena"
@@ -281,10 +281,10 @@ def complete(store, access, req, body, me):
                 ).fetchone():
                     return (
                         409,
-                        {"error": "该邮箱已有账号，请先用密码登录，再绑定 Apple"},
+                        {"error": "该邮箱已有账号，请先用邮箱登录再绑定 Apple。若还没有密码，请先设置密码。"},
                         None,
                     )
-                player = store._create_passwordless(db, email)
+                player = store._create_passwordless(db, email, preferred_language(req.headers.get("Accept-Language")))
             if db.execute(
                 "SELECT 1 FROM apple_accounts WHERE player=?", (player,)
             ).fetchone():

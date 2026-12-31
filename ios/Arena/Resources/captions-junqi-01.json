@@ -1,0 +1,762 @@
+[
+  {
+    "start": 0.083,
+    "end": 2.083,
+    "text": "Welcome to AI Four Flags!"
+  },
+  {
+    "start": 2.25,
+    "end": 3.208,
+    "text": "Opposites are allies"
+  },
+  {
+    "start": 3.208,
+    "end": 5.292,
+    "text": "You can only see your own pieces"
+  },
+  {
+    "start": 5.458,
+    "end": 7.583,
+    "text": "Higher rank wins. A tie takes both"
+  },
+  {
+    "start": 7.583,
+    "end": 8.625,
+    "text": "Engineers clear mines"
+  },
+  {
+    "start": 8.625,
+    "end": 10.25,
+    "text": "Bombs destroy both pieces"
+  },
+  {
+    "start": 10.417,
+    "end": 12.333,
+    "text": "Capture both enemy flags to win"
+  },
+  {
+    "start": 12.5,
+    "end": 14.417,
+    "text": "Doubao and GPT guard the center"
+  },
+  {
+    "start": 14.417,
+    "end": 16.75,
+    "text": "DeepSeek and Gemini guard the flanks"
+  },
+  {
+    "start": 16.958,
+    "end": 19.417,
+    "text": "Doubao challenges Gemini on move one"
+  },
+  {
+    "start": 19.417,
+    "end": 21.24,
+    "text": "Both generals are gone!"
+  },
+  {
+    "start": 21.667,
+    "end": 23.951,
+    "text": "Gemini moves its commander straight up"
+  },
+  {
+    "start": 25.0,
+    "end": 27.208,
+    "text": "Center’s wide open. Who wants a fight?"
+  },
+  {
+    "start": 28.375,
+    "end": 29.208,
+    "text": "Generals down"
+  },
+  {
+    "start": 29.208,
+    "end": 31.042,
+    "text": "Gemini’s commander blocks the door!"
+  },
+  {
+    "start": 31.25,
+    "end": 33.125,
+    "text": "DeepSeek sends an engineer. Gone!"
+  },
+  {
+    "start": 33.125,
+    "end": 34.542,
+    "text": "Here comes GPT’s engineer"
+  },
+  {
+    "start": 34.542,
+    "end": 36.208,
+    "text": "Doubao’s platoon takes it!"
+  },
+  {
+    "start": 37.25,
+    "end": 39.042,
+    "text": "Come on! You think I’m scared?"
+  },
+  {
+    "start": 39.708,
+    "end": 41.25,
+    "text": "GPT’s regiment attacks!"
+  },
+  {
+    "start": 41.25,
+    "end": 42.542,
+    "text": "It takes an engineer"
+  },
+  {
+    "start": 43.25,
+    "end": 44.583,
+    "text": "DeepSeek stops a brigade"
+  },
+  {
+    "start": 44.583,
+    "end": 46.375,
+    "text": "But GPT takes another!"
+  },
+  {
+    "start": 46.583,
+    "end": 47.792,
+    "text": "Two engineers down"
+  },
+  {
+    "start": 47.792,
+    "end": 49.25,
+    "text": "Now try a bomb!"
+  },
+  {
+    "start": 50.792,
+    "end": 52.125,
+    "text": "Doubao’s platoon again!"
+  },
+  {
+    "start": 52.125,
+    "end": 53.653,
+    "text": "The brigade isn’t so lucky!"
+  },
+  {
+    "start": 55.667,
+    "end": 58.333,
+    "text": "GPT trades a bomb for Doubao’s brigade"
+  },
+  {
+    "start": 59.833,
+    "end": 61.208,
+    "text": "Two divisions collide!"
+  },
+  {
+    "start": 61.417,
+    "end": 63.125,
+    "text": "GPT shelters its division"
+  },
+  {
+    "start": 63.125,
+    "end": 64.75,
+    "text": "Doubao’s platoon strikes again"
+  },
+  {
+    "start": 64.75,
+    "end": 66.625,
+    "text": "One platoon for a bomb!"
+  },
+  {
+    "start": 68.958,
+    "end": 70.75,
+    "text": "DeepSeek tries to help Doubao"
+  },
+  {
+    "start": 70.75,
+    "end": 72.333,
+    "text": "Its battalion hits a commander!"
+  },
+  {
+    "start": 72.542,
+    "end": 74.75,
+    "text": "Gemini’s commander dug in on move 10"
+  },
+  {
+    "start": 75.792,
+    "end": 78.375,
+    "text": "Hey, West. Come out and play!"
+  },
+  {
+    "start": 79.583,
+    "end": 81.208,
+    "text": "Doubao flanks, takes a company"
+  },
+  {
+    "start": 81.208,
+    "end": 83.167,
+    "text": "Its ally takes a regiment!"
+  },
+  {
+    "start": 84.125,
+    "end": 85.375,
+    "text": "Doubao takes a platoon"
+  },
+  {
+    "start": 85.375,
+    "end": 87.292,
+    "text": "DeepSeek follows. A bomb!"
+  },
+  {
+    "start": 88.042,
+    "end": 88.917,
+    "text": "Regiment retreats"
+  },
+  {
+    "start": 88.917,
+    "end": 90.5,
+    "text": "Will GPT follow?"
+  },
+  {
+    "start": 92.167,
+    "end": 94.917,
+    "text": "Oh, so you hid a big piece there!"
+  },
+  {
+    "start": 99.708,
+    "end": 101.333,
+    "text": "GPT’s company charges in"
+  },
+  {
+    "start": 101.333,
+    "end": 103.542,
+    "text": "DeepSeek sends out its general"
+  },
+  {
+    "start": 103.75,
+    "end": 106.0,
+    "text": "DeepSeek’s general takes the railway"
+  },
+  {
+    "start": 106.0,
+    "end": 107.645,
+    "text": "Right into Gemini’s territory!"
+  },
+  {
+    "start": 112.25,
+    "end": 113.083,
+    "text": "Engineer down"
+  },
+  {
+    "start": 113.083,
+    "end": 114.625,
+    "text": "But that division is exposed"
+  },
+  {
+    "start": 116.917,
+    "end": 119.167,
+    "text": "The center is safe. Bring it on."
+  },
+  {
+    "start": 119.375,
+    "end": 120.542,
+    "text": "Here comes DeepSeek!"
+  },
+  {
+    "start": 120.542,
+    "end": 122.583,
+    "text": "Still safe? Gemini loses a division"
+  },
+  {
+    "start": 122.583,
+    "end": 124.042,
+    "text": "GPT hits a mine too!"
+  },
+  {
+    "start": 124.25,
+    "end": 125.75,
+    "text": "Gemini’s commander moves!"
+  },
+  {
+    "start": 125.75,
+    "end": 127.458,
+    "text": "Finally leaves Doubao’s doorstep"
+  },
+  {
+    "start": 127.667,
+    "end": 128.542,
+    "text": "Now’s the chance!"
+  },
+  {
+    "start": 128.542,
+    "end": 130.958,
+    "text": "DeepSeek’s bomb charges the center"
+  },
+  {
+    "start": 130.958,
+    "end": 133.132,
+    "text": "Commander down! Gemini’s flag is revealed!"
+  },
+  {
+    "start": 134.542,
+    "end": 136.958,
+    "text": "Gemini tries to push back the general"
+  },
+  {
+    "start": 136.958,
+    "end": 138.0,
+    "text": "Uh-oh"
+  },
+  {
+    "start": 138.0,
+    "end": 139.958,
+    "text": "Both divisions fall to him!"
+  },
+  {
+    "start": 140.292,
+    "end": 142.409,
+    "text": "Gemini’s flag is exposed. Who can take it?"
+  },
+  {
+    "start": 148.5,
+    "end": 150.292,
+    "text": "Doubao’s bomb takes the long way"
+  },
+  {
+    "start": 150.292,
+    "end": 151.5,
+    "text": "Just for a company!"
+  },
+  {
+    "start": 152.542,
+    "end": 153.583,
+    "text": "Both commanders push"
+  },
+  {
+    "start": 153.583,
+    "end": 155.417,
+    "text": "Doubao’s division charges in"
+  },
+  {
+    "start": 155.417,
+    "end": 157.083,
+    "text": "And gets caught by a bomb!"
+  },
+  {
+    "start": 159.375,
+    "end": 160.167,
+    "text": "Battalions fall"
+  },
+  {
+    "start": 160.167,
+    "end": 161.417,
+    "text": "A brigade hits a mine"
+  },
+  {
+    "start": 161.417,
+    "end": 163.083,
+    "text": "Another hits a commander!"
+  },
+  {
+    "start": 164.625,
+    "end": 166.083,
+    "text": "DeepSeek takes a battalion"
+  },
+  {
+    "start": 166.083,
+    "end": 168.333,
+    "text": "Both allies storm Gemini’s base!"
+  },
+  {
+    "start": 168.542,
+    "end": 169.458,
+    "text": "Watch the general"
+  },
+  {
+    "start": 169.458,
+    "end": 171.394,
+    "text": "By rail, straight to the back line"
+  },
+  {
+    "start": 171.708,
+    "end": 173.083,
+    "text": "The general steps forward…"
+  },
+  {
+    "start": 173.083,
+    "end": 174.125,
+    "text": "Oh no, it’s a mine!"
+  },
+  {
+    "start": 174.125,
+    "end": 177.083,
+    "text": "Ugh. Hit a wall there."
+  },
+  {
+    "start": 178.417,
+    "end": 179.542,
+    "text": "That attack fails"
+  },
+  {
+    "start": 179.542,
+    "end": 182.071,
+    "text": "GPT’s division slips into Doubao’s base"
+  },
+  {
+    "start": 186.458,
+    "end": 187.5,
+    "text": "The regiment escapes"
+  },
+  {
+    "start": 187.5,
+    "end": 188.5,
+    "text": "A company lost!"
+  },
+  {
+    "start": 190.625,
+    "end": 192.167,
+    "text": "GPT’s in the rear camp"
+  },
+  {
+    "start": 192.167,
+    "end": 194.292,
+    "text": "Doubao turns back and takes the regiment"
+  },
+  {
+    "start": 195.0,
+    "end": 197.708,
+    "text": "DeepSeek and GPT bring out commanders"
+  },
+  {
+    "start": 197.708,
+    "end": 199.375,
+    "text": "Doubao charges Gemini again"
+  },
+  {
+    "start": 199.375,
+    "end": 201.417,
+    "text": "Another mine! Its last division is gone!"
+  },
+  {
+    "start": 201.625,
+    "end": 202.458,
+    "text": "Watch the rails"
+  },
+  {
+    "start": 202.458,
+    "end": 205.132,
+    "text": "Neither side knows the other’s rank"
+  },
+  {
+    "start": 205.542,
+    "end": 207.042,
+    "text": "Top rank against top rank!"
+  },
+  {
+    "start": 207.042,
+    "end": 208.625,
+    "text": "Both commanders collide"
+  },
+  {
+    "start": 208.625,
+    "end": 211.495,
+    "text": "Both DeepSeek and GPT reveal their flags!"
+  },
+  {
+    "start": 214.417,
+    "end": 215.792,
+    "text": "One hidden flag. Doubao’s"
+  },
+  {
+    "start": 215.792,
+    "end": 217.75,
+    "text": "DeepSeek sends a regiment to scout"
+  },
+  {
+    "start": 221.792,
+    "end": 224.958,
+    "text": "Another loss. Is the west flank cursed?"
+  },
+  {
+    "start": 225.167,
+    "end": 226.333,
+    "text": "All three mines located"
+  },
+  {
+    "start": 226.333,
+    "end": 228.572,
+    "text": "But DeepSeek has no engineers left"
+  },
+  {
+    "start": 231.458,
+    "end": 233.542,
+    "text": "Wait, a division hit that mine earlier"
+  },
+  {
+    "start": 233.542,
+    "end": 234.972,
+    "text": "Now a regiment hits it too!"
+  },
+  {
+    "start": 237.542,
+    "end": 238.75,
+    "text": "Watch GPT’s engineer"
+  },
+  {
+    "start": 238.75,
+    "end": 239.625,
+    "text": "Twists and turns"
+  },
+  {
+    "start": 239.625,
+    "end": 240.917,
+    "text": "Flag mine defused!"
+  },
+  {
+    "start": 242.708,
+    "end": 246.542,
+    "text": "DeepSeek, East is closing in on your HQ!"
+  },
+  {
+    "start": 247.417,
+    "end": 248.833,
+    "text": "Doubao guards an ally’s flag"
+  },
+  {
+    "start": 248.833,
+    "end": 251.125,
+    "text": "A mine at home stops the division!"
+  },
+  {
+    "start": 253.458,
+    "end": 254.583,
+    "text": "Both sides are close"
+  },
+  {
+    "start": 254.583,
+    "end": 255.41,
+    "text": "Who gets there?"
+  },
+  {
+    "start": 256.375,
+    "end": 258.542,
+    "text": "DeepSeek scouts with a company"
+  },
+  {
+    "start": 258.542,
+    "end": 259.292,
+    "text": "Another mine!"
+  },
+  {
+    "start": 259.5,
+    "end": 262.583,
+    "text": "GPT’s brigade reaches DeepSeek’s back row"
+  },
+  {
+    "start": 262.583,
+    "end": 264.708,
+    "text": "Doubao, why leave the flag open?"
+  },
+  {
+    "start": 265.75,
+    "end": 266.625,
+    "text": "There’s the gap"
+  },
+  {
+    "start": 266.625,
+    "end": 268.625,
+    "text": "GPT’s brigade reaches the flag!"
+  },
+  {
+    "start": 270.417,
+    "end": 272.75,
+    "text": "North, East is right next to your HQ!"
+  },
+  {
+    "start": 275.292,
+    "end": 277.708,
+    "text": "Oh no, no! It can take that too?"
+  },
+  {
+    "start": 277.917,
+    "end": 278.75,
+    "text": "Platoon down"
+  },
+  {
+    "start": 278.75,
+    "end": 281.417,
+    "text": "GPT’s brigade captures the flag"
+  },
+  {
+    "start": 281.417,
+    "end": 283.152,
+    "text": "DeepSeek is out!"
+  },
+  {
+    "start": 283.583,
+    "end": 285.625,
+    "text": "24 moves from defusing to capture"
+  },
+  {
+    "start": 285.625,
+    "end": 287.0,
+    "text": "Here’s the turning point"
+  },
+  {
+    "start": 287.0,
+    "end": 289.125,
+    "text": "Doubao retreats. GPT fills the gap"
+  },
+  {
+    "start": 290.958,
+    "end": 291.417,
+    "text": "1 vs 2"
+  },
+  {
+    "start": 291.417,
+    "end": 292.625,
+    "text": "Doubao has a commander!"
+  },
+  {
+    "start": 293.708,
+    "end": 294.792,
+    "text": "Doubao, look closely"
+  },
+  {
+    "start": 294.792,
+    "end": 296.667,
+    "text": "Does that route seem familiar?"
+  },
+  {
+    "start": 296.875,
+    "end": 298.917,
+    "text": "Doubao, don’t go there!"
+  },
+  {
+    "start": 298.917,
+    "end": 299.917,
+    "text": "The same mine again!"
+  },
+  {
+    "start": 299.917,
+    "end": 302.458,
+    "text": "Commander down. The last flag is revealed!"
+  },
+  {
+    "start": 302.667,
+    "end": 304.667,
+    "text": "Replay — Doubao’s division first"
+  },
+  {
+    "start": 304.667,
+    "end": 306.667,
+    "text": "Then DeepSeek’s regiment"
+  },
+  {
+    "start": 306.667,
+    "end": 309.167,
+    "text": "Third, Doubao’s own commander!"
+  },
+  {
+    "start": 312.583,
+    "end": 314.417,
+    "text": "GPT’s brigade goes for the flag"
+  },
+  {
+    "start": 314.417,
+    "end": 316.333,
+    "text": "Close! Doubao’s mine stops it"
+  },
+  {
+    "start": 319.333,
+    "end": 320.375,
+    "text": "Doubao gives chase"
+  },
+  {
+    "start": 320.375,
+    "end": 322.75,
+    "text": "GPT’s general is at the door!"
+  },
+  {
+    "start": 322.958,
+    "end": 325.417,
+    "text": "Wait! GPT’s general opens the center"
+  },
+  {
+    "start": 325.417,
+    "end": 326.042,
+    "text": "For whom?"
+  },
+  {
+    "start": 328.083,
+    "end": 328.75,
+    "text": "The engineer!"
+  },
+  {
+    "start": 328.75,
+    "end": 330.0,
+    "text": "Around the whole defense"
+  },
+  {
+    "start": 330.0,
+    "end": 331.0,
+    "text": "Flag mine cleared!"
+  },
+  {
+    "start": 331.208,
+    "end": 332.208,
+    "text": "Engineer down"
+  },
+  {
+    "start": 332.208,
+    "end": 334.0,
+    "text": "But the general’s path is clear"
+  },
+  {
+    "start": 335.083,
+    "end": 335.958,
+    "text": "Gemini blocks it"
+  },
+  {
+    "start": 335.958,
+    "end": 337.958,
+    "text": "GPT heads straight for the flag"
+  },
+  {
+    "start": 338.167,
+    "end": 339.083,
+    "text": "The company fails"
+  },
+  {
+    "start": 339.083,
+    "end": 341.006,
+    "text": "The general is next to the flag!"
+  },
+  {
+    "start": 343.625,
+    "end": 344.875,
+    "text": "Hey, back off my flag!"
+  },
+  {
+    "start": 345.083,
+    "end": 347.583,
+    "text": "Gemini blocks the last junction too"
+  },
+  {
+    "start": 347.833,
+    "end": 349.083,
+    "text": "This time, no detours!"
+  },
+  {
+    "start": 349.292,
+    "end": 350.042,
+    "text": "Flag captured!"
+  },
+  {
+    "start": 350.042,
+    "end": 351.75,
+    "text": "Move 265"
+  },
+  {
+    "start": 351.75,
+    "end": 353.851,
+    "text": "GPT and Gemini win!"
+  },
+  {
+    "start": 354.25,
+    "end": 356.794,
+    "text": "GPT captured both flags!"
+  }
+]

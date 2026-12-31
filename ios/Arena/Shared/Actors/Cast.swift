@@ -2,11 +2,27 @@ import SwiftUI
 
 enum Cast {
   // Public room identities have independent face and performance assets.
-  static let publicNames = [
+  private static let originals = [
     "xiaoyu": "小雨", "xiaobai": "小白", "tangli": "棠梨", "qingshan": "青山",
     "aliya": "阿梨", "wutong": "梧桐", "nanxing": "南星", "moli": "茉莉",
     "shian": "时安", "zhixia": "知夏", "mingchuan": "明川", "yuelan": "月岚",
   ]
+  static let publicNames = Dictionary(uniqueKeysWithValues: originals.map { key, name in
+    (key, tr(name, key.capitalized))
+  })
+
+  static func roomName(_ seat: Field) -> String {
+    let name = seat["name"].text
+    if seat["reserved"].flag { return tr("待加入", "Invited") }
+    if seat["human"].flag { return name }
+    if seat["avatar"].text == "unassigned" { return tr("待选形象", "Open") }
+    let id = seat["avatar"].text.isEmpty ? seat["model"].text : seat["avatar"].text
+    guard let original = originals[id], let localized = publicNames[id], name.hasPrefix(original)
+    else { return gameText(name) }
+    let number = name.dropFirst(original.count)
+    return number.isEmpty ? localized : localized + " " + number
+  }
+
   private static let types = [
     "gpt": "openai", "deepseek": "deepseek", "glm": "zhipu", "gemini": "gemini",
     "doubao": "doubao", "hunyuan": "hunyuan", "nvidia": "nvidia",

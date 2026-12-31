@@ -136,6 +136,11 @@ final class CatalogTests: XCTestCase {
     let film = try JSONDecoder().decode(Highlight.self, from: Data(fresh.utf8))
     XCTAssertNil(Bundle.main.url(forResource: film.cover, withExtension: "webp"))
     XCTAssertTrue(film.supported)
+    XCTAssertEqual(film.mediaURL(original: false)?.path, "/media/new-film-999.mp4")
+    let mobile = fresh.replacingOccurrences(of: "\"duration\":90", with: "\"mobile\":true,\"duration\":90")
+    let optimized = try JSONDecoder().decode(Highlight.self, from: Data(mobile.utf8))
+    XCTAssertEqual(optimized.mediaURL(original: false)?.path, "/media/new-film-999.mobile.mp4")
+    XCTAssertEqual(optimized.mediaURL(original: true), film.mediaURL(original: true))
     XCTAssertEqual(
       film.posterURL?.absoluteString,
       "https://arena.flyingrtx.com/highlights/new-film-999.webp?v=1234567890abcdef1234")
@@ -149,6 +154,7 @@ final class CatalogTests: XCTestCase {
     let invalid = fresh.replacingOccurrences(of: "\"new-film-999\"", with: "\"../private\"")
     let bad = try JSONDecoder().decode(Highlight.self, from: Data(invalid.utf8))
     XCTAssertFalse(bad.supported)
+    XCTAssertNil(bad.mediaURL(original: false))
     XCTAssertNil(bad.posterURL)
   }
 

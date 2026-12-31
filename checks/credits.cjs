@@ -28,7 +28,7 @@ from games.mafia import room
 # A villager always waits for the model first, regardless of other RNG state.
 room.begin = lambda seats, *, lineup=None: room.e.standard(0, seats, lineup=lineup)
 Mail.__init__ = lambda self, path: setattr(self, "config", {"daily":50})
-Mail.send = lambda self, email, purpose, code: print("INBOX", code)
+Mail.send = lambda self, email, purpose, code, language="zh-Hans": print("INBOX", code)
 def fail(*args, **kwargs):
     raise _RoomPause("测试故障")
 def interrupt(self, room, *args):

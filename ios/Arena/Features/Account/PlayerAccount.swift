@@ -8,8 +8,10 @@ struct MemberError: LocalizedError {
   let retryAfter: TimeInterval
   let statusCode: Int?
   let code: String
+  let nicknameIssue: Bool
   init(_ message: String, retryAfter: TimeInterval = 0, statusCode: Int? = nil, code: String = "") {
-    self.message = message
+    self.message = memberMessage(message)
+    self.nicknameIssue = message.contains("昵称")
     self.retryAfter = retryAfter
     self.statusCode = statusCode
     self.code = code
@@ -76,6 +78,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 @MainActor @Observable final class PlayerAccount {
+  let emailCooldown = EmailCodeCooldown()
   private let origin = "https://arena.flyingrtx.com"
   private let session: URLSession = {
     let c = URLSessionConfiguration.ephemeral
@@ -161,6 +164,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     let current = credential
     var request = URLRequest(url: URL(string: origin + "/api/" + path)!)
     request.setValue(origin, forHTTPHeaderField: "Origin")
+    request.setValue(ArenaLanguage.code, forHTTPHeaderField: "Accept-Language")
     if let body {
       request.httpMethod = "POST"
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -182,7 +186,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         throw MemberError(tr("登录尝试过于频繁，请稍后再试", "Too many attempts. Try again later."))
       }
       throw MemberError(
-        result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : roomSafetyMessage(result["error"].text),
+        result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : result["error"].text,
         retryAfter: result["retry"].double, statusCode: http.statusCode, code: result["code"].text)
     }
     if login {

@@ -16,6 +16,18 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .tetris: tr("俄罗斯方块", "Tetris Arena")
     }
   }
+  var searchNames: String {
+    switch self {
+    case .mafia: "狼人杀 狼人 Werewolf Mafia"
+    case .junqi: "四国军棋 军棋 四暗军棋 Four Flags Junqi"
+    case .tank: "坦克大战 钢铁防线 坦克 Tank Arena"
+    case .starorbit: "星海博弈 Star Orbit"
+    case .bubble: "泡岛突围 Splash Blitz"
+    case .tycoon: "海湾大富翁 Tycoon Bay"
+    case .mystery: "剧本杀 Murder Mystery"
+    case .tetris: "俄罗斯方块 Tetris Arena"
+    }
+  }
   var info: String {
     switch self {
     case .mafia: tr("狼人杀 · 6 / 8 / 12 人", "Werewolf · 6 / 8 / 12 players")
@@ -94,10 +106,9 @@ struct Replay: Codable, Identifiable, Hashable {
   }
   func contains(_ query: String) -> Bool {
     if query.isEmpty { return true }
-    var names = players + players.map(Hub.label) + [game, kind?.title ?? "", kind?.info ?? ""]
-    if kind == .tank { names.append("坦克大战 钢铁防线 Tank Arena") }
-    let text = names.joined(separator: " ").lowercased()
-    return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy {
+    let names = players + players.map(Hub.label) + [game, kind?.searchNames ?? "", kind?.info ?? ""]
+    let text = ArenaLanguage.searchKey(names.joined(separator: " "))
+    return ArenaLanguage.searchKey(query).split(whereSeparator: \.isWhitespace).allSatisfy {
       if $0.hasPrefix("#") || Int($0) != nil { return $0 == "#\(id)" || $0 == String(id) }
       return $0 == "vs" || text.contains($0)
     }
@@ -119,10 +130,16 @@ struct Highlight: Decodable, Identifiable {
   }
   let chapters: [Chapter]?
   let duration: Int
+  let mobile: Bool?
   let publishedCover: String?
   private enum CodingKeys: String, CodingKey {
-    case id, game, episode, title, chapters, duration
+    case id, game, episode, title, chapters, duration, mobile
     case publishedCover = "cover"
+  }
+  func mediaURL(original: Bool) -> URL? {
+    guard supported else { return nil }
+    let suffix = mobile == true && !original ? ".mobile.mp4" : ".mp4"
+    return Hub.origin.appendingPathComponent("media/" + id + suffix)
   }
   var cover: String { "film-" + id }
   var supported: Bool {
@@ -278,8 +295,8 @@ private enum GameLabels {
   static let english = (try? ArenaAPI.resource("game-en", as: [String: String].self)) ?? [:]
 }
 func gameText(_ value: String) -> String {
-  guard tr("zh", "en") == "en" else { return value }
-  return GameLabels.english[value] ?? value
+  guard ArenaLanguage.isEnglish else { return tr(value, value) }
+  return GameLabels.english[value] ?? CouncilText.english(value) ?? value
 }
 
 struct GameLink {

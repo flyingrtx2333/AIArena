@@ -37,6 +37,7 @@ def _read_catalog(path, version, local):
         if not re.fullmatch(r"[a-z0-9-]+", slug):
             continue
         film.pop("thumbnail", None)
+        film.pop("mobile", None)
         movie = f"/media/{slug}.mp4"
         cover = f"/highlights/{slug}.webp"
         if local:
@@ -69,9 +70,15 @@ def is_published(slug):
     return f"/media/{slug}.mp4" in routes
 
 
+def _mobile_asset(movie):
+    # A derivative is valid only while its exact published source still exists.
+    mobile = movie.with_suffix(".mobile.mp4")
+    return mobile if mobile.is_file() and movie.is_file() else None
+
+
 @lru_cache(maxsize=2)
 def _lobby_films(path, version, folder, folder_version):
-    films, _ = _read_catalog(path, version, False)
+    films, routes = _read_catalog(path, version, False)
     listings = []
     for film in films:
         slug = film["id"]
@@ -79,6 +86,8 @@ def _lobby_films(path, version, folder, folder_version):
         item = dict(film, src=f"/media/{slug}.mp4", cover=f"/highlights/{slug}.webp?v={revision}")
         if folder_version and (folder / film["cover"]).with_suffix(".thumb.webp").is_file():
             item["thumbnail"] = f"/highlights/{slug}.thumb.webp?v={revision}"
+        if folder_version and _mobile_asset(folder / routes[item["src"]]):
+            item["mobile"] = True
         listings.append(item)
     return listings
 
@@ -108,10 +117,13 @@ def asset_path(path):
     if LOCAL or not path.startswith(("/media/", "/highlights/")):
         return None
     _, routes = _read_catalog(CATALOG, _version(CATALOG), False)
-    name = routes.get(path)
+    mobile = path.endswith(".mobile.mp4")
+    name = routes.get(path.removesuffix(".mobile.mp4") + ".mp4" if mobile else path)
     if name is None:
         return None
     asset = ASSETS / name
+    if mobile:
+        return _mobile_asset(asset)
     if path.endswith(".thumb.webp"):
         thumb = asset.with_suffix(".thumb.webp")
         if thumb.is_file():

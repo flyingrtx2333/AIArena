@@ -16,7 +16,10 @@ struct FlagPlan {
     func flank(_ i: Int, _ noun: String) -> String {
       let left = wing(i) < 0
       let edge = (left ? ["左", "上", "右", "下"] : ["右", "下", "左", "上"])[side]
-      return (left ? "左" : "右") + noun + (side == 0 ? "" : "（图\(edge)）")
+      let edgeLabel = (left ? ["left", "top", "right", "bottom"] : ["right", "bottom", "left", "top"])[side]
+      let name = (left ? "Left " : "Right ") + (noun == "翼" ? "wing" : "HQ")
+      return tr((left ? "左" : "右") + noun + (side == 0 ? "" : "（图\(edge)）"),
+        name + (side == 0 ? "" : " (\(edgeLabel))"))
     }
     if force {
       let officers = ranks.indices.filter { ["司令", "军长", "师长"].contains(ranks[$0]) }
@@ -28,52 +31,68 @@ struct FlagPlan {
       guard let first = groups.first?.first, let commander = ranks.firstIndex(of: "司令"),
         let general = ranks.firstIndex(of: "军长")
       else { return nil }
-      let lanes = ["左翼", "中路", "右翼"]
+      let lanes = [tr("左翼", "Left wing"), tr("中路", "Center"), tr("右翼", "Right wing")]
       if groups[0].count > groups[1].count {
-        title = (wing(first) == 0 ? "中路" : flank(first, "翼")) + " · \(groups[0].count) 枚强子"
+        let count = groups[0].count
+        title = (wing(first) == 0 ? lanes[1] : flank(first, "翼")) + tr(" · \(count) 枚强子", " · \(count) officers")
+      } else if groups[0].count == 1 {
+        title = tr("三路分兵", "All three lanes")
       } else {
-        title =
-          groups[0].count == 1
-          ? "三路分兵"
-          : lanes.indices.filter { j in mobile.contains { wing($0) + 1 == j } }.map { lanes[$0] }
-            .joined(separator: "、") + "各两枚"
+        let split = lanes.indices.filter { j in mobile.contains { wing($0) + 1 == j } }.map { lanes[$0] }
+        title = split.joined(separator: tr("、", " & ")) + tr("各两枚", " · 2 each")
       }
       if let fixed = officers.first(where: { !mobile.contains($0) }) {
-        detail = ranks[fixed] + "进了大本营，无法出击。"
+        detail = gameText(ranks[fixed]) + tr("进了大本营，无法出击。", " is stuck in HQ and cannot move.")
       } else if wing(commander) == wing(general) {
-        detail = "司令、军长同守" + lanes[wing(commander) + 1] + "，能接力压进，也要提防炸弹换子。"
+        let lane = lanes[wing(commander) + 1]
+        detail = tr("司令、军长同守\(lane)，能接力压进，也要提防炸弹换子。",
+          "The Commander and General can push together through the \(lane.lowercased()). Watch for bombs.")
       } else if commander < 5 || general < 5 {
-        detail = (commander < 5 ? "司令" : "军长") + "顶在首排，能抢先夺路，也更容易被试出身份。"
+        let rank = gameText(commander < 5 ? "司令" : "军长")
+        detail = tr("\(rank)顶在首排，能抢先夺路，也更容易被试出身份。",
+          "The \(rank) can take a route early from the front row, but risks revealing its rank.")
       } else if commander >= 15 && general >= 15 {
-        detail = "司令和军长都留在后半阵，方便反击，但前线支援较慢。"
+        detail = tr("司令和军长都留在后半阵，方便反击，但前线支援较慢。",
+          "The Commander and General stay back for a counterattack. Frontline support will be slower.")
       } else if wing(commander) * wing(general) == -1 {
-        detail = "司令、军长分守两翼，可以同时牵制两边，中路要防穿插。"
+        detail = tr("司令、军长分守两翼，可以同时牵制两边，中路要防穿插。",
+          "The Commander and General cover opposite wings. Watch for a push through the center.")
       } else {
-        detail = (wing(commander) == 0 ? "司令" : "军长") + "居中接应，另一翼可以主动出击。"
+        let rank = gameText(wing(commander) == 0 ? "司令" : "军长")
+        detail = tr("\(rank)居中接应，另一翼可以主动出击。",
+          "The \(rank) supports the center, freeing a wing to attack.")
       }
     } else {
       let mines = ranks.indices.filter { ranks[$0] == "地雷" }
       marks = Set((mines + [flag]).map { $0 + offset })
-      let directions = zip([flag - 5, flag - 1, flag + 1], ["正前", "左侧", "右侧"]).compactMap {
-        mines.contains($0.0) ? $0.1 : nil
-      }
-      title = flank(flag, "营") + " · " + ["外围设雷", "单雷护旗", "双雷护旗", "三面封旗"][directions.count]
-      let guardText = directions.joined(separator: "和") + "有雷，"
+      let adjacent = [flag - 5, flag - 1, flag + 1]
+      let directions = adjacent.indices.filter { mines.contains(adjacent[$0]) }
+      let guards = [tr("外围设雷", "Outer mines"), tr("单雷护旗", "1 mine"),
+        tr("双雷护旗", "2 mines"), tr("三面封旗", "3 mines")]
+      title = flank(flag, "营") + " · " + guards[directions.count]
+      let sides = [tr("正前", "front"), tr("左侧", "left"), tr("右侧", "right")]
+      let locations = directions.map { sides[$0] }.joined(separator: tr("和", " and "))
+      let guardText = tr("\(locations)有雷，", "Mines guard the \(locations). ")
       if directions.count == 3 {
-        detail = "旗前和两侧全有雷，攻旗要先排雷，也限制了己方回防。"
+        detail = tr("旗前和两侧全有雷，攻旗要先排雷，也限制了己方回防。",
+          "Mines block all three approaches to the flag. They also slow down reinforcements.")
       } else if directions.isEmpty {
-        detail = "三雷封外围，旗旁没有贴身雷。敌军绕过后，要靠活子护旗。"
-      } else if !directions.contains("正前") {
-        detail = guardText + "旗前没有雷，得靠活子挡住正面突击。"
+        detail = tr("三雷封外围，旗旁没有贴身雷。敌军绕过后，要靠活子护旗。",
+          "All three mines guard the perimeter. Mobile pieces must defend the flag if enemies slip through.")
+      } else if !directions.contains(0) {
+        detail = guardText + tr("旗前没有雷，得靠活子挡住正面突击。",
+          "Mobile pieces must block a frontal assault.")
       } else if mines.contains(20) || mines.contains(24) {
-        let flank =
-          mines.contains(20) && mines.contains(24) ? "两翼" : mines.contains(20) ? "左路" : "右路"
-        detail = guardText + flank + "铁路口也埋了雷，防绕后。"
+        let flank = mines.contains(20) && mines.contains(24) ? tr("两翼", "both wings") :
+          mines.contains(20) ? tr("左路", "the left") : tr("右路", "the right")
+        detail = guardText + tr("\(flank)铁路口也埋了雷，防绕后。",
+          "Mines also block the rail approach on \(flank).")
       } else {
-        detail =
-          guardText + (directions.count == 1 ? "两侧" : directions.contains("右侧") ? "左侧" : "右侧")
-          + "留给活子回防，也可能被绕开。"
+        let gap = directions.count == 1 ? tr("两侧", "both sides") : directions.contains(2) ? sides[1] : sides[2]
+        detail = guardText + tr("\(gap)留给活子回防，也可能被绕开。",
+          "Reinforcements and enemies can enter from " + (directions.count == 1 ? gap : "the " + gap) + ".")
       }
+
     }
   }
 }
@@ -102,13 +121,15 @@ struct FlagCommander: View {
     let reaction = reacting ? stage.move?.reaction(for: seat) : nil
     let mood: DuelPortrait.Mood =
       won ? .win : !alive ? .loss : reaction ?? (active ? .thinking : .idle)
-    let model = s.practice ? (seat == "A" ? "你" : "本地电脑") : Hub.shortName(s.model(seat))
+    let model = s.practice ? (seat == "A" ? tr("你", "You") : tr("本地电脑", "CPU")) : Hub.shortName(s.model(seat))
     let army = FlagMap.names[seat] ?? seat
     let status =
       !alive
-      ? "出局"
-      : player["revealed"].flag ? "亮旗" : player["flags"].int > 0 ? "夺旗 ×\(player["flags"].int)" : ""
-    let info = plan ?? "余子 \(player["count"].int)   战果 \(player["score"].int)"
+      ? tr("出局", "Out")
+      : player["revealed"].flag ? tr("亮旗", "Revealed")
+        : player["flags"].int > 0 ? tr("夺旗 ×", "Flags ×") + String(player["flags"].int) : ""
+    let info = plan ?? tr("余子 \(player["count"].int)   战果 \(player["score"].int)",
+      "\(player["count"].int) left   \(player["score"].int) pts")
     let d = size
     Button(action: choose) {
       VStack(spacing: 0) {
@@ -145,7 +166,7 @@ struct FlagCommander: View {
       }
       .frame(width: d * 0.292)
       .overlay(alignment: seat == "B" || seat == "A" ? .leading : .trailing) {
-        Text(army.map(String.init).joined(separator: "\n")).font(
+        Text(FlagText.pennant(army)).font(
           .system(size: d * 0.025, weight: .heavy)
         )
         .multilineTextAlignment(.center).padding(.bottom, d * 0.01).frame(

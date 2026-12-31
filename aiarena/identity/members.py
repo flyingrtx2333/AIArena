@@ -15,7 +15,7 @@ import zlib
 from pathlib import Path
 
 from aiarena.identity import owner, player_identity
-from aiarena.identity.member_mail import Mail, address
+from aiarena.identity.member_mail import Mail, address, preferred_language
 from aiarena.models import prompt_guard
 
 AVATARS = (
@@ -261,14 +261,14 @@ class Members:
             )
 
     @staticmethod
-    def _create_passwordless(db, email):
+    def _create_passwordless(db, email, language="zh-Hans"):
         player = secrets.token_urlsafe(18)
         db.execute(
             "INSERT INTO players VALUES(?,?,?,?,?,?,?)",
             (
                 player,
                 email,
-                "玩家" + secrets.token_hex(3),
+                ("Player" if language == "en" else "玩家") + secrets.token_hex(3),
                 "deepseek",
                 secrets.token_bytes(16),
                 b"",
@@ -340,7 +340,7 @@ class Members:
                 "recent": [dict(row) for row in events],
             }
 
-    def deliver(self, ip, email, purpose, player=""):
+    def deliver(self, ip, email, purpose, player="", *, language="zh-Hans"):
         if not self.mail.config:
             return 503, {"error": "邮件服务尚未配置，请联系站主"}, None
         if not self.sending.acquire(blocking=False):
@@ -349,7 +349,7 @@ class Members:
             event = self._budget("mail", ip, email)
             code = f"{secrets.randbelow(1000000):06d}"
             try:
-                self.mail.send(email, purpose, code)
+                self.mail.send(email, purpose, code, language)
             except (OSError, ValueError, RuntimeError, UnicodeError):
                 with self.lock, self.db:
                     self.db.execute(
@@ -478,6 +478,7 @@ class Members:
         ip = req.client_address[0]
         if access.edge_key:
             ip = req.headers.get("X-Real-IP", ip)
+        language = preferred_language(req.headers.get("Accept-Language"))
         admin = access.profile(req)
         if action == "owner-profile":
             if not admin or admin["setup"]:
@@ -491,7 +492,7 @@ class Members:
             if not admin or admin["setup"]:
                 return 403, {}, None
             if action == "smtp-test":
-                return self.deliver(ip, address(body.get("email")), "test")
+                return self.deliver(ip, address(body.get("email")), "test", language=language)
             if action == "smtp-save":
                 with self.lock:
                     self.mail.save(body)
@@ -514,7 +515,7 @@ class Members:
                 return 403, {}, None
             if purpose == "email" and me["email"] == email:
                 raise ValueError("请输入新邮箱")
-            return self.deliver(ip, email, purpose, me["id"] if me else "")
+            return self.deliver(ip, email, purpose, me["id"] if me else "", language=language)
         if action not in (
             "register",
             "login",
@@ -537,11 +538,11 @@ class Members:
                 return 401, {"error": "登录已过期，请重新登录"}, None
             else:
                 email = me["email"]
-            return self._account(access, action, body, ip, email, me)
+            return self._account(access, action, body, ip, email, me, language)
         finally:
             self.verifying.release()
 
-    def _account(self, access, action, body, ip, email, me):
+    def _account(self, access, action, body, ip, email, me, language):
         db = self.db
         player = me["id"] if me else ""
         if action == "logout-all":
@@ -561,7 +562,7 @@ class Members:
                 self._consume(email, "login", "", body["code"])
                 with db:
                     row = db.execute("SELECT id FROM players WHERE email=?", (email,)).fetchone()
-                    player = row["id"] if row else self._create_passwordless(db, email)
+                    player = row["id"] if row else self._create_passwordless(db, email, language)
                     return 200, {"ok": True}, self._issue(db, access, player)
         password = owner.text(body.get("password"))
         first_password = action == "password" and not me["hasPassword"]

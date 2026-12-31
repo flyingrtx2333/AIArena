@@ -163,12 +163,12 @@ import XCTest
     XCTAssertEqual(s.move?.impact, .blast)
     s.watch(as: "B")
     XCTAssertEqual(s.move?.impact, .clash)
-    XCTAssertEqual(s.move?.caption, "南军暗子 → 东军暗子")
-    XCTAssertEqual(s.move?.highlight, "南军亮旗")
+    XCTAssertEqual(s.move?.caption, tr("南军暗子 → 东军暗子", "South Hidden → East Hidden"))
+    XCTAssertEqual(s.move?.highlight, tr("南军亮旗", "South flag revealed"))
     XCTAssertEqual(s.advance(hit + 0.02), ["slide", "clash"])
     XCTAssertEqual(s.advance(1), ["warning", "flag"])
     s.watch(as: "D")
-    XCTAssertEqual(s.move?.caption, "南军暗子 → 东军炸弹")
+    XCTAssertEqual(s.move?.caption, tr("南军暗子 → 东军炸弹", "South Hidden → East Bomb"))
     XCTAssertEqual(s.move?.impact, .blast)
     XCTAssertEqual(FlagVision.piece("D旗", Field(["D": ["revealed": true]]), "A"), "D旗")
     XCTAssertEqual(FlagVision.piece("D旗", Field(), "A"), "D?")
@@ -207,7 +207,7 @@ import XCTest
     board[26] = "A旗"
     for i in [20, 21, 25] { board[i] = "A地雷" }
     let plan = FlagPlan(board, seat: "A", force: false)
-    XCTAssertEqual(plan?.title, "左营 · 双雷护旗")
+    XCTAssertEqual(plan?.title, tr("左营 · 双雷护旗", "Left HQ · 2 mines"))
     XCTAssertEqual(plan?.marks, [20, 21, 25, 26])
     board[20] = "A?"
     XCTAssertNil(FlagPlan(board, seat: "A", force: false))

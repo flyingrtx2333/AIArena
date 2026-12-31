@@ -155,3 +155,43 @@ class RoomConsent(unittest.TestCase):
         self.assertEqual(playing["phase"], "playing")
         self.assertEqual(playing["usageCredit"]["balance"], balance)
         self.assertTrue(playing["aiPrivacy"]["allowed"])
+
+    def test_mix_only_basic_public_actors_preserves_people_and_pending_consent(self):
+        import tempfile
+        from pathlib import Path
+        from aiarena.models import catalog
+
+        profiles = Path(self.enterContext(tempfile.TemporaryDirectory())) / "profiles"
+        self.enterContext(patch.object(connections, "FILE", profiles))
+        premium = "tencent|glm-5.4"
+        self.enterContext(patch.dict(service.MODELS, {premium: "GLM"}))
+        connections._write_json(catalog._public_path(), {
+            "xiaoyu": {"route": A, "open": True},
+            "nanxing": {"route": B, "open": True},
+            "moli": {"route": A, "open": False},
+            "shian": {"route": premium, "open": True},
+        })
+        player = dict(id="private-player", name="秋天", avatar="yi")
+
+        def ask(action, view=None, **kw):
+            body = dict(action=action, **kw)
+            if view:
+                body.update(id=view["id"], ticket=view["ticket"])
+            return self.api.request(self.other, "spectator", body, player)[0]
+
+        for game, size in (("mafia", 6), ("junqi", 4)):
+            room = ask("create", game=game, size=size)
+            self.assertTrue(room["canMixModels"])
+            seats = list(room["models"])
+            invited = ask("reserve", room, seat=seats[-1], byCode=True)
+            mixed = ask("mix_models", invited, seat=seats[0])
+            self.assertEqual(set(mixed["models"].values()), {"xiaoyu", "nanxing"})
+            self.assertEqual(mixed["me"], room["me"])
+            self.assertTrue(mixed["seats"][seats[-1]]["reserved"])
+            self.assertFalse(mixed["aiPrivacy"]["allowed"])
+            self.assertEqual(mixed["phase"], "lobby")
+            self.assertNotIn(A, str(mixed))
+            self.assertNotIn(B, str(mixed))
+            with self.assertRaisesRegex(ValueError, "座位已变化"):
+                ask("mix_models", invited, seat=seats[0])
+        self.spawn.assert_not_called()

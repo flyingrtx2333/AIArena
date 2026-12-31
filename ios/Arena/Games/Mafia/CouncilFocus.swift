@@ -16,7 +16,7 @@ struct CouncilDecision {
       speaking = false
       opponent = nil
       result = ""
-      headline = cue.outcome == "放逐出局" ? "被放逐" : cue.outcome
+      headline = gameText(cue.outcome == "放逐出局" ? "被放逐" : cue.outcome)
       mood = member.alive ? .idle : .loss
       reason =
         scene.lines.last { r in
@@ -25,7 +25,7 @@ struct CouncilDecision {
       let voters = scene.votes.filter { $0.to == member.id }.map {
         scene.name($0.from) + ($0.weight > 1 ? " ×1.5" : "")
       }
-      fact = scene.tally(member.id) + "   " + voters.joined(separator: "、")
+      fact = scene.tally(member.id) + "   " + voters.joined(separator: CouncilText.separator)
       return
     }
     guard let index, scene.lines.indices.contains(index) else {
@@ -57,40 +57,31 @@ struct CouncilDecision {
         "seer": "预言家查验", "speech": row["campaign"].flag ? "竞选发言" : "白天发言",
         "farewell": "出局遗言", "witch": "女巫用药", "hunter": "猎人开枪",
       ][kind] ?? CouncilNode.names[kind] ?? "行动"
-    let action = String(text.prefix(while: { $0 != "（" && $0 != "：" }))
     switch kind {
-    case "speech": headline = target.isEmpty ? "发言" : (reply.isEmpty ? "质疑 " : "回应 ") + name
-    case "farewell": headline = "遗言"
-    case "seer": headline = "查验 " + name
-    case "vote", "election_vote": headline = target.isEmpty ? "弃票" : "投给 " + name
+    case "speech": headline = target.isEmpty ? "" : (reply.isEmpty ? tr("质疑 ", "Challenges ") : tr("回应 ", "Replies to ")) + name
+    case "farewell": headline = gameText("遗言")
+    case "seer": headline = tr("查验 ", "Checked ") + name
+    case "vote", "election_vote": headline = target.isEmpty ? gameText("弃票") : tr("投给 ", "Voted for ") + name
     case "wolf_chat":
-      headline = target.isEmpty ? action : (text.hasPrefix("提议") ? "提议 " : "袭击 ") + name
-    case "whisper": headline = "密议"
+      headline = target.isEmpty ? gameText("空刀") : (CouncilNode.finalKnife(row) ? tr("袭击 ", "Attacks ") : tr("提议 ", "Proposes ")) + name
+    case "whisper": headline = gameText("密议")
     case "witch":
-      headline = target.isEmpty ? "未使用药水" : (action.contains("毒") ? "下毒 " : "救助 ") + name
-    case "hunter": headline = target.isEmpty ? "未开枪" : "开枪 " + name
-    default: headline = action
+      headline = target.isEmpty ? gameText("未使用药水") : (CouncilNode.usedPoison(row) ? tr("下毒 ", "Poisoned ") : tr("救助 ", "Saved ")) + name
+    case "hunter": headline = target.isEmpty ? gameText("未开枪") : tr("开枪 ", "Shot ") + name
+    default: headline = scene.entry(row, includeNote: false)
     }
-    result =
-      kind == "seer" ? (action.contains("狼人") ? "狼人" : action.contains("好人") ? "好人" : "") : ""
+    result = kind == "seer" ? CouncilText.inspection(row) : ""
     mood = kind == "farewell" ? .loss : speaking ? .speaking : kind == "wolf_chat" ? .attack : .idle
-    if speaking {
-      reason = text
-    } else if let a = text.firstIndex(of: "（"), let b = text.lastIndex(of: "）"), a < b {
-      reason = String(text[text.index(after: a)..<b])
-    } else if let a = text.firstIndex(of: "：") {
-      reason = String(text[text.index(after: a)...])
-    } else {
-      reason = ""
-    }
+    reason = speaking ? text : CouncilText.note(text)
     if let vote = earlier.last(where: {
       $0["type"].text == "vote" && $0["seat"].text == target && !$0["target"].text.isEmpty
     }) {
-      fact = "第 \(vote["day"].int) 天投票   \(name) → \(scene.name(vote["target"].text))"
+      fact = CouncilText.round(max(1, vote["day"].int), night: false)
+        + tr("投票   ", " vote   ") + "\(name) → \(scene.name(vote["target"].text))"
     } else if let check = earlier.last(where: {
       $0["type"].text == "seer" && $0["seat"].text == member.id
     }) {
-      fact = "第 \(check["day"].int) 夜   " + check["text"].text.prefix(while: { $0 != "（" })
+      fact = CouncilText.round(max(1, check["day"].int), night: true) + "   " + scene.entry(check, includeNote: false)
     } else {
       fact = ""
     }
@@ -177,19 +168,19 @@ struct CouncilFocus: View {
         }
         HStack(spacing: 4) {
           if manual && rows.count > 1 {
-            control("chevron.left", "上次决策", "council-previous") { offset += 1 }.disabled(
+            control("chevron.left", tr("上次决策", "Previous decision"), "council-previous") { offset += 1 }.disabled(
               offset >= rows.count - 1)
-            Text("决策 \(rows.count-offset) / \(rows.count)").font(.caption.monospacedDigit())
+            Text(tr("决策 ", "Decision ") + "\(rows.count-offset) / \(rows.count)").font(.caption.monospacedDigit())
               .foregroundStyle(tint)
-            control("chevron.right", "下次决策", "council-next") { offset -= 1 }.disabled(offset == 0)
+            control("chevron.right", tr("下次决策", "Next decision"), "council-next") { offset -= 1 }.disabled(offset == 0)
           }
           Spacer()
-          control("xmark", "返回圆桌", "council-focus-close", close)
+          control("xmark", tr("返回圆桌", "Back to table"), "council-focus-close", close)
         }.padding(.horizontal, 10).padding(.top, 6)
         if manual {
           HStack(spacing: 6) {
-            control("chevron.left", "上一席", "council-prev-seat") { switchSeat(-1) }
-            control("chevron.right", "下一席", "council-next-seat") { switchSeat(1) }
+            control("chevron.left", tr("上一席", "Previous seat"), "council-prev-seat") { switchSeat(-1) }
+            control("chevron.right", tr("下一席", "Next seat"), "council-next-seat") { switchSeat(1) }
             Button(gameText("席位详情"), action: details).font(.caption.bold()).buttonStyle(.bordered)
               .accessibilityIdentifier("council-details")
           }.frame(width: w * 0.53, height: h * 0.945, alignment: .bottomLeading).offset(x: w * 0.46)
@@ -255,12 +246,12 @@ struct CouncilFocus: View {
       VStack(alignment: .leading, spacing: compact ? 5 : 9) {
         HStack(spacing: 4) {
           Image(systemName: item.night ? "moon.stars" : "sun.max")
-          Text("第 \(item.day) \(item.night ? "夜":"天")  ─  \(item.phase)")
-            .accessibilityLabel(manual ? item.phase : scene.heading).accessibilityIdentifier(
+          Text(CouncilText.round(item.day, night: item.night) + "  ─  " + gameText(item.phase))
+            .accessibilityLabel(manual ? gameText(item.phase) : scene.heading).accessibilityIdentifier(
               "council-phase")
         }.font(.system(size: 12, weight: .semibold)).foregroundStyle(tint).lineLimit(1)
           .minimumScaleFactor(0.74)
-        if item.headline != "发言" {
+        if !item.headline.isEmpty {
           HStack(spacing: 6) {
             Text(item.headline).font(
               .system(size: compact ? 18 : 21, weight: .semibold, design: .serif)
@@ -269,7 +260,7 @@ struct CouncilFocus: View {
               "council-action")
             if !item.result.isEmpty {
               let color = item.result == "好人" ? Color.mint : Color(rgb: 0xff9187)
-              Text(item.result).font(.caption.bold()).foregroundStyle(color).padding(3)
+              Text(gameText(item.result)).font(.caption.bold()).foregroundStyle(color).padding(3)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(color))
             }
           }.lineLimit(1).minimumScaleFactor(0.61)
@@ -277,7 +268,7 @@ struct CouncilFocus: View {
         Divider().overlay(.white.opacity(0.13))
         if !item.reason.isEmpty {
           if !pair && !item.speaking && item.phase != "席位" {
-            Text(!manual && scene.beat.kind == .tally ? "本轮发言" : "决策理由")
+            Text(!manual && scene.beat.kind == .tally ? tr("本轮发言", "This round") : tr("决策理由", "Reason"))
               .foregroundStyle(tint).font(.caption.bold())
           }
           Text(item.reason).font(.system(size: compact ? 13 : 15, design: .serif)).lineSpacing(4)

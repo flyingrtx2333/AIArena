@@ -19,9 +19,10 @@ struct TankCup: Decodable, Identifiable {
     let models = players ?? []
     let text = (["坦克大战 钢铁防线 坦克锦标赛 坦克大战锦标赛 坦克錦標賽 Tank Cup TankCup tournament 第\(id)届",
                  name] + models + models.map(Hub.label)).joined(separator: " ").lowercased()
-    return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy {
+    let index = ArenaLanguage.searchKey(text)
+    return ArenaLanguage.searchKey(query).split(whereSeparator: \.isWhitespace).allSatisfy {
       if $0.hasPrefix("#") || Int($0) != nil { return $0 == "#\(id)" || $0 == String(id) }
-      return text.contains($0)
+      return index.contains($0)
     }
   }
 
@@ -70,6 +71,27 @@ enum MatchFeed<Row>: Identifiable {
   }
 }
 
+extension MatchFeed where Row == Replay {
+  // The unfiltered shelf starts with playable matches. A tournament search
+  // still returns its full schedule, including events that haven't started.
+  static func discover(_ games: [Replay], cups: [TankCup], selected: Game) -> [Self] {
+    var seen = Set<Game>()
+    var picks = [Replay]()
+    if let preferred = games.first(where: { $0.kind == selected && $0.turns > 0 }) {
+      seen.insert(selected)
+      picks.append(preferred)
+    }
+    for row in games where row.turns > 0 {
+      if let game = row.kind, seen.insert(game).inserted { picks.append(row) }
+      if picks.count >= 4 { break }
+    }
+    let keys = Set(picks.map(\.key))
+    let ready = cups.filter { $0.done > 0 || $0.state == "live" }
+    return picks.map { .game($0, $0.key) }
+      + combine(games.filter { !keys.contains($0.key) }, cups: ready) { $0 }
+  }
+}
+
 struct TankCupRow: View {
   let cup: TankCup
   @State private var showing = false
@@ -92,7 +114,9 @@ struct TankCupRow: View {
           Text(label).font(.caption.bold()).foregroundStyle(cup.state == "live" ? Color.lagoon : .sand)
           Image(systemName: "arrow.up.right").font(.caption)
         }
-        if !cup.name.isEmpty { Text(cup.name).font(.subheadline).multilineTextAlignment(.leading) }
+        if !cup.name.isEmpty && !(ArenaLanguage.isEnglish && cup.name.unicodeScalars.contains(where: { $0.properties.isIdeographic })) {
+          Text(tr(cup.name, cup.name)).font(.subheadline).multilineTextAlignment(.leading)
+        }
         let count = cup.size ?? cup.players?.count ?? 0
         let maps = cup.maps ?? cup.seeds?.count ?? 0
         HStack {

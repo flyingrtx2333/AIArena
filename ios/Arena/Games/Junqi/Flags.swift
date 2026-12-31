@@ -6,7 +6,7 @@ enum FlagMap {
   static let slots = map["slots"].numbers
   static let camps = Set(map["camps"].numbers)
   static let bases = Set(map["bases"].numbers)
-  static let names = ["A": "南军", "B": "西军", "C": "北军", "D": "东军"]
+  static let names = ["A": "南军", "B": "西军", "C": "北军", "D": "东军"].mapValues(gameText)
   static func valid(_ r: String, _ i: Int) -> Bool {
     slots.contains(i) && (r != "旗" || bases.contains(i)) && (r != "地雷" || i >= 20)
       && (r != "炸弹" || i >= 5)
@@ -49,6 +49,7 @@ struct FlagsView: View {
   @State private var force = false
   @State private var enlarged = false
   @State private var showingRules = false
+  @State private var confirmRestart = false
   @State private var trace = Field()
   @AppStorage("junqi-formation") private var saved = ""
 
@@ -95,7 +96,7 @@ struct FlagsView: View {
       selection = selection == i || board[i].isEmpty ? nil : i
       hint =
         selection == nil
-        ? "" : FlagVision.name(board[i]) + (FlagMap.camps.contains(i) ? " · 行营内，受保护" : "")
+        ? "" : FlagVision.name(board[i]) + (FlagMap.camps.contains(i) ? tr(" · 行营内，受保护", " · Protected in camp") : "")
     } else if s.setup {
       guard let index = FlagMap.slots.firstIndex(of: i), pieces.count == 25 else { return }
       if let selected = selection, let j = FlagMap.slots.firstIndex(of: selected) {
@@ -104,13 +105,13 @@ struct FlagsView: View {
           hint = ""
           s.effect("place")
         } else {
-          hint = "该棋子不能放在这里"
+          hint = gameText("该棋子不能放在这里")
         }
         selection = nil
       } else {
         selection = i
         s.effect("pick")
-        hint = "已选 " + pieces[index] + "，点选交换位置"
+        hint = FlagText.selection(pieces[index])
       }
     } else if let source = selection, destinations.contains(i) {
       clear()
@@ -119,7 +120,8 @@ struct FlagsView: View {
       note = piece
     } else {
       selection = s.legal[String(i)].exists && i != selection ? i : nil
-      hint = selection == nil ? "" : FlagVision.rank(board[i]) + " · \(destinations.count) 个可选落点"
+      hint = selection == nil ? "" : FlagVision.rank(board[i])
+        + tr(" · \(destinations.count) 个可选落点", " · Legal moves: \(destinations.count)")
       if selection != nil { s.effect("pick") }
     }
   }
@@ -148,13 +150,13 @@ struct FlagsView: View {
       let next = matches[(pos + 1) % matches.count]
       selection = next
       if let idx = FlagMap.slots.firstIndex(of: next) {
-        hint = "已选 " + pieces[idx] + "，点选交换位置"
+        hint = FlagText.selection(pieces[idx])
       }
     } else {
       let next = matches[0]
       selection = next
       if let idx = FlagMap.slots.firstIndex(of: next) {
-        hint = "已选 " + pieces[idx] + "，点选交换位置"
+        hint = FlagText.selection(pieces[idx])
       }
     }
     s.effect("pick")
@@ -232,7 +234,7 @@ struct FlagsView: View {
           if let onPractice {
             Button(tr("亲自上场", "Play"), systemImage: "gamecontroller", action: onPractice)
           }
-          Button(gameText("规则"), systemImage: "book.closed") { showingRules = true }
+          Button(tr("规则", "Rules"), systemImage: "book.closed") { showingRules = true }
           if let shareURL {
             ShareLink(item: shareURL) { Label(tr("分享", "Share"), systemImage: "square.and.arrow.up") }
           }
@@ -265,6 +267,12 @@ struct FlagsView: View {
       }
     }
     .background(FlagBackdrop())
+    .alert(tr("重新布阵？", "Start over?"), isPresented: $confirmRestart) {
+      Button(tr("继续游玩", "Keep playing"), role: .cancel) {}
+      Button(tr("重新布阵", "Start over"), role: .destructive) { restart() }
+    } message: {
+      Text(tr("当前对局进度将丢失。", "You’ll lose your progress in this game."))
+    }
     .sheet(isPresented: $showingRules) { FlagRulesSheet() }
     .sheet(item: $note) { piece in
       FlagNoteEditor(note: piece, state: state) { ranks in
@@ -294,7 +302,7 @@ struct FlagsView: View {
     } : nil
     guard chat != nil || move.combat else { return nil }
     let seat = chat?["seat"].text ?? move.seat
-    return FlagReaction(seat: seat, line: chat?["quip"].text ?? "",
+    return FlagReaction(seat: seat, line: gameText(chat?["quip"].text ?? ""),
       mood: move.reaction(for: seat) ?? .speaking)
   }
 
@@ -357,7 +365,7 @@ struct FlagsView: View {
           ForEach(s.seats, id: \.self) { seat in
             FlagCommander(
               s: s, seat: seat, size: size,
-              plan: isPlan ? (plans[seat]?.title.components(separatedBy: " · ").last ?? "暗棋") : nil
+              plan: isPlan ? (plans[seat]?.title.components(separatedBy: " · ").last ?? gameText("暗棋")) : nil
             ) { watch(seat) }
             .allowsHitTesting(!s.practice)
           }
@@ -399,9 +407,10 @@ struct FlagsView: View {
   }
 
   private func cellLabel(_ i: Int, _ unit: String, _ target: Bool) -> String {
-    let whereAt = FlagMap.camps.contains(i) ? "行营" : FlagMap.bases.contains(i) ? "大本营" : ""
-    let text = unit.isEmpty ? whereAt.isEmpty ? "空位" : whereAt : FlagVision.name(unit) + whereAt
-    return text + (target ? unit.isEmpty ? " · 可到达" : " · 可进攻" : "")
+    let whereAt = FlagMap.camps.contains(i) ? gameText("行营") : FlagMap.bases.contains(i) ? gameText("大本营") : ""
+    let name = [FlagVision.name(unit), whereAt].filter { !$0.isEmpty }.joined(separator: " · ")
+    let text = name.isEmpty ? tr("空位", "Empty") : name
+    return text + (target ? unit.isEmpty ? tr(" · 可到达", " · Reachable") : tr(" · 可进攻", " · Attack") : "")
   }
   private var details: some View {
     if s.practice {
@@ -453,7 +462,7 @@ struct FlagsView: View {
               width: 34, height: 42)
           }.accessibilityLabel(
             stage.viewer.isEmpty
-              ? "全局明棋" : gameText(FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
+              ? gameText("全局明棋") : (FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
           )
           .accessibilityIdentifier("flags-view")
           StageButton(enlarged ? "minus.magnifyingglass" : "plus.magnifyingglass", gameText("缩放棋盘")) {
@@ -480,9 +489,9 @@ struct FlagsView: View {
           FlagSpotlight(
             seat: activeSeat,
             badge: gameText("南军") + " · " + tr("我", "Me"),
-            headline: gameText(title),
+            headline: title,
             progress: progressText,
-            detail: gameText(subtitle),
+            detail: subtitle,
             portraitModel: s.model(activeSeat),
             headlineID: "flags-action",
             detailID: "flags-detail",
@@ -492,12 +501,12 @@ struct FlagsView: View {
         } else {
           VStack(alignment: .leading, spacing: 3) {
             HStack {
-              Text(gameText(title)).font(.headline.bold()).lineLimit(1).minimumScaleFactor(0.72)
+              Text(title).font(.headline.bold()).lineLimit(1).minimumScaleFactor(0.72)
                 .accessibilityIdentifier("flags-action")
               Spacer(minLength: 0)
               Text(progressText).font(.caption.monospacedDigit()).foregroundStyle(Color.sand)
             }
-            Text(gameText(subtitle)).font(.caption).foregroundStyle(Color(rgb: 0xd4eaff))
+            Text(subtitle).font(.caption).foregroundStyle(Color(rgb: 0xd4eaff))
               .lineLimit(2).accessibilityIdentifier("flags-detail")
           }
         }
@@ -513,42 +522,47 @@ struct FlagsView: View {
   }
   private var title: String {
     if isPlan {
-      return showForce ? "主力分布" : "雷区与军旗"
+      return gameText(showForce ? "主力分布" : "雷区与军旗")
     }
-    if s.setup { return "南军布阵" }
-    if stage.phase == .deploy { return "四军布阵" }
-    if !state["result"].text.isEmpty { return state["result"].text }
+    if s.setup { return gameText("南军布阵") }
+    if stage.phase == .deploy { return gameText("四军布阵") }
+    if !state["result"].text.isEmpty { return FlagText.result(state["result"].text) }
     if trace.exists {
       return tr("第 \(trace["turn"].int) 步 · ", "Move \(trace["turn"].int) · ")
-        + trace["outcome"].text
+        + FlagText.outcome(trace["outcome"].text)
     }
     if let move = stage.move {
       return move.caption
     }
-    if s.practice && state["active"].text == "A" { return "轮到你行军" }
-    return (FlagMap.names[state["active"].text] ?? "四军") + "先行"
+    if s.practice && state["active"].text == "A" { return gameText("轮到你行军") }
+    return FlagText.turn(state["active"].text, opening: true)
   }
   private var subtitle: String {
     if !hint.isEmpty { return hint }
-    if s.setup { return "点选两枚棋子交换位置" }
-    if isPlan { return title == "主力分布" ? "开局阵型   ·   司令、军长、师长" : "开局阵型   ·   每军 3 枚地雷" }
+    if s.setup { return gameText("点选两枚棋子交换位置") }
+    if isPlan { return gameText(showForce ? "开局阵型   ·   司令、军长、师长" : "开局阵型   ·   每军 3 枚地雷") }
     if let a = trace["path"].numbers.first, let b = trace["path"].numbers.last {
       return (FlagMap.names[trace["seat"].text] ?? "") + " · " + FlagVision.location(a) + " → "
         + FlagVision.location(b)
     }
-    let next = (FlagMap.names[state["active"].text] ?? "") + "行棋"
+    let next = FlagText.turn(state["active"].text)
     if let move = stage.move {
       if !stage.landed {
-        return "行军中   ·   " + FlagVision.location(move.route.start) + " → "
+        return tr("行军中   ·   ", "Moving · ") + FlagVision.location(move.route.start) + " → "
           + FlagVision.location(move.route.end)
       }
       if !state["result"].text.isEmpty { return move.caption + " · " + move.verdict }
-      let status = s.practice && state["active"].text == "A" ? "轮到你行军" : next
+      let status = s.practice && state["active"].text == "A" ? gameText("轮到你行军") : next
       return [move.verdict, move.highlight, status].filter { !$0.isEmpty }.joined(
         separator: "   ·   ")
     }
-    if s.practice { return "点选棋子，查看行军路线" }
-    return "开局阵型   ·   \(stage.viewer.isEmpty ? "全局明棋" : (FlagMap.names[stage.viewer] ?? "")+"视角")"
+    if s.practice { return gameText("点选棋子，查看行军路线") }
+    let view = stage.viewer.isEmpty ? gameText("全局明棋") : (FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
+    return tr("开局阵型   ·   ", "Opening · ") + view
+  }
+  private func restart() {
+    clear()
+    s.restart()
   }
   @ViewBuilder var commands: some View {
     if s.setup {
@@ -564,7 +578,7 @@ struct FlagsView: View {
           Rectangle().fill(Color(rgb: 0xaacdff).opacity(0.24)).frame(width: 1, height: 22)
           Button {
             saved = pieces.joined(separator: ",")
-            hint = "已保存阵型"
+            hint = gameText("已保存阵型")
           } label: {
             tool("square.and.arrow.down", "保存")
           }
@@ -572,7 +586,7 @@ struct FlagsView: View {
           Button {
             pieces = saved.components(separatedBy: ",")
             selection = nil
-            hint = "已载入阵型"
+            hint = gameText("已载入阵型")
           } label: {
             tool("folder", "载入")
           }.disabled(saved.components(separatedBy: ",").count != 25)
@@ -617,8 +631,7 @@ struct FlagsView: View {
       ScrollView { records }
       HStack(spacing: 0) {
         Button {
-          clear()
-          s.restart()
+          if s.activeFlagPractice { confirmRestart = true } else { restart() }
         } label: {
           Label(gameText("重新布阵"), systemImage: "arrow.counterclockwise")
             .font(.system(size: 13, weight: .semibold))
@@ -690,7 +703,7 @@ struct FlagsView: View {
             }
             tab = i
           } label: {
-            Text([gameText("AI 思考"), gameText("布阵解读"), gameText("行军记录")][i]).font(
+            Text([tr("AI 思考", "AI notes"), tr("布阵解读", "Formation"), gameText("行军记录")][i]).font(
               .system(size: 14, weight: .bold)
             ).frame(
               height: 34
@@ -704,10 +717,10 @@ struct FlagsView: View {
         Spacer(minLength: 0)
         Text(
           stage.viewer.isEmpty
-            ? gameText("全局明棋") : gameText(FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
+            ? gameText("全局明棋") : (FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
         )
         .font(.caption2).foregroundStyle(Color(rgb: 0xc9dcff))
-      }.padding(.horizontal, 14)
+      }.lineLimit(1).minimumScaleFactor(0.78).padding(.horizontal, 14)
       Divider()
       if picked == 2 {
         records
@@ -721,7 +734,7 @@ struct FlagsView: View {
             HStack {
               ParticipantFace(model: s.model(seat), size: 28)
               Text(s.name(seat)).foregroundStyle(Color.seat(seat))
-              Text(row["quip"].text)
+              ArenaOriginalText(gameText(row["quip"].text))
               Spacer()
             }.font(.caption.bold()).padding(.horizontal, 10)
           }
@@ -775,7 +788,7 @@ struct FlagsView: View {
           Text(gameText("暗棋视角")).foregroundStyle(.secondary)
         }
       } else if canRead && !text.isEmpty {
-        Text(text).lineSpacing(2)
+        ArenaOriginalText(tr(text, text)).lineSpacing(2)
       } else {
         Text(
           tr(
@@ -820,15 +833,15 @@ struct FlagsView: View {
             Text(FlagMap.names[seat] ?? "").foregroundStyle(Color(rgb: ArmyPaint(seat).tint)).bold()
             Image(systemName: "arrow.right")
             Text(target)
-            Text(e["outcome"].text).foregroundStyle(e["enemy"].text.isEmpty ? .white : Color.sand)
+            Text(FlagText.outcome(e["outcome"].text)).foregroundStyle(e["enemy"].text.isEmpty ? .white : Color.sand)
             Spacer(minLength: 1)
             if let out = e["out"].keys.first {
-              Text((FlagMap.names[out] ?? "") + "出局")
+              Text(FlagText.loss(out, "出局"))
             } else if let side = e["reveal"].strings.first {
-              Text((FlagMap.names[side] ?? "") + "亮旗")
+              Text(FlagText.loss(side, "亮旗"))
             }
             Image(systemName: "chevron.right").font(.caption2)
-          }.padding(.horizontal, 15).frame(height: 39).contentShape(Rectangle())
+          }.lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 15).frame(height: 39).contentShape(Rectangle())
         }.accessibilityIdentifier("flags-log-\(turn)").disabled(s.busy)
         Divider()
       }

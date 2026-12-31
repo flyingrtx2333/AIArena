@@ -63,3 +63,55 @@ struct RoomAIPrivacySheet: View {
     }
   }
 }
+
+private struct ReviewAIKey: EnvironmentKey {
+  static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+  var reviewAI: (() -> Void)? {
+    get { self[ReviewAIKey.self] }
+    set { self[ReviewAIKey.self] = newValue }
+  }
+}
+
+enum RoomStartPermission: Equatable {
+  case review, waiting(Int), ready
+
+  init(_ room: Field) {
+    guard let info = RoomAIPrivacy(room) else {
+      self = room["aiPrivacy"].exists ? .waiting(0) : .ready
+      return
+    }
+    if !info.allowed { self = .review }
+    else if info.waiting > 0 { self = .waiting(info.waiting) }
+    else { self = .ready }
+  }
+}
+
+struct RoomStartButton: View {
+  let room: Field
+  let title: String
+  var icon: String?
+  var minHeight: CGFloat = 48
+  var fontSize: CGFloat = 16
+  var disabled = false
+  let action: () -> Void
+  @Environment(\.reviewAI) private var reviewAI
+
+  var body: some View {
+    switch RoomStartPermission(room) {
+    case .review:
+      FlagGoldButton(title: tr("查看并确认 AI 授权", "Review AI access"), icon: "hand.raised.fill",
+                     disabled: reviewAI == nil) { reviewAI?() }
+        .accessibilityIdentifier("room-start-review")
+    case let .waiting(count):
+      FlagGoldButton(title: count > 0
+        ? tr("等待 \(count) 人授权", "Waiting for \(count) to agree")
+        : tr("正在确认授权", "Checking AI access"), icon: "hourglass", disabled: true) {}
+    case .ready:
+      FlagGoldButton(title: title, icon: icon, minHeight: minHeight, fontSize: fontSize,
+                     disabled: disabled, action: action)
+    }
+  }
+}

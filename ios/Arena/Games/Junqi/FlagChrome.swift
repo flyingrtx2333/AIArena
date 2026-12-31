@@ -353,7 +353,7 @@ struct FlagFormationRules: View {
   private let rules: [(rank: String, icon: String, title: String, note: String)] = [
     ("旗", "flag.fill", "军旗", "仅限大本营"),
     ("地雷", "light.beacon.max", "地雷", "仅限后两排"),
-    ("炸弹", "flame.fill", "炸弹", "不可放在首排"),
+    ("炸弹", "flame.fill", "炸弹", tr("不可放在首排", "Behind the front row")),
   ]
 
   var body: some View {
@@ -406,20 +406,24 @@ struct FlagRulesSheet: View {
 
   private let sections: [(title: String, body: String)] = [
     (
-      "结盟与胜负",
-      "南北、东西各为一队，按南、西、北、东顺序行动。只看得到己方军衔。夺旗或使对手无棋可走即淘汰该军，敌方两军出局即胜。连续 70 步未交战或达到步数上限和棋。"
+      tr("结盟与胜负", "Teams and victory"),
+      tr("南北、东西各为一队，按南、西、北、东顺序行动。只看得到己方军衔。夺旗或使对手无棋可走即淘汰该军，敌方两军出局即胜。连续 70 步未交战或达到步数上限和棋。",
+        "South and North play against West and East. Turns go South, West, North, East. Only your ranks are visible. Capture a flag or leave an army with no legal moves to eliminate it. Eliminate both enemies to win. A game ends in a draw after 70 moves without combat or at the move limit.")
     ),
     (
-      "布阵",
-      "军旗在两个大本营中任选一个，地雷放在后两排，炸弹不能放在第一排。行营开局留空。地雷、军旗及进入大本营的棋子不能移动。"
+      tr("布阵", "Deployment"),
+      tr("军旗在两个大本营中任选一个，地雷放在后两排，炸弹不能放在第一排。行营开局留空。地雷、军旗及进入大本营的棋子不能移动。",
+        "Put the flag (F) in either headquarters (HQ). Place mines (M) in the back two rows and bombs (X) behind the front row. Camps (CP) start empty. Flags, mines and pieces inside HQ cannot move.")
     ),
     (
-      "行军",
-      "细线是公路，每次一步。双轨是铁路，可沿直线或四角弯轨连续行进，工兵可在铁路交叉处转弯。不可越子，不能吃盟军。行营内的棋子受保护。"
+      tr("行军", "Movement"),
+      tr("细线是公路，每次一步。双轨是铁路，可沿直线或四角弯轨连续行进，工兵可在铁路交叉处转弯。不可越子，不能吃盟军。行营内的棋子受保护。",
+        "Move one space on a thin road or follow a double railway in a straight line or around a corner. Engineers can also turn at rail junctions. You cannot jump over pieces or attack allies. Pieces in camp are safe from attack.")
     ),
     (
-      "交战",
-      "司令 ＞ 军长 ＞ 师长 ＞ 旅长 ＞ 团长 ＞ 营长 ＞ 连长 ＞ 排长 ＞ 工兵。同级相遇同归于尽。工兵能排雷，其他军官遇雷阵亡。炸弹与目标同灭，可炸旗。司令阵亡后，该军军旗向全场公开。"
+      tr("交战", "Ranks and combat"),
+      tr("司令 ＞ 军长 ＞ 师长 ＞ 旅长 ＞ 团长 ＞ 营长 ＞ 连长 ＞ 排长 ＞ 工兵。同级相遇同归于尽。工兵能排雷，其他军官遇雷阵亡。炸弹与目标同灭，可炸旗。司令阵亡后，该军军旗向全场公开。",
+        "Commander (C) > General (G) > Division (D) > Brigade (B) > Regiment (R) > Battalion (Bn) > Company (Co) > Platoon (P) > Engineer (E). Equal ranks remove each other. Only engineers can defuse mines. Bombs destroy both pieces and can take a flag. Losing a commander reveals that army’s flag.")
     ),
   ]
 
@@ -429,10 +433,10 @@ struct FlagRulesSheet: View {
         VStack(alignment: .leading, spacing: 18) {
           ForEach(sections, id: \.title) { section in
             VStack(alignment: .leading, spacing: 6) {
-              Text(gameText(section.title))
+              Text(section.title)
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(Color.sand)
-              Text(gameText(section.body))
+              Text(section.body)
                 .font(.system(size: 14))
                 .foregroundStyle(Color(rgb: 0xe2ebff))
                 .lineSpacing(4)
@@ -447,7 +451,7 @@ struct FlagRulesSheet: View {
       }
       .background(FlagBackdrop())
       .arenaSwipeBack { dismiss() }
-      .navigationTitle(gameText("四暗军棋规则"))
+      .navigationTitle(tr("四暗军棋规则", "Four Flags rules"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
@@ -491,7 +495,8 @@ struct FlagRoomCommander: View {
     let left = position == "B" || position == "C"
     let top = position == "C" || position == "D"
     let reserved = seatInfo["reserved"].flag
-    let displayName = reserved ? tr("空位", "Open") : (seatInfo["name"].text.isEmpty ? (FlagMap.names[seat] ?? seat) : seatInfo["name"].text)
+    let name = Cast.roomName(seatInfo)
+    let displayName = reserved ? tr("空位", "Open") : (name.isEmpty ? (FlagMap.names[seat] ?? seat) : name)
     let army = FlagMap.names[seat] ?? seat
     let badge: String = {
       if won { return tr("胜", "Win") }
@@ -612,7 +617,7 @@ struct FlagRoomCommander: View {
     }
     .frame(width: d * 0.285)
     .overlay(alignment: position == "B" || position == "A" ? .leading : .trailing) {
-      Text(army.map(String.init).joined(separator: "\n"))
+      Text(FlagText.pennant(army))
         .font(.system(size: max(8, d * 0.023), weight: .heavy))
         .multilineTextAlignment(.center)
         .foregroundStyle(.white)

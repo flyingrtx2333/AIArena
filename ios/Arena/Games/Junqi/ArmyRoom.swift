@@ -107,7 +107,7 @@ struct ArmyRoom: View {
     }
     guard let row = match else { return nil }
     let q = row["quip"].text
-    if !q.isEmpty { return q }
+    if !q.isEmpty { return seats[side]["human"].flag ? q : gameText(q) }
     return ArmyHistory.emojiMap[row["expression"].text]
   }
   private var seat: String { room["me"].text }
@@ -275,7 +275,7 @@ struct ArmyRoom: View {
         Button(action: onRefresh) {
           HStack(spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-            Text(error + (disconnected ? tr(" · 重试", " · Retry") : ""))
+            Text(gameText(error) + (disconnected ? tr(" · 重试", " · Retry") : ""))
               .lineLimit(2)
           }
           .font(.footnote.weight(.semibold))
@@ -315,6 +315,9 @@ struct ArmyRoom: View {
         offers: room["offers"], pro: room["credit"]["pro"].flag,
         canSwap: waiting && !room["paused"].flag,
         canApplyAll: waiting && !room["paused"].flag && room["models"].keys.count > 1,
+        onMix: room["canMixModels"].flag ? {
+          onAction("mix_models", ["seat": sKey])
+        } : nil,
         onPick: { modelKey, applyAll in
           onAction("model", ["seat": sKey, "model": modelKey, "all": applyAll])
         },
@@ -400,7 +403,7 @@ struct ArmyRoom: View {
       }
       .accessibilityLabel(tr("缩放棋盘", "Zoom board"))
       Menu {
-        Button(gameText("规则"), systemImage: "book.closed") { showingRules = true }
+        Button(tr("规则", "Rules"), systemImage: "book.closed") { showingRules = true }
         if host && !waiting {
           Button(tr("返回选人", "Back to lobby"), systemImage: "arrow.uturn.backward") {
             confirmingReset = true
@@ -487,7 +490,7 @@ struct ArmyRoom: View {
             }
             .position(x: size / 2 + point.x * k, y: size * 0.493 + point.y * k)
             .accessibilityLabel(
-              "\(i + 1) " + gameText(FlagVision.name(current[i]))
+              "\(i + 1) " + FlagVision.name(current[i])
                 + FlagNote.label(state["marks"][String(i)]["ranks"].strings)
                 + (target ? tr(" 可行军", " Destination") : "")
             )
@@ -592,7 +595,7 @@ struct ArmyRoom: View {
             }
             let offer = room["offers"][room["models"][key].text]
             if offer.exists { return (offer["pro"].flag ? "Pro · " : "") + ArenaCredits.offerLabel(offer) }
-            return p["detail"].text.isEmpty ? "AI" : p["detail"].text
+            return p["detail"].text.isEmpty ? "AI" : gameText(p["detail"].text)
           }()
 
           let isAI = !p["human"].flag && !p["reserved"].flag
@@ -617,7 +620,7 @@ struct ArmyRoom: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(spacing: 4) {
-                    Text(p["reserved"].flag ? tr("真人", "Player") : p["avatar"].text == "unassigned" ? tr("待选形象", "Choose character") : p["name"].text)
+                    Text(p["reserved"].flag ? tr("真人", "Player") : p["avatar"].text == "unassigned" ? tr("待选形象", "Choose character") : Cast.roomName(p))
                       .font(.system(size: 14, weight: .semibold))
                       .foregroundStyle(.white)
                       .lineLimit(1)
@@ -691,7 +694,7 @@ struct ArmyRoom: View {
               : humanWaiting
                 ? tr("等待好友准备", "Waiting for ready")
                 : tr("开始布阵", "Start deployment")
-        FlagGoldButton(
+        RoomStartButton(room: room,
           title: hasInvalidModel ? label : ArenaCredits.start(label, room),
           icon: "flag.fill",
           minHeight: 48,
@@ -732,7 +735,7 @@ struct ArmyRoom: View {
     let hintText: String = {
       if !warning.isEmpty { return warning }
       if let i = selected, board.indices.contains(i) {
-        return gameText(FlagVision.name(board[i])) + tr(" · 选择交换位置", " · Choose a piece to swap")
+        return FlagVision.name(board[i]) + tr(" · 选择交换位置", " · Choose a piece to swap")
       }
       return tr("点选两枚棋子交换位置", "Tap two pieces to swap")
     }()
@@ -753,7 +756,7 @@ struct ArmyRoom: View {
         HStack(spacing: 0) {
           Menu {
             ForEach(prompt["formations"].keys, id: \.self) { name in
-              Button(gameText(name)) {
+              Button(FlagText.formation(name)) {
                 let set = prompt["formations"][name].strings
                 if set.count == 25 {
                   self.draft?.ranks = set
@@ -820,13 +823,13 @@ struct ArmyRoom: View {
     let army = gameText(FlagMap.names[active] ?? active)
     let headline: String = {
       if room["paused"].flag {
-        return room["pause_reason"].text.isEmpty ? tr("已暂停", "Paused") : room["pause_reason"].text
+        return FlagText.pause(room["pause_reason"].text)
       }
-      if !state["result"].text.isEmpty { return gameText(state["result"].text) }
+      if !state["result"].text.isEmpty { return FlagText.result(state["result"].text) }
       if moving { return tr("\(army)行军中", "\(army) moving") }
       if state["phase"].text == "deploy" { return tr("等待布阵", "Waiting for deployment") }
       if let i = selected, board.indices.contains(i) {
-        return gameText(FlagVision.name(board[i])) + tr(" · 选择落点", " · Choose destination")
+        return FlagVision.name(board[i]) + tr(" · 选择落点", " · Choose destination")
       }
       if prompt.exists { return tr("轮到你行军", "Your move") }
       return tr("\(army)行军", "\(army) to move")

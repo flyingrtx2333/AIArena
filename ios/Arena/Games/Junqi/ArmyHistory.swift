@@ -44,7 +44,7 @@ struct ArmyHistory: View {
   }
 
   private func name(_ side: String) -> String {
-    let label = seats[side]["name"].text
+    let label = Cast.roomName(seats[side])
     return label.isEmpty ? gameText(FlagMap.names[side] ?? side) : label
   }
 
@@ -55,8 +55,10 @@ struct ArmyHistory: View {
 
   private func line(_ row: Field) -> String {
     let face = Self.emojiMap[row["expression"].text] ?? ""
-    let link = row["square"].exists ? "◇ " + gameText(FlagVision.location(row["square"].int)) : ""
-    return [link, face, row["quip"].text].filter { !$0.isEmpty }.joined(separator: " ")
+    let link = row["square"].exists ? "◇ " + FlagVision.location(row["square"].int) : ""
+    let text = row["quip"].text
+    let message = seats[row["seat"].text]["human"].flag ? text : gameText(text)
+    return [link, face, message].filter { !$0.isEmpty }.joined(separator: " ")
   }
 
   private func send() {
@@ -93,7 +95,7 @@ struct ArmyHistory: View {
     VStack(spacing: 0) {
       if !short {
         HStack(spacing: 16) {
-          tab(true, gameText("棋桌聊天"), count: rows.count)
+          tab(true, tr("棋桌聊天", "Table chat"), count: rows.count)
           tab(false, gameText("行军记录"))
           Spacer(minLength: 0)
           Text(tr("未交战 \(state["quiet"].int) / 70", "Quiet \(state["quiet"].int) / 70"))
@@ -432,11 +434,11 @@ struct ArmyHistory: View {
           let event = logRows[i]
           let s = event["seat"].text
           let army = gameText(FlagMap.names[s] ?? s)
-          let name = seats[s]["name"].text
+          let name = Cast.roomName(seats[s])
           let toCell = event["path"].numbers.last
           let target =
             FlagMap.names[event["enemy"].text].map(gameText)
-            ?? (toCell.map { gameText(FlagVision.location($0)) } ?? "")
+            ?? (toCell.map { FlagVision.location($0) } ?? "")
           let outcome = event["outcome"].text.isEmpty ? event["text"].text : event["outcome"].text
           let outSeat = event["out"].keys.first
           let revealSeat = event["reveal"].strings.first
@@ -463,16 +465,16 @@ struct ArmyHistory: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)
             }
-            Text(gameText(outcome))
+            Text(FlagText.outcome(outcome))
               .font(.system(size: 12, weight: .semibold))
               .foregroundStyle(event["enemy"].text.isEmpty ? .white.opacity(0.92) : Color.sand)
             Spacer(minLength: 2)
             if let outSeat {
-              Text(gameText(FlagMap.names[outSeat] ?? outSeat) + tr("出局", " out"))
+              Text(FlagText.loss(outSeat, "出局"))
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(Color(rgb: 0xffa0a3))
             } else if let revealSeat {
-              Text(gameText(FlagMap.names[revealSeat] ?? revealSeat) + tr("亮旗", " flag"))
+              Text(FlagText.loss(revealSeat, "亮旗"))
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(Color.sand)
             }

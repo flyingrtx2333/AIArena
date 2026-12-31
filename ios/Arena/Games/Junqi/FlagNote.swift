@@ -36,8 +36,7 @@ struct FlagNote: Identifiable {
   }
 
   static func symbol(_ ranks: [String]) -> String {
-    let english = ["C", "G", "D", "B", "R", "N", "Co", "P", "E", "X", "M", "F"]
-    let initials = ranks.compactMap { r in options.firstIndex(of: r).map { english[$0] } }.joined()
+    let initials = ranks.compactMap { FlagText.symbols[$0] }.joined()
     let short = ranks.map { $0 == "地雷" ? "雷" : String($0.prefix(1)) }.joined()
     return tr(ranks.count == 1 ? names(ranks) : short, initials)
   }

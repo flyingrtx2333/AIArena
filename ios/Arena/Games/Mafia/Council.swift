@@ -15,9 +15,10 @@ struct CouncilScene {
     let deathDay: Int
     var human = false
     var reserved = false
+    var originalName = ""
 
     @MainActor @ViewBuilder func face(size: CGFloat) -> some View {
-      if reserved {
+      if reserved || actor == "unassigned" {
         Image(systemName: "person.badge.plus").foregroundStyle(Color.dim)
           .frame(width: size, height: size).background(Color.ice.opacity(0.15), in: Circle())
       } else {
@@ -31,6 +32,7 @@ struct CouncilScene {
     let weight: Double
   }
   let beat: CouncilBeat
+  let waiting: Bool
   let landed: Bool
   let resting: Bool
   let hasPublicSpeech: Bool
@@ -49,6 +51,7 @@ struct CouncilScene {
   let votes: [Ballot]
   let lines: [Field]
   @MainActor init(_ s: Spectator) {
+    waiting = false
     let cue = s.director.beat
     beat = cue
     landed = s.director.landed
@@ -58,7 +61,8 @@ struct CouncilScene {
     resting = false
     hasPublicSpeech = landed && Self.matchesSpeech(beat, records.last)
     let seats = s.seats
-    let names = seats.map(s.name)
+    let originalNames = seats.map(s.name)
+    let names = CouncilText.distinctNames(originalNames.map(CouncilText.publicName))
     let atEnd = cue.kind == .finish && s.director.landed
     let previousSheriff = s.director.before["sheriff"].text
     let turnRecords = records.filter { $0["turn"].int == s.node.turn }
@@ -71,7 +75,7 @@ struct CouncilScene {
     people = seats.enumerated().map { i, seat in
       let p = s.councilPlayers[seat]
       let known = s.reveal || atEnd || p["revealed"].flag || seat == revealed
-      let name = names.filter { $0 == names[i] }.count > 1 ? "\(i+1)号 " + names[i] : names[i]
+      let name = names[i]
       let color = Color(
         rgb: known
           ? [
@@ -91,7 +95,8 @@ struct CouncilScene {
             0xa7d7ff, 0xff9284, 0xb9a1ff, 0x83e5c3, 0xffce6f, 0x97adff, 0xffabd6, 0xc4a1fa,
             0x86e3ed, 0xc9f47e, 0xf0ac6f, 0xf2859d,
           ][i % 12]), sheriff: seat == sheriff && !dead,
-        cause: dead && cause.isEmpty ? "出局" : cause, deathDay: dead ? final["death_day"].int : 0)
+        cause: dead && cause.isEmpty ? "出局" : cause, deathDay: dead ? final["death_day"].int : 0,
+        originalName: originalNames[i])
     }
     votes = records.compactMap { r in
       guard r["turn"].int == s.node.turn, ["vote", "election_vote"].contains(r["type"].text),
@@ -151,9 +156,11 @@ struct CouncilScene {
     let state = room["state"]
     let seats = room["seats"]
     let waiting = room["phase"].text == "lobby"
+    self.waiting = waiting
+    let names = CouncilText.roomNames(seats)
     let keys = seats.keys
     let logRows = state["log"].rows
-    beat = director.beat
+    beat = waiting ? CouncilBeat(.phase, "选人", day: 0) : director.beat
     landed = director.landed
     thinkingSeat = Self.publicThinker(in: room)
     resting = director.stillFrame || director.complete || thinkingSeat != nil
@@ -178,13 +185,13 @@ struct CouncilScene {
       let roleKey = waiting ? "" : p["role"].text
       let roleName = waiting ? "" : p["role_name"].text
       let alive = waiting || !p.exists || p["alive"].flag
-      let displayName = info["reserved"].flag ? tr("空位", "Open") : info["name"].text
+      let displayName = names[key] ?? key
       let portrait = info["human"].flag ? info["avatar"].text : faces.portraits[key] ?? "deepseek"
       let cause = alive ? "" : (p["cause"].text.isEmpty ? p["death_cause"].text : p["cause"].text)
       return Member(
         id: key,
         model: portrait, actor: portrait,
-        name: displayName.isEmpty ? key : displayName,
+        name: displayName,
         role: roleName,
         alive: alive,
         color: Color(rgb: rolePalette[roleKey] ?? 0xced3df),
@@ -192,7 +199,7 @@ struct CouncilScene {
         sheriff: key == sheriff && alive,
         cause: !alive && cause.isEmpty ? "出局" : cause,
         deathDay: alive ? 0 : p["death_day"].int,
-        human: info["human"].flag, reserved: info["reserved"].flag
+        human: info["human"].flag, reserved: info["reserved"].flag, originalName: info["name"].text
       )
     }
     let currentDay = max(1, state["day"].int)
@@ -210,10 +217,12 @@ struct CouncilScene {
   }
   var composition: String {
     let alive = people.filter(\.alive)
-    guard !alive.contains(where: { $0.role.isEmpty }) else { return "\(alive.count) 人存活" }
+    if waiting { return tr("\(people.count) 个席位", "\(people.count) seats") }
+    guard !alive.contains(where: { $0.role.isEmpty }) else { return tr("\(alive.count) 人存活", "\(alive.count) alive") }
     let wolves = alive.filter { $0.role == "狼人" }.count
     let villagers = alive.filter { $0.role == "村民" }.count
-    return "\(wolves) 狼 · \(alive.count-wolves-villagers) 神 · \(villagers) 民"
+    let specials = alive.count - wolves - villagers
+    return CouncilText.lineup(wolves: wolves, villagers: villagers, specials: specials)
   }
   func person(_ id: String) -> Member? { people.first { $0.id == id } }
 
@@ -242,14 +251,20 @@ struct CouncilScene {
 
   func name(_ id: String) -> String { person(id)?.name ?? id }
   func total(_ id: String) -> Double { votes.filter { $0.to == id }.reduce(0) { $0 + $1.weight } }
-  func tally(_ id: String) -> String { String(format: "%g 票", total(id)) }
-  var targetNames: String { beat.targets.map(name).joined(separator: "、") }
+  func tally(_ id: String) -> String { CouncilText.votes(total(id)) }
+  func entry(_ line: Field, includeNote: Bool = true) -> String {
+    CouncilText.log(line, name: { key in
+      guard !key.isEmpty else { return "" }
+      return person(key)?.name ?? people.first { $0.originalName == key }?.name ?? key
+    }, includeNote: includeNote)
+  }
+  var targetNames: String { beat.targets.map(name).joined(separator: CouncilText.separator) }
   var result: String {
     guard landed else { return "" }
     if beat.kind == .tally && beat.targets.count == 1 && total(beat.target) > 0 {
-      return tally(beat.target) + " · " + beat.outcome
+      return tally(beat.target) + " · " + gameText(beat.outcome)
     }
-    return beat.outcome
+    return gameText(beat.outcome)
   }
   var isDay: Bool {
     if beat.kind == .dawn { return !beat.transition || landed }
@@ -257,22 +272,23 @@ struct CouncilScene {
     return !beat.night
   }
   var heading: String {
+    if waiting { return tr("房间准备", "Lobby") }
     if beat.transition && !landed { return gameText(beat.title) }
     let label = beat.kind == .dawn && landed ? beat.outcome : beat.title
-    return tr("第 \(beat.day) \(isDay ? "天":"夜") · ", "Round \(beat.day) \(isDay ? "天":"夜") · ")
-      + label
+    return CouncilText.round(beat.day, night: !isDay) + " · " + gameText(label)
   }
   var path: String {
+    if waiting { return composition }
     let source = name(beat.source)
     if beat.transition && (!landed || beat.kind != .dawn) { return gameText(beat.title) }
-    if beat.kind == .finish { return landed ? result : "终局" }
+    if beat.kind == .finish { return landed ? result : gameText("终局") }
     if beat.kind == .dawn || beat.kind == .tally {
-      if !landed { return beat.kind == .dawn ? "天亮了" : "正在计票" }
+      if !landed { return gameText(beat.kind == .dawn ? "天亮了" : "正在计票") }
       return targetNames.isEmpty ? result : targetNames + " · " + result
     }
-    if source.isEmpty { return beat.title }
+    if source.isEmpty { return gameText(beat.title) }
     if targetNames.isEmpty || beat.target == beat.source {
-      return source + " · " + (result.isEmpty ? beat.title : result)
+      return source + " · " + (result.isEmpty ? gameText(beat.title) : result)
     }
     let verb: String
     switch beat.kind {
@@ -286,25 +302,23 @@ struct CouncilScene {
     case .badge: verb = "传徽"
     default: verb = "投给"
     }
-    return source + "  " + verb + "  →  " + targetNames
+    return source + "  " + gameText(verb) + "  →  " + targetNames
   }
   var narration: String {
     if !landed || beat.kind == .dusk || beat.kind == .opening { return "" }
     if beat.kind == .seer && !result.isEmpty {
-      return "查验结果 · " + result + "   " + reason
+      return tr("查验结果 · ", "Inspection · ") + result + "   " + reason
     }
     return reason
   }
   private var reason: String {
     let text = beat.text
-    if [.speech, .farewell, .dawn, .phase, .finish, .tally, .dusk, .opening].contains(beat.kind) {
-      return text
+    if [.speech, .farewell].contains(beat.kind) { return text }
+    if let row = lines.last, row["text"].text == text {
+      if row["type"].text == "whisper" { return text }
+      if [.dawn, .phase, .tally].contains(beat.kind) { return entry(row) }
     }
-    if let i = text.firstIndex(of: "（"), let j = text.lastIndex(of: "）"), i < j {
-      return String(text[text.index(after: i)..<j])
-    }
-    if let i = text.firstIndex(of: "：") { return String(text[text.index(after: i)...]) }
-    return ""
+    return [.phase, .finish, .tally, .dawn].contains(beat.kind) ? gameText(text) : CouncilText.note(text)
   }
 }
 
@@ -427,7 +441,7 @@ struct CouncilView: View {
           tab = i
         } label: {
           Label(
-            ["实录", "席位", "票型"][i], systemImage: ["text.bubble", "person.2", "chart.bar.xaxis"][i]
+            [tr("实录", "Log"), gameText("席位"), gameText("票型")][i], systemImage: ["text.bubble", "person.2", "chart.bar.xaxis"][i]
           )
           .frame(height: 39).overlay(alignment: .bottom) {
             if tab == i { Rectangle().fill(Color.sand).frame(height: 2) }
@@ -436,7 +450,7 @@ struct CouncilView: View {
       }
       Spacer(minLength: 0)
       if s.director.beat.kind == .finish && s.director.landed {
-        Button("终局复盘") { report = true }.foregroundStyle(Color.sand)
+        Button(tr("终局复盘", "Recap")) { report = true }.foregroundStyle(Color.sand)
       } else {
         Text(s.reveal ? gameText("含密语") : gameText("公开视角")).foregroundStyle(Color.dim)
       }
@@ -457,7 +471,10 @@ struct CouncilView: View {
             let counts = Dictionary(grouping: scene.people, by: \.role)
             let roles = ["狼人", "村民", "预言家", "女巫", "猎人", "愚者"]
             Text(
-              roles.compactMap { r in counts[r].map { ($0.count > 1 ? "\($0.count) " : "") + r } }
+              roles.compactMap { r in counts[r].map { group in
+                if group.count == 1 { return gameText(r) }
+                return tr("\(group.count) \(r)", "\(group.count) " + (r == "狼人" ? "Wolves" : gameText(r) + "s"))
+              } }
                 .joined(separator: " · ")
             )
             .font(.subheadline).foregroundStyle(Color.dim)
@@ -471,7 +488,7 @@ struct CouncilView: View {
                 Circle().fill(p.dot).frame(width: 6, height: 6)
                 p.face(size: 24)
                 Text(p.name).bold().lineLimit(1).minimumScaleFactor(0.72)
-                if !p.alive { Text(p.cause).foregroundStyle(Color.dim) }
+                if !p.alive { Text(gameText(p.cause)).foregroundStyle(Color.dim) }
                 Spacer()
                 Text(p.role.isEmpty ? gameText("身份未知") : gameText(p.role)).foregroundStyle(p.color)
                 Image(systemName: "chevron.right").foregroundStyle(Color.dim)
@@ -486,7 +503,7 @@ struct CouncilView: View {
             if i == 0 || line["day"].int != entries[i - 1]["day"].int {
               HStack {
                 Divider().frame(height: 1)
-                Text("第 \(max(1,line["day"].int)) 天").fixedSize()
+                Text(CouncilText.round(max(1, line["day"].int), night: false)).fixedSize()
                 Divider().frame(height: 1)
               }
               .font(.caption.bold()).foregroundStyle(Color.sand).frame(maxWidth: .infinity)
@@ -516,17 +533,17 @@ struct CouncilView: View {
           } else {
             let activity =
               type == "speech" && !line["target"].text.isEmpty
-              ? "怀疑 " + scene.name(line["target"].text)
-              : type == "vote" ? "投票" : CouncilNode.names[type] ?? ""
-            Text(gameText(activity)).foregroundStyle(Color.dim)
+              ? gameText("怀疑") + " " + scene.name(line["target"].text)
+              : gameText(type == "vote" ? "投票" : CouncilNode.names[type] ?? "")
+            Text(activity).foregroundStyle(Color.dim)
           }
         }.font(.caption)
-        Text(line["text"].text).font(.system(size: 14)).foregroundStyle(Color(rgb: 0xc4c8d9))
+        ArenaOriginalText(scene.entry(line)).font(.system(size: 14)).foregroundStyle(Color(rgb: 0xc4c8d9))
           .lineSpacing(4).padding(.leading, 15)
         Divider()
       }
     } else {
-      Text(line["text"].text).font(.subheadline).multilineTextAlignment(.center)
+      Text(scene.entry(line)).font(.subheadline).multilineTextAlignment(.center)
         .foregroundStyle(type == "death" ? Color(rgb: 0xff9988) : .dim)
         .frame(maxWidth: .infinity).padding(.vertical, 6)
     }
@@ -599,7 +616,9 @@ struct CouncilVotes: View {
         }
         VStack(alignment: .leading, spacing: 10) {
           Text(
-            "第 \(first["day"].int) 天 · \(first["type"].text=="vote" ? "放逐投票":"警长竞选")\(again ? " · 复投":"")"
+            CouncilText.round(first["day"].int, night: false) + " · "
+              + gameText(first["type"].text == "vote" ? "放逐投票" : "警长竞选")
+              + (again ? tr(" · 复投", " · Runoff") : "")
           )
           .font(.subheadline.bold()).foregroundStyle(Color.sand)
           ForEach(
@@ -611,7 +630,7 @@ struct CouncilVotes: View {
           ) { target in
             let ballots = groups[target] ?? []
             HStack(spacing: 7) {
-              Text(target.isEmpty ? "弃票" : scene.name(target)).font(.footnote.bold())
+              Text(target.isEmpty ? gameText("弃票") : scene.name(target)).font(.footnote.bold())
                 .frame(width: 60, alignment: .leading).lineLimit(1).minimumScaleFactor(0.72)
               LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 56), spacing: 4)], alignment: .leading,
@@ -626,7 +645,7 @@ struct CouncilVotes: View {
                   }
                 }
               }
-              Text(String(format: "%g 票", total(ballots))).font(.footnote.monospacedDigit())
+              Text(CouncilText.votes(total(ballots))).font(.footnote.monospacedDigit())
                 .fixedSize()
             }
           }

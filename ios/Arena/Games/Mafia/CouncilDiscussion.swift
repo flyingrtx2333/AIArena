@@ -42,13 +42,13 @@ struct DiscussionEntry: View {
         Text(name(row["seat"].text)).bold().foregroundStyle(Color.sand)
         if !targets.isEmpty {
           Image(systemName: "arrow.right").foregroundStyle(Color.dim)
-          Text(targets.map(name).joined(separator: "、"))
+          Text(targets.map(name).joined(separator: CouncilText.separator))
         }
       }.font(.caption)
       if row["error"].flag || !row["error"].text.isEmpty {
         Text(tr("未能回复，未扣次数", "No response. No reply used.")).foregroundStyle(.orange)
       } else {
-        Text(row["text"].text).lineSpacing(3)
+        ArenaOriginalText(row["text"].text).lineSpacing(3)
       }
     }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -73,7 +73,7 @@ struct CouncilDiscussion: View {
     if data["pending_seats"].exists { return data["pending_seats"].strings }
     return data["pending"].text.isEmpty ? [] : [data["pending"].text]
   }
-  private func name(_ seat: String) -> String { seats[seat]["name"].text }
+  private func name(_ seat: String) -> String { CouncilText.roomNames(seats)[seat] ?? seat }
   private var canSend: Bool {
     data.exists && !sending && pending.isEmpty && data["messages"].rows.count < 120
       && draft.message.canSend(required: true)
@@ -139,7 +139,7 @@ struct CouncilDiscussion: View {
           Text(failure.isEmpty ? offline : failure).font(.caption).foregroundStyle(.orange)
         }
         if !pending.isEmpty {
-          Text(pending.map(name).joined(separator: "、") + tr(" 正在回复", " replying…"))
+          Text(pending.map(name).joined(separator: CouncilText.separator) + tr(" 正在回复", " replying…"))
             .font(.caption).foregroundStyle(Color.ice)
         }
         HStack {

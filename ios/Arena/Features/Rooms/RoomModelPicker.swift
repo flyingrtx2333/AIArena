@@ -20,6 +20,7 @@ struct RoomModelPickerSheet: View {
   var pro = false
   let canSwap: Bool
   let canApplyAll: Bool
+  var onMix: (() -> Void)? = nil
   let onPick: (String, Bool) -> Void
   let onSwap: () -> Void
   let onInviteCode: (() -> Void)?
@@ -74,6 +75,15 @@ struct RoomModelPickerSheet: View {
             }
           }
 
+          if canApplyAll, let onMix {
+            Button {
+              dismiss()
+              onMix()
+            } label: {
+              Label(tr("混合搭配基础 AI", "Mix basic AI players"), systemImage: "shuffle")
+                .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.bordered).tint(.ice).accessibilityIdentifier("room-mix")
+          }
           if sortedKeys.isEmpty {
             VStack(spacing: 10) {
               Image(systemName: "cpu")
@@ -91,7 +101,7 @@ struct RoomModelPickerSheet: View {
           } else {
             VStack(spacing: 0) {
               ForEach(sortedKeys, id: \.self) { key in
-                let label = options[key].text.isEmpty ? Hub.label(key) : options[key].text
+                let label = Cast.publicNames[key] ?? (options[key].text.isEmpty ? Hub.label(key) : gameText(options[key].text))
                 let selected = currentModel == key
                 let offer = offers[key]
                 let locked = offer["pro"].flag && !pro
@@ -141,11 +151,11 @@ struct RoomModelPickerSheet: View {
                       dismiss()
                       onPick(key, true)
                     } label: {
-                      Text(tr("全部 AI", "All AI"))
+                      Text(tr("用于全部 AI", "Use for all AI seats"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color(rgb: 0xc4d5f2))
                         .padding(.horizontal, 8)
-                        .frame(minHeight: 28)
+                        .frame(minHeight: 40)
                         .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
                         .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.16)))
                     }

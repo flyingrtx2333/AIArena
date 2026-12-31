@@ -11,13 +11,14 @@ struct CouncilReport: View {
     VStack(spacing: 0) {
       HStack {
         VStack(alignment: .leading, spacing: 6) {
-          Text("终局复盘   #\(s.match?.id ?? 0)   ·   \(scene.people.count) 人局").font(.caption)
+          Text(tr("终局复盘", "Recap") + "   #\(s.match?.id ?? 0)   ·   \(scene.people.count)" + tr(" 人局", " players")).font(.caption)
           Label(scene.result, systemImage: "crown").foregroundStyle(Color.sand)
             .font(.system(size: 25, weight: .bold, design: .serif))
-          Text("第 \(scene.beat.day) 天 · \(scene.beat.text)").font(.subheadline)
+          Text(CouncilText.round(scene.beat.day, night: s.state["finish_phase"].text == "night")
+            + " · " + gameText(scene.beat.text)).font(.subheadline)
         }
         Spacer()
-        StageButton("xmark", "关闭", close).accessibilityIdentifier("council-report-close")
+        StageButton("xmark", tr("关闭", "Close"), close).accessibilityIdentifier("council-report-close")
       }.padding(16)
         .background {
           GeometryReader { g in
@@ -34,7 +35,7 @@ struct CouncilReport: View {
           Button {
             events = page
           } label: {
-            Label(page ? "关键回合" : "身份揭晓", systemImage: page ? "clock.arrow.circlepath" : "person.2")
+            Label(page ? tr("关键回合", "Highlights") : tr("身份揭晓", "Roles"), systemImage: page ? "clock.arrow.circlepath" : "person.2")
               .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 42)
               .foregroundStyle(page == events ? Color.sand : .dim)
               .overlay(alignment: .bottom) {
@@ -56,17 +57,17 @@ struct CouncilReport: View {
       }.id(events)
       Divider()
       HStack(spacing: 8) {
-        Text(
-          "\(rounds.filter{!$0.votes.isEmpty}.count) 轮投票 · \(scene.people.filter{!$0.alive}.count) 人出局"
-        ).font(.caption).foregroundStyle(
-          Color.dim)
+        let voteCount = rounds.filter { !$0.votes.isEmpty }.count
+        let eliminated = scene.people.filter { !$0.alive }.count
+        Text(tr("\(voteCount) 轮投票 · \(eliminated) 人出局", "Votes \(voteCount) · Out \(eliminated)"))
+          .font(.caption).foregroundStyle(Color.dim)
         Spacer()
-        Button("返回圆桌", action: close)
+        Button(tr("返回圆桌", "Back to table"), action: close)
         Button {
           close()
           s.seek(0, play: true)
         } label: {
-          Label("再看一遍", systemImage: "play.fill").fixedSize()
+          Label(tr("再看一遍", "Replay"), systemImage: "play.fill").fixedSize()
         }
         .buttonStyle(.borderedProminent).tint(Color.sand).foregroundStyle(.black)
       }.font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.74).padding(10)
@@ -78,10 +79,10 @@ struct CouncilReport: View {
     let people = scene.people.filter { ($0.role == "狼人") == wolves }
     return VStack(spacing: 0) {
       HStack {
-        Text(wolves ? "狼人阵营" : "好人阵营").foregroundStyle(wolves ? Color(rgb: 0xff9988) : .mint)
+        Text(gameText(wolves ? "狼人阵营" : "好人阵营")).foregroundStyle(wolves ? Color(rgb: 0xff9988) : .mint)
           .font(.subheadline.bold())
         Spacer()
-        Text("存活 \(people.filter(\.alive).count) / \(people.count)").font(.caption).foregroundStyle(
+        Text(gameText("存活") + " \(people.filter(\.alive).count) / \(people.count)").font(.caption).foregroundStyle(
           Color.dim)
       }.padding(.vertical, 9)
       Divider()
@@ -94,10 +95,11 @@ struct CouncilReport: View {
             Circle())
           Text(p.name).font(.subheadline.bold())
           Spacer()
-          Text(p.role).font(.caption.bold()).foregroundStyle(p.color)
+          Text(gameText(p.role)).font(.caption.bold()).foregroundStyle(p.color)
           Text(
             p.alive
-              ? "存活" : "第 \(p.deathDay) \(["狼刀","毒杀"].contains(p.cause) ? "夜":"天") · \(p.cause)"
+              ? gameText("存活") : CouncilText.round(p.deathDay, night: ["狼刀", "毒杀", "夜间出局"].contains(p.cause))
+                + " · " + (p.cause == "放逐" ? gameText("被放逐") : gameText(p.cause))
           )
           .font(.caption2).foregroundStyle(p.alive ? Color.mint : .dim)
         }.lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 5).frame(height: 44)
@@ -128,7 +130,7 @@ struct CouncilReport: View {
             jump(index)
           } label: {
             HStack {
-              Text(p.label).foregroundStyle(Color.sand)
+              Text(gameText(p.label)).foregroundStyle(Color.sand)
               Text(p.text).multilineTextAlignment(.leading)
               Spacer()
               Image(systemName: "play.fill").foregroundStyle(Color.sand)
@@ -149,7 +151,7 @@ struct CouncilReport: View {
               Button {
                 jump(round.index)
               } label: {
-                Label("回看", systemImage: "play.fill").font(.caption2)
+                Label(tr("回看", "Watch"), systemImage: "play.fill").font(.caption2)
               }
               .buttonStyle(.bordered).tint(.sand).accessibilityIdentifier(
                 "council-jump-\(round.index)")
@@ -159,7 +161,7 @@ struct CouncilReport: View {
               Text(text).font(.caption).foregroundStyle(Color.dim)
             }
             if !round.votes.isEmpty {
-              DisclosureGroup("查看票型") {
+              DisclosureGroup(tr("查看票型", "View votes")) {
                 ForEach(round.votes, id: \.self) { line in
                   Text(line).foregroundStyle(Color.dim).frame(
                     maxWidth: .infinity, alignment: .leading
@@ -205,7 +207,8 @@ struct CouncilRound: Identifiable {
       let election = rows.contains { ["election_vote", "sheriff"].contains($0["type"].text) }
       let revote = !night && !seen.insert("\(day)-\(election)").inserted
       let when =
-        election ? (revote ? "警长复投" : "警长竞选") : "第 \(day) " + (night ? "夜" : revote ? "天复投" : "天")
+        election ? gameText(revote ? "警长复投" : "警长竞选")
+        : CouncilText.round(day, night: night) + (revote ? tr("复投", " runoff") : "")
       let deaths = rows.filter { $0["type"].text == "death" }.flatMap {
         $0["target"].text.split(separator: ",").map(String.init)
       }
@@ -219,45 +222,45 @@ struct CouncilRound: Identifiable {
           let voters = groups[seat, default: []].map {
             scene.name($0["seat"].text) + ($0["weight"].double > 1 ? " ×1.5" : "")
           }
-          return (seat.isEmpty ? "弃票" : scene.name(seat)) + "   " + voters.joined(separator: "、")
-            + "   " + String(format: "%g 票", total(seat))
+          return (seat.isEmpty ? gameText("弃票") : scene.name(seat)) + "   " + voters.joined(separator: CouncilText.separator)
+            + "   " + CouncilText.votes(total(seat))
         }
       let headline: String
       if election {
         if let badge = rows.first(where: { $0["type"].text == "sheriff" }) {
           headline =
-            badge["target"].text.isEmpty ? "本局无警长" : scene.name(badge["target"].text) + " 当选警长"
+            badge["target"].text.isEmpty ? gameText("本局无警长") : scene.name(badge["target"].text) + tr(" 当选警长", " elected sheriff")
         } else {
-          headline = "平票，进入加赛"
+          headline = gameText("平票，进入加赛")
         }
       } else if rows.contains(where: { $0["dawn"].text == "no_others" }) {
-        headline = "昨夜没有其他玩家出局"
+        headline = gameText("昨夜没有其他玩家出局")
       } else if night {
         headline =
           deaths.isEmpty
-          ? (day == 1 && scene.people.count == 12 && first["phase"].text == "night"
+          ? gameText(day == 1 && scene.people.count == 12 && first["phase"].text == "night"
             ? "首夜行动" : "平安夜")
-          : deaths.map { scene.name($0) + (scene.person($0)?.cause == "毒杀" ? " 被毒杀" : " 被袭击") }
-            .joined(separator: "、")
+          : deaths.map { scene.name($0) + (scene.person($0)?.cause == "毒杀" ? tr(" 被毒杀", " poisoned") : tr(" 被袭击", " attacked")) }
+            .joined(separator: CouncilText.separator)
       } else if let fool = rows.first(where: { $0["type"].text == "fool" }) {
-        headline = scene.name(fool["seat"].text) + " 翻牌 · 愚者免放逐"
+        headline = scene.name(fool["seat"].text) + tr(" 翻牌 · 愚者免放逐", " revealed the Fool and was spared")
       } else if let out = deaths.first, scene.person(out)?.cause == "自爆" {
-        headline = scene.name(out) + " 自爆"
+        headline = scene.name(out) + tr(" 自爆", " self-destructed")
       } else if let out = deaths.first {
-        headline = scene.name(out) + " 被放逐 · " + String(format: "%g 票", total(out))
+        headline = scene.name(out) + tr(" 被放逐 · ", " banished · ") + CouncilText.votes(total(out))
       } else if let notice = scene.lines.first(where: {
         $0["turn"].int == turn && $0["text"].text.contains("平票")
       }) {
-        headline = notice["text"].text.contains("加赛") ? "平票，进入加赛" : "平票，无人出局"
+        headline = gameText(notice["text"].text.contains("加赛") ? "平票，进入加赛" : "平票，无人出局")
       } else {
-        headline = groups.keys.allSatisfy { $0.isEmpty } ? "全员弃票" : "平票，无人出局"
+        headline = gameText(groups.keys.allSatisfy { $0.isEmpty } ? "全员弃票" : "平票，无人出局")
       }
       let details = rows.compactMap { r -> String? in
         let kind = r["type"].text
         if kind == "seer" || kind == "badge" || kind == "hunter"
           || (kind == "witch" && !r["target"].text.isEmpty)
         {
-          return String(r["text"].text.prefix(while: { $0 != "（" }))
+          return scene.entry(r, includeNote: false)
         }
         return nil
       }

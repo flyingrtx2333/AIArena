@@ -190,7 +190,7 @@ private struct LibraryReplay: View {
             }
             if !replay.players.isEmpty {
               Text(replay.players.map(Hub.label).joined(separator: " · "))
-                .font(.caption).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
+                .font(.caption).foregroundStyle(Color.dim).lineLimit(2)
             }
             HStack(spacing: 6) {
               if needsNetwork {

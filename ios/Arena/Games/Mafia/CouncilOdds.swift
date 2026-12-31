@@ -236,9 +236,9 @@ struct CouncilOddsBar: View {
     VStack(spacing: 3) {
       if let result {
         HStack(spacing: 4) {
-          Text("好人 \(result.good)%").foregroundStyle(blue)
-          Text(result.draw > 0 ? "平 \(result.draw)%" : "胜率").foregroundStyle(Color.dim)
-          Text("\(result.wolf)% 狼人").foregroundStyle(red)
+          Text(tr("好人 \(result.good)%", "Village \(result.good)%")).foregroundStyle(blue)
+          Text(result.draw > 0 ? tr("平 \(result.draw)%", "Draw \(result.draw)%") : tr("胜率", "vs")).foregroundStyle(Color.dim)
+          Text(tr("\(result.wolf)% 狼人", "\(result.wolf)% Wolves")).foregroundStyle(red)
         }.font(.system(size: 11, weight: .bold)).minimumScaleFactor(0.7).lineLimit(1)
         GeometryReader { g in
           HStack(spacing: 0) {

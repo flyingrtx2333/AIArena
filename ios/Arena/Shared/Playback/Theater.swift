@@ -50,9 +50,11 @@ struct Theater: View {
   @State private var mixing = false
   @State private var actor = "deepseek"
   @State private var blockFocus = ""
+  @State private var confirmFlagExit = false
 
   private func back() {
     if s.game == .tetris && !blockFocus.isEmpty { blockFocus = "" }
+    else if s.activeFlagPractice { confirmFlagExit = true }
     else { dismiss() }
   }
   @State private var s: Spectator
@@ -69,7 +71,7 @@ struct Theater: View {
             HStack(spacing: 6) {
               Image(systemName: "chevron.down")
               if let film = route.movie {
-                Text(film.title).font(.subheadline.bold()).lineLimit(1)
+                Text(film.localizedTitle).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
               } else {
                 AppWordmark(size: 24)
               }
@@ -94,6 +96,14 @@ struct Theater: View {
     .background(.black).preferredColorScheme(.dark)
     .arenaSwipeBack(enabled: route.movie != nil || !s.ready || s.game != .mafia) { back() }
     .arenaDialog(presented: panel != nil || s.error) { dialog }
+    .alert(tr("退出本局军棋？", "Leave this game?"), isPresented: $confirmFlagExit) {
+      Button(tr("继续游玩", "Keep playing"), role: .cancel) {}
+        .accessibilityIdentifier("flags-cancel-exit")
+      Button(tr("退出本局", "Leave game"), role: .destructive) { dismiss() }
+        .accessibilityIdentifier("flags-confirm-exit")
+    } message: {
+      Text(tr("退出后将无法继续本局。", "You won’t be able to resume this game."))
+    }
     .onAppear {
       s.autoCamera = track
       s.reducedMotion = reduce
@@ -274,7 +284,7 @@ struct Theater: View {
             StageButton(s.reveal ? "eye" : "eye.slash", tr("切换视角", "Change perspective")) {
               s.flipPerspective()
             }
-            .foregroundStyle(tint).accessibilityIdentifier("council-reveal")
+            .disabled(s.busy).foregroundStyle(tint).accessibilityIdentifier("council-reveal")
           }
           if s.practice {
             StageButton("arrow.triangle.2.circlepath", tr("换一局", "New game")) { s.restart() }
@@ -297,7 +307,7 @@ struct Theater: View {
           s: s,
           perspective: { show(.army) },
           speed: speedButton,
-          onClose: { dismiss() },
+          onClose: back,
           onHistory: { show(.history) },
           onBookmark: s.match.map { m in { library.toggle(m) } },
           bookmarked: s.match.map { library.bookmarks.contains($0.key) } ?? false,
@@ -415,24 +425,71 @@ struct HighlightPlayer: View {
   @State private var failed = false
   @State private var retry = 0
   @State private var current = 0.0
+  @State private var original = false
+  @State private var resumeAt = 0.0
+  @State private var autoPlay = true
+  @State private var resumeOnActive = false
+  @State private var captions = [FilmCaption]()
+  @State private var showCaptions = ArenaLanguage.isEnglish
+  @State private var buffering = false
+  @State private var caption = ""
   @Environment(\.scenePhase) private var phase
+  private func reload(original: Bool, play: Bool) {
+    resumeAt = current
+    autoPlay = play
+    resumeOnActive = false
+    player?.pause()
+    player = nil
+    self.original = original
+    failed = false
+    retry += 1
+  }
+
   var body: some View {
     GeometryReader { g in
       VStack(alignment: .leading, spacing: 8) {
         ZStack {
           if failed {
             Button(tr("播放失败，重新加载", "Retry playback")) {
-              failed = false
-              retry += 1
+              reload(original: original, play: true)
             }
           } else if let player {
             VideoPlayer(player: player).accessibilityIdentifier("native-film")
-          } else {
-            ProgressView()
+          }
+          if !failed && (player == nil || buffering) {
+            ProgressView(tr("正在缓冲", "Buffering…")).font(.caption)
+              .padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+              .allowsHitTesting(false)
           }
         }.frame(width: g.size.width, height: g.size.height * 0.58)
-        Text(film.game + " · " + film.episode).font(.caption).foregroundStyle(Color.dim)
-        Text(film.title).font(.headline)
+        if !captions.isEmpty && showCaptions {
+          Text(caption.isEmpty ? " " : caption).font(.subheadline.weight(.medium)).lineLimit(3, reservesSpace: true)
+            .multilineTextAlignment(.center).minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity).accessibilityIdentifier("film-caption")
+        }
+        HStack {
+          Text(film.seriesTitle).lineLimit(1).minimumScaleFactor(0.8)
+          Spacer(minLength: 4)
+          Text(film.languageLabel).lineLimit(1).minimumScaleFactor(0.8)
+          if film.mobile == true {
+            Button {
+              reload(original: !original, play: player?.timeControlStatus != .paused)
+            } label: {
+              Text(original ? "HD" : "SD").bold().foregroundStyle(Color.ice)
+                .frame(minWidth: 36, minHeight: 44)
+            }.accessibilityLabel(original ? tr("切换到省流画质", "Use data saver") : tr("切换到原画", "Use original quality"))
+              .accessibilityIdentifier("film-quality")
+              .disabled(player == nil && !failed)
+          }
+          if !captions.isEmpty {
+            Button { showCaptions.toggle() } label: {
+              Image(systemName: showCaptions ? "captions.bubble.fill" : "captions.bubble")
+                .font(.title3).foregroundStyle(showCaptions ? Color.ice : Color.dim)
+                .frame(width: 44, height: 44)
+            }.accessibilityIdentifier("film-cc").accessibilityLabel(tr("英文字幕", "English captions"))
+              .accessibilityValue(showCaptions ? tr("开", "On") : tr("关", "Off"))
+          }
+        }.font(.caption).foregroundStyle(Color.dim)
         ScrollView {
           ForEach(Array((film.chapters ?? []).enumerated()), id: \.offset) { i, ch in
             let active =
@@ -448,8 +505,8 @@ struct HighlightPlayer: View {
                 Text(String(format: "%02d:%02d", Int(ch.start) / 60, Int(ch.start) % 60)).mono()
                 Portrait(model: ch.title).frame(width: 30, height: 40)
                 VStack(alignment: .leading) {
-                  Text(ch.title)
-                  if let opponent = ch.opponent { Text(opponent) }
+                  Text(Highlight.chapter(ch.title))
+                  if let opponent = ch.opponent { Text(gameText(opponent)) }
                 }.font(.subheadline)
                 Spacer()
               }.padding(7).background(active ? Color.ice.opacity(0.13) : .clear)
@@ -463,33 +520,90 @@ struct HighlightPlayer: View {
         player?.pause()
         player = nil
       }
-      .onChange(of: phase) { _, v in if v != .active { player?.pause() } }
+      .onChange(of: phase) { _, v in
+        guard let player else { return }
+        if v != .active {
+          if player.timeControlStatus != .paused { resumeOnActive = true }
+          player.pause()
+        } else if resumeOnActive {
+          resumeOnActive = false
+          player.play()
+        }
+      }
       .task(id: retry) {
+        buffering = false
+        captions = FilmCaption.load(film)
+        caption = ""
+        let useMobile = film.mobile == true && !original
         do {
-          let stream = try await FilmStream.open(film)
+          let stream = try await FilmStream.open(film, original: original)
           let local = stream.makePlayer()
           defer {
             local.pause()
             withExtendedLifetime(stream) {}
           }
-          for t in 0...80 {
-            if local.status == .readyToPlay && local.currentItem?.status == .readyToPlay { break }
-            if t == 80 || local.status == .failed || local.currentItem?.status == .failed {
-              throw ArenaError.invalid
-            }
-            try await Task.sleep(for: .milliseconds(250))
+          // Wait for a playable item, not an entire byte range. If the network
+          // falls behind, leave AVPlayer in charge of rebuffering. Never undo
+          // a user pause by blindly calling play() whenever rate becomes zero.
+          let started = ContinuousClock.now
+          while local.currentItem?.status != .readyToPlay || local.status != .readyToPlay {
+            guard local.status != .failed, local.currentItem?.status != .failed,
+                  started.duration(to: .now) < .seconds(90) else { throw ArenaError.invalid }
+            try await Task.sleep(for: .milliseconds(100))
           }
           try Task.checkCancellation()
+          if resumeAt > 0 {
+            await local.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600),
+                             toleranceBefore: .zero, toleranceAfter: .zero)
+            try Task.checkCancellation()
+          }
           player = local
-          local.play()
+          if autoPlay {
+            if phase == .active { local.play() }
+            else { resumeOnActive = true }
+          }
+          var lastAdvance = ContinuousClock.now
+          var previous = -1.0
+          var nudged = false
           while !Task.isCancelled {
-            try await Task.sleep(for: .milliseconds(500))
-            if local.currentItem?.status == .failed { throw ArenaError.invalid }
-            current = local.currentTime().seconds
+            try await Task.sleep(for: .milliseconds(100))
+            guard local.status != .failed, local.currentItem?.status != .failed else {
+              throw ArenaError.invalid
+            }
+            let time = local.currentTime().seconds
+            let waiting = local.timeControlStatus == .waitingToPlayAtSpecifiedRate && phase == .active
+            if !waiting || (time.isFinite && time != previous) {
+              lastAdvance = .now
+              nudged = false
+            }
+            let stalled = lastAdvance.duration(to: .now)
+            buffering = waiting && stalled > .seconds(1)
+            if stalled > .seconds(90) { throw URLError(.timedOut) }
+            // AVPlayer may otherwise wait for most of a large progressive MP4.
+            if waiting && !nudged && stalled > .seconds(1), let item = local.currentItem,
+               item.loadedTimeRanges.contains(where: { value in
+                 let range = value.timeRangeValue
+                 return range.start.seconds <= time + 0.05 && range.end.seconds >= time + 2.5
+               }) {
+              nudged = true
+              local.playImmediately(atRate: 1)
+            }
+            guard time.isFinite else { continue }
+            if time != previous {
+              previous = time
+              current = time
+              caption = captions.first { $0.start <= time && time < $0.end }?.text ?? ""
+            }
           }
         } catch {
           if !Task.isCancelled {
+            if useMobile {
+              // An already fetched lobby can outlive a removed mobile encode.
+              reload(original: true, play: autoPlay)
+              return
+            }
             failed = true
+            caption = ""
             player = nil
           }
         }

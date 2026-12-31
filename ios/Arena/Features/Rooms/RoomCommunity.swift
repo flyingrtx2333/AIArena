@@ -19,7 +19,7 @@ struct RoomRematch {
     guard room["phase"].text == "finished", !room["match"].text.isEmpty,
       room["seats"][seat]["human"].flag else { return nil }
     if host {
-      guard ready.count == guests.count, !room["closeVersion"].text.isEmpty else { return nil }
+      guard RoomStartPermission(room) == .ready, ready.count == guests.count, !room["closeVersion"].text.isEmpty else { return nil }
       return ["closeVersion": room["closeVersion"].text]
     }
     guard guests.contains(seat) else { return nil }
@@ -130,10 +130,11 @@ struct RoomCommunity<Content: View>: View {
 
   var body: some View {
     content()
+      .environment(\.reviewAI, busy ? nil : { disclosure = privacy })
       .environment(\.rosterAction, RosterAction(waiting: waiting) { members = true })
       .safeAreaInset(edge: .top, spacing: 0) {
         VStack(spacing: 0) {
-          if let privacy, privacy.waiting > 0 {
+          if let privacy, privacy.waiting > 0, !(room["owner"].flag && room["phase"].text == "lobby") {
             privacyButton(privacy).font(.subheadline.bold()).foregroundStyle(Color.sand)
               .frame(maxWidth: .infinity, minHeight: 44).background(.ultraThinMaterial)
           }
@@ -197,7 +198,11 @@ struct RoomCommunity<Content: View>: View {
         }
       } message: {
         if room["seats"].keys.contains(where: { !room["seats"][$0]["human"].flag }) {
-          Text(tr("开局后可能产生模型费用或消耗积分。", "Starting may incur model charges or use credits."))
+          if siteOwner {
+            Text(tr("开局后可能产生模型费用。", "Starting may incur model charges."))
+          } else {
+            Text(tr("再来一局将按用量消耗赠送或试用积分。", "Another game uses free or trial credits."))
+          }
         }
       }
   }
@@ -251,7 +256,7 @@ struct RoomCommunity<Content: View>: View {
               HStack {
                 faces.face(seat, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                  Text(player["reserved"].flag ? tr("待加入", "Open") : player["name"].text).lineLimit(1)
+                  Text(player["reserved"].flag ? tr("待加入", "Open") : Cast.roomName(player)).lineLimit(1)
                   Text(gameText(player["position"].text)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()

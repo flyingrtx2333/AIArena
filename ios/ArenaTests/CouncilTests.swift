@@ -322,7 +322,7 @@ import XCTest
     XCTAssertEqual(CouncilScene(s).narration, "")
     XCTAssertNil(d.advance(seconds: d.beat.cueTime - 0.01))
     XCTAssertEqual(d.advance(seconds: 0.02), "bell")
-    XCTAssertEqual(CouncilScene(s).result, "狼人")
+    XCTAssertEqual(CouncilScene(s).result, tr("狼人", "Werewolf"))
     XCTAssertEqual(s.lines.count, 3)
     XCTAssertNil(d.advance(seconds: 0.1))
     d.replay()
@@ -371,8 +371,8 @@ import XCTest
     XCTAssertEqual(d.cutoff, 3)
     let shot = CouncilScene(s)
     let summary = CouncilDecision(shot, shot.person("D")!, index: nil, automatic: true)
-    XCTAssertEqual(summary.headline, "被放逐")
-    XCTAssertTrue(summary.fact.contains("2.5 票"))
+    XCTAssertEqual(summary.headline, tr("被放逐", "Banished"))
+    XCTAssertTrue(summary.fact.contains(tr("2.5 票", "2.5 votes")))
     XCTAssertFalse(summary.reason.contains("这是遗言"))
     XCTAssertNil(d.advance(seconds: 2))
     XCTAssertEqual(d.beat.kind, .farewell)
@@ -459,7 +459,7 @@ import XCTest
     XCTAssertEqual(table.director.beat.kind, .dawn)
     _ = table.director.advance(seconds: 3)
     let scene = CouncilScene(table)
-    XCTAssertEqual(scene.result, "昨夜没有其他玩家出局")
+    XCTAssertEqual(scene.result, tr("昨夜没有其他玩家出局", "No other deaths last night"))
     XCTAssertEqual(CouncilRound.history(scene, table.nodes).first?.headline, scene.result)
   }
 
@@ -471,10 +471,10 @@ import XCTest
     XCTAssertEqual(day.director.beat.kind, .dawn)
     XCTAssertTrue(day.director.beat.transition)
     XCTAssertFalse(CouncilScene(day).isDay)
-    XCTAssertFalse(CouncilScene(day).path.contains("平安夜"))
+    XCTAssertFalse(CouncilScene(day).path.contains(tr("平安夜", "Quiet night")))
     _ = day.director.advance(seconds: 2)
     XCTAssertTrue(CouncilScene(day).isDay)
-    XCTAssertEqual(CouncilScene(day).result, "平安夜")
+    XCTAssertEqual(CouncilScene(day).result, tr("平安夜", "Quiet night"))
     let report = stage([["type": "death", "target": "D"]], phase: "dawn")
     XCTAssertFalse(report.director.beat.transition)
     XCTAssertTrue(CouncilScene(report).isDay)
@@ -584,8 +584,8 @@ import XCTest
       let shot = CouncilDecision(scene, speaker, index: scene.lines.indices.last)
       XCTAssertEqual(shot.reason, "发言原话")
       XCTAssertEqual(shot.opponent?.id, "A")
-      XCTAssertEqual(shot.fact.contains("查验 C"), show)
-      XCTAssertFalse(shot.fact.contains("投票") || shot.fact.contains("狼人"))
+      XCTAssertEqual(shot.fact.contains(tr("查验 ", "Checked ") + scene.name("C")), show)
+      XCTAssertFalse(shot.fact.contains(tr("投票", "vote")) || shot.fact.contains(tr("狼人", "Werewolf")))
       XCTAssertEqual(speaker.role.isEmpty, !show)
     }
   }
@@ -607,9 +607,9 @@ import XCTest
       log: s.journal, nodes: s.nodes, index: s.position, before: s.state,
       after: Field(["state": ["result": "狼人阵营胜"]]), reveal: true, playing: false)
     let rounds = CouncilRound.history(CouncilScene(s), s.nodes)
-    XCTAssertEqual(rounds.map(\.when), ["第 1 天", "第 1 天复投"])
-    XCTAssertTrue(rounds.first?.headline.contains("加赛") == true)
-    XCTAssertTrue(rounds.last?.headline.contains("2.5 票") == true)
+    XCTAssertEqual(rounds.map(\.when), [tr("第 1 天", "Day 1"), tr("第 1 天复投", "Day 1 runoff")])
+    XCTAssertTrue(rounds.first?.headline.contains(tr("加赛", "Runoff")) == true)
+    XCTAssertTrue(rounds.last?.headline.contains(tr("2.5 票", "2.5 votes")) == true)
     XCTAssertEqual(rounds.last?.votes.count, 1)
   }
 }

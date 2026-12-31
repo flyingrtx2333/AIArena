@@ -15,9 +15,9 @@ struct FlagEffects: View {
       guard visible else { return }
       FlagArt.transform(&c, size.width)
       if phase == .march || phase == .deploy {
-        let army = FlagMap.names[state["active"].text] ?? "四军"
         banner(
-          &c, phase == .deploy ? "排兵布阵" : "开战", phase == .deploy ? "四军列阵" : army + "先行",
+          &c, gameText(phase == .deploy ? "排兵布阵" : "开战"),
+          phase == .deploy ? gameText("四军列阵") : FlagText.turn(state["active"].text, opening: true),
           progress: t / (phase == .march ? 1.18 : 1.34))
       }
       guard let m = move else { return }
@@ -82,7 +82,7 @@ struct FlagEffects: View {
         }
       }
       if m.combat && dt < 1.26 {
-        let label = m.takesFlag ? "夺旗" : m.impact.label
+        let label = m.takesFlag ? FlagText.outcome("夺旗") : m.impact.label
         let p = orientation.point(m.route.end)
         let center = CGPoint(x: min(673, max(-673, p.x)), y: p.y < -570 ? p.y + 171 : p.y - 171)
         badge(&c, label, center, dt, m.impact)
@@ -90,10 +90,10 @@ struct FlagEffects: View {
       if t >= m.resultTime {
         let result = state["result"].text
         if !result.isEmpty {
-          banner(&c, result, m.highlight, progress: (t - m.resultTime) / 2.45)
+          banner(&c, FlagText.result(result), m.highlight, progress: (t - m.resultTime) / 2.45)
         } else if !m.highlight.isEmpty {
           banner(
-            &c, m.highlight, (FlagMap.names[state["active"].text] ?? "") + "行棋",
+            &c, m.highlight, FlagText.turn(state["active"].text),
             progress: (t - m.resultTime) / 0.9)
         }
       }
@@ -120,10 +120,10 @@ struct FlagEffects: View {
       }
     }
     layer.draw(
-      Text(title).font(.system(size: title.count > 8 ? 75 : 103, weight: .black)).foregroundColor(
+      Text(title).font(.system(size: title.count > 24 ? 52 : title.count > 8 ? 75 : 103, weight: .black)).foregroundColor(
         .sand), at: CGPoint(x: 0, y: detail.isEmpty ? 0 : -34))
     layer.draw(
-      Text(detail).font(.system(size: 53, weight: .bold)).foregroundColor(.white),
+      Text(detail).font(.system(size: detail.count > 40 ? 36 : 53, weight: .bold)).foregroundColor(.white),
       at: CGPoint(x: 0, y: 66))
   }
 
@@ -142,7 +142,7 @@ struct FlagEffects: View {
       case .rebuff: 0x243c80
       default: 0x172555
       }
-    let path = FlagArt.box(.zero, CGFloat(title.count) * 71 + 70, 108, 24)
+    let path = FlagArt.box(.zero, CGFloat(title.count) * (ArenaLanguage.isEnglish ? 46 : 71) + 70, 108, 24)
     l.fill(path.offsetBy(dx: 0, dy: 9), with: .color(.black.opacity(0.4)))
     l.fill(path, with: .color(Color(rgb: col)))
     l.stroke(path, with: .color(.sand), lineWidth: 5)
