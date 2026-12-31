@@ -32,6 +32,14 @@ const bank = {
   rail: [53.404, 1.17],
   crash: [54.718, 1.17],
   thunder: [56.032, 3.85],
+  sedan: [60.026, 1.5],
+  diesel: [61.67, 1.5],
+  plenum: [63.314, 1.5],
+  scrub: [64.958, 1.75],
+  overrun: [66.852, 0.39],
+  passby: [67.386, 0.61],
+  fabric: [68.14, 0.48],
+  dent: [68.764, 0.51],
 }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi))
 
@@ -150,7 +158,8 @@ export function mixer(ctx) {
   function load(name) {
     if (buffers.has(name)) return Promise.resolve()
     if (!pending.has(name)) {
-      const ready = fetch('/games/moto/audio/' + name + '.mp3')
+      const url = '/games/moto/audio/' + name + '.mp3'
+      const ready = fetch(name === 'paddock' ? url + '?v=2' : url)
         .then((r) => {
           if (!r.ok) throw Error('Audio ' + r.status)
           return r.arrayBuffer()
@@ -215,13 +224,14 @@ export function mixer(ctx) {
   function loop(key, name, bus, level, pitch = 1, pan = 0, filter = 15000, position = null) {
     const music = bus === 'music'
     const full = buffers.get(music ? name : 'paddock')
+    if (!full && ['horn', 'plenum', 'scrub'].includes(name)) return
     const buffer =
       full ||
       (music
         ? key === 'backing'
           ? intro.beat
           : null
-        : ['sport', 'power', 'light'].includes(name)
+        : ['sport', 'power', 'light', 'sedan', 'diesel'].includes(name)
           ? intro.engine
           : intro.wind)
     if (!buffer) return
@@ -259,7 +269,10 @@ export function mixer(ctx) {
       }
       const now = ctx.currentTime
       const offset = position ?? (music ? (now - downbeat) % length : Math.random() * length)
-      source.start(now, start + offset)
+      // An approaching horn can play faster than real time. Stop at its bank
+      // boundary even if the next render is delayed by a slow frame.
+      if (position == null) source.start(now, start + offset)
+      else source.start(now, start + offset, Math.max(0, source.loopEnd - start - offset))
       loops.set(key, v)
     }
     v.used = true
@@ -275,7 +288,9 @@ export function mixer(ctx) {
     if (!bank[name] || shots.size >= 18 || level < 0.001) return
     if (
       !buffer &&
-      !['crash', 'rail', 'bump', 'kick', 'block', 'land', 'bat', 'chain', 'shift'].includes(name)
+      !['crash', 'rail', 'bump', 'kick', 'block', 'land', 'bat', 'chain', 'shift', 'dent', 'fabric'].includes(
+        name,
+      )
     )
       return
     const [at, duration] = buffer ? bank[name] : [0, intro.hit.duration]

@@ -440,7 +440,7 @@ test('race cues follow contacts and retain per-side damage across an arbitrary s
   assert.equal(life.after(end - 0.01), undefined)
   assert.equal(life.after(end + 3).focus, frame.seats.indexOf(frame.scores[0][0].seat))
   assert.notEqual(life.after(end + 8).other, -1)
-  for (const kind of ['horn', 'start', 'cough', 'spray'])
+  for (const kind of ['start', 'cough', 'spray'])
     assert.ok(
       life.sounds.some((s) => s.kind === kind),
       kind,
@@ -549,7 +549,7 @@ function audioStage(world, events = [], sounds = []) {
   const rival = [105, 4, 46, 100, 60, 0]
   const draw = (t, state = {}) =>
     player.draw({ t, rider: primary, riders: [primary, rival], seat: 0, ...state })
-  return { player, loops, shots, draw, primary, hits, rival, mixer }
+  return { player, loops, shots, draw, primary, hits, rival, mixer, car: frame.course.traffic[0] }
 }
 
 test('RPM, direction and Doppler follow gear and relative motion', () => {
@@ -582,7 +582,15 @@ test('each route layers its own ambience with the stage score and timed weather'
     draw(2.5)
     draw(2.55)
     assert.equal(loops.get(layer).bus, 'ambient')
-    assert.equal(loops.get('backing').name, ['city', 'pass', 'snow'].includes(world) ? 'midnight' : 'redline')
+    const tracks = {
+      coast: 'breakwater',
+      forest: 'breakwater',
+      snow: 'midnight',
+      city: 'midnight',
+      pass: 'midnight',
+      dunes: 'redline',
+    }
+    assert.equal(loops.get('backing').name, tracks[world])
     assert.equal(shots.includes('thunder'), world === 'pass')
     const base = loops.get('backing').level
     draw(2.6, { phone: { s: 98, x: 8, t: 2.4 } })
@@ -596,7 +604,7 @@ test('seeking, camera changes and pauses never replay stale one-shots', () => {
     [],
     [
       { i: 0, t: 1, kind: 'spray' },
-      { i: 1, t: 1, kind: 'horn' },
+      { i: 1, t: 1, kind: 'cough' },
     ],
   )
   primary.impacts = [{ kind: 'traffic', t: 1, side: 1, power: 1, to: 0, from: 0 }]
@@ -682,4 +690,77 @@ test('podium music starts at the sought offset, falls back on decode failure and
   draw(81, { outro: 0.25 })
   assert.equal(loops.has('podium'), false)
   assert.ok(loops.get('backing').level > 0)
+})
+
+test('oncoming cars throw a single stereo bow wave, without false passes on cuts or impacts', () => {
+  const { draw, loops, hits, primary, car } = audioStage('coast')
+  draw(2.47)
+  assert.equal(loops.get('car0').name, 'sedan')
+  draw(2.54)
+  draw(2.57)
+  assert.equal(hits.filter((h) => h.name === 'passby').length, 1)
+  assert.ok(hits[0].pan < 0)
+  car.vehicle = 'tanker'
+  draw(2.46, { front: true })
+  assert.equal(loops.get('car0').name, 'diesel')
+  draw(2.53, { front: true })
+  assert.ok(hits[1].pan > 0 && hits[1].level > hits[0].level)
+  draw(2.43)
+  draw(2.58, { seek: true })
+  draw(2.46)
+  draw(2.53, { seat: 1 })
+  primary[1] = car.x
+  draw(2.46)
+  draw(2.53)
+  assert.equal(hits.length, 2)
+})
+
+test('a braking horn stays with the car, including a reversed camera and a seek into the warning', () => {
+  const { draw, loops, car } = audioStage('city')
+  Object.assign(car, { horn: 'D', brake: 2, x: 5, swerve: -0.54 })
+  draw(1.95)
+  assert.ok(!loops.has('horn0'))
+  draw(2.15)
+  assert.ok(loops.get('horn0').pan > 0)
+  draw(2.4, { front: true, seek: true })
+  assert.ok(loops.get('horn0').pan < 0)
+  assert.ok(Math.abs(loops.get('horn0').position - 0.4) < 0.00001)
+  draw(3)
+  assert.ok(!loops.has('horn0'))
+  car.waits = [[2.65, -15, 3, 95, 5]]
+  draw(3.1)
+  assert.equal(loops.get('tyres0').level, 0)
+})
+
+test('corner load, throttle lift and secondary impacts follow motion without retriggering', () => {
+  const { draw, primary, loops, hits } = audioStage('forest')
+  primary.point = { turn: 0 }
+  draw(0.02)
+  assert.ok(!loops.has('contact'))
+  primary.point.turn = 0.004
+  primary[5] = 2
+  draw(0.1)
+  assert.ok(loops.get('contact').pan < 0)
+  assert.equal(loops.get('induction').name, 'plenum')
+  primary.ax = -12
+  primary[5] = 0
+  draw(0.2)
+  assert.ok(!loops.has('contact'))
+  primary[2] -= 2
+  draw(0.3)
+  draw(0.35)
+  assert.equal(hits.filter((h) => h.name === 'overrun').length, 1)
+  primary.impacts = [
+    { kind: 'fall', t: 0.43, from: 0, to: 0, power: 0.94 },
+    { kind: 'fall', t: 0.54, from: 0, to: 0, power: 0.44 },
+    { kind: 'land', t: 0.68, from: 0, to: 0, power: 0.78 },
+  ]
+  draw(0.46)
+  draw(0.59)
+  draw(0.72)
+  assert.deepEqual(
+    hits.slice(-3).map((h) => h.name),
+    ['dent', 'dent', 'fabric'],
+  )
+  assert.ok(hits.at(-2).level < hits.at(-3).level / 2)
 })

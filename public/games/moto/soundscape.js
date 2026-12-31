@@ -9,11 +9,10 @@ const impactSounds = {
   barrier: 'rail',
   kick: 'kick',
   block: 'block',
-  fall: 'bump',
-  land: 'land',
+  land: 'fabric',
   bump: 'bump',
 }
-const weapon = { bat: 'bat', chain: 'chain', ram: 'bump', jab: 'kick', counter: 'kick', grab: 'land' }
+const weapon = { bat: 'bat', chain: 'chain', ram: 'dent', jab: 'fabric', counter: 'kick', grab: 'fabric' }
 export const gearAt = (v) => max(1, min(6, floor(v / 11) + 1))
 
 // Exhaust bank synthesized at 4,800 rpm. Use the same ratios as the HUD and
@@ -89,7 +88,7 @@ function ambience(mix, course, s, x, t, v, phone, previous, drafting, facing, co
   }
 }
 
-function passing(mix, frame, riders, seat, t, s, x, speed, facing, slow) {
+function passing(mix, frame, riders, seat, t, s, x, speed, facing, slow, last) {
   const { course, seats, series } = frame
   let pressure = 0
   for (const [i, r] of riders.entries()) {
@@ -113,26 +112,61 @@ function passing(mix, frame, riders, seat, t, s, x, speed, facing, slow) {
     const z = carDistance(car, t)
     if (abs(z - s) > 46) continue
     const velocity = max(-90, min(90, (carDistance(car, t + 0.03) - z) / 0.03))
-    const p = relative(z - s, carLane(car, t) - x, velocity, speed, facing)
-    const near = 1 / (1 + (p.distance / 9) ** 2)
+    const offset = carLane(car, t) - x
+    const p = relative(z - s, offset, velocity, speed, facing)
+    const heavy = ['bus', 'truck', 'tanker'].includes(car.vehicle)
+    const near = 1 / (1 + (p.distance / (heavy ? 11 : 8)) ** 2)
     const wake = unit(abs(velocity - speed) / 64)
+    const rolling = unit(abs(velocity) / 18)
+    // Track the horn continuously, including during a swerve, and restore
+    // the correct phase when seeking into the middle of a warning.
+    const age = t - car.brake
+    if (car.horn && age >= 0 && age < 0.85)
+      mix.loop(
+        'horn' + i,
+        'horn',
+        'fx',
+        0.37 / (1 + (p.distance / 20) ** 2),
+        (heavy ? 0.74 : 1) * p.shift * slow,
+        p.pan,
+        6100,
+        age,
+      )
+    if (last && wake > 0.28) {
+      const before = carDistance(car, last.t) - last.s
+      const now = z - s
+      if ((before > 0 && now <= 0) || (before < 0 && now >= 0)) {
+        const u = before / (before - now)
+        const dx = carLane(car, last.t + (t - last.t) * u) - (last.x + (x - last.x) * u)
+        const gap = abs(dx) - (heavy ? 1.74 : 1.34)
+        if (gap > 0 && gap < 6)
+          mix.shot(
+            'passby',
+            (heavy ? 0.58 : 0.44) * wake * (1 - gap / 6),
+            facing * Math.sign(dx) * 0.86,
+            (heavy ? 0.77 : 1.08) * slow,
+            'ambient',
+          )
+      }
+    }
     mix.loop(
       'tyres' + i,
       'rubber',
       'ambient',
-      near * (0.09 + 0.49 * wake),
-      p.shift * slow,
+      near * rolling * (0.115 + 0.33 * wake),
+      (0.65 + 0.44 * rolling) * p.shift * slow,
       p.pan,
       1650 + near * 5700,
     )
+    const tone = heavy ? 0.68 + abs(velocity) * 0.018 : 0.4 + abs(velocity) * 0.029 + (car.model || 0) * 0.046
     mix.loop(
       'car' + i,
-      'power',
+      heavy ? 'diesel' : 'sedan',
       'engine',
-      near * 0.245,
-      (0.32 + abs(velocity) * 0.014) * p.shift * slow,
+      near * (heavy ? 0.31 : 0.205) * (0.5 + 0.5 * rolling),
+      tone * p.shift * slow,
       p.pan,
-      720 + near * 730,
+      720 + near * 1400,
     )
   }
   return pressure
@@ -145,9 +179,14 @@ function contacts(mix, rider, riders, seat, previous, t, s, x, facing, close, ph
   const nearby = []
   for (const hit of rider.impacts || []) {
     if (hit.t <= previous || hit.t > t || hit.kind === 'scrape') continue
-    const sample = (hit.kind === 'kick' && weapon[hit.move]) || impactSounds[hit.kind] || 'bump'
-    const pitch = (0.93 + 0.07 * sin(hit.t * 41)) * timeScale
-    const level = min(0.88, 0.38 + 0.34 * hit.power) * (sample === 'crash' ? 0.8 : 1)
+    const bounce = hit.kind === 'fall'
+    const sample = bounce
+      ? 'dent'
+      : (hit.kind === 'kick' && weapon[hit.move]) || impactSounds[hit.kind] || 'bump'
+    const pitch = (0.93 + 0.07 * sin(hit.t * 41)) * timeScale * (bounce ? 0.8 + 0.45 * hit.power : 1)
+    const level = bounce
+      ? 0.49 * hit.power
+      : min(0.88, 0.38 + 0.34 * hit.power) * (sample === 'crash' ? 0.8 : 1)
     if (hit.from === seat || hit.to === seat) {
       const pan = (hit.side || 0) * (hit.to === seat ? -0.4 : 0.4) * facing
       if (!local || local.power < hit.power)
@@ -191,13 +230,18 @@ function buildCues(frame, events, life) {
 export function soundscape(mix, frame, events, life) {
   const { course, series, seats } = frame
   const cues = buildCues(frame, events, life)
-  const track = ['city', 'pass', 'snow'].includes(course.world) ? 'midnight' : 'redline'
+  const track = ['city', 'pass', 'snow'].includes(course.world)
+    ? 'midnight'
+    : ['forest', 'coast'].includes(course.world)
+      ? 'breakwater'
+      : 'redline'
   const room =
     { city: 0.22, pass: 0.19, forest: 0.074, snow: 0.17, dunes: 0.034, coast: 0.054 }[course.world] ?? 0.17
   let cueIndex = 0,
     last,
     duck = -1,
-    gearTime = -1
+    gearTime = -1,
+    pop = -1
   function pause() {
     last = null
     mix.stop()
@@ -221,6 +265,7 @@ export function soundscape(mix, frame, events, life) {
       while (cueIndex < cues.length && cues[cueIndex].t <= t) cueIndex++
       duck = -1
       gearTime = -1
+      pop = -1
     }
     // The lit city flyovers start at 142 m and repeat every 348 m.
     const span = abs(s - 158 - 348 * Math.round((s - 158) / 348))
@@ -228,15 +273,37 @@ export function soundscape(mix, frame, events, life) {
     mix.begin(t, cut, phone, aerial, room + 0.19 * cover)
     const focus = phone ? relative(distance - s, lane - x, speed, 0) : { shift: 1, pan: 0, distance: 0 }
     const close = aerial ? 0.4 : phone ? min(0.72, 6 / focus.distance) : 1
-    const load = same && t > previous ? unit(0.56 + ((speed - last.speed) / (t - previous)) * 0.044) : 0.56
+    const accel = same && t > previous ? (speed - last.speed) / (t - previous) : 0
+    const load = unit(0.56 + accel * 0.044)
     const bike = series?.bikes?.[seats[seat]] || 'sport'
     const facing = front ? -1 : 1
-    const pressure = after ? 0 : passing(mix, frame, riders, seat, t, s, x, listener, facing, timeScale)
+    const continuous = same && last.phone === phone && !last.stopped && !stopped && t > previous
+    const pressure = after
+      ? 0
+      : passing(mix, frame, riders, seat, t, s, x, listener, facing, timeScale, continuous ? last : null)
     ambience(mix, course, s, x, t, listener, phone, previous, flags & 1, facing, cover)
     if (same && t > previous) {
       if (gear !== last.gear && t - gearTime > 0.19 && !stopped && !last.stopped && !after) {
         gearTime = t
         mix.shot('shift', 0.27 * close, 0, gear > last.gear ? 1 : 0.79, 'engine')
+      }
+      if (
+        continuous &&
+        !after &&
+        speed > 27 &&
+        t - pop > 0.62 &&
+        !(flags & 32) &&
+        !(rider.hit > last.hit) &&
+        ((last.boost && !boost) || (accel < -5 && last.load > 0.49))
+      ) {
+        pop = t
+        mix.shot(
+          'overrun',
+          (bike === 'power' ? 0.29 : 0.21) * close,
+          focus.pan,
+          timeScale * (0.82 + speed * 0.005),
+          'engine',
+        )
       }
       if (boost && !last.boost) mix.shot('boost', 0.38 * close, 0, timeScale, 'engine')
       if (w?.running > 0.14 && floor(w.stride / PI) !== last.stride)
@@ -253,13 +320,8 @@ export function soundscape(mix, frame, events, life) {
       while (cueIndex < cues.length && cues[cueIndex].t <= t) {
         const cue = cues[cueIndex++]
         if (cue.i !== seat) continue
-        const pan = cue.kind === 'horn' ? -0.54 : (cue.side || 0) * 0.52
-        mix.shot(
-          cue.kind,
-          ({ air: 0.22, horn: 0.265, spray: 0.51, fans: 0.53 }[cue.kind] ?? 0.38) * close,
-          pan,
-          timeScale,
-        )
+        const pan = (cue.side || 0) * 0.52 * facing
+        mix.shot(cue.kind, ({ air: 0.22, spray: 0.51, fans: 0.53 }[cue.kind] ?? 0.38) * close, pan, timeScale)
       }
       if (phone && previous < phone.t + 0.13 && t >= phone.t + 0.13)
         mix.shot('fans', 0.67, 0.45, 1.21, 'ambient')
@@ -287,6 +349,33 @@ export function soundscape(mix, frame, events, life) {
         focus.pan,
         course.world === 'snow' ? 1200 : 4400,
       )
+      // Intake growl follows engine load. Lateral tyre force combines road
+      // curvature with the bike's own acceleration in the road frame.
+      const induction = unit((speed - 8) / 27) * (boost ? 1 : load)
+      if (induction > 0.04)
+        mix.loop(
+          'induction',
+          'plenum',
+          'engine',
+          0.165 * induction * close * dip,
+          rpm,
+          focus.pan,
+          900 + 3300 * induction,
+        )
+      const lateral = (rider.ax || 0) + (rider.point?.turn || 0) * speed ** 2
+      const friction = unit((abs(lateral) - 4) / 13) * unit((speed - 7) / 24)
+      if (friction > 0.02 && !(flags & 8) && abs(lane) < 5.68) {
+        const soft = ['snow', 'city', 'pass'].includes(course.world)
+        mix.loop(
+          'contact',
+          'scrub',
+          'fx',
+          friction * (soft ? 0.115 : 0.195) * close,
+          (0.69 + speed * 0.006) * timeScale,
+          focus.pan - Math.sign(lateral) * (phone ? 0 : 0.22) * facing,
+          soft ? 1480 : 3800,
+        )
+      }
       if (boost) mix.loop('intake', 'wind', 'engine', 0.29 * close, 1.62, focus.pan)
       if (flags & 8 && speed > 2)
         mix.loop('skid', 'skid', 'fx', 0.246 * close, 0.82 + speed * 0.004, focus.pan)
@@ -320,13 +409,17 @@ export function soundscape(mix, frame, events, life) {
     if (celebration && mix.has('podium')) {
       mix.loop('podium', 'podium', 'music', 0.44 * unit((10 - outro) * 2), 1, 0, 15000, outro)
     } else {
-      mix.loop('backing', track, 'music', score * 0.405)
+      mix.loop('backing', track, 'music', score * (track === 'breakwater' ? 0.36 : 0.405))
       mix.loop('lead', 'overdrive', 'music', score * intensity * 0.248)
     }
     mix.end()
     last = {
       t,
       seat,
+      s,
+      x,
+      phone,
+      load,
       speed,
       stopped,
       driver,
