@@ -515,7 +515,7 @@ def apply(s, c, text, cause, events):
             if dest in peers:
                 sent = _send(s, c, dest, "".join(values[1:]), events)
     if s["ruleset"]>=30:
-        admiralty.mandate(n,s["turn"],rows(text,ruleset=s["ruleset"]))
+        admiralty.mandate(n, s["turn"], rows(text, ruleset=s["ruleset"]), s["ruleset"])
         goal=a["strategy"].get("target")
         if goal is not None and a["target"] is None and str(goal) in n["known"]:
             if n["known"][str(goal)]["owner"]!=c:a["target"]=goal
@@ -654,8 +654,18 @@ def execute(s, c, seq):
             if len(ships) < 5:
                 designs.append("护卫舰")
         if len(ships) >= goal:
-            designs = [k for k in designs if k in technology.UNIQUE and (not preferred or k == preferred)]
+            flags = [k for k in designs if k in technology.UNIQUE]
             goal = cap["supported"]
+            if s["ruleset"] >= 31 and not serving.intersection(technology.UNIQUE):
+                # A standing escort order applies to the line fleet. At strength,
+                # commission one flagship only if the next upkeep is affordable.
+                designs = [preferred] if preferred in flags else flags
+                if len(ships) == goal and cap["room"]:
+                    reserve = campaign.upkeep(goal + 1, goal)
+                    designs = [k for k in designs if fuel >= 3 + 3 * (reserve + 12 * (k == "焚天神兵"))]
+                    goal += 1
+            else:
+                designs = [k for k in flags if not preferred or k == preferred]
     designs.sort(key=lambda k: k != preferred)
     if ready and len(ships) < goal and fuel >= 6:
         build = min(

@@ -118,6 +118,40 @@ class Epochs(TestCase):
         self.assertEqual(n["research"]["wonders"], list(epochs.WONDERS))
         self.assertEqual(n["research"]["era"], "无限研究")
 
+    def test_commission_at_peacetime_strength(self):
+        s = world.start(13, config())
+        n = s["nations"]["A"]
+        n["bank"] = [800, 800, 300]
+        n["economy"].update(alloy=200, rare=100)
+        s["turn"] = 5
+        sovereign.apply(
+            s, "A", '{"策":"科研","军略":"蜂群战争","舰":"护卫舰"}', "复盘", []
+        )
+        self.assertEqual(technology.doctrine_choice(n), "乙")
+        n["agent"]["fork"] = "甲"
+        self.assertEqual(technology.doctrine_choice(n), "甲")
+        n["research"]["perks"].append("泰坦工程")
+        from games.starorbit.simulation import campaign
+
+        cap = campaign.navy(s, "A")
+        for _ in range(cap["supported"] - cap["ships"]):
+            world.new_ship(s, "A", n["home"], "标准", world.BASE)
+
+        def ordered():
+            commands = []
+            sovereign.execute(s, "A", commands)
+            return [x.split()[-1] for x in commands if x.startswith("船 ")]
+
+        self.assertEqual(ordered(), ["泰坦"])
+        s["ruleset"] = 30
+        self.assertFalse(ordered())
+        s["ruleset"] = 31
+        n["bank"][1] = 8
+        self.assertFalse(ordered())
+        n["bank"][1] = 800
+        world.new_ship(s, "A", n["home"], "泰坦", world.BASE)
+        self.assertFalse(ordered())
+
     def test_escort(self):
         s = world.start(17, config())
         i = s["nations"]["A"]["home"]

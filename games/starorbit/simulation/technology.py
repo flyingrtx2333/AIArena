@@ -120,9 +120,8 @@ def price(n, path):
 
 def doctrine_choice(n):
     agent = n["agent"]
-    return agent.get(
-        "fork", "甲" if agent["policy"] in ("远征", "开拓", "科研") else "乙"
-    )
+    return (agent.get("fork") or agent.get("strategy", {}).get("preferredFork")
+            or ("甲" if agent["policy"] in ("远征", "开拓", "科研") else "乙"))
 
 
 def advance(s, c, points):
