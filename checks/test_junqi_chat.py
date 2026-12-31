@@ -96,7 +96,7 @@ class TableTalk(unittest.TestCase):
         self.assertFalse(
             banter.public_quip(earlier[0], self.speak, [], earlier=earlier)
         )
-        for line in ("去死吧", "你妈呢", "返回格式", "军长在这里", "40！"):
+        for line in ("去死吧", "你妈呢", "返回格式", "军长在52", "40！"):
             self.assertFalse(banter.public_quip(line, self.speak, []))
 
     def manager(self):

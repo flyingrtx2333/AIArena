@@ -132,22 +132,20 @@ def _evidence(view, i, names, alarm=""):
         facts.append("走动过")
     elif view["tracked_from_start"] and not any(row[3] == i for row in view["journal"]):
         facts.append("未移动过")
-    guess = view["marks"].get(i, {}).get("ranks", ())
-    if guess and set(guess) <= set(g.RANKS[-3:]):
-        facts.append("你怀疑是大子，未证实")
     return "，".join(facts)
 
 
-def _intent(text):
-    for pattern, label in (
-        (r"支援|接应|掩护|救援|协防", "接应"),
-        (r"回防|防守|护旗|拦截|堵", "回防拦截"),
-        (r"夺旗|抢旗|逼旗|试旗", "争旗"),
-        (r"推进|进攻|压制|夹击", "进攻"),
-        (r"撤|避|退", "撤离"),
-    ):
-        if re.search(pattern, text):
-            return label
+def _public_view(state):
+    """Keep only public tracks. Never forward private ranks, notes or loss lists."""
+    view = g.view(state, None)
+    view["journal"] = state.get("_journal", ())
+    view["tracked_from_start"] = len(view["journal"]) == state["turn"]
+    view["tracks"] = {
+        int(cell): {k: track.get(k, 0) for k in ("wins", "moved", "engineer")}
+        for cell, track in state.get("_tracks", {}).items()
+        if view["board"][int(cell)]
+    }
+    return view
 
 
 def _board(data, view, seat, names, tactics):
@@ -193,40 +191,39 @@ def _board(data, view, seat, names, tactics):
             and i not in intruders
             and i not in g.HQ
         ),
-        key=lambda i: (view["tracks"][i]["wins"], bool(view["tracks"][i]["defeated"])),
+        key=lambda i: view["tracks"][i]["wins"],
         reverse=True,
     )
     if other:
         data["其余仍在场的交锋对象"] = [_evidence(view, i, names) for i in other[:2]]
     if not tactics:
         return
-    # Only one's own legal reach. Even an ally's hidden ranks remain masked.
-    reachable = {
-        dst
-        for src, p in enumerate(board)
-        if p.startswith(seat)
-        for dst in g.destinations(board, src)
-    }
+    # Only count routes guaranteed by public movement. A stationary rear
+    # piece could be a mine. A bend needs an already demonstrated engineer.
+    reachable = set()
+    for src, piece in enumerate(board):
+        if not piece.startswith(seat) or src in g.HQ:
+            continue
+        track = view["tracks"].get(src, {})
+        if src // 30 == g.SEATS.index(seat) and src % 30 >= 20 and not track.get("moved"):
+            continue
+        route_board = board
+        if track.get("engineer"):
+            route_board = board.copy()
+            route_board[src] = seat + "工兵"
+        reachable.update(g.destinations(route_board, src))
     data["下一手轮到"] = names.get(view["active"], "已结束")
     if intruders:
-        data["按当前盘面我能直接攻击的入侵子，未必赢"] = [
+        data["公开可确认我能直接攻击的入侵子，未必赢"] = [
             names[board[i][0]] + "在" + _loc(i, names)
             for i in intruders
             if i in reachable
         ][:3] or "没有"
     targets = [i for i in sorted(reachable) if board[i] and i not in intruders]
     if targets:
-        data["我另可碰到，胜负未知"] = [
+        data["公开可确认我另可碰到，胜负未知"] = [
             names[board[i][0]] + "在" + _loc(i, names) for i in targets[:3]
         ]
-    for label, text in (
-        ("原计划", view["plan"]),
-        ("笔记里的承诺", view["notes"].get("承诺", "")),
-    ):
-        if intent := _intent(text):
-            data[label + "方向，未必执行"] = intent
-    if execution := view.get("last_execution"):
-        data["上次执行"] = execution
 
 
 def recent_encounter(state, seat, sender, models):
@@ -266,7 +263,7 @@ def direct(state, seat, models, names, question, history, *, settled=False):
 
     if not (link or intel):
         return data
-    view = memory.project(state, seat, models[seat])
+    view = _public_view(state)
     if link:
         i = memory.follow_piece(view["board"], view["journal"], view["turn"], link)
         data["指的那一枚"] = (

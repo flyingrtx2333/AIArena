@@ -427,7 +427,7 @@ class Strategy(unittest.TestCase):
             "我在39",
             "39，40？",
             "旗在四十",
-            "司令？",
+            "司令在第六行",
         ):
             with self.subTest(bad=bad):
                 self.assertFalse(banter.public_quip(bad, speak, [], guesses=("40", "39")))

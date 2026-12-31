@@ -167,7 +167,7 @@ class Menu(TestCase):
         self.assertIsNone(social.two_fronts([now, dict(older, enemy="D")]))
         self.assertIsNone(social.two_fronts([now, dict(older, path=[20, 128])]))
 
-    def test_scout_loss_is_private_and_does_not_recycle_victory_mood(self):
+    def test_ordinary_loss_does_not_identify_scout_or_recycle_victory_mood(self):
         now = {
             "seat": "C",
             "enemy": "D",
@@ -180,10 +180,10 @@ class Menu(TestCase):
         data = {
             "上一刻心情": "窃喜",
             "对GPT的印象": "心虚",
-            "仅你知道的本步损失，禁止明说": "工兵",
+            "本步我的损失分量": "普通棋子",
         }
         persona.focus(data, now, "C", NAMES, MODELS, {}, None)
-        self.assertIn("不是雷", data["你刚排除的可能"])
+        self.assertNotIn("你刚排除的可能", data)
         self.assertNotIn("窃喜", str(data))
         self.assertNotIn("心虚", str(data))
         defender = {}

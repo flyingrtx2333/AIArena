@@ -74,9 +74,9 @@ def send(room, seat, body):
         line.update(expression=face, intensity=1)
     words = prompt_guard.without_joined_emoji(text)
     if text:
-        # Check the normalized wording too, so a joined emoji cannot hide a coordinate or rank.
+        # Check the normalized wording too, so a joined emoji cannot hide a coordinate or instruction.
         checked = social.public_quip(
-            words, str, (), guesses=("39", "40"), human=words == text
+            words, str, (), guesses=("39", "40")
         ) if words else ""
         if (words and not checked) or prompt_guard.suspicious(text):
             raise ValueError("请换一句公开聊天，别带坐标或特殊符号")

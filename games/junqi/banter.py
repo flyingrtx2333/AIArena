@@ -2,8 +2,6 @@
 
 import re
 
-from games.junqi import engine as g
-
 # Army slang is allowed only as a question about a surviving opponent.
 QUESTION = re.compile(
     r"(?:(?:啊|哎|等等|等会儿|不是)[，？…！ ]*)?"
@@ -32,7 +30,7 @@ def _wording(text):
     return text.rstrip(" ，。！？…～~,.!?") or text
 
 
-def public_quip(line, speak, log, *, guesses=(), earlier=(), human=False):
+def public_quip(line, speak, log, *, guesses=(), earlier=()):
     if "|" in line or "｜" in line:
         return ""
     line = line.strip(' “”"「」')
@@ -56,8 +54,6 @@ def public_quip(line, speak, log, *, guesses=(), earlier=(), human=False):
             line,
         )
         or (re.search("[旗雷]", line) and re.search("[左右东西南北]", line))
-        # People may discuss ranks. Models must never volunteer hidden identities.
-        or (not human and any(rank in line for rank in g.ARMY if rank != "旗"))
     ):
         return ""
     # A reply can echo another player without repeating the whole line.

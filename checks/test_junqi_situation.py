@@ -85,7 +85,7 @@ class Situation(unittest.TestCase):
         event = player.move_event(pos, pos.menu(), lines)
         self.assertEqual(event["队友最近点名（步后、原话）"], [[0, "轮到你表演了"]])
 
-    def test_only_settled_enum_passes_to_chat(self):
+    def test_unspoken_plans_and_focus_stay_out_of_chat(self):
         state = dict(scenario({}), phase="play")
         with (
             patch.object(ai.connections, "token_for", return_value=""),
@@ -101,7 +101,7 @@ class Situation(unittest.TestCase):
         )
         after = room.resolve(state, {"A": answer})
         data = player.snapshot(after, "A", LINEUP).memory
-        self.assertEqual(data["上手方向（非承诺）"], "攻西")
+        self.assertNotIn("上手方向（非承诺）", data)
         self.assertNotIn("军长转到52", str(data))
         self.assertNotIn(
             "上手方向（非承诺）",

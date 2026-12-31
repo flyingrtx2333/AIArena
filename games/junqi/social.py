@@ -1,7 +1,7 @@
 """One non-recursive wave of reactions to a *settled* public move.
 
-Selection uses no hidden information. Speakers see their own loss and social
-memory only. The renderer and game replay never make a provider call.
+Selection uses no hidden information. Private losses are summarized by weight only.
+The renderer and game replay never make a provider call.
 """
 
 import re
@@ -266,15 +266,7 @@ def candidates(state, models, *, recent_chat=None):
 
 
 def _breach(event):
-    """Proof from the public endpoints and result alone, even without tracks.
-
-    A legal outer arc isn't proof of a turn. Only a turning engineer can win
-    and survive here, and its only such non-flag victim is a mine.
-    """
-    if event.get("hq") != "gate" or event["outcome"] != "攻克":
-        return False
-    src, dst = event["path"][0], event["path"][-1]
-    return dst not in g.ROAD[src] and not any(dst in ray for ray in g.RAYS[src])
+    return event.get("hq") == "gate" and persona.cleared_mine(event)
 
 
 def _counter(log):
@@ -296,8 +288,31 @@ def _counter(log):
     return None
 
 
-def _breach_text(event, names):
-    return f"{names[event['seat']]}沿铁路转弯，拆掉了{names[event['enemy']]}本部门口的固定防线"
+def _loss_hint(data, state, seat, event):
+    """Read only the listener's loss on this ply. Never forward the ledger."""
+    if seat not in (event["seat"], event["enemy"]) or not event["enemy"]:
+        return
+    if event.get("reveal") or persona.cleared_mine(event):
+        return
+    if seat == event["enemy"] and (event["outcome"] == "夺旗" or _counter(state["log"])):
+        return
+    losses = state.get("_losses", {}).get(seat, ())
+    loss = next((rank for t, rank in reversed(losses) if t == event["turn"]), None)
+    if not loss:
+        return
+    dst = event["path"][-1]
+    # The role follows the public location. A label exclusive to mines would
+    # reveal the exact rank even without ever spelling it out.
+    home_guard = seat == event["enemy"] and dst // 30 == g.SEATS.index(seat) and dst % 30 >= 20
+    if loss in ("司令", "军长", "师长"):
+        weight = "头号大子"
+    elif loss in ("旅长", "团长", "炸弹"):
+        weight = "中坚主力"
+    elif home_guard:
+        weight = "守门子"
+    else:
+        weight = "普通棋子"
+    data["本步我的损失分量"] = weight
 
 
 def fact(event, names, seat):
@@ -306,22 +321,12 @@ def fact(event, names, seat):
     actor, enemy = event["seat"], event["enemy"]
     a, b = names[actor], names.get(enemy, "")
     outcome, signal = event["outcome"], event.get("hq")
-    if _breach(event):
-        text = _breach_text(event, names)
-    elif outcome == "攻克":
-        text = f"{a}吃掉{b}一子"
+    if outcome == "攻克":
+        text = persona.public_combat(event, names) or f"{a}吃掉{b}一子"
     elif outcome == "失利":
         text = f"{a}进攻{b}失败，{a}损失一子，{b}守子存活"
     elif outcome == "同归于尽":
-        if len(event["reveal"]) == 1:
-            # A second commander would have revealed both flags. This follows
-            # from the public outcome alone, regardless of the observer.
-            if actor in event["reveal"]:
-                text = f"{a}进攻{b}时被炸，双方各损失一子"
-            else:
-                text = f"{a}主动炸掉了{b}的司令，双方各损失一子"
-        else:
-            text = f"{a}和{b}互换，各损失一子"
+        text = persona.public_combat(event, names) or f"{a}和{b}互换，各损失一子"
     elif outcome == "夺旗":
         text = f"{a}夺走{b}的真旗"
     elif outcome == "投降":
@@ -460,7 +465,6 @@ def context(state, seat, models, lines, names, *, recent=None):
             "出手": names[actor],
             "后果": "没拦住" if now["outcome"] == "失利" else "威胁已清掉",
         }
-    loss = dict(state.get("_losses", {}).get(seat, ())).get(turn)
     if state["result"]:
         data["终局"] = (
             "平局"
@@ -485,10 +489,10 @@ def context(state, seat, models, lines, names, *, recent=None):
     rows = state["_journal"][:-1]
     breach = _counter(state["log"])
     if breach:
-        data["前因"] = _breach_text(breach, names)
+        data["前因"] = persona.public_combat(breach, names)
         data["随后"] = (
-            f"{names[actor]}反吃了刚破门的那颗，重新占住门口"
-            if now["outcome"] == "攻克" else f"{names[actor]}与刚破门的那颗同灭，门口空了"
+            f"{names[actor]}反吃了刚排雷的工兵，重新占住门口"
+            if now["outcome"] == "攻克" else f"{names[actor]}与刚排雷的工兵同灭，门口空了"
         )
     elif prev and prev.get("hq") == "gate" and prev["seat"] == now["enemy"]:
         if now["outcome"] in ("攻克", "同归于尽"):
@@ -524,35 +528,17 @@ def context(state, seat, models, lines, names, *, recent=None):
     if now["outcome"] == "夺旗" or state["result"]:
         data.pop("前因", None)
         data.pop("关系", None)
-        if now["outcome"] == "夺旗" and (
-            seat == actor
-            and not state["result"]
-            and not any(
-                i not in g.HQ and p.startswith(seat) and p[1:] != "地雷"
-                for i, p in enumerate(state["board"])
-            )
-        ):
-            data["你的后果"] = "已无活动子"
         if stuck := [
             names[s] for s, reason in now["out"].items() if reason == "无棋可走"
         ]:
             data["决定性事件"] = "、".join(stuck) + "已无棋可走而出局。"
             if len(state["log"]) > 1 and state["log"][1]["outcome"] == "夺旗":
                 data["上一手"] = fact(state["log"][1], raw_names, seat)
-    # Numeric speculation only after one's own high officer was actually beaten.
-    guesses = ()
-    if loss in ("师长", "军长") and (
-        (actor == seat and now["outcome"] == "失利")
-        or (seat == now["enemy"] and now["outcome"] == "攻克")
-    ):
-        guesses = ("40", "39") if loss == "师长" else ("40",)
-        data["可能级别，未证实"] = guesses
     parent = _conversation(state, seat, lines, names, data, recent)
     data["本步结果"] = fact(now, raw_names, seat)
-    if loss and not _breach(now) and not (breach and seat == enemy):
-        data["仅你知道的本步损失，禁止明说"] = loss
+    _loss_hint(data, state, seat, now)
     persona.focus(data, now, seat, raw_names, models, memory, parent, rows)
-    return data, parent, guesses
+    return data, parent, ()
 
 
 def direct_context(state, seat, models, names, question, history):
@@ -565,8 +551,9 @@ def direct_context(state, seat, models, names, question, history):
     data = recall.direct(state, seat, models, names, question, history, settled=just_moved)
     data.update(facts.public_position(g.view(state, None), seat, persona.perspective(seat, names)))
     if latest:
+        _loss_hint(data, state, seat, latest)
         if breach := _counter(state["log"]):
-            data["前因"] = _breach_text(breach, persona.perspective(seat, names))
+            data["前因"] = persona.public_combat(breach, persona.perspective(seat, names))
         data["当前最新一手"] = f"第{state['turn']}步" + fact(latest, names, seat)
     if question["turn"] != state["turn"]:
         then = next((e for e in state["log"] if e["turn"] == question["turn"]), None)

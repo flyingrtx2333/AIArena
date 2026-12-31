@@ -43,10 +43,6 @@ def snapshot(state, seat, models, *, planning=False, history=None):
         # quotes. Do not replay the chat summary alongside it on every query.
         names = {s: who["桌上"][labels[s]] for s in g.SEATS}
         shared.update(_chat_memory(state, seat, labels, exchanges, names))
-        book = state.get("_books", {}).get(seat, {})
-        if (book.get("owner") == models[seat] and not state.get("result") and state["players"][seat]["alive"]
-                and book.get("focus") in memory.directions(seat, state["players"])):
-            shared["上手方向（非承诺）"] = book["focus"]
     current = memory.objectives(state, seat, models[seat])
     if pinned := current.get("promise"):
         when, _, target, words = pinned["value"]
@@ -79,6 +75,10 @@ def public_action(event, seat, names):
         result["到"] = facts.location(path[-1], labels)
     if event["enemy"]:
         result["攻谁"] = labels[event["enemy"]]
+    if detail := persona.public_combat(event, labels):
+        result["公开交锋"] = detail
+    if event.get("reveal"):
+        result["司令阵亡亮旗"] = [labels[s] for s in event["reveal"]]
     return result
 
 
@@ -303,7 +303,7 @@ def move_tools(pos, menu, agent=None, *, sim=None):
     }
     offers = _offers(agent)
     play.update(intent.fields(offers))
-    play_help = "plan记打算，next填预想下手起终格，mind记发现。focus可选，供聊天理解这手方向。"
+    play_help = "plan记打算，next填预想下手起终格，mind记发现。"
     if view.get("allow_study"):
         play["study"] = {"type": "string", "maxLength": 48}
         play_help += "study通常省略，仅在等待时需要额外查棋才填具体问题。"
@@ -591,9 +591,10 @@ def converse(agent, data, names, send, *, direct, trace):
         instructions=(
             "跟熟人开黑，和队友一起输赢。护短，挤兑冲对手。"
             + cue
-            + "口语2到10字，半句也行。别复述战报、喊口号或客套反问。"
+            + "口语，最多18字，半句也行。别复述战报、喊口号或客套反问。"
             "从自己的处境说，分清谁动的手、谁的旗有危险、谁还能先动。没走的事别打包票，可以拒绝。"
-            "只有聊天原话算说过。公开场合别报军衔、格号、方位、旗位或计划，也别确认对方的猜测。"
+            "只有聊天原话算说过。战报公开的军衔可以直说，别从损失分量猜军衔。"
+            "聊天里的猜测别当事实或替人确认。别报格号、方位、旗位或计划。"
             '发言示例{"tool":"speak","speech":"来真的啊"}，只看格式，台词自己说。'
             '沉默只填{"tool":"silent"}。'
             "按此刻处境选表情和强度，平时再稳也会慌。delivery用中文简写能听出的情绪变化、语速、气息或重音，"

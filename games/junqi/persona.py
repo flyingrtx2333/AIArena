@@ -40,6 +40,29 @@ def recalled(result, seat, names):
     }
 
 
+def cleared_mine(event):
+    """A surviving attacker on an engineer-only route can only have cleared a mine."""
+    path = event.get("path")
+    if not path or len(path) < 2 or event["outcome"] != "攻克":
+        return False
+    src, dst = path[0], path[-1]
+    # Outer railway arcs also allow ordinary ranks.
+    return dst not in g.ROAD[src] and not any(dst in ray for ray in g.RAYS[src])
+
+
+def public_combat(event, names):
+    """Name ranks only when the public move and result prove them."""
+    a, b = names[event["seat"]], names.get(event["enemy"], "")
+    if cleared_mine(event):
+        where = "本部门口" if event.get("hq") == "gate" else ""
+        return f"{a}的工兵沿铁路转弯，排掉了{b}{where}的地雷"
+    if event["outcome"] == "同归于尽" and len(event.get("reveal") or ()) == 1:
+        if event["seat"] in event["reveal"]:
+            return f"{a}的司令进攻时撞上{b}的炸弹，双方同灭"
+        return f"{a}用炸弹炸掉了{b}的司令，双方同灭"
+    return ""
+
+
 def role(now, seat, names):
     a, b = now["seat"], now["enemy"]
     if not b:
@@ -76,8 +99,6 @@ def role(now, seat, names):
 
 def past_result(entry, seat, names, journal):
     """Recover old saves from the public journal, never parse free-form banter."""
-    if isinstance(entry["result"], dict):
-        return entry["result"]
     other = entry["other"]
     for turn, a, _, dst, b, outcome, *_ in reversed(journal):
         if turn == entry["turn"] and {a, b} == {seat, other}:
@@ -108,21 +129,7 @@ def focus(data, now, seat, names, models, memory, parent, journal=()):
     if not now["enemy"] or seat not in (now["seat"], now["enemy"]):
         return
     other = now["enemy"] if now["seat"] == seat else now["seat"]
-    lost = data.get("仅你知道的本步损失，禁止明说")
-    if now["outcome"] == "同归于尽" and lost:
-        if lost == "炸弹":
-            data["交换中的未知"] = "对方大小未知"
-        elif lost not in ("旗", "地雷"):
-            data["交换中的未知"] = "对方可能同级或炸弹"
-    if (
-        seat == now["seat"]
-        and now["outcome"] == "失利"
-        and lost == "工兵"
-        and now["path"][-1] < 120
-        and now["path"][-1] % 30 >= 20
-    ):
-        data["你刚排除的可能"] = "那颗不是雷"
-    if lost:
+    if now["outcome"] == "同归于尽" or "本步我的损失分量" in data:
         forget(other)
     if parent or any(
         k in data
@@ -133,7 +140,6 @@ def focus(data, now, seat, names, models, memory, parent, journal=()):
             "转折",
             "连胜那颗",
             "两人接连打同一家",
-            "你刚排除的可能",
         )
     ):
         return

@@ -67,7 +67,7 @@ class Recall(unittest.TestCase):
             ("你猜。再猜。", "你猜。再猜。"),
             ("真急了？逗你的。", "真急了？逗你的。"),
             ("先记你一笔。", "先记你一笔"),
-            ("我这里是军长。", ""),
+            ("直接拿炸弹换我司令啊！", "直接拿炸弹换我司令啊！"),
         ):
             with (
                 self.subTest(raw=raw),
@@ -194,8 +194,8 @@ class Recall(unittest.TestCase):
         st["_books"]["A"] = {"承诺": "秘密约定"}
         q = message(st, "能来救我吗", square=19, side="D")
         data = prompt(st, q)
-        self.assertIn("接应", str(data))
-        self.assertIn("回防拦截", str(data))
+        self.assertNotIn("接应", str(data))
+        self.assertNotIn("回防拦截", str(data))
         self.assertIn("对手敌乙在队友玩家家", str(data))
         for forbidden in ("军长", "司令", "师长", "旅长", "暗号", "秘密约定"):
             self.assertNotIn(forbidden, str(data))
@@ -204,6 +204,22 @@ class Recall(unittest.TestCase):
         st["_books"]["C"]["owner"] = "local"
         self.assertNotIn("回防拦截", str(prompt(st, q)))
         self.assertNotIn("原计划", str(prompt(st, q)))
+
+    def test_private_history_and_unproven_mobility_never_enter_chat(self):
+        st = scenario({19: "D旅长", 81: "C地雷"})
+        st.update(turn=1, _journal=[[1, "C", 63, 19, "D", "失利"]])
+        entry = dict(turn=1, other="D", model=MODELS["D"], won=False,
+                     result={"你的结果": "失去军长", "我损": "军长"})
+        st["_books"] = {"C": dict(owner=MODELS["C"], social={"encounters": [entry]})}
+        st["_losses"] = {"C": [[1, "军长"]]}
+        st["turn"] = 2
+        prior = prompt(st, message(st, "还敢嘴吗", seat="D"))["此前交锋"]
+        self.assertEqual(prior["败方"], "你")
+        self.assertNotIn("军长", str(prior))
+        question = message(st, "能来救我吗")
+        before = prompt(st, question)
+        st["board"][81] = "C工兵"
+        self.assertEqual(before, prompt(st, question))
 
     def test_camp_and_blocked_rescue(self):
         st = scenario({18: "D旅长", 17: "C师长"})
