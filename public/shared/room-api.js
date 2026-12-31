@@ -1,3 +1,16 @@
+const nicknameKey = 'arena.guestNickname'
+
+export function guestNickname() {
+  try { return localStorage.getItem(nicknameKey) || '' } catch { return '' }
+}
+
+export function rememberNickname(name) {
+  try {
+    if (name) localStorage.setItem(nicknameKey, name)
+    else localStorage.removeItem(nicknameKey)
+  } catch { /* Private browsing may disable storage. */ }
+}
+
 export async function roomRequest(action, body = {}, signal) {
   const res = await fetch('/api/rooms', {
     method: 'POST',
@@ -5,7 +18,14 @@ export async function roomRequest(action, body = {}, signal) {
     body: JSON.stringify({ action, ...body }),
     signal: signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
   })
-  return roomResult(res)
+  const room = await roomResult(res)
+  if (room.guest) {
+    if ((room.invited || action === 'lookup') && !room.nickname)
+      room.nickname = guestNickname()
+    if ((action === 'join' || action === 'rename') && room.seats?.[room.me]?.name)
+      rememberNickname(room.seats[room.me].name)
+  }
+  return room
 }
 
 export async function initialRoomIndex() {

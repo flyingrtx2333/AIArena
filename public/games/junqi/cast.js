@@ -195,7 +195,7 @@ export function createCast(root, onPick) {
 
       root.innerHTML = people
         .map(({ s, id, label, role, local, corner, editable, human: real, detail, avatar }) => {
-          const canChange = corner ? editable : setup
+          const canChange = editable ?? setup
           const tag = canChange || !human ? 'button' : 'div'
           const hint =
             names[s] +

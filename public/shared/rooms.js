@@ -46,7 +46,7 @@ function chooseSeat(room) {
     option.dataset.offer = choice.offer
     return option
   }))
-  nickname.value ||= room.nickname
+  nickname.value = room.nickname
   details.hidden = details.disabled = false
   submit.textContent = t('确认加入')
   if (!nickname.value) nickname.focus()

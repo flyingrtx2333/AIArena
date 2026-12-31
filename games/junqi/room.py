@@ -12,9 +12,13 @@ retryable = deployment.RETRYABLE
 positions = {s: side + "军" for s, side in g.NAMES.items()}
 
 
-def begin(seats):
+def begin(seats, *, first="A"):
+    if first == "random":
+        first = secrets.choice(g.SEATS)
+    elif first not in g.NAMES:
+        raise ValueError("请选择先手")
     state = g.create(secrets.randbits(128), seats, human=True)
-    state.update(phase="deploy", active="")
+    state.update(phase="deploy", active="", first=first)
     return state
 
 
@@ -34,7 +38,7 @@ def _pieces(state, seat):
     return [state["board"][i][1:] for i in _slots(seat)]
 
 
-def _place(state, seat, pieces):
+def place(state, seat, pieces):
     g.validate(pieces)
     for i, piece in zip(_slots(seat), pieces):
         state["board"][i] = seat + piece
@@ -70,7 +74,7 @@ def human(state, task, choice, text):
         # Keep the submitted army visible to its owner on reconnect. Other
         # players see the same sealed tiles until all four submissions arrive.
         pieces = deployment.parse(text) if text else _pieces(state, seat)
-        _place(state, seat, pieces)
+        place(state, seat, pieces)
         return pieces
     move = [int(n) for n in choice.split("-")]
     if not text:
@@ -102,7 +106,7 @@ def bot(state, task, models, *, correction=False, allow_study=False):
     if kind == "deploy":
         if general.enabled() or models[seat] == "local":
             return _pieces(state, seat), None
-        row = deployment.submit(seat, lineup, "A", correction=correction)
+        row = deployment.submit(seat, lineup, state.get("first", "A"), correction=correction)
         return row["action"], row
     row = ai.decide_turn(state, {"models": lineup}, allow_study=allow_study)[seat]
     if row["failed"]:
@@ -167,8 +171,8 @@ def resolve(state, answers, *, performance=None):
                     answer.get("mind", ()),
                 )
                 answer = answer["pieces"]
-            _place(state, s, answer)
-        state.update(phase="play", active="A")
+            place(state, s, answer)
+        state.update(phase="play", active=state.pop("first", "A"))
         return state
     seat = state["active"]
     answer = answers[seat]

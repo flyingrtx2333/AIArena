@@ -1,9 +1,10 @@
 import { voice } from '../../shared/voice.js'
 import { confirmAction, confirmReset } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
-import { formationLibrary } from './formation-library.js'
+import { formationLibrary, guestLayout, rememberLayout } from './formation-library.js'
 import { createChat, messageKey } from './chat.js'
-import { createTable, orient, waitingBoard } from './room.js'
+import { createTable, orient, position as seatName, relative, waitingBoard } from './room.js'
+import { guestNickname, rememberNickname } from '/shared/room-api.js'
 import { avatarStyle } from '/shared/avatars.js'
 import { roomPlayers } from '/shared/room-players.js'
 import { roster } from '/shared/model-names.js'
@@ -161,7 +162,7 @@ function chatNames() {
   // Multiple characters can share a model. Keep the room's names in replays too.
   if (people) return Object.fromEntries(seats.map(s => [s, people[s].name]))
   if (human)
-    return Object.fromEntries(seats.map(s => [s, s === 'A' ? (english ? 'You' : '你') : player(s).label]))
+    return Object.fromEntries(seats.map(s => [s, s === me ? (english ? 'You' : '你') : player(s).label]))
   const models = Object.fromEntries(seats.map(s => {
     const key = st.players[s].report?.model || current.config.models[s]
     return [s, key && key !== 'local' ? key : identity(s, 'local')]
@@ -204,10 +205,19 @@ let chatRows = []
 let replayPlayers = null
 let replayThought = ''
 let canLogin = false
+let beforeLast
 const stage = createCast($('roster'), render)
 let me = 'A',
   baseMap,
   flight
+function faceSeat(side) {
+  if (me === side) return
+  me = side
+  baseMap ??= map
+  map = orient(baseMap, me)
+  $('cells').replaceChildren()
+  board = createBoard(map, cell)
+}
 const table = createTable({
   guard,
   notice,
@@ -221,22 +231,18 @@ const table = createTable({
       sound.clear()
       human = true
     }
-    if (me !== next.me) {
-      me = next.me
-      baseMap ??= map
-      map = orient(baseMap, me)
-      $('cells').replaceChildren()
-      board = createBoard(map, cell)
-    }
+    faceSeat(next.me)
     const frame = next.state || waitingBoard(map)
     const moving = old?.state && frame.turn === st.turn + 1 && frame.log[0]
+    if (!old?.state || old.match !== next.match || old.me !== next.me || !frame.turn) beforeLast = null
+    else if (frame.turn !== st.turn) beforeLast = moving ? st : null
     const confirmed = flight && await confirmMove(frame)
     if (moving && !confirmed) await animateMove(frame, 310 / speed)
     token = table.id
     // A bot can finish while two pieces are being swapped. Keep our draft
     // and selection until this seat submits, including across a room pause.
     const editing =
-      old?.state?.phase === 'deploy' &&
+      old?.state?.phase === 'deploy' && old.match === next.match && old.me === next.me &&
       frame.phase === 'deploy' &&
       !next.deployment?.ready.includes(me) &&
       (next.prompt?.formations || next.paused)
@@ -246,6 +252,7 @@ const table = createTable({
     sound.dialogue(next, messageKey, stage.speak)
     lastRound = []
     setup = !!next.prompt?.formations
+    if (setup && next.guest && (!editing || old.paused)) restoreGuestLayout()
     legal = next.prompt?.legal || {}
     render()
     if (!next.state) phases.clear()
@@ -274,7 +281,8 @@ function roomControls() {
   $('dispatch').hidden = lobby || setup
   if (lobby) return
   const ally = seats.find((s) => table.player(s).corner === 'C')
-  $('phase').textContent = phaseName(me) + ' · 盟友 ' + r.seats[ally].name
+  $('phase').textContent = phaseName(me) + ' · 盟友 ' + r.seats[ally].name +
+    (st.phase === 'deploy' && st.first ? ' · ' + phaseName(st.first) + '先行' : '')
   if (st.phase === 'deploy' && !setup) {
     $('headline').textContent = '布阵已锁定'
     $('hint').textContent = '等待其他玩家确认布阵'
@@ -323,9 +331,13 @@ function player(s) {
   const model = human ? null : rail.model(s)
   const id = identity(s, model, status.models[model])
   const local = human || model === 'local'
-  const label = local ? actorName(id) : modelName(model)
-  const role = human ? { A: '我方', B: '敌方', C: '盟友', D: '敌方' }[s] : local ? '本地' : ''
-  return { s, id, label, role, local: local && (!human || s !== 'A') }
+  if (human) {
+    const corner = relative(s, me)
+    const nick = s === me && practiceName
+    return { s, id, label: nick || actorName(id), human: !!nick, corner, local: s !== me,
+      role: { A: '我方', B: '敌方', C: '盟友', D: '敌方' }[corner] }
+  }
+  return { s, id, label: local ? actorName(id) : modelName(model), role: local ? '本地' : '', local }
 }
 function renderChat() {
   const list = $('table-chat')
@@ -422,6 +434,8 @@ function render(speak = false) {
     rail.render(topic ? opening : st, status, current, following && !topic, replayOpening ? null : opening)
   $('playback').hidden = human
   $('setup').hidden = $('formation').hidden = !setup
+  $('practice-options').hidden = !setup || !!table.data
+  if (setup && !table.data) $('practice-seat').value = me
   if (!setup) $('formation-library').close()
   $('dispatch').hidden = setup || (!human && (panel !== 'moves' || !!topic))
   $('fast').textContent = speed + '×'
@@ -576,6 +590,7 @@ async function cell(i, piece, annotate = false) {
       const error = valid(i, st.board[a]) || valid(a, st.board[i])
       if (error) return notice(error)
       ;[st.board[a], st.board[i]] = [st.board[i], st.board[a]]
+      if (isGuest()) rememberLayout(pieces())
       sound.cue('place')
       selected = null
     } else if (!setup && !legal[i]) {
@@ -643,12 +658,11 @@ async function submitMove(from, to) {
     }
   }
 }
-function animateMove(next, duration) {
+function animateMove(next, duration, before = st.board) {
   stage.indicate(null)
   const event = next.log[0]
   if (!event.path.length) return
   const ms = reduced.matches ? 0 : duration
-  const before = st.board
   sound.travel(event, map.points, ms)
   return board.animate(event, ms, () => sound.land(next, map, human ? me : $('perspective').value, before, duration))
 }
@@ -664,10 +678,34 @@ function stop(finished = false) {
     render()
   }
 }
-async function practice(action, data = {}) {
+function isGuest() {
+  return table.data ? table.data.guest : status.spectator && !status.canCreateRooms
+}
+let practiceName = ''
+for (const side of seats) {
+  $('practice-seat').add(new Option((english ? 'Seat · ' : '换座 · ') + seatName(side), side))
+}
+if (english) {
+  $('practice-name').placeholder = 'Guest name'
+  $('practice-name').setAttribute('aria-label', 'Guest name')
+  $('practice-seat').setAttribute('aria-label', 'Switch seat')
+}
+$('practice-name').onchange = e => {
+  if (!setup || table.data || !isGuest()) return
+  practiceName = e.target.value.trim()
+  rememberNickname(practiceName)
+  render()
+}
+$('practice-seat').onchange = e => {
+  const seat = e.target.value
+  e.target.value = me
+  if (setup && !table.data && seat !== me) guard(() => practice('new', { seat }, pieces()))
+}
+async function practice(action, data = {}, draft) {
   $('notice').hidden = true
-  const result = await api('practice', { action, token, turn: st?.turn, ...data })
+  const result = await api('practice', { action, token, turn: st?.turn, seat: me, ...data })
   stop()
+  faceSeat(result.me || 'A')
   selected = null
   human = true
   token = result.token
@@ -676,6 +714,10 @@ async function practice(action, data = {}) {
   } catch {}
   setup = result.setup
   legal = result.legal
+  if (action === 'new' || action === 'resume') {
+    $('practice-name').hidden = !isGuest()
+    practiceName = $('practice-name').value = isGuest() ? guestNickname() : ''
+  }
   if (action === 'new') {
     roomChat = true
     sound.clear()
@@ -687,11 +729,16 @@ async function practice(action, data = {}) {
     const confirmed = flight && await confirmMove(frame)
     if (moving && !confirmed && !layer()) await animateMove(frame, 340 / speed)
     st = frame
+    if (setup) {
+      if (draft === undefined && isGuest()) restoreGuestLayout()
+      else if (validLayout(draft)) placeLayout(draft)
+      if (isGuest()) rememberLayout(pieces())
+    }
     render()
     if (action === 'new') phases.deploy(speed, true)
     if (action === 'start') phases.start(st, speed, myTurn())
     if (moving || action === 'surrender') phases.turn(st, speed, myTurn())
-    if (moving && !reduced.matches && st.active !== 'A') await new Promise((r) => setTimeout(r, 235 / speed))
+    if (moving && !reduced.matches && st.active !== me) await new Promise((r) => setTimeout(r, 235 / speed))
   }
 }
 async function openHuman() {
@@ -763,16 +810,13 @@ $('table-chat').onclick = (event) => {
 }
 $('btn-login').onclick = () => location.assign(localPath('/?login=junqi'))
 $('start').onclick = () =>
-  guard(() =>
-    table.data
-      ? table.act(
-          'deploy',
-          pieces()
-            .map((p) => (p === '地雷' ? '雷' : p[0]))
-            .join(''),
-        )
-      : practice('start', { pieces: pieces() }),
-  )
+  guard(async () => {
+    const ranks = pieces()
+    if (!table.data) return practice('start', { pieces: ranks })
+    const guest = table.data.guest
+    await table.act('deploy', ranks.map(p => p === '地雷' ? '雷' : p[0]).join(''))
+    if (guest) rememberLayout(ranks)
+  })
 $('surrender').onclick = () =>
   guard(async () => {
     const room = table.data
@@ -799,32 +843,96 @@ $('restart').onclick = () =>
     })) return practice('new')
   })
 let preset = 0
+function validLayout(saved) {
+  if (!Array.isArray(saved) || saved.length !== 25) return false
+  const ranks = pieces().sort()
+  return saved.every((rank, j) => typeof rank === 'string' && !valid(map.slots[j], me + rank)) &&
+    saved.slice().sort().every((rank, j) => rank === ranks[j])
+}
+function restoreGuestLayout() {
+  const saved = guestLayout()
+  if (validLayout(saved)) placeLayout(saved)
+}
+function placeLayout(ranks) {
+  map.slots.forEach((i, j) => (st.board[i] = me + ranks[j]))
+  selected = null
+}
+function changeLayout(ranks) {
+  if (!setup) throw Error('布阵已结束')
+  placeLayout(ranks)
+  if (isGuest()) rememberLayout(ranks)
+  sound.cue('place')
+  render()
+}
+function randomLayout() {
+  const current = pieces()
+  const slots = current.map((_, j) => j)
+  // Place the most restricted pieces first so officers cannot take the last HQ.
+  const army = current.map(rank => ({
+    rank, choices: slots.filter(j => !valid(map.slots[j], me + rank)),
+  })).sort((a, b) => a.choices.length - b.choices.length)
+  const ranks = []
+  for (const { rank, choices } of army) {
+    const free = choices.filter(j => !ranks[j])
+    ranks[free[Math.floor(Math.random() * free.length)]] = rank
+  }
+  if (current.every((rank, j) => rank === ranks[j])) {
+    const a = ranks.indexOf('司令'), b = ranks.indexOf('军长')
+    ;[ranks[a], ranks[b]] = [ranks[b], ranks[a]]
+  }
+  return ranks
+}
+$('random-layout').onclick = () => guard(() => changeLayout(randomLayout()))
 $('shuffle').onclick = () =>
   guard(() => {
-    if (!table.data) return practice('new')
+    if (!table.data) return practice('new', {}, null)
     const options = Object.entries(table.data.prompt.formations)
     const [title, ranks] = options[preset++ % options.length]
-    map.slots.forEach((i, j) => (st.board[i] = me + ranks[j]))
-    selected = null
-    sound.cue('place')
-    render()
+    changeLayout(ranks)
     notice(title)
   })
 const formations = formationLibrary({
   api, notice, pieces,
-  valid: (saved) => Array.isArray(saved) && saved.length === 25 &&
-    saved.every((rank, j) => typeof rank === 'string' && !valid(map.slots[j], me + rank)) &&
-    saved.slice().sort().join() === pieces().sort().join(),
-  apply(saved) {
-    if (!setup) throw Error('布阵已结束')
-    map.slots.forEach((i, j) => (st.board[i] = me + saved[j]))
-    sound.cue('place', 0.75)
-    selected = null
-    render()
-  },
+  valid: validLayout,
+  apply: changeLayout,
 })
 $('save').onclick = () => formations(true)
 $('restore').onclick = () => formations(false)
+// Rejoining may skip the prior frame. Reconstruct only the visible contact,
+// leaving casualties whose rank wasn't recorded face down.
+function beforeContact(event) {
+  const board = st.board.slice()
+  const from = event.path[0], to = event.path.at(-1)
+  const lost = event.outcome === '失利'
+  const mutual = event.outcome === '同归于尽'
+  board[from] = lost || mutual ? event.seat + '?' : board[to] || event.seat + '?'
+  if (!lost) board[to] = event.enemy ? event.enemy + '?' : ''
+  const marks = { ...st.marks }
+  if (!lost && !mutual && marks[to]) marks[from] = marks[to]
+  if (!lost) delete marks[to]
+  const players = { ...st.players }
+  for (const side of event.reveal) players[side] = { ...players[side], revealed: false }
+  return { board, players, marks }
+}
+async function replayLast(event) {
+  if (!event?.path.length) return trace(event)
+  const before = beforeLast || beforeContact(event)
+  selected = null
+  reviewingRound = true
+  phases.clear()
+  try {
+    render()
+    $('last').disabled = true
+    $('headline').textContent = english ? 'Last move' : '回看上步'
+    board.draw(before, null, {}, me, null, false)
+    board.trail(event)
+    await new Promise(resolve => setTimeout(resolve, 420))
+    await animateMove(st, Math.min(1600, 560 + event.path.length * 70), before.board)
+  } finally {
+    reviewingRound = false
+    trace(event)
+  }
+}
 function trace(event) {
   if (!event) return
   selected = null
@@ -856,13 +964,13 @@ $('log').onclick = (e) => {
     const row = st.chat.find(r => messageKey(r) === button.dataset.message)
     if (row && chat.address(row.seat, e.target.closest('.chat-avatar, strong') ? null : row)) return
   }
-  if (human) guard(() => trace(st.log.find((e) => e.turn === turn)))
+  if (human) guard(() => turn === st.turn && table.data ? replayLast(st.log[0]) : trace(st.log.find((e) => e.turn === turn)))
   else seek(turn)
 }
 $('last').onclick = () =>
   guard(async () => {
     if (table.data?.replay_id) return location.assign(replayLink('junqi', table.data.replay_id))
-    if (!lastRound.length) return trace(st.log[0])
+    if (!lastRound.length) return replayLast(st.log[0])
     const saved = st
     selected = null
     try {
@@ -935,7 +1043,7 @@ $('zoom').onclick = () => {
   }
 }
 $('cast-btn').onclick = () => {
-  if (setup && !busy) stage.open('A')
+  if (setup && !busy) stage.open(me)
 }
 $('rules').onclick = () => $('guide').showModal()
 $('close').onclick = () => $('guide').close()
@@ -1036,6 +1144,7 @@ async function show(turn, animate = false) {
 }
 async function watch(refresh = true) {
   stop()
+  faceSeat('A')
   sound.clear()
   if (refresh) await sync()
   if (replayId === null && location.search) window.history.replaceState(null, '', localPath('/games/junqi'))
@@ -1320,7 +1429,7 @@ async function poll() {
       refreshing = table.poll(commit => !busy && guard(commit)).catch(e => notice(e.message))
       await refreshing
       refreshing = null
-    } else if (human && !setup && !st.result && !st.players.A.alive) await guard(() => practice('continue'))
+    } else if (human && !setup && !st.result && !st.players[me].alive) await guard(() => practice('continue'))
     if (!human && replayId === null) {
       refreshing = guard(async () => {
         const previous = status

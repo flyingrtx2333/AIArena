@@ -68,6 +68,7 @@ class JunqiReplays(unittest.TestCase):
 
     def play(self, limit):
         room = self.room
+        self.api._edit(room, "A", "junqi_first", {"seat": "A"})
         guests = [rooms._hash("g" * 43), "player:friend", "player:other"]
         for side, identity in zip("BCD", guests):
             room["members"][side] = {"id": identity, "name": side, "ready": True}

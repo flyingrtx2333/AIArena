@@ -84,9 +84,10 @@ export function createRoomTable({
       <small title="${esc(subtitle)}">${esc(subtitle)}${p.human && !p.reserved ? '<span class="presence"></span>' : ''}</small></span>
     </${tag}>`
     let buttons = ''
-    if (data.owner) {
-      if (p.host) buttons = '<button data-room="rename">改昵称</button>'
-      else if (ai) buttons = (data.code ? `<button data-room="reserve-code" aria-label="${label} 房号邀请">房号邀请</button>` : '') +
+    if (s === data.me && (data.owner || game === 'junqi')) {
+      buttons = '<button data-room="rename">改昵称</button>'
+    } else if (data.owner) {
+      if (ai) buttons = (data.code ? `<button data-room="reserve-code" aria-label="${label} 房号邀请">房号邀请</button>` : '') +
         `<button data-room="reserve" aria-label="邀请真人加入${label}">链接邀请</button>`
       else if (p.reserved)
         buttons = `<button data-room="copy">${p.byCode ? '复制房号' : '复制链接'}</button><button data-room="cancel_invite" aria-label="${label}换回 AI">换回 AI</button>`
@@ -186,7 +187,7 @@ export function createRoomTable({
       lobby()
       const list = panel.querySelector('.chairs')
       if (list) list.scrollTop = scroll
-      if (editor && next.owner && next.me === old.me && people[next.me].name === old.seats[old.me].name) {
+      if (editor && (next.owner || game === 'junqi') && next.me === old.me && people[next.me].name === old.seats[old.me].name) {
         panel.querySelector('[data-side="' + next.me + '"]').replaceChildren(editor)
         editor.elements.name.focus({ preventScroll: true })
       }

@@ -95,6 +95,11 @@ async function widths(p, game, stage) {
   }
 }
 
+function waitForTurnColor(page, mine) {
+  return page.waitForFunction(expected =>
+    getComputedStyle(document.querySelector('#network .turn-face')).opacity === expected, mine ? '1' : '0')
+}
+
 async function rejectedJunqiMove(page) {
   // Hold a poll and an action independently. Neither may block selection
   // or starting the flight, and no unconfirmed capture can enter the log.
@@ -122,6 +127,7 @@ async function rejectedJunqiMove(page) {
     const destination = await page.locator('.cell.move').first().getAttribute('data-index')
     await page.locator('.cell.move').first().click({ timeout: 2500 })
     await page.waitForFunction(() => !!window.moveProbe.move)
+    await waitForTurnColor(page, false)
     await page.waitForFunction(i => {
       const piece = document.querySelector('.flight')?.getBoundingClientRect()
       const cell = document.querySelector(`.cell[data-index="${i}"]`).getBoundingClientRect()
@@ -131,6 +137,7 @@ async function rejectedJunqiMove(page) {
     assert.match(await page.innerText('#counter'), /^0 /)
     await page.evaluate(() => window.moveProbe.move())
     await page.locator('#notice').filter({ hasText: '退回测试' }).waitFor()
+    await waitForTurnColor(page, true)
     assert.equal(await page.locator('.flight').count(), 0)
     assert.equal(await page.locator('.selected.cell').count(), 1)
     assert.match(await page.innerText('#counter'), /^0 /)
@@ -145,7 +152,64 @@ async function rejectedJunqiMove(page) {
   }
 }
 
+async function checkRandomLayout(page, seat) {
+  const own = page.locator('.cell.occupied:not(.concealed)')
+  const read = () => own.evaluateAll(els => els.map(el => el.dataset.piece))
+  let previous = await read()
+  for (let i = 0; i < 2; i++) {
+    await page.click('#random-layout')
+    const ranks = await read()
+    assert.notDeepEqual(ranks, previous)
+    assert.deepEqual([...ranks].sort(), [...previous].sort())
+    assert.equal(await page.locator('.concealed').count(), 75)
+    const squares = await own.evaluateAll(els => els.map(el => Number(el.dataset.index) % 30))
+    assert.equal(ranks.length, 25)
+    ranks.forEach((piece, j) => {
+      assert.equal(piece[0], seat)
+      if (piece.endsWith('旗')) assert.ok([26, 28].includes(squares[j]))
+      if (piece.endsWith('地雷')) assert.ok(squares[j] >= 20)
+      if (piece.endsWith('炸弹')) assert.ok(squares[j] >= 5)
+    })
+    previous = ranks
+  }
+}
+
+async function junqiGuest(guest) {
+  await guest.goto(base + '/games/junqi?play')
+  await guest.waitForSelector('#practice-name:visible')
+  await guest.fill('#practice-name', '上次的昵称')
+  await guest.locator('#practice-name').blur()
+  await checkRandomLayout(guest, 'A')
+  const ranks = () => guest.locator('.cell.occupied:not(.concealed)').evaluateAll(els =>
+    els.map(el => el.dataset.piece.slice(1)))
+  const original = await ranks()
+  assert.equal(original.length, 25)
+  await guest.selectOption('#practice-seat', 'D')
+  await guest.waitForSelector('.player[data-side=D][data-corner=A]')
+  assert.deepEqual(await ranks(), original)
+  assert.equal(await guest.innerText('#lead-name'), '上次的昵称')
+  await guest.reload()
+  await guest.waitForSelector('.player[data-side=D][data-corner=A]')
+  assert.equal(await guest.inputValue('#practice-name'), '上次的昵称')
+  assert.equal(await guest.inputValue('#practice-seat'), 'D')
+  assert.deepEqual(await ranks(), original)
+  await shot(guest, 'junqi-practice')
+  for (const [width, height] of [[320, 568], [844, 390], [390, 844]]) {
+    await guest.setViewportSize({ width, height })
+    await guest.evaluate(() => scrollTo(0, 0))
+    const start = await guest.locator('#start').boundingBox()
+    assert.ok(start.y >= 0 && start.y + start.height <= height, JSON.stringify({width, height, start}))
+    const random = await guest.locator('#random-layout').boundingBox()
+    assert.ok(random.width >= 44 && random.y >= 0 && random.y + random.height <= height)
+    assert.ok(await guest.locator('#setup').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  }
+  await guest.click('#start')
+  await guest.waitForSelector('.cell.possible[data-side=D]')
+  await guest.goto(base)
+}
+
 async function junqi(host, guest, browser, errors) {
+  await junqiGuest(guest)
   await host.goto(base + '/games/junqi')
   await host.waitForSelector('#human:visible')
   assert.equal(await host.locator('#btn-rooms').count(), 0)
@@ -164,6 +228,16 @@ async function junqi(host, guest, browser, errors) {
   assert.equal(new URL(host.url()).pathname, '/games/junqi')
   const id = new URL(host.url()).searchParams.get('room')
   const read = async (p) => (await api(p, { id, action: 'read' })).json()
+  const switchTo = async (p, side) => {
+    await p.click('[aria-controls=seat-choices]')
+    await p.click('[data-swap=' + side + ']')
+  }
+  const atSeat = (p, side) => p.waitForSelector('#room-panel .chair[data-side=' + side + '] [data-room=rename]')
+  for (const side of ['B', 'A']) {
+    await switchTo(host, side)
+    await atSeat(host, side)
+    assert.equal((await read(host)).me, side)
+  }
   await host.click('[data-room=rename]')
   await host.fill('#rename-seat input', '南风')
   await host.click('#rename-seat button:first-of-type')
@@ -214,6 +288,9 @@ async function junqi(host, guest, browser, errors) {
     const invite = await host.evaluate(() => window.copied)
     assert.ok(invite.startsWith(base + '/games/junqi?room=' + id + '#invite='))
     await p.goto(invite)
+    if (p === guest) {
+      assert.equal(await p.inputValue('#take-seat input'), '上次的昵称')
+    }
     await p.fill('#take-seat [name=name]', name)
     assert.equal(await p.locator('#take-seat h2').innerText(), '加入' + { B: '西', C: '北', D: '东' }[side] + '军')
     if (p === guest) {
@@ -226,6 +303,29 @@ async function junqi(host, guest, browser, errors) {
     await host.waitForSelector(chair + '[data-room=remove]')
     assert.equal((await read(p)).me, side)
     if (p === guest) {
+      assert.equal(await p.evaluate(() => localStorage.getItem('arena.guestNickname')), name)
+      await p.click('[data-room=rename]')
+      await p.fill('#rename-seat input', '七七同学')
+      await p.click('#rename-seat button:first-of-type')
+      await p.waitForSelector('#room-panel [data-side=C] .seat-choice:has-text("七七同学")')
+      assert.equal(await p.evaluate(() => localStorage.getItem('arena.guestNickname')), '七七同学')
+      for (const [width, height] of [[320, 568], [844, 390], [390, 844]]) {
+        await p.setViewportSize({ width, height })
+        await p.evaluate(() => scrollTo(0, 0))
+        const go = await p.locator('#room-go').boundingBox()
+        assert.ok(go.y >= 0 && go.y + go.height <= height, 'Ready offscreen ' + JSON.stringify({width, height, go}))
+      }
+      await switchTo(guest, 'A')
+      await p.waitForSelector('[data-swap-reply=cancel]')
+      await shot(p, 'junqi-swap')
+      await host.click('[data-swap-reply=accept]')
+      await atSeat(host, 'C')
+      await atSeat(guest, 'A')
+      await switchTo(host, 'A')
+      await guest.click('[data-swap-reply=accept]')
+      await atSeat(guest, 'C')
+      await atSeat(host, 'A')
+      assert.equal((await read(guest)).seats.C.name, '七七同学')
       await noSeatCodes(host)
       await noSeatCodes(guest)
       assert.equal(await host.locator('#room-panel select:not(#room-count)').count(), 0)
@@ -245,19 +345,25 @@ async function junqi(host, guest, browser, errors) {
     await p.waitForSelector('#room-panel:visible')
     assert.equal(new URL(p.url()).searchParams.get('room'), id)
   }
+  await host.waitForSelector('[data-first=random][aria-pressed=true]')
+  await host.click('[data-first=A]')
+  await host.waitForSelector('[data-first=A][aria-pressed=true]')
   for (const p of players.slice(1)) {
     await p.reload()
+    await p.waitForSelector('[data-first=A][aria-pressed=true]:disabled')
     await p.click('[data-room=ready]')
     await p.getByText('取消准备', { exact: true }).waitFor()
   }
   await host.click('[data-room=start]:enabled')
   for (const [j, p] of players.entries()) {
     await p.waitForSelector('#start')
+    await waitForTurnColor(p, false)
     assert.equal(await p.locator('.occupied:not(.concealed)').count(), 25)
     assert.equal(await p.locator('.concealed').count(), 75)
     const origin = 30 * j
     const tile = (i) => p.locator('.cell[data-index="' + (origin + i) + '"]')
     assert.ok((await tile(26).boundingBox()).y > (await tile(0).boundingBox()).y, 'own HQ at bottom ' + j)
+    await checkRandomLayout(p, 'ABCD'[j])
     await p.click('#shuffle')
     await p.waitForSelector('#orders', { state: 'hidden' })
     assert.equal(await tile(0).getAttribute('data-piece'), 'ABCD'[j] + '师长')
@@ -271,9 +377,16 @@ async function junqi(host, guest, browser, errors) {
     await tile(0).and(p.locator('.selected')).waitFor()
     await tile(4).click()
     assert.match(await tile(0).getAttribute('data-piece'), /军长$/)
+    if (p === guest) {
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('junqi.guestLayout')).length), 25)
+      await p.reload()
+      await p.waitForSelector('#start:visible')
+      assert.equal(await tile(0).getAttribute('data-piece'), 'C军长')
+    }
     await p.click('#start')
     await p.waitForSelector('#start', { state: 'hidden' })
     if (!j) {
+      assert.equal(await p.evaluate(() => localStorage.getItem('junqi.guestLayout')), null)
       await host.reload()
       await host.getByText('布阵已锁定', { exact: true }).waitFor()
       assert.equal(await tile(0).getAttribute('data-piece'), 'A军长')
@@ -318,6 +431,7 @@ async function junqi(host, guest, browser, errors) {
     assert.equal(await turn.getAttribute('data-side'), 'ABCD'[j])
     assert.equal(await turn.locator('.turn-mark').innerText(), '你的回合')
     await p.waitForSelector('#spotlight.my-turn')
+    await waitForTurnColor(p, true)
     await p.locator('.cell.possible').first().click()
     await p.waitForSelector('.cell.move')
     await p.waitForSelector('#orders', { state: 'hidden' })
@@ -337,7 +451,20 @@ async function junqi(host, guest, browser, errors) {
     assert.equal(headers['cache-control'], 'no-store')
     assert.match(headers['server-timing'], /room;dur=\d+/)
     await p.waitForFunction(n => document.querySelector('#counter').textContent.startsWith(n + ' /'), j + 1)
+    await waitForTurnColor(p, false)
     assert.equal((await read(p)).state.turn, j + 1)
+    if (j === 0) {
+      const snapshot = () => p.locator('#cells button').evaluateAll(cells => cells.map(c => c.dataset.piece))
+      const after = await snapshot()
+      const { path } = (await read(p)).state.log[0]
+      await p.click('#last')
+      await p.waitForSelector('.flight')
+      assert.equal((await snapshot())[path[0]], after[path.at(-1)])
+      await p.waitForSelector('.flight', { state: 'detached' })
+      await p.waitForSelector('.arrived[data-index="' + path.at(-1) + '"]')
+      assert.deepEqual(await snapshot(), after)
+      assert.equal((await read(p)).state.turn, 1)
+    }
   }
   await host.getByText('轮到你行军', { exact: true }).waitFor()
   await host.waitForTimeout(400)
@@ -413,6 +540,17 @@ async function junqi(host, guest, browser, errors) {
   const swapped = await (await api(host, { action: 'read', id: changed })).json()
   assert.ok(swapped.owner && swapped.me === 'B' && swapped.seats.B.host)
   assert.deepEqual(swapped.models, { A: 'local', C: 'local', D: 'local' })
+  await host.click('#room-panel [data-side=C] [data-room=reserve-code]')
+  await host.waitForSelector('#room-panel [data-side=C] [data-room=cancel_invite]')
+  await guest.goto(base + '/rooms')
+  await guest.click('#join-room')
+  await guest.fill('#join-key', swapped.code)
+  await guest.click('#join-form button')
+  await guest.waitForSelector('#join-seat')
+  assert.equal(await guest.inputValue('#join-name'), '七七同学')
+  await guest.keyboard.press('Escape')
+  await host.click('#room-panel [data-side=C] [data-room=cancel_invite]')
+  await host.waitForSelector('#room-panel [data-model=C]')
   // Save a game profile after creating the room. Keep the current seats and
   // use the uploaded photo instead of an unrelated animated character.
   const account = await api(host, {
@@ -421,6 +559,9 @@ async function junqi(host, guest, browser, errors) {
   assert.ok(account.ok())
   await host.waitForSelector('#roster [data-side=B] .profile-photo')
   assert.equal(await host.innerText('#roster [data-side=B] .nameplate strong'), '一帆')
+  // This check counts exactly one move before the west-side host acts.
+  await host.click('[data-first=A]')
+  await host.waitForSelector('[data-first=A][aria-pressed=true]')
   await host.click('[data-room=start]')
   await host.waitForSelector('#start:visible')
   await host.click('#start')

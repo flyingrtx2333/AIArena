@@ -118,6 +118,10 @@
             <div id="progress"><span id="phase"></span><span id="counter"></span></div>
           </div>
           <div id="hint"></div>
+          <div id="practice-options" hidden>
+            <input id="practice-name" aria-label="游客昵称" placeholder="游客昵称" maxlength="12" autocomplete="off">
+            <select id="practice-seat" aria-label="换座"></select>
+          </div>
         </section>
         <div id="formation" hidden role="group" aria-label="定位布阵棋子">
           <button data-rank="旗" title="选中军旗">
@@ -146,6 +150,12 @@
         </div>
         <div id="setup" hidden>
           <div class="buttons">
+            <button id="random-layout">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="4"/>
+                <path d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01" stroke-width="3"/>
+              </svg>随机
+            </button>
             <button id="shuffle">
               <svg viewBox="0 0 24 24">
                 <path d="M3 6h3q2 0 4 4l3 5q2 3 4 3h4m-3-3 3 3-3 3M3 18h3q2 0 4-4m4-5q1-3 4-3h3m-3-3 3 3-3 3" /></svg

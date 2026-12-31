@@ -656,6 +656,32 @@ class Privacy(unittest.TestCase):
             for kind in g.ARMY:
                 self.assertNotIn(seat + kind, prompt)
 
+    def test_practice_seat_is_bound_to_the_deal(self):
+        for bad in ("", "AB", "E", [], None):
+            with self.assertRaises(ValueError):
+                practice.play({"action": "new", "seat": bad})
+        for offset, me in enumerate(g.SEATS):
+            new = practice.play({"action": "new", "seat": me})
+            token = new["token"]
+            self.addCleanup(practice._sessions.pop, token, None)
+            st = new["frames"][0]
+            self.assertEqual(st["active"], me)
+            self.assertEqual(sum(p.endswith("?") for p in st["board"]), 75)
+            pieces = [st["board"][i + 30 * offset][1:] for i in g.SLOTS]
+            g.validate(pieces)
+            other = g.SEATS[(offset + 1) % 4]
+            resumed = practice.play(dict(action="resume", token=token, seat=other))
+            self.assertEqual(resumed["me"], me)
+            self.assertEqual(resumed["frames"][0]["board"], st["board"])
+            game = practice.play(dict(action="start", pieces=pieces, seat=other, token=token))
+            self.assertTrue(game["legal"])
+            self.assertTrue(all(st["board"][i].startswith(me) for i in game["legal"]))
+            mark = practice.play(dict(action="mark", token=token, piece=other + str(((offset+1)%4)*30),
+                                      ranks=["司令"]))
+            self.assertTrue(mark["frames"][0]["marks"])
+            ended = practice.play(dict(action="surrender", token=token, turn=0))
+            self.assertTrue(ended["frames"][0]["players"][me]["surrendered"])
+
     def test_practice_rejects_leaks_and_repeats(self):
         new = practice.play({"action": "new"})
         token = new["token"]

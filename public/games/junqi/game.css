@@ -195,6 +195,17 @@ main {
 #network {
   filter: drop-shadow(0 0.65cqw 0.38cqw #0510355e) drop-shadow(0 1.35cqw 1.5cqw #05163933);
 }
+#network .turn-face {
+  opacity: 0;
+}
+main:has(#spotlight.my-turn) #network .turn-face {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #network .turn-face {
+    transition: opacity 180ms ease-out;
+  }
+}
 #network text {
   text-anchor: middle;
   dominant-baseline: central;
@@ -354,15 +365,32 @@ main {
   background: #f5c66e;
   border: 0.09cqw solid #63361d;
 }
-.cell.arrived:after,
+.cell:is(.arrived, .flight)::after,
 .cell.move:after,
 .cell.selected:after {
   content: '';
   position: absolute;
-  inset: 6% 0;
   border-radius: 16%;
-  border: 0.25cqw dashed #ae3219;
   pointer-events: none;
+}
+.cell.arrived {
+  z-index: 1;
+}
+.cell:is(.arrived, .flight)::after {
+  inset: 3% 0;
+  border: max(2px, 0.32cqw) solid #ffed63;
+  box-shadow:
+    0 0 0 max(1px, 0.17cqw) #af3800,
+    0 0 0.85cqw 0.16cqw #ff9700bf;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cell.arrived:not(.flight)::after {
+    animation: landing-glow 0.65s ease-out 2;
+  }
+}
+@keyframes landing-glow {
+  from { transform: scale(1.16); filter: brightness(1.35); }
+  to { transform: scale(1); filter: brightness(1); }
 }
 .cell.selected,
 .cell.move {
@@ -1017,6 +1045,30 @@ aside button:enabled:active {
 #hint:empty {
   display: none;
 }
+#practice-options:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+#practice-options :is(input,select) {
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: #152e66;
+  padding: 0 10px;
+  min-height: 40px;
+  color: white;
+  font: 500 16px var(--font);
+  min-width: 0;
+}
+#practice-options input {
+  flex: 1;
+}
+#practice-options input::placeholder {
+  color: var(--secondary);
+}
+#practice-options select {
+  appearance: auto;
+}
 /* Each placement restriction doubles as a shortcut to its pieces. */
 #formation {
   margin: 0 0 18px;
@@ -1073,6 +1125,11 @@ aside button:enabled:active {
   flex: 1;
   font-size: 15px;
   position: relative;
+}
+#setup:lang(en) .buttons button {
+  flex-direction: column;
+  font-size: 12px;
+  gap: 4px;
 }
 .buttons button + button:before {
   position: absolute;
@@ -2195,7 +2252,7 @@ html:lang(en) #mark-options button {
   }
   #setup {
     display: grid;
-    grid-template-columns: 1fr 42%;
+    grid-template-columns: 1fr 35%;
     gap: 9px;
     align-items: center;
   }
@@ -3926,3 +3983,80 @@ header {
 #formation-list button { color: #ffda80; }
 #formation-list .remove { color: #ffbec5; background: transparent; padding: 0 4px; }
 #formation-list summary { cursor: pointer; color: #c4d7ff; padding-block: 10px; }
+body #room-panel .first-army {
+  align-items: center;
+  padding-left: 10px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+body #room-panel .first-army button[aria-pressed=true] {
+  background: #ffdf91;
+  color: #432907;
+  opacity: 1;
+}
+#room-panel :is(.seat-bar, #seat-choices, .seat-request):not([hidden]) {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+#room-panel .seat-bar #room-go {
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+}
+#room-panel :is(.seat-bar, #seat-choices, .seat-request) button:not(#room-go) {
+  background: var(--hover);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  padding: 6px 14px;
+  font-weight: 600;
+}
+#room-panel .seat-bar button[aria-expanded=true],
+#room-panel .seat-request [data-swap-reply=accept] {
+  color: var(--gold);
+  border-color: currentColor;
+}
+#seat-choices button {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+#seat-choices small {
+  display: block;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.seat-request span {
+  align-self: center;
+  flex: 1;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 860px), (max-height: 580px) {
+  #room-panel .seat-bar {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding-block: 5px 8px;
+    background: #182e67;
+    border-radius: 10px;
+  }
+}
+@media (max-width: 559px) and (max-height: 730px), (orientation: landscape) and (max-height: 580px) {
+  body[data-mode='setup'] #setup {
+    order: -1;
+    margin-bottom: 6px;
+  }
+}
+@media (min-width: 560px) and (orientation: landscape) and (max-height: 580px) {
+  body[data-mode='setup'] aside {
+    display: flex;
+    flex-direction: column;
+  }
+}

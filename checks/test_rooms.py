@@ -70,6 +70,9 @@ class Table(unittest.TestCase):
     def create(self, game="tycoon", size=2):
         out = self.send(self.host, "create", name="房主", game=game, size=size)
         self.rid = out["id"]
+        if game == "junqi":
+            # Existing scripted matches start with the host in the south.
+            return self.send(self.host, "junqi_first", seat="A", ticket=out["ticket"])
         return out
 
     def test_host_replaces_only_failed_ai_during_speech_without_stale_write(self):
@@ -556,6 +559,29 @@ class Table(unittest.TestCase):
             "invites"
         ][seat]
 
+    def test_junqi_first_army(self):
+        room = self.send(self.host, "create", name="房主", game="junqi", size=4)
+        self.rid = room["id"]
+        self.assertEqual(room["first"], "random")
+        with self.assertRaises(ValueError):
+            self.send(self.host, "junqi_first", seat="AB", ticket=room["ticket"])
+        guest = self.send(self.guest, "join", name="小西", invite=self.reserve("B"))
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, "junqi_first", seat="D", ticket=guest["ticket"])
+        self.send(self.guest, "ready", ticket=guest["ticket"], ready=True)
+        for side in ("D", "B", "C", "A", "random"):
+            changed = self.send(self.host, "junqi_first", seat=side, ticket=self.send(self.host)["ticket"])
+            self.assertFalse(changed["seats"]["B"]["ready"])
+            self.assertEqual(self.send(self.guest)["first"], side)
+        self.send(self.guest, "ready", ticket=changed["ticket"], ready=True)
+        with patch("games.junqi.room.secrets.choice", return_value="B"):
+            started = self.start()
+        self.assertEqual(started["state"]["first"], "B")
+        for actor in (self.host, self.guest):
+            self.send(actor, "act", choice="deploy", ticket=self.send(actor)["prompt"]["ticket"])
+        self.assertEqual(self.send(self.host)["state"]["active"], "B")
+        self.assertIn("legal", self.send(self.guest)["prompt"])
+
     def test_junqi_choose_army(self):
         room = self.create("junqi", 4)
         self.assertNotIn("invite", room)
@@ -609,6 +635,72 @@ class Table(unittest.TestCase):
         self.assertNotIn("invites", self.send(self.guest))
         with self.assertRaises(ValueError):
             self.send(self.host, "swap", seat="A", ticket=swapped["ticket"])
+
+    def test_junqi_member_swap_requires_the_right_player(self):
+        self.create("junqi", 4)
+        other = request()
+        self.send(self.guest, "join", invite=self.reserve("B"), name="西风")
+        room = self.send(other, "join", invite=self.reserve("C"), name="北风")
+        room = self.send(self.guest, "rename", ticket=room["ticket"], name="秋风")
+        self.assertEqual(room["seats"]["B"]["name"], "秋风")
+        with self.assertRaisesRegex(ValueError, "昵称"):
+            self.send(self.guest, "rename", ticket=room["ticket"], name="北风")
+        room = self.send(other, "ready", ticket=room["ticket"], ready=True)
+        pending = self.send(self.guest, "junqi_swap", decision="request", seat="C", ticket=room["ticket"])
+        self.assertEqual(pending["seatRequests"], [{"source": "B", "target": "C", "approver": "C"}])
+        self.assertTrue(pending["seats"]["C"]["ready"])
+        self.assertNotIn("seatRequests", self.send(self.host))
+        for user in (self.host, self.guest):
+            with self.assertRaises(ValueError):
+                self.send(user, "junqi_swap", decision="accept", seat="B", ticket=pending["ticket"])
+        with self.assertRaisesRegex(ValueError, "座位已变化"):
+            self.send(other, "junqi_swap", decision="accept", seat="B", ticket=room["ticket"])
+        moved = self.send(other, "junqi_swap", decision="accept", seat="B", ticket=pending["ticket"])
+        self.assertEqual(moved["me"], "B")
+        self.assertFalse(moved["seats"]["B"]["ready"])
+        self.assertEqual(self.send(self.guest)["me"], "C")
+        self.assertEqual(moved["seats"]["C"]["name"], "秋风")
+        self.assertNotIn("seatRequests", moved)
+        pending = self.send(self.host, "junqi_swap", decision="request", seat="C", ticket=moved["ticket"])
+        moved = self.send(self.guest, "junqi_swap", decision="accept", seat="A", ticket=pending["ticket"])
+        self.assertEqual(moved["me"], "A")
+        self.assertFalse(moved["owner"])
+        self.assertTrue(moved["seats"]["C"]["host"])
+        self.assertEqual(self.send(self.host)["me"], "C")
+
+    def test_junqi_guest_ai_swap_cancel_decline_reserve_and_start(self):
+        self.create("junqi", 4)
+        self.send(self.guest, "join", invite=self.reserve("C"), name="北风")
+
+        def swap(user, decision, seat):
+            return self.send(user, "junqi_swap", decision=decision, seat=seat, ticket=self.send(user)["ticket"])
+
+        for dest in ("C", "Z"):
+            with self.assertRaises(ValueError):
+                swap(self.guest, "request", dest)
+        pending = swap(self.guest, "request", "D")
+        self.assertEqual(pending["seatRequests"][0]["approver"], "A")
+        self.assertNotIn("seatRequests", swap(self.guest, "cancel", "D"))
+        with self.assertRaises(ValueError):
+            swap(self.host, "accept", "C")
+        swap(self.guest, "request", "D")
+        self.assertNotIn("seatRequests", swap(self.host, "decline", "C"))
+        swap(self.guest, "request", "D")
+        self.reserve("D")
+        with self.assertRaises(ValueError):
+            swap(self.host, "accept", "C")
+        with self.assertRaises(ValueError):
+            swap(self.guest, "request", "D")
+        self.send(self.host, "cancel_invite", seat="D", ticket=self.send(self.host)["ticket"])
+        self.assertNotIn("seatRequests", self.send(self.guest))
+        swap(self.guest, "request", "B")
+        moved = swap(self.host, "accept", "C")
+        self.assertEqual(set(moved["models"]), {"C", "D"})
+        self.assertEqual(self.send(self.guest)["me"], "B")
+        self.send(self.guest, "ready", ready=True, ticket=moved["ticket"])
+        self.start()
+        with self.assertRaisesRegex(ValueError, "当前阶段"):
+            self.send(self.guest, "junqi_swap", decision="request", seat="A", ticket=moved["ticket"])
 
     def test_junqi_host_profile_replaces_only_the_placeholder(self):
         self.create("junqi", 4)

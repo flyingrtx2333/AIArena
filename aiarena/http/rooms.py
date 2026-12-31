@@ -81,6 +81,10 @@ def action(request, role, body, *, with_navigation=False):
     # Compress the private list and complete seat views in transit only.
     # Lobby invitations and small unchanged polls keep their existing path.
     operation = body.get("action")
+    if role != "owner" and not player and (
+        result.get("invited") or operation == "lookup" or result.get("me") and result.get("game")
+    ):
+        result["guest"] = True
     if operation == "index" or (operation in ("act", "read") and result.get("state")):
         return request.send(
             result, cookie=cookie, compress=True, timing={"room": time.monotonic() - started}

@@ -1177,11 +1177,12 @@ class Rooms:
         members = room["members"]
         target = body.get("seat")
         host = _seat(room, _host(room))
+        adapter = hooks(room)
         if action == "ready" and seat != host and type(body.get("ready")) is bool:
             members[seat]["ready"] = body["ready"]
         elif action == "leave" and seat != host:
             del members[seat]
-        elif action == "rename" and seat == host:
+        elif action == "rename" and (seat == host or action in getattr(adapter, "seat_actions", ())):
             name = _name(body)
             if any(
                 m["name"].casefold() == name.casefold()
@@ -1201,8 +1202,11 @@ class Rooms:
                 room.pop("lineup", None)
                 room["models"] = {s: room["models"].get(s, _default_model(room)) for s in seats}
                 _unready(room)
-        elif seat == host and action in getattr(hooks(room), "lobby_actions", {}):
-            if hooks(room).lobby_actions[action](room, body):
+        elif action in getattr(adapter, "member_lobby_actions", {}):
+            if adapter.member_lobby_actions[action](room, seat, body):
+                _unready(room)
+        elif seat == host and action in getattr(adapter, "lobby_actions", {}):
+            if adapter.lobby_actions[action](room, body):
                 _unready(room)
         elif action == "swap" and seat == host:
             if not isinstance(target, str) or target not in _desk(room):
@@ -1295,7 +1299,6 @@ class Rooms:
             if consent.pending(room):
                 raise ValueError(consent.WAIT)
             game = GAMES[room["game"]]
-            adapter = hooks(room)
             settings = adapter.settings(room) if hasattr(adapter, "settings") else {}
             room.update(
                 phase="playing",
@@ -1309,6 +1312,8 @@ class Rooms:
             _settle(room)
         else:
             raise ValueError("无效的房间操作")
+        if room["phase"] == "lobby" and hasattr(adapter, "after_lobby_edit"):
+            adapter.after_lobby_edit(room)
 
     def _act(self, room, seat, body):
         game = GAMES[room["game"]]

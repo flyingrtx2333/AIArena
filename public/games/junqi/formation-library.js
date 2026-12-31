@@ -2,7 +2,17 @@ import { confirmAction } from '/shared/dialog.js'
 import { english } from '/shared/locale.js'
 
 const localKey = 'junqi.formations'
+const lastLayout = 'junqi.guestLayout'
 const label = (zh, en) => english ? en : zh
+
+// Relative formation order works for any of the four seats. Never store a board.
+export function guestLayout() {
+  try { return JSON.parse(localStorage.getItem(lastLayout)) } catch { return null }
+}
+
+export function rememberLayout(pieces) {
+  try { localStorage.setItem(lastLayout, JSON.stringify(pieces)) } catch { /* Storage unavailable. */ }
+}
 
 function localItems(valid) {
   const stored = localStorage.getItem(localKey)

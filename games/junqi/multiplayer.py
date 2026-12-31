@@ -8,8 +8,10 @@ from aiarena.billing import metering
 from aiarena.rooms.state import (
     _desk,
     _hash,
+    _host,
     _models,
     _new_ticket,
+    _seat,
     _RoomPause,
     _settle,
     _tasks,
@@ -29,8 +31,88 @@ from games.junqi import (
 from games.junqi import room as junqi
 
 wave_fields = ("deployments",)
-match_fields = (*wave_fields, "junqi_reaction", "junqi_listen")
+match_fields = (*wave_fields, "junqi_reaction", "junqi_listen", "junqi_swaps")
 public_event_field = "outcome"
+
+
+def settings(room):
+    return {"first": room.get("first", "random")}
+
+
+def options(room, data):
+    if room["phase"] == "lobby":
+        data.update(settings(room))
+        swaps = [
+            {"source": src, "target": dest, "approver": approver}
+            for src, (dest, approver, *_) in _offers(room).items()
+            if data["me"] in (src, approver)
+        ]
+        if swaps:
+            data["seatRequests"] = swaps
+
+
+def _offer(room, src, dest):
+    members = room["members"]
+    if src == dest or src not in members or dest in room.get("invites", {}):
+        return None
+    approver = dest if dest in members else _seat(room, _host(room))
+    # Bind consent to the occupants, including the exact AI the host will move.
+    return [dest, approver, members[src]["id"], members[approver]["id"], room["models"][dest]]
+
+
+def _offers(room):
+    return {
+        src: offer for src, offer in room.get("junqi_swaps", {}).items()
+        if offer == _offer(room, src, offer[0])
+    }
+
+
+def after_lobby_edit(room):
+    # A cancelled reservation or restored model must not revive an old offer.
+    if room.get("junqi_swaps"):
+        room["junqi_swaps"] = _offers(room)
+
+
+def change_seat(room, seat, body):
+    offers = room["junqi_swaps"] = _offers(room)
+    target = body.get("seat")
+    action = body.get("decision")
+    if not isinstance(target, str) or target not in room["models"]:
+        raise ValueError("请选择有效座位")
+    if action == "request":
+        offer = _offer(room, seat, target)
+        if not offer or offer[1] == seat:
+            raise ValueError("请选择可交换的座位")
+        offers[seat] = offer
+        return False
+    if action == "cancel" and seat in offers and offers[seat][0] == target:
+        del offers[seat]
+        return False
+    if action not in ("accept", "decline") or target not in offers or offers[target][1] != seat:
+        raise ValueError("换座请求已失效")
+    dest = offers.pop(target)[0]
+    if action == "decline":
+        return False
+    members = room["members"]
+    if dest in members:
+        members[dest], members[target] = members[target], members[dest]
+    else:
+        members[dest] = members.pop(target)
+        models = room["models"]
+        models[dest], models[target] = models[target], models[dest]
+    return True
+
+
+def set_first(room, body):
+    first = body.get("seat")
+    if first not in ("random", *engine.SEATS):
+        raise ValueError("请选择先手")
+    if first != room.get("first", "random"):
+        room["first"] = first
+        return True
+
+
+lobby_actions = {"junqi_first": set_first}
 
 
 def bot(service, room, task, models, **options):
@@ -151,12 +233,14 @@ def surrender(room, seat, body):
         room.pop("pause_reason", None)
 
 
-seat_actions = ("junqi_chat", "junqi_surrender")
+member_lobby_actions = {"junqi_swap": change_seat}
+seat_actions = ("junqi_chat", "junqi_surrender", "rename", *member_lobby_actions)
 match_actions = ("junqi_surrender",)
 play_actions = {"mark": mark, "junqi_chat": chat.send, "junqi_surrender": surrender}
 
 
 def begin(room):
+    room.pop("junqi_swaps", None)
     # Local formations are already on the initial board. No worker or
     # extra poll is needed for them.
     models = _desk(room)

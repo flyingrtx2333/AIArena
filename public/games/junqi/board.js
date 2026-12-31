@@ -41,6 +41,9 @@ export function createBoard(map, onCell) {
     <linearGradient id="surface" x2=".3" y2="1">
      <stop stop-color="#f9fcff"/><stop offset=".45" stop-color="#f1f6ff"/><stop offset="1" stop-color="#ccdeff"/>
     </linearGradient>
+    <linearGradient id="turn-surface" x2=".3" y2="1">
+     <stop stop-color="#fff5c9"/><stop offset=".45" stop-color="#ffe6a0"/><stop offset="1" stop-color="#ffcd73"/>
+    </linearGradient>
     <linearGradient id="rim" x2=".8" y2="1">
      <stop stop-color="#abc4f8"/><stop offset=".42" stop-color="#7490d5"/><stop offset="1" stop-color="#4764ad"/>
     </linearGradient>
@@ -54,6 +57,7 @@ export function createBoard(map, onCell) {
     <use href="#shape" stroke="#fff" stroke-width="34"/>
     <use href="#shape" stroke="#c1d4f6" stroke-width="19"/>
     <use href="#shape" fill="url(#surface)" stroke="#97b2e1" stroke-width="4"/>
+    <use class="turn-face" href="#shape" fill="url(#turn-surface)" stroke="#ffb631" stroke-width="19"/>
   </g>
   <path d="${roads}" stroke="#7f9cc4" stroke-width="4.2" opacity=".86"/>
   <g fill="none">
