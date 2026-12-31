@@ -37,10 +37,14 @@ before(async () => {
       '-c',
       `
 from aiarena.models import connections
-connections.profiles['openai']={'token':'','models':['offline-1','offline-2']}
+connections.profiles['openai']={'token':'','models':['offline-1','offline-2',
+    'offline-rewrite-alpha','offline-rewrite-beta','offline-rewrite-gamma']}
 connections.token_for=lambda *_:''
 def offline(provider,token,payload,*_):
     import time
+    if payload['model'].startswith('offline-rewrite-') and not payload.get('max_completion_tokens'):
+        return {'choices':[{'finish_reason':'length','message':{'content':''}}],
+                'usage':{'prompt_tokens':30,'completion_tokens':512}}
     time.sleep(2.4)
     assert provider=='openai' and payload['model'].startswith('offline-')
     code='function decide(g) { return {x:0,gas:1,boost:g.me.nitro>12} }'
@@ -396,4 +400,61 @@ test('two offline model submissions, three stages, standings, history and usage'
   assert.equal(await p.inputValue('#seek'), '0')
   await p.goto(url + '/history?game=moto&category=action')
   await p.waitForSelector(`a.record[href*="/games/moto?match=${m.id}"]`)
+})
+
+test('rewrite a failed author and batch the rest without changing successful submissions', async (t) => {
+  const p = await browser.newPage({ storageState: session, viewport: { width: 1440, height: 900 } })
+  t.after(() => p.close())
+  p.setDefaultTimeout(10000)
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto(url + base + '?cup')
+  const models = {
+    A: 'openai|offline-rewrite-alpha',
+    B: 'openai|offline-rewrite-beta',
+    C: 'openai|offline-rewrite-alpha',
+    D: 'openai|offline-2',
+    E: 'local',
+    F: 'openai|offline-rewrite-gamma',
+  }
+  const created = await p.request.post(url + '/api/games/moto/control', {
+    headers: { Origin: url },
+    data: { action: 'cup_new', models, stages: 3, name: '山谷杯' },
+  })
+  assert.ok(created.ok(), await created.text())
+  const { cup } = await created.json()
+  await p.goto(url + base + '?cup=' + cup)
+  await p.waitForSelector('.mc-meter [data-state=failed]')
+  const row = 'td [data-do=retry]'
+  const all = '.mc-actions [data-do=retry]'
+  assert.equal(await p.locator(row).count(), 3)
+  assert.match(await p.innerText(all), /3/)
+  assert.equal(await p.locator('[data-rider=C]').count(), 0)
+  await snap(p, 'failed')
+  await p.click(row + '[data-rider=A]')
+  assert.equal(await p.locator('#mc-rewrite .mc-player').count(), 1)
+  await p.click('#mc-rewrite [value=cancel]')
+  await p.setViewportSize({ width: 390, height: 844 })
+  await snap(p, 'failed-mobile')
+  await p.click(row + '[data-rider=A]')
+  await p.selectOption('#mc-rewrite select', '32768')
+  await snap(p, 'confirm-mobile')
+  await p.click('#mc-rewrite [value=retry]')
+  await p.waitForSelector('.mc-meter [data-state=writing]')
+  await p.waitForSelector('[data-source="0"]')
+  assert.equal(await p.locator(row).count(), 2)
+  await p.reload()
+  await p.waitForSelector('[data-source="2"]')
+  await p.click(all)
+  assert.equal(await p.locator('#mc-rewrite .mc-player').count(), 2)
+  assert.equal(await p.inputValue('#mc-rewrite select'), '16384')
+  await p.click('#mc-rewrite [value=retry]')
+  await p.waitForSelector('[data-do=start]')
+  const detail = await (await p.request.get(url + '/api/games/moto/cups?id=' + cup)).json()
+  assert.deepEqual(
+    detail.players.map((r) => r.attempts),
+    [2, 2, 2, 1, 0, 2],
+  )
+  assert.equal(detail.players[0].tokens, 592)
+  assert.equal(detail.latest, 0)
+  assert.equal(await p.locator('[data-do=retry]').count(), 0)
 })
