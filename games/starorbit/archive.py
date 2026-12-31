@@ -8,6 +8,7 @@ from aiarena.matches.match_listing import index_usage
 from aiarena.models.model_names import route_key
 from aiarena.models import router_pricing, usage_audit
 from aiarena.paths import RUNS, database_path
+from games.starorbit import recovery
 from games.starorbit.ai.inference import INCOMPLETE
 from games.starorbit.simulation.world import start
 
@@ -45,8 +46,8 @@ def _restore_names(db, mid, state, names):
 class Archive:
     """One writable connection per game instance. Readers can supply a WAL snapshot."""
 
-    def __init__(self):
-        path = database_path("starorbit")
+    def __init__(self, *, defer_recovery=False):
+        self.path = path = database_path("starorbit")
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = db = sqlite3.connect(path, check_same_thread=False)
         db.executescript("""
@@ -77,15 +78,17 @@ class Archive:
 
         index_usage(db, "starorbit")
         usage_audit.index_calls(db, orbit=True)
+        recovery.install(db)
         db.commit()
-        with db:
-            for mid, k, trace in db.execute(
-                "SELECT id,turn,trace FROM frames f WHERE turn>0 AND NOT EXISTS (SELECT 1 FROM calls WHERE match_id=f.id AND turn=f.turn)"
-            ).fetchall():
-                self.restore(mid, k, json.loads(trace))
+        if not defer_recovery:
+            recovery.drain(db, self.restore_trace)
 
-    def record(self, mid, turn, c, phase, model, response, failed="", stamp=None):
-        cursor = self.db.execute(
+    def restore_trace(self, mid, turn, raw, db):
+        self.restore(mid, turn, json.loads(raw), db=db)
+
+    def record(self, mid, turn, c, phase, model, response, failed="", stamp=None, *, db=None):
+        db = db or self.db
+        cursor = db.execute(
             "INSERT INTO calls(match_id,turn,seat,phase,model,input,output,seconds,failed,response,stamp,thought,timing,diagnostics,cached,reasoning_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 mid,
@@ -106,13 +109,13 @@ class Archive:
                 response.get("reasoning_tokens"),
             ),
         )
-        router_pricing.save(self.db, cursor.lastrowid, model, response)
+        router_pricing.save(db, cursor.lastrowid, model, response)
 
-    def restore(self, mid, turn, trace):
+    def restore(self, mid, turn, trace, *, db=None):
         for phase in ("talk", "action", "retry", "joint", "command", "replan", "confirm"):
             for c, entry in trace.items():
                 if phase in entry:
-                    self.record(mid, turn, c, phase, entry.get("model", ""), entry[phase])
+                    self.record(mid, turn, c, phase, entry.get("model", ""), entry[phase], db=db)
 
     def calls(self, mid, after=0):
         cur = self.db.execute(
@@ -139,6 +142,7 @@ class Archive:
                 "SELECT 1 FROM calls WHERE match_id=? AND turn=?", (mid, state["turn"])
             ).fetchone():
                 self.restore(mid, state["turn"], trace)
+            self.db.execute("DELETE FROM pending_traces WHERE id=? AND turn=?", (mid, state["turn"]))
 
     def create(self, seed, config, initial=None):
         s = initial or start(seed, config)
@@ -163,6 +167,8 @@ class Archive:
             mid=self.db.execute("INSERT INTO matches(created,config,seed,latest,result) VALUES(?,?,?,?,?)",(int(time.time()),store(cfg),seed,turn,"null")).lastrowid
             rows=self.db.execute("INSERT INTO frames SELECT ?,turn,state,'{}',0 FROM frames WHERE id=? AND turn<=?",(mid,source,turn))
             if rows.rowcount!=turn+1:raise ValueError("历史存档不完整")
+            # Branches deliberately copy no traces or usage from their parent.
+            self.db.execute("DELETE FROM pending_traces WHERE id=?", (mid,))
         return mid
 
     def conclude(self,mid,turn):

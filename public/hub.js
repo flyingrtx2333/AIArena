@@ -118,7 +118,8 @@ function selectGame(index, animate = true) {
     : live.running || summary.spectator ? '进入观战' : '进入游戏'
   launch.dataset.route = archived ? replayLink(g.id, archived.id) : g.route
   if (summary.preview && !locked) {
-    byId('tele-state').textContent = ''
+    byId('tele-state').textContent = summary.starting ? (english ? 'Loading games…' : '游戏启动中…') : ''
+    if (summary.starting) launch.disabled = true
     byId('tele-matches').textContent = live.matches == null ? '' : `${live.matches} 场`
     launch.querySelector('span').textContent = t('进入游戏')
     launch.dataset.route = g.route
@@ -288,6 +289,14 @@ async function load(guest) {
   try {
     const data = guest ? { ...guest, spectator: true, models: {}, profiles: {} } : await loadSummary()
     if (!data.catalog?.length) throw Error()
+    if (data.starting) {
+      // Keep the public directory and current selection. Do not persist a
+      // partial response or mount account controls before authentication.
+      summary.starting = true
+      selectGame(activeIdx)
+      setTimeout(load, 1200)
+      return
+    }
     prepareCatalog(data.catalog, data.roomGames)
     const selected = featured[activeIdx]?.id || requestedGame
     summary = { ...data, leaders: gameLeaders(data.leaderboard || []) }

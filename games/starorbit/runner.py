@@ -9,6 +9,7 @@ from aiarena.models import connections
 from aiarena.models.catalog import MODELS
 from aiarena.supervisor import Supervisor
 from games.starorbit.ai.inference import Inference
+from games.starorbit import recovery
 from games.starorbit.archive import Archive
 from games.starorbit.simulation.founding import roster
 from games.starorbit.simulation.world import IDS, RULESET
@@ -34,7 +35,9 @@ class StarOrbitManager(Supervisor):
         self.lock = threading.Condition()
         self.ai = Inference()
         self.status = {"running": False, "busy": False, "phase": "", "error": "", "speed": 1}
-        self.archive = Archive()
+        self.archive = Archive(defer_recovery=True)
+        self._stop_recovery = threading.Event()
+        self._recovery = None
         self._match_listing = MatchListing()
         default = {"models": {c: "local" for c in IDS}, "limit": 72}
         if not self.archive.active_id():
@@ -73,8 +76,21 @@ class StarOrbitManager(Supervisor):
 
         return counterplay.variants(before, frame, seat, index, dest, tactic)
 
+    def start(self):
+        super().start()
+        with self.lock:
+            if self._recovery is None and not self._closing and str(self.archive.path) != ":memory:":
+                self._recovery = threading.Thread(
+                    target=recovery.run, name="orbit-history", daemon=True,
+                    args=(self.archive.path, self.archive.restore_trace, self._stop_recovery),
+                )
+                self._recovery.start()
+
     def close(self):
+        self._stop_recovery.set()
         super().close()
+        if self._recovery is not None:
+            self._recovery.join()
         self.ai.stop()
 
     def active_id(self):

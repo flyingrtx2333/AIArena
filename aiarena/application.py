@@ -169,7 +169,14 @@ def viewer_calls(rows, role):
 
 
 class Application:
-    def __init__(self):
+    def __init__(self, *, defer_games=False):
+        self.starting = defer_games
+        self.replays = ReplayCache()
+        self._resources = ExitStack()
+        if not defer_games:
+            self._open_games()
+
+    def _open_games(self):
         with ExitStack() as resources:
             self._initialize(resources)
             self._resources = resources.pop_all()
@@ -196,7 +203,6 @@ class Application:
         self.private_rooms = rooms.Rooms(rooms.path(), self.meter_room)
         resources.callback(self.private_rooms.close)
         # Both the edge and all local addresses read the same public archives.
-        self.replays = ReplayCache()
         self.history_responses = history_store.PublicIndex()
         self.guest_summaries = GuestSummaries(self.public_archives)
         resources.callback(self.guest_summaries.worker.shutdown)
@@ -207,8 +213,13 @@ class Application:
         resources.callback(self.spectator_feed.cache_clear)
 
     def start(self):
+        # HTTP workers only serve the lobby shell until this entire set is
+        # ready. A failed constructor unwinds the stack and fails the launch.
+        if self.starting:
+            self._open_games()
         for game in self.sources.values():
             game.start()
+        self.starting = False
         if self._warmup is None:
             self._warmup = threading.Thread(target=self.warm_lobby, name="warm-lobby", daemon=True)
             self._warmup.start()

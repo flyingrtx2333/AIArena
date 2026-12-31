@@ -10,6 +10,7 @@ from aiarena.registry import DISABLED, PLAYER_GAMES
 
 from . import auth, games, library, lobby, media, members, models, rooms, static
 from .response import ResponseHandler
+from . import startup
 
 
 class HTTP(ResponseHandler):
@@ -25,6 +26,8 @@ class HTTP(ResponseHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
+        if getattr(self.app, "starting", False) and startup.serve(self, role, url):
+            return
         if raw_path.startswith("/api/library/"):
             return library.handle(self, role)
         if raw_path == "/api/rooms/index":
@@ -90,6 +93,10 @@ class HTTP(ResponseHandler):
         return static.serve(self, role, page, url, name)
 
     def do_POST(self):
+        if getattr(self.app, "starting", False):
+            if self.server.access.role(self) == "deny":
+                return self.send({}, 403)
+            return startup.unavailable(self)
         if self.path.startswith("/api/library/"):
             return library.handle(self, self.server.access.role(self))
         if self.path == "/api/member/apple-return":
