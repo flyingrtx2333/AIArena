@@ -154,11 +154,8 @@ class Decisions(unittest.TestCase):
             cfg = {"models": dict(MODELS, A="flyingrtx|workbuddy_4080:" + name)}
             ai.decide_turn(self.state, cfg)
             self.assertEqual(self.send.call_args.kwargs["response_format"]["type"], "json_object")
-            if name == "kimi-k3.2-flash":
-                self.assertEqual(self.send.call_args.args[5]["effort"], "low")
-            else:
-                self.assertTrue(self.send.call_args.args[5]["provider_default_reasoning"])
-                self.assertNotIn("effort", self.send.call_args.args[5])
+            self.assertTrue(self.send.call_args.args[5]["provider_default_reasoning"])
+            self.assertNotIn("effort", self.send.call_args.args[5])
             with patch.object(ai, "settings_for", return_value={"mode": "on", "effort": "high", "budget": 8192}):
                 ai.decide_turn(self.state, cfg)
             self.assertEqual(self.send.call_args.args[5]["effort"], "high")

@@ -250,8 +250,8 @@ def set_game_options(game, route, values, before):
         raise ValueError("游戏设置无效")
     options(values, budgets=GAME_BUDGETS)
     lan = is_lan(route.partition("|")[0])
-    if game == "junqi" and ("mode" in values or ("effort" in values and (route == "*" or lan))):
-        raise ValueError("军棋仅支持为单个云端模型设置推理强度")
+    if game == "junqi" and ("mode" in values or ("effort" in values and lan)):
+        raise ValueError("军棋仅支持为云端模型设置推理强度")
     if lan and game != "tank-program" and not 0 < values.get("budget", 4096) <= 4096:
         raise ValueError("局域网模型输出上限为 4096")
     if values:
@@ -277,6 +277,8 @@ def game_settings(p, model, ceiling=256, *, game=None, provider_default_reasonin
     opts = PROGRAM_DEFAULTS.copy() if program else settings(p, model)
     rows = game_options().get(game, {}) if game else {}
     override = {**rows.get("*", {}), **rows.get(f"{p}|{model}", {})}
+    if game == "junqi" and is_lan(p):
+        override.pop("effort", None)
     if override:
         opts = options({**opts, **override}, budgets=GAME_BUDGETS)
     if "budget" in override:

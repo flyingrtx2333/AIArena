@@ -31,11 +31,10 @@ def settings_for(model):
 
 
 def idle_effort(model):
-    # Idle seats have no request or budget yet. Only show an explicit override.
     route = route_key(model)
     if route == "local":
         return "local"
-    return connections.game_options().get("junqi", {}).get(route, {}).get("effort", "auto")
+    return effort_for(route, settings_for(route))
 
 
 def transport_options(opts):
@@ -138,7 +137,6 @@ def board_caption(src, dst, pos):
 
 
 MOVE_SECONDS = 75
-_LOW_QUERY = {"flyingrtx|workbuddy_4080:kimi-k3.2-flash"}
 
 
 def _submit(row, position, menu, *, agent, conversation, native, publish, on_effort):
@@ -178,16 +176,12 @@ def _act(row, position, menu, agent, conversation, native, publish, on_effort):
         if response_format:
             params["response_format"] = response_format
             trace[-1]["response_format"] = response_format["type"]
-        current = opts
         limit = opts["budget"]
-        if model in _LOW_QUERY and opts.get("provider_default_reasoning") and not trace[-1].get("submit_only"):
-            limit = min(limit or 4096, 4096)
-            current = {"mode": "on", "effort": "low", "budget": limit}
-        effort = effort_for(model, current)
+        effort = effort_for(model, opts)
         trace[-1].update(method="native" if native else "json", effort=effort, limit=limit)
         if on_effort and (len(trace) == 1 or trace[-2]["effort"] != effort):
             on_effort(seat, effort)
-        return agent_chat(model, current, limit, **params)
+        return agent_chat(model, opts, limit, **params)
 
     sim = Variation.start(position.view)
     try:

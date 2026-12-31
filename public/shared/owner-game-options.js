@@ -64,7 +64,9 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
       const fallback = inherited[field]
       const from = !base ? text('继承','Inherit') : game===program ? text('默认','Default') : text('模型中心','Models')
       const usePolicy = field==='budget' && settings['*']?.budget==null && !['mafia','junqi','tank',program].includes(game)
-      const hint = singleEffort ? platformDefault : usePolicy ? text('游戏策略','Game policy')
+      const hint = singleEffort
+        ? (base ? platformDefault : from+' · '+label(settings['*']?.effort || 0))
+        : usePolicy ? text('游戏策略','Game policy')
         : fallback!=null ? from+' · '+label(fallback) : from
       const disabled = !singleEffort && field === 'effort' && (lan || mode === 'off')
       if (disabled) return `<label><small>${title}</small><select disabled data-field="effort" aria-label="${esc(name+' '+title)}"><option>—</option></select></label>`
@@ -81,7 +83,7 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
         <small>${base ? text('全部模型','All models') : esc(channel)}</small></div></div>
       ${select('budget',limitedLan ? data.budgets.filter(v=>v>0 && v<=4096) : data.budgets)}
       ${game !== 'junqi' ? select('mode',['on','off'])+select('effort',['low','medium','high','max'])
-        : !base && !lan && data.junqiEfforts?.length ? select('effort',data.junqiEfforts)
+        : !lan && data.junqiEfforts?.length ? select('effort',data.junqiEfforts)
         : `<span class="go-platform">${platformDefault}</span>`}
       <button type="button" data-reset aria-label="${esc(reset+' '+name)}" ${settings[route]?'':'disabled'}>${reset}</button>
     </div>`

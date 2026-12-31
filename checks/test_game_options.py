@@ -183,12 +183,36 @@ class GameOptions(unittest.TestCase):
             ("tank", "*", {"mode": "auto"}), ("bubble", "*", {}), ("missing", "*", {}), ("mafia", "unknown", {}),
             ("mafia", "*", {"budget": 4000}), ("mafia", "*", {"token": "bad"}),
             ("junqi", "*", {"mode": "on"}), ("mafia", "lan-test|tiny", {"budget": 8192}),
-            ("junqi", "*", {"effort": "low"}), ("junqi", self.route, {"mode": "off"}),
+            ("junqi", "*", {"effort": "invalid"}), ("junqi", self.route, {"mode": "off"}),
             ("junqi", self.route, {"effort": "unknown"}), ("junqi", "lan-test|tiny", {"effort": "low"}),
         ):
             with self.subTest(game=game, route=route, values=values), self.assertRaises(ValueError):
                 self.save(game, route, values)
         self.assertEqual(providers(self.request, {"action": "game-options"}), snapshot)
+
+    def test_junqi_default_effort_cloud_only_and_route_override(self):
+        c.profiles["openai"] = {"models": ["gpt-6-luna"], "token": "test-provider"}
+        c.profiles["flyingrtx"] = {"models": [GLM.split("|")[1], "workbuddy_4080:kimi-k3.2-flash"], "token": "test-provider"}
+        defaults = {"budget": 8192, "effort": "medium"}
+        self.save("junqi", "*", defaults)
+        self.assertEqual(junqi_ai.idle_effort(self.route), "medium")
+        self.assertEqual(junqi_ai.idle_effort("lan-test|tiny"), "auto")
+        self.assertEqual(junqi_ai.idle_effort("local"), "local")
+        with patch.object(c, "call", return_value=plain('{"tool":"play","move":1,"reason":"我先走"}')) as send:
+            for route in (self.route, LUNA, GLM, "flyingrtx|workbuddy_4080:kimi-k3.2-flash"):
+                _, row = junqi_room.bot(defense(), ("C", "move", {}), {**MODELS, "C": route})
+                self.assertFalse(row["failed"], row["failed"])
+                body = send.call_args.args[2]
+                level = body["reasoning"]["effort"] if route == self.route else body["reasoning_effort"]
+                self.assertEqual(level, "medium")
+                self.assertEqual(body.get("max_completion_tokens", body.get("max_tokens")), 8192)
+        own = {"effort": "high", "budget": 4096}
+        self.save("junqi", self.route, own)
+        self.assertEqual(junqi_ai.idle_effort(self.route), "high")
+        self.save("junqi", self.route, {"budget": 4096}, own)
+        self.assertEqual(junqi_ai.settings_for(self.route), {"mode": "on", "effort": "medium", "budget": 4096})
+        self.save("junqi", "*", {}, defaults)
+        self.assertEqual(junqi_ai.idle_effort(self.route), "auto")
 
     def test_junqi_effort_is_opt_in_per_route_for_deployment_moves_and_retries(self):
         name = GLM.split("|")[1]

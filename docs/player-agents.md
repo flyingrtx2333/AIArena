@@ -65,7 +65,7 @@ play 可用 `focus` 记录中路、防守或指向在场对手的进攻方向。
 
 ## 走棋请求与诊断
 
-军棋智能体发起 JSON 走棋请求时，通过 `connections.agent_response_format` 选择已经验证的中转。WorkBuddy 4080 的 GLM 5.3 Flash、Kimi K3.2 Flash、MiniMax M3.1 Flash 在未指定游戏推理强度的 JSON 走棋请求上增加 `response_format={"type":"json_object"}`。完整工具校验仍然生效。只有上述 Kimi 可查询时使用低推理及最高 4096 输出，较小预算照旧。仅提交轮恢复原配置。Luna 和 MiniMax 走棋沿用渠道默认推理和原预算。显式游戏推理强度优先，独立聊天、等待研判和布阵不受影响。
+军棋智能体发起 JSON 走棋请求时，通过 `connections.agent_response_format` 选择已经验证的中转。WorkBuddy 4080 的 GLM 5.3 Flash、Kimi K3.2 Flash、MiniMax M3.1 Flash 在未指定游戏推理强度的 JSON 走棋请求上增加 `response_format={"type":"json_object"}`。完整工具校验仍然生效。云端布阵、走棋（含查询、提交和纠错）及等待研判按单模型设置、军棋游戏默认、平台默认的顺序取推理强度。独立聊天关闭推理，局域网模型沿用平台默认。
 
 真人房和公开赛一手共用 75 秒或更早的外层截止时间。临时过载最多退避两秒重试一次。输出截断且还有余量时保留已送达的工具结果，丢弃截断内容，仅允许再提交一次。两种恢复都占用原有四次上限。超时或最终失败不能落子。
 
