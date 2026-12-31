@@ -214,6 +214,22 @@ _GAMES = [
     ),
     Game(
         {
+            "id": "nighttrain",
+            "title": "恶魔轮盘·末班车",
+            "en_title": "LAST TRAIN",
+            "genre": "3D 心理博弈 · 车厢对决",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/nighttrain",
+            "accent": "#e6af69",
+            "cover": "/game-previews/nighttrain.webp",
+            "desc": "三张车票，三条命。与列车长隔桌对决，借车窗倒影验弹，鸣铃调换弹序。",
+            "players": "1 人 · 单机试玩",
+        },
+        local=True,
+    ),
+    Game(
+        {
             "id": "newworld",
             "title": "美丽新世界",
             "en_title": "BRAVE NEW WORLD",

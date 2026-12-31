@@ -2,6 +2,7 @@ export const cupIcon = '<path fill="none" stroke="#ffd173" stroke-linecap="round
 
 export const games = {
   wallstreet: '<path fill="#e9b85c" d="M2 16h4v6H2zm7-4h4v10H9zm7-4h4v14h-4z"/><path fill="none" stroke="#ffdf98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m2 12 6-6 4 2 8-6m-5 0h5v5"/>',
+  nighttrain: '<rect x="4" y="2" width="16" height="17" rx="4" fill="#e6af69"/><path fill="#34282a" d="M6 6h5v5H6zm7 0h5v5h-5z"/><g fill="#fff6d3"><circle cx="8" cy="15" r="1.6"/><circle cx="16" cy="15" r="1.6"/></g><path stroke="#e6af69" stroke-width="2" d="m8 18-4 4m12-4 4 4"/>',
   newworld: '<g fill="none" stroke="#ffcf89" stroke-width="1.4"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="12" ry="3.7" transform="rotate(-35 12 12)"/></g><path fill="#fff1be" d="M12 6Q13 11 18 12Q13 13 12 18Q11 13 6 12Q11 11 12 6"/>',
   prophunt: '<path fill="#ffbc4d" d="m12 1 10 5.5V17l-10 6L2 17V6.5z"/><path fill="none" stroke="#54331b" stroke-width="1.7" d="m3 7 9 5 9-5M12 12v10M7 4.5l10 5v5"/>',
   life: '<path fill="#36d6ac" d="M3 11 12 3l9 8v10H3z"/><path fill="#fff" d="M12 18c-9-6-2-10 0-6 2-4 9 0 0 6"/>',

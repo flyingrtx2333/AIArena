@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#11090a">
+  <title>恶魔轮盘·末班车</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/games/nighttrain/train.css">
+</head>
+<body>
+<main>
+  <div id="stage">
+    <canvas id="table" aria-hidden="true"></canvas>
+    <div class="light"></div>
+    <div id="reflection" hidden></div>
+    <div id="cue" role="status" hidden></div>
+  </div>
+  <header>
+    <a id="home" href="/" aria-label="返回大厅" title="返回大厅"><svg viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></svg></a>
+    <h1><strong data-en="LAST TRAIN">末班车</strong><span data-en="DEVIL’S ROULETTE">恶魔轮盘</span></h1>
+    <nav>
+      <button id="rules" title="玩法" aria-label="玩法"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.85 2.85 0 1 1 4.4 2.4c-1.35.92-1.6 1.2-1.6 2.6M12 17h.01"/></svg></button>
+      <button id="history" title="行程记录" aria-label="行程记录"><svg viewBox="0 0 24 24"><path d="M3 5v5h5M3.6 9a8.6 8.6 0 1 1 .5 7M12 7v5l3 1.8"/></svg></button>
+      <button id="sound" title="音效" aria-label="音效" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path class="on" d="M16 9a4.6 4.6 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/><path class="off" d="m16 10 5 5m0-5-5 5"/></svg></button>
+      <button id="full" title="全屏" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg></button>
+    </nav>
+  </header>
+  <section id="seats">
+    <div id="player" class="seat"><div class="name" data-en="You">你</div><div class="tickets"><i></i><i></i><i></i></div></div>
+    <div id="host" class="seat"><div class="name" data-en="Conductor">列车长</div><div class="tickets"><i></i><i></i><i></i></div></div>
+  </section>
+  <footer>
+    <section id="readout" aria-live="polite">
+      <span id="station"></span>
+      <span class="ammo"><b class="brass"></b><span id="live"></span><b class="silver"></b><span id="blank"></span></span>
+      <span id="turn"></span>
+    </section>
+    <div id="actions">
+      <button id="peek" class="tool" data-action="peek">
+        <svg viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3.25"/></svg>
+        <span data-en="Inspect">验弹</span>
+      </button>
+      <button id="self" class="aim" data-action="self">
+        <svg viewBox="0 0 24 24"><path d="M12 3v17m-6-6 6 6 6-6M5 4h14"/></svg>
+        <span data-en="Aim at self">对自己</span>
+      </button>
+      <button id="other" class="aim" data-action="other">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5M12 12h.01"/></svg>
+        <span data-en="Aim at rival">对列车长</span>
+      </button>
+      <button id="ring" class="tool" data-action="ring">
+        <svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 0 1 16 0H4ZM2 19h20M10 5h4m-2 0v3"/></svg>
+        <span data-en="Cycle">鸣铃</span>
+      </button>
+    </div>
+    <div id="ending" hidden>
+      <h2></h2>
+      <button id="again" class="aim" data-en="Play again">再来一局</button>
+    </div>
+  </footer>
+</main>
+<dialog id="sheet" aria-labelledby="heading">
+  <div class="head"><h2 id="heading"></h2><form method="dialog"><button aria-label="关闭" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></form></div>
+  <section id="manual">
+    <p data-en="You each hold three tickets. A live shot punches one ticket. Lose all three and the other person wins.">双方各有三张车票。实弹让目标失去一张，车票先耗尽的一方落败。</p>
+    <p data-en="Fire a blank at yourself to keep the turn. All other shots pass the turn. The counters show what remains, not the order.">对自己开出空弹可以继续行动。其他情况均换手。桌上只显示剩余数量，弹序未知。</p>
+    <dl>
+      <dt data-en="Inspect">验弹</dt><dd data-en="Read the next round in the window. Only you see the result.">从车窗倒影看清下一发，只有你知道结果。</dd>
+      <dt data-en="Cycle">鸣铃</dt><dd data-en="Move the next round to the back. Requires at least two rounds.">将下一发移到最后。至少需要两发。</dd>
+    </dl>
+    <p data-en="Each tool is free once per person, per leg. When the last round is spent, the train reaches a station. Reload and refresh both tools.">每段行程，双方各能验弹和鸣铃一次，使用后不换手。弹药用尽即到站，重新装弹并补充道具。</p>
+  </section>
+  <ol id="log"></ol>
+</dialog>
+<script type="module" src="/games/nighttrain/main.js"></script>
+</body>
+</html>

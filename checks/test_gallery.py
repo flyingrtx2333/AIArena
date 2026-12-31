@@ -783,6 +783,23 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(self.request("/api/games/sanguo/rules", cookie=owner)[0], 404)
         self.assertEqual(self.request("/api/games/sanguo/practice", {}, cookie=owner)[0], 403)
 
+    def test_nighttrain_preview_is_owner_only(self):
+        self.start("arena.example")
+        owner = self.provision()
+        for cookie in ("", "__Host-arena=expired", owner):
+            data = json.loads(self.request("/api/hub/summary", cookie=cookie)[2])
+            card, = [g for g in data["catalog"] if g["id"] == "nighttrain"]
+            self.assertNotIn("nighttrain", data["roomGames"])
+            expected = ("live", "/games/nighttrain") if cookie == owner else ("soon", "")
+            self.assertEqual((card["status"], card["route"]), expected)
+            for path in ("/games/nighttrain", "/en/games/nighttrain/index.html",
+                         "/zh-hant/games/nighttrain", "/games/nighttrain/main.js", "/games/nighttrain/duel.js"):
+                code, headers, _ = self.request(path, cookie=cookie)
+                self.assertEqual(code, 200 if cookie == owner else 303, path)
+                if cookie != owner:
+                    self.assertTrue(headers["Location"].endswith("/#all-games"))
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+
     def test_unreleased_game_routes_and_catalog(self):
         self.start("arena.example")
         owner = self.provision()
