@@ -50,7 +50,7 @@ export async function venue(canvas) {
     chips = debris(scene)
   let path, road, frame, signature, fight, bikes
   const pin = new T.Vector3()
-  function load(data, events = []) {
+  function load(data, events, logos) {
     frame = data
     const key = JSON.stringify(frame.course)
     if (key !== signature) {
@@ -70,7 +70,9 @@ export async function venue(canvas) {
         light.prepare(bike.root)
         garage.set(seat, bike)
       }
-      return garage.get(seat)
+      const bike = garage.get(seat)
+      bike.setLogo(logos[seat])
+      return bike
     })
     return path
   }

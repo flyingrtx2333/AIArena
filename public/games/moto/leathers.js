@@ -1,5 +1,26 @@
 import * as T from '/three.module.min.js'
+import { BRAND_SVGS, matchModelBrand } from '/logos.js'
 import { paint, seeded } from './textures.js'
+
+// Decode the site's vector marks once, before baking them into the leather grain.
+const marks = new Map()
+function suitMark(model) {
+  const id = matchModelBrand(model)
+  if (!id) return null
+  if (!marks.has(id)) {
+    const { viewBox, body } = BRAND_SVGS[id]
+    const img = new Image()
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="${viewBox}" fill="white" fill-rule="evenodd">${body}</svg>`
+    img.src = 'data:image/svg+xml,' + encodeURIComponent(svg)
+    marks.set(id, img.decode().then(() => img, () => null))
+  }
+  return marks.get(id)
+}
+
+export async function suitLogos(models) {
+  const entries = Object.entries(models).map(async ([seat, model]) => [seat, await suitMark(model)])
+  return Object.fromEntries(await Promise.all(entries))
+}
 
 // One suit atlas. Red in the linear surface map stores relief, green stores roughness.
 // The upper half wraps the torso. Each strip below runs from a joint to the next.
@@ -12,7 +33,7 @@ const hideRG = '#809300',
   guardRG = '#966400',
   stripeRG = '#8e8400'
 
-function pattern(c, color, number, linear) {
+function pattern(c, color, number, linear, logo) {
   const dark = linear ? hideRG : ink
   const grey = linear ? weaveRG : hide
   const white = linear ? stripeRG : trim
@@ -59,11 +80,10 @@ function pattern(c, color, number, linear) {
     patch('M300 401 L398 432 L382 496 L279 440Z', team, true)
     c.restore()
   }
-  // Continuous panel on the raised spine protector. The printed digit follows
-  // both the body curvature and the pitch of the rider.
-  patch('M379 12 Q512 -6 645 12 L662 118 L618 252 L567 312 L457 312 L406 252 L362 118Z', dark, true)
-  patch('M397 48 Q512 30 627 48 L633 145 L607 230 L552 263 L472 263 L417 230 L391 145Z', grey, true)
-  patch('M417 92 L607 92 L620 154 L591 229 L433 229 L404 154Z', dark)
+  // One continuous print panel across the curved spine protector.
+  patch('M379 12 Q512 -6 645 12 L686 118 L658 231 L567 312 L457 312 L366 231 L338 118Z', dark, true)
+  patch('M397 48 Q512 30 627 48 L674 136 L651 230 L552 263 L472 263 L373 230 L350 136Z', grey, true)
+  patch('M380 86 L644 86 L667 142 L645 218 L512 235 L379 218 L357 142Z', dark)
   patch('M440 239 L584 239 L559 252 L465 252Z', team)
   rect(0, 0, 1024, 20, channel)
   rect(0, 19, 1024, 6, white)
@@ -91,7 +111,21 @@ function pattern(c, color, number, linear) {
     c.font = 'italic 1000 31px Arial, sans-serif'
     c.fillText('SIERRA', 512, 82, 148)
     c.font = 'italic 1000 150px "Arial Black", sans-serif'
-    c.fillText(number, 508, 214, 181)
+    if (logo) {
+      // Cut the two halves on a bias to compensate for the raised spine.
+      c.save()
+      c.translate(443, 165)
+      c.transform(1, 0.23, 0, 1, 0, 0)
+      c.drawImage(logo, -62, -56, 124, 112)
+      c.restore()
+      c.save()
+      c.translate(577, 218)
+      c.transform(1, -0.23, 0, 1, 0, 0)
+      c.fillText(number, 0, 0, 128)
+      c.restore()
+    } else {
+      c.fillText(number, 508, 214, 181)
+    }
     c.font = 'italic 900 29px Arial, sans-serif'
     c.fillText('SR  /  RACING', 512, 441, 144)
     c.font = 'italic 900 21px Arial, sans-serif'
@@ -193,9 +227,7 @@ export function leathers(color, number) {
     surface = paint(1024, 1024, (c) => pattern(c, null, null, true))
     surface.colorSpace = T.NoColorSpace
   }
-  const map = paint(1024, 1024, (c) => pattern(c, color, number, false))
-  return new T.MeshStandardMaterial({
-    map,
+  const material = new T.MeshStandardMaterial({
     vertexColors: true,
     metalness: 0,
     roughness: 1,
@@ -203,4 +235,13 @@ export function leathers(color, number) {
     bumpMap: surface,
     bumpScale: 0.0038,
   })
+  // The garage reuses the same bike across stages and even different races.
+  let printed
+  function setLogo(logo) {
+    if (material.map && logo === printed) return
+    material.map?.dispose()
+    material.map = paint(1024, 1024, (c) => pattern(c, color, number, false, logo))
+    printed = logo
+  }
+  return { material, setLogo }
 }

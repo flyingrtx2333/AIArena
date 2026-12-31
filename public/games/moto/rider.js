@@ -278,7 +278,7 @@ function leg(lean, material, d) {
 }
 
 export function racer(lean, color, number) {
-  const material = leathers(color, number)
+  const { material, setLogo } = leathers(color, number)
   const body = group(lean, v(0, 0.924, 0.19))
   // Seat, belt, stretch gussets, ribcage, sculpted scapulae, collar.
   tailor(
@@ -331,7 +331,7 @@ export function racer(lean, color, number) {
   racingHelmet(head, color, number)
   const arms = [-1, 1].map((d) => arm(lean, material, d))
   const legs = [-1, 1].map((d) => leg(lean, material, d))
-  return (bank, steer, motion, distance, speed, t) => {
+  function pose(bank, steer, motion, distance, speed, t) {
     const { strike, guard, boost, accel, jolt, pitch: impactPitch, shock, spill } = motion
     const { side = 0, twist = 0, thrust = 0, counter = 0, chamber = 0 } = strike || {}
     const tuck = boost * 0.07 + 0.077 * accel + guard * 0.12 + clamp((speed - 42) * 0.001, -0.04, 0.04)
@@ -361,4 +361,5 @@ export function racer(lean, color, number) {
     for (const pose of arms) pose(body, guard, shock)
     for (const pose of legs) pose(body, strike, guard, bank)
   }
+  return { pose, setLogo }
 }

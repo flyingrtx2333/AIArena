@@ -2,6 +2,7 @@ import { replayId, replayPaused, replayTurn } from '/shared/replay.js'
 import { localPath } from '/shared/locale.js'
 import { openCups } from './cups.js'
 import { venue } from './scene.js'
+import { suitLogos } from './leathers.js'
 import { $, tr, api, panels } from './panels.js'
 import { hud, motor } from './hud.js'
 
@@ -90,13 +91,16 @@ async function load(turn, auto = true) {
   changing = true
   if (playing) pause()
   try {
-    const { state, events } = await api(`frame?id=${id}&turn=${turn}`)
+    const [{ state, events }, logos] = await Promise.all([
+      api(`frame?id=${id}&turn=${turn}`),
+      suitLogos(app.match.config.models),
+    ])
     if (token !== version) return
     if (!state.samples?.length) throw Error(tr('本站暂无回放', 'No stage replay yet'))
     $('position').hidden = $('timing').hidden = $('meters').hidden = $('map-wrap').hidden = false
     $('score').disabled = false
     app.frame = state
-    const path = stage.load(state, events)
+    const path = stage.load(state, events, logos)
     app.duration = (state.samples.length - 1) * state.dt
     $('seek').max = app.duration
     $('loading').hidden = true

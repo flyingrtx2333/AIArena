@@ -46,7 +46,7 @@ export function motorcycle(scene, index) {
   scene.add(root)
   const number = String(index + 1).padStart(2, '0')
   const wheels = chassis(lean, paints[index], number)
-  const riderPose = racer(lean, paints[index], number)
+  const rider = racer(lean, paints[index], number)
   const soft = halo()
 
   // Ambient occlusion under the frame and a smaller dense core at each tyre.
@@ -91,7 +91,7 @@ export function motorcycle(scene, index) {
     lean.position.y = 0.069 * (1 - Math.cos(lean.rotation.z)) + Math.abs(spill) * 0.13
     lean.rotation.x = 0.01 * accel - pitch * 0.021
     lean.position.y -= T.MathUtils.clamp(jolt, -1, 1) * 0.015
-    riderPose(bank, steer, motion, distance, speed, t)
+    rider.pose(bank, steer, motion, distance, speed, t)
     for (const w of wheels) w.rotation.x = -distance / 0.328
     brake.material.opacity = flags & 8 || accel < -0.45 ? 0.35 : 0.063
     for (const [i, jet] of jets.entries()) {
@@ -99,5 +99,5 @@ export function motorcycle(scene, index) {
       jet.scale.y = 0.29 + 0.065 * Math.sin(t * 56 + i * 2 + index) + 0.058 * Math.sin(t * 105 + i)
     }
   }
-  return { root, pose }
+  return { root, pose, setLogo: rider.setLogo }
 }
