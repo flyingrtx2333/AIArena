@@ -160,13 +160,13 @@ function arm(lean, material, d) {
   glove.position.copy(grip)
   glove.rotation.x = -0.64
   const outside = v(d, 0.04, 0.75)
-  return (body) => {
+  return (body, guard, force) => {
     const shoulder = v(0.204 * d, 0.494, -0.002).applyMatrix4(body.matrix)
     const axis = v().subVectors(grip, shoulder)
     const span = axis.length()
     axis.normalize()
     const reach = clamp((span * span + 0.3 ** 2 - 0.32 ** 2) / (2 * span), 0, 0.3)
-    const bend = v(d * 0.44, -1, 1.1)
+    const bend = v(d * (0.44 + guard * 0.69) - 0.31 * force, -1 + guard * 0.85, 1.1)
     bend.addScaledVector(axis, -bend.dot(axis)).normalize()
     const elbow = shoulder
       .clone()
@@ -178,13 +178,11 @@ function arm(lean, material, d) {
 }
 
 function leg(lean, material, d) {
-  const hip = group(lean, v(d * 0.135, 0.93, 0.194))
-  const joint = v(d * 0.144, -0.307, -0.31)
-  const ankle = v(d * 0.003, -0.171, 0.296)
-  const knee = group(hip, joint),
-    out = v(d, 0.06, 0.41)
+  const out = v(d, 0.06, 0.41)
+  const thighLength = Math.hypot(0.144, 0.307, 0.31)
+  const shinLength = Math.hypot(0.003, 0.171, 0.296)
   const thigh = tailor(
-    hip,
+    lean,
     material,
     [
       [-0.103, 0.014, 0.02, 0.37],
@@ -206,9 +204,8 @@ function leg(lean, material, d) {
     ],
     2,
   )
-  align(thigh, v(), joint, out, joint.length())
   const shin = tailor(
-    knee,
+    lean,
     material,
     [
       [-0.061, 0.012, 0.013, 0.51],
@@ -228,9 +225,8 @@ function leg(lean, material, d) {
     ],
     3,
   )
-  align(shin, v(), ankle, out, ankle.length())
   const boot = tailor(
-    knee,
+    lean,
     material,
     [
       [-0.096, 0, 0, 0.45, -0.055],
@@ -247,13 +243,37 @@ function leg(lean, material, d) {
     3,
     20,
   )
-  boot.position.copy(ankle)
-  boot.rotation.x = 0.11
-  return (kick) => {
-    const lift = clamp(d * kick, 0, 1)
-    hip.rotation.set(-0.78 * lift, 0, d * 1.29 * lift, 'ZXY')
-    knee.rotation.x = 1.79 * lift * lift
-    boot.rotation.x = 0.11 - 0.79 * lift
+  return (body, strike, guard, bank) => {
+    const kick = strike?.side === d ? strike : null
+    const chamber = kick?.chamber || 0
+    const drive = kick?.drive || 0
+    const hip = v(d * 0.135, 0.004, 0.002).applyMatrix4(body.matrix)
+    const ankle = v(d * 0.282, 0.452, 0.18)
+    if (kick) {
+      // Fold the knee before driving the heel at the near side of the
+      // opponent's bike. Compensate for the bike leaning into the strike.
+      ankle.lerp(v(d * 0.45, 0.61, 0.27), chamber)
+      const roll = lean.rotation.z
+      const x = d * (kick.reach - 0.09) - kick.lunge
+      const target = v(x * cos(roll) + kick.y * sin(roll), -x * sin(roll) + kick.y * cos(roll), kick.z)
+      ankle.lerp(target, drive)
+    }
+    const axis = ankle.clone().sub(hip)
+    const span = clamp(axis.length(), 0.23, thighLength + shinLength - 0.004)
+    axis.normalize()
+    ankle.copy(hip).addScaledVector(axis, span)
+    const along = (span * span + thighLength ** 2 - shinLength ** 2) / (2 * span)
+    const brace = Math.max(guard * 0.37, clamp(-bank * d, 0, 0.66))
+    const pole = v(d * (0.144 + 0.24 * brace), -0.307 + 0.49 * chamber + 0.18 * drive, -0.31)
+    pole.addScaledVector(axis, -pole.dot(axis)).normalize()
+    const knee = hip
+      .clone()
+      .addScaledVector(axis, along)
+      .addScaledVector(pole, sqrt(thighLength ** 2 - along ** 2))
+    align(thigh, hip, knee, out, thighLength)
+    align(shin, knee, ankle, out, shinLength)
+    boot.position.copy(ankle)
+    boot.rotation.set(0.11 - 0.29 * chamber, -0.38 * d * chamber, d * (0.38 * chamber + 1.04 * drive), 'ZXY')
   }
 }
 
@@ -311,14 +331,34 @@ export function racer(lean, color, number) {
   racingHelmet(head, color, number)
   const arms = [-1, 1].map((d) => arm(lean, material, d))
   const legs = [-1, 1].map((d) => leg(lean, material, d))
-  return (bank, steer, kick, distance, speed, flags, t) => {
-    const tuck = flags & 4 ? -0.116 : flags & 2 ? 0.075 : 0
-    const pitch = -0.82 - tuck - clamp((speed - 42) * 0.002, -0.032, 0.066) + 0.013 * sin(distance * 0.085)
-    body.position.set(-0.036 * bank, 0.926 + 0.002 * sin(t * 34), 0.192)
-    body.rotation.set(pitch, -0.17 * bank, -0.085 * kick + 0.104 * bank, 'ZXY')
+  return (bank, steer, motion, distance, speed, t) => {
+    const { strike, guard, boost, accel, jolt, pitch: impactPitch, shock, spill } = motion
+    const { side = 0, twist = 0, thrust = 0, counter = 0, chamber = 0 } = strike || {}
+    const tuck = boost * 0.07 + 0.077 * accel + guard * 0.12 + clamp((speed - 42) * 0.001, -0.04, 0.04)
+    const lift = 0.19 * chamber - 0.058 * twist
+    const pitch = clamp(
+      -0.82 - tuck + lift - 0.26 * impactPitch + 0.013 * sin(distance * 0.085),
+      -1.09,
+      -0.46,
+    )
+    const swing = side * (0.18 * twist - 0.33 * thrust + 0.15 * counter)
+    const slide = side * (0.087 * thrust - 0.023 * twist) - 0.086 * bank + 0.024 * shock
+    body.position.set(slide, 0.926 + 0.017 * chamber - 0.026 * jolt + 0.003 * sin(t * 34), 0.192)
+    body.rotation.set(
+      pitch,
+      -0.17 * bank + swing + 0.14 * shock,
+      0.21 * bank + side * (0.24 * thrust - 0.11 * twist) - 0.27 * shock + 0.3 * spill,
+      'ZXY',
+    )
     body.updateMatrix()
-    head.rotation.set(-pitch - 0.074, 0.44 * bank - 0.08 * steer, -0.19 * bank)
-    for (const pose of arms) pose(body)
-    for (const pose of legs) pose(kick)
+    // Lead the shoulder rotation with a glance, then look down the road
+    // again while the leg retracts. The bars stay pinned under both gloves.
+    head.rotation.set(
+      -pitch - 0.074 - 0.18 * guard - 0.14 * jolt,
+      0.54 * bank - 0.13 * steer - side * (0.48 * twist + 0.34 * chamber) - 0.24 * shock,
+      -0.19 * bank - 0.21 * shock,
+    )
+    for (const pose of arms) pose(body, guard, shock)
+    for (const pose of legs) pose(body, strike, guard, bank)
   }
 }

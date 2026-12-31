@@ -1,0 +1,197 @@
+import * as T from '/three.module.min.js'
+
+// Direction, sunlight, radiance, sky fill, canyon bounce, haze and sky white balance.
+const stages = [
+  [[0.52, 0.39, -0.85], 0xffdeb0, 6.3, 0xc4dcff, 0xe2a079, 0xe4d8ce, 0xfff5ec],
+  [[0.86, 1.14, 0.46], 0xfff5e4, 4.35, 0xc5dfff, 0xe4b38c, 0xdbe5f4, 0xf1faff],
+  [[-0.74, 0.27, -0.67], 0xffae66, 6.9, 0xcaceff, 0xf39875, 0xf8c2a0, 0xffcca7],
+]
+
+function backdrop(texture, sun) {
+  const sky = new T.Mesh(
+    new T.SphereGeometry(650, 48, 24),
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      depthWrite: false,
+      uniforms: {
+        plate: { value: texture },
+        tint: { value: new T.Color() },
+        sunDir: { value: sun },
+        warmth: { value: new T.Color() },
+        probe: { value: false },
+      },
+      vertexShader: `varying vec3 ray;
+        void main(){ ray=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+      fragmentShader: `uniform sampler2D plate;
+        uniform vec3 tint, sunDir, warmth;
+        uniform bool probe;
+        varying vec3 ray;
+        void main(){
+          vec3 dir=normalize(ray);
+          // Rejoin different parts of the plate behind the camera. Mirroring
+          // at a right angle to the grid made the mountains form perfect Vs.
+          float u=fract(.5+atan(dir.x,-dir.z)/3.14159265);
+          vec2 uv=vec2(u*.91+.045,clamp(.186+asin(dir.y)*.94,.005,.997));
+          float h=.186+asin(dir.y)*.94;
+          vec3 c=textureLod(plate,uv,0.).rgb;
+          if(u<.05) c=mix(textureLod(plate,uv+vec2(.91,0.),0.).rgb,c,smoothstep(-.05,.05,u));
+          if(u>.95) c=mix(c,textureLod(plate,uv-vec2(.91,0.),0.).rgb,smoothstep(.95,1.05,u));
+          c=mix(vec3(.37,.215,.122),c,smoothstep(.0,.115,h));
+          // Aerial perspective at the far ridges and a cooler zenith.
+          float horizon=1.-smoothstep(.245,.48,h);
+          c=mix(c*tint,vec3(.46,.56,.66)*tint,.58*horizon);
+          c=mix(c,vec3(.062,.203,.435),smoothstep(.86,1.1,h));
+          float a=length(dir-sunDir);
+          float air=exp(-3.3*a);
+          c+=warmth*(air*.58+.035/(a*a+.065));
+          float disc=1.-smoothstep(.007,.0095,a);
+          c+=warmth*(exp(-a*31.)*3.6+disc*26.);
+          if(probe){
+            // Reflect the darker road under the bike, with a band of sandstone
+            // around its perimeter. Keep the disc out of the diffuse convolution.
+            vec3 ground=mix(vec3(.035,.033,.031),vec3(.25,.132,.073),smoothstep(-.36,-.085,dir.y));
+            c=mix(ground,min(c,vec3(3.)),smoothstep(-.065,.08,dir.y));
+          }
+          gl_FragColor=vec4(c,1.);
+          #include <colorspace_fragment>
+        }`,
+    }),
+  )
+  sky.renderOrder = -100
+  return sky
+}
+
+function reflections(renderer, sky) {
+  const probe = new T.Scene()
+  const dome = sky.clone()
+  dome.scale.setScalar(0.1)
+  probe.add(dome)
+  const cache = []
+  const generator = new T.PMREMGenerator(renderer)
+  return (kind) => {
+    if (!cache[kind]) {
+      dome.material.uniforms.probe.value = true
+      cache[kind] = generator.fromScene(probe, 0, 0.1, 100)
+      dome.material.uniforms.probe.value = false
+    }
+    return cache[kind].texture
+  }
+}
+
+// Both lights face the same direction. Blend their contributions across a band
+// inside the finer map, so a passing tree cannot pop out of shadow at its edge.
+// This hook is per-material: leave other Three scenes and the PMREM pass alone.
+const begin = T.ShaderChunk.lights_fragment_begin
+const direct = 'getDirectionalLightInfo( directionalLight, directLight );'
+const shadow = 'directionalLightShadow = directionalLightShadows[ i ];'
+const cascades = begin
+  .replace(
+    shadow,
+    `
+  ${shadow}
+  #if UNROLLED_LOOP_INDEX == (NUM_DIR_LIGHT_SHADOWS - 1)
+    {
+      vec2 limits=abs(vDirectionalShadowCoord[ i ].xy*2.-1.);
+      directionalLightShadow.shadowIntensity *= 1.-smoothstep(.78,.985,max(limits.x,limits.y));
+    }
+  #endif`,
+  )
+  .replace(
+    direct,
+    `
+  #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+    {
+      vec2 nearUV=abs(vDirectionalShadowCoord[0].xy*2.-1.);
+      float edge=smoothstep(.71,.975,max(nearUV.x,nearUV.y));
+      // Project broken cloud cover in world metres, stable through camera cuts.
+      vec3 wp=cameraPosition+(vec4(geometryPosition,0.)*viewMatrix).xyz;
+      vec3 L=(vec4(directionalLight.direction,0.)*viewMatrix).xyz;
+      vec2 p=wp.xz-L.xz*(wp.y/L.y);
+      float cloud=sin(p.x*.036+p.y*.022)+.56*cos(p.y*.075-p.x*.034)+.23*sin(dot(p,vec2(.11,.097)));
+      directionalLight.color *= 1.-.63*smoothstep(.65,1.41,cloud);
+      #if NUM_DIR_LIGHT_SHADOWS == 2
+        directionalLight.color *= (UNROLLED_LOOP_INDEX == 0) ? (1.-edge) : edge;
+      #endif
+    }
+  #endif
+  ${direct}`,
+  )
+
+const done = new WeakSet()
+function applyCascades(root) {
+  root.traverse(({ material: m }) => {
+    if (!(m?.isMeshStandardMaterial || m?.isMeshLambertMaterial || m?.isMeshPhongMaterial) || done.has(m))
+      return
+    done.add(m)
+    const compile = m.onBeforeCompile
+    const key = m.customProgramCacheKey()
+    function inject(shader, renderer) {
+      compile.call(this, shader, renderer)
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', cascades)
+    }
+    m.onBeforeCompile = inject
+    m.customProgramCacheKey = () => key + '/cascades'
+  })
+}
+
+export function daylight(scene, renderer, plate, lightweight, hdr) {
+  const direction = new T.Vector3()
+  const sky = backdrop(plate, direction)
+  const bounce = new T.HemisphereLight(0xffffff, 0xffffff, hdr ? 0.59 : 1.24)
+  scene.add(sky, bounce)
+  const environment = hdr ? reflections(renderer, sky) : () => null
+  scene.environmentIntensity = 0.72
+  scene.fog = new T.FogExp2(0xffe2c3, 0.0039)
+  const right = new T.Vector3(),
+    up = new T.Vector3()
+  const lamps = (lightweight ? [38] : [14, 104]).map((radius, i) => {
+    const light = new T.DirectionalLight()
+    const size = lightweight ? 1536 : 2048
+    const texel = (2 * radius) / size
+    light.castShadow = true
+    const map = light.shadow
+    map.mapSize.set(size, size)
+    Object.assign(map.camera, {
+      left: -radius,
+      right: radius,
+      bottom: -radius,
+      top: radius,
+      near: 1,
+      far: 2 * radius + 150,
+    })
+    map.camera.updateProjectionMatrix()
+    map.normalBias = texel * 0.46
+    map.bias = (-texel * 0.56) / map.camera.far
+    scene.add(light, light.target)
+    return { light, radius, texel }
+  })
+  function set(kind) {
+    const [vec, tint, power, blue, earth, haze, skyTint] = stages[kind]
+    direction.fromArray(vec).normalize()
+    right.crossVectors(T.Object3D.DEFAULT_UP, direction).normalize()
+    up.crossVectors(direction, right)
+    for (const { light } of lamps) {
+      light.color.set(tint)
+      light.intensity = power
+    }
+    bounce.color.set(blue)
+    bounce.groundColor.set(earth)
+    sky.material.uniforms.tint.value.set(skyTint)
+    sky.material.uniforms.warmth.value.set(tint)
+    scene.fog.color.set(haze).multiplyScalar(0.68)
+    scene.environment = environment(kind)
+  }
+  function move(eye, anchor) {
+    sky.position.copy(eye)
+    // Snap the shadows in light space. The track travels up to 78 m/s.
+    for (const { light, radius, texel } of lamps) {
+      const p = light.target.position.copy(anchor)
+      for (const axis of [right, up]) {
+        const d = p.dot(axis)
+        p.addScaledVector(axis, Math.round(d / texel) * texel - d)
+      }
+      light.position.copy(p).addScaledVector(direction, radius + 75)
+    }
+  }
+  return { direction, set, move, prepare: applyCascades }
+}

@@ -5,6 +5,39 @@ import { chassis } from './chassis.js'
 
 export const paints = ['#ff321a', '#01baff', '#ffbf00', '#b44bff', '#38e381', '#ff2e87', '#e6f1ff', '#1760ff']
 
+// Additive tapered plumes start inside the pipes. Their axes follow the
+// mufflers through lean and pitch, rather than facing the camera.
+function afterburners(lean) {
+  const cone = new T.CylinderGeometry(0.002, 0.052, 1, 12, 6, true).translate(0, 0.5, 0)
+  const material = new T.ShaderMaterial({
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    vertexShader: `varying vec2 tex;
+      void main(){
+        tex=uv;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader: `varying vec2 tex;
+      void main(){
+        float heat=(1.-tex.y)*(.93+.07*sin(37.7*tex.x+9.*tex.y));
+        vec3 c=mix(vec3(.08,.23,1.),vec3(.48,1.5,2.6),pow(heat,2.));
+        gl_FragColor=vec4(c,heat*heat);
+        #include <colorspace_fragment>
+      }`,
+  })
+  return [-1, 1].map((d) => {
+    const jet = new T.Mesh(cone, material)
+    jet.position.set(d * 0.272, 0.54, 0.814)
+    jet.quaternion.setFromUnitVectors(
+      new T.Vector3(0, 1, 0),
+      new T.Vector3(-d * 0.014, 0.176, 0.435).normalize(),
+    )
+    lean.add(jet)
+    return jet
+  })
+}
+
 export function motorcycle(scene, index) {
   const root = new T.Group(),
     lean = new T.Group()
@@ -44,21 +77,26 @@ export function motorcycle(scene, index) {
     return sprite
   }
   const brake = glow('#ff2713', 0, 0.94, 0.98, 0.59, 0.28)
-  const jets = [-1, 1].map((d) => glow('#2bbcff', d * 0.272, 0.54, 0.825, 0.3, 0.36))
-  const hit = glow('#ff9517', 0, 0.78, 0.12, 1.43, 1.43)
-  hit.material.opacity = 0.46
-  function pose(sample, frame, t, steer, kick, tilt) {
+  const jets = afterburners(lean)
+  function pose(sample, frame, t, steer, motion) {
     const [distance, , speed, , , flags] = sample
+    const { accel, spill, roll, yaw, jolt, pitch } = motion
     root.position.copy(frame.pos)
-    root.rotation.set(Math.atan(frame.slope), -frame.yaw - steer * 0.05, 0, 'YXZ')
+    root.rotation.set(Math.atan(frame.slope), -frame.yaw - steer * 0.05 + yaw, 0, 'YXZ')
     const bank = T.MathUtils.clamp(-frame.turn * speed * 1.12 - steer * 0.15, -0.66, 0.66)
-    lean.rotation.z = bank + (flags & 32 ? Math.sin(t * 42) * 0.13 : 0) + tilt * (index % 2 ? -1 : 1) * 1.17
-    lean.position.y = 0.069 * (1 - Math.cos(lean.rotation.z)) + tilt * 0.13
-    riderPose(bank, steer, kick, distance, speed, flags, t)
+    const angle = T.MathUtils.clamp(bank + roll, -0.85, 0.85)
+    lean.rotation.z = T.MathUtils.lerp(angle, -1.22 * Math.sign(spill), Math.abs(spill))
+    // Pivot around the tyre patch, keeping the tyres planted during compression.
+    lean.position.y = 0.069 * (1 - Math.cos(lean.rotation.z)) + Math.abs(spill) * 0.13
+    lean.rotation.x = 0.01 * accel - pitch * 0.021
+    lean.position.y -= T.MathUtils.clamp(jolt, -1, 1) * 0.015
+    riderPose(bank, steer, motion, distance, speed, t)
     for (const w of wheels) w.rotation.x = -distance / 0.328
-    brake.material.opacity = flags & 8 ? 0.56 : 0.2
-    for (const j of jets) j.visible = !!(flags & 2)
-    hit.visible = !!(flags & 32)
+    brake.material.opacity = flags & 8 || accel < -0.45 ? 0.35 : 0.063
+    for (const [i, jet] of jets.entries()) {
+      jet.visible = !!(flags & 2)
+      jet.scale.y = 0.29 + 0.065 * Math.sin(t * 56 + i * 2 + index) + 0.058 * Math.sin(t * 105 + i)
+    }
   }
   return { root, pose }
 }

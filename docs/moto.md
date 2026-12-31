@@ -52,9 +52,17 @@ raw = json.dumps(race, ensure_ascii=False, separators=(",", ":")).encode()
 PY
 ```
 
-## 原创美术素材
+## 回放与美术素材
 
-车手、摩托、赛道、护栏、路障、热气球和路面材质由 Three.js 与 Canvas 在运行时构建。下列两张静态贴图由内置 imagegen 生成并转为 WebP。大厅封面取自实际赛道渲染。
+比赛每 0.2 秒采样一次。引擎先判定踢击，再更新车位。浏览器依据接触时刻和方向计算抬膝、出腿、格挡和回弹，开局和极限距离对抗会短暂微调画面中的位置。排名、积分、伤害和时间仍读取比赛记录。运行 `node --test checks/moto-combat.mjs` 可离线检查动作时序和拖动回放的一致性。
+
+路面和峡谷使用 Poly Haven 的 CC0 扫描材质，已转为 WebP 随游戏分发。
+
+- [Asphalt 04](https://polyhaven.com/a/asphalt_04) 用于沥青颜色和法线。
+- [Cliff Side](https://polyhaven.com/a/cliff_side) 用于砂岩颜色和法线。
+- [Sandy Gravel 02](https://polyhaven.com/a/sandy_gravel_02) 用于路肩砂砾。
+
+车手、摩托、赛道、护栏、路障、热气球和路面标线由 Three.js 与 Canvas 在运行时构建。下列两张静态贴图由内置 imagegen 生成并转为 WebP。大厅封面取自实际赛道渲染。
 
 ### [山谷远景](../public/games/moto/sierra.webp)
 

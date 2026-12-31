@@ -227,7 +227,8 @@ export function motor() {
     volume,
     engine,
     filter,
-    collision,
+    wind,
+    buf,
     enabled = false,
     lastHit = -1
   function toggle() {
@@ -241,15 +242,15 @@ export function motor() {
       filter.type = 'lowpass'
       engine.connect(filter).connect(volume).connect(ctx.destination)
       engine.start()
-      const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+      buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
       const samples = buf.getChannelData(0)
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
       const noise = ctx.createBufferSource()
       noise.buffer = buf
       noise.loop = true
-      collision = ctx.createGain()
-      collision.gain.value = 0.05
-      noise.connect(collision).connect(filter)
+      wind = ctx.createGain()
+      wind.gain.value = 0.05
+      noise.connect(wind).connect(filter)
       noise.start()
     }
     enabled = !enabled
@@ -262,16 +263,42 @@ export function motor() {
     toggle()
     $('seek').dispatchEvent(new Event('input'))
   }
-  return (v, flags, playing, t) => {
+  // Mix a short low-frequency hit with a filtered crack. The motor and
+  // impacts share the mute control, but have different frequency envelopes.
+  function impact(hit, now) {
+    const metal = hit.kind !== 'kick' && hit.kind !== 'block'
+    const end = now + (metal ? 0.27 : 0.16)
+    const low = ctx.createOscillator()
+    const snap = ctx.createBufferSource()
+    const band = ctx.createBiquadFilter()
+    const mix = ctx.createGain()
+    snap.buffer = buf
+    band.type = 'bandpass'
+    band.frequency.setValueAtTime(metal ? 3800 : 1470, now)
+    band.frequency.exponentialRampToValueAtTime(metal ? 740 : 260, end)
+    low.frequency.setValueAtTime(metal ? 190 : 133, now)
+    low.frequency.exponentialRampToValueAtTime(43, now + 0.09)
+    low.connect(mix)
+    snap.connect(band).connect(mix)
+    mix.connect(volume)
+    mix.gain.setValueAtTime(0, now)
+    mix.gain.linearRampToValueAtTime(2.65 * hit.power, now + 0.004)
+    mix.gain.exponentialRampToValueAtTime(0.001, end)
+    low.start(now)
+    low.stop(end)
+    snap.start(now, 0, end - now)
+  }
+  return (v, flags, playing, t, hit) => {
     if (!enabled) return
     const now = ctx.currentTime
     volume.gain.setTargetAtTime(playing && !document.hidden ? 0.095 : 0, now, 0.03)
     engine.frequency.setTargetAtTime(54 + v * 1.3 + (v % 11) * 4.6, now, 0.08)
     filter.frequency.setTargetAtTime(230 + v * 8 + (flags & 2 ? 500 : 0), now, 0.06)
-    if (flags & 32 && Math.abs(lastHit - t) > 0.3) {
-      collision.gain.setValueAtTime(2, now)
-      lastHit = t
+    if (t < lastHit || !hit) lastHit = -1
+    if (hit && hit.t !== lastHit && hit.age < 0.15) {
+      if (playing && !document.hidden) impact(hit, now)
+      lastHit = hit.t
     }
-    collision.gain.setTargetAtTime(0.17 + v * 0.004, now, 0.06)
+    wind.gain.setTargetAtTime(0.17 + v * 0.004, now, 0.06)
   }
 }
