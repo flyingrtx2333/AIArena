@@ -402,23 +402,41 @@ test('salvos prioritise heavy weapons and coalesce shield hits with losses', asy
   assert.equal(ticks.has(6),false)
 })
 
+test('field sounds require real interventions and prioritise a destroyed station', async () => {
+  const {salvo} = await music
+  const action = {tracks:[{id:0, death:8},{id:2, exit:6}], shots:[]}
+  const hits = [{tick:4, src:0, dst:2, delta:-1}, {tick:8, src:0, dst:2, delta:-1}]
+  const ticks = salvo({...action,field:{key:'rescue',hits}})
+  assert.equal(ticks.get(4).impact.kind,'rescue')
+  assert.equal(ticks.get(6).impact.kind,'retreat')
+  assert.equal(ticks.get(8).impact.kind,'collapse')
+  assert.equal(salvo({...action,field:{key:'cover',hits}}).get(4).impact.kind,'cover')
+  assert.equal(salvo({...action,field:{key:'echo',hits:[{tick:3,src:2,dst:0,delta:1}]}}).get(3).impact.id,2)
+  assert.equal(salvo({...action,field:{key:'rescue'}}).has(4),false)
+})
+
 test('Chrome decodes the score, honours user choices and keeps silent during seeks', async () => {
   const b = await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']})
   try {
     const page = await b.newPage({viewport:{width:360,height:700}})
     page.setDefaultTimeout(6500)
     const errors = [], loads = []
+    let release
+    const first = new Promise(resolve => { release = resolve })
     page.on('pageerror', e => errors.push(e.message))
     const origin = 'https://arena.test/games/starorbit/'
     const html = fs.readFileSync(path.join(soundRoot,'index.html'),'utf8')
     const panel = html.match(/<div id="sound-panel"[\s\S]*?<\/div>/)[0]
-    await page.route('**/*', route => {
+    await page.route('**/*', async route => {
       const url = route.request().url()
       if (!url.startsWith(origin)) return route.abort()
       const file = url.slice(origin.length)
       if (!file) return route.fulfill({contentType:'text/html',body:
         '<meta charset="UTF-8"><button class="sound-toggle">音</button><span id="local-tags"></span>'+panel})
-      if (file.endsWith('.mp3')) loads.push(file)
+      if (file.endsWith('.mp3')) {
+        loads.push(file)
+        if (loads.length === 1) await first
+      }
       if (!/^(?:audio\/[a-z]+\.mp3|[a-z]+\.js)$/.test(file)) return route.abort()
       return route.fulfill({path:path.join(soundRoot,file)})
     })
@@ -437,7 +455,26 @@ test('Chrome decodes the score, honours user choices and keeps silent during see
     await page.locator('.sound-toggle').first().click()
     const {songs} = await music
     const waitFor = title => page.waitForFunction(t => document.querySelector('#sound-now').textContent===t,title)
+    await waitFor('载入 ' + songs.atlas)
+    await page.evaluate(() => {
+      audioModule.soundDay(8,{turn:1},[],false,'A')
+      audioModule.soundDay(8,{turn:2},[{kind:'battle'}],true,'A')
+      audioModule.soundDay(8,{turn:3},[{kind:'mail'}],true,'A')
+      audioModule.soundDay(8,{turn:4},[],true,'A')
+    })
+    release()
     await waitFor(songs.atlas)
+    assert.deepEqual(loads,['audio/atlas.mp3'])
+    const counts = await page.evaluate(() => {
+      starts.length = 0
+      return ['orbit','orbit','hole','fleet','lane',''].map(s => {
+        audioModule.soundSpace(s)
+        return starts.length
+      })
+    })
+    assert.ok(counts[0]>0 && counts[1]===counts[0] && counts[4]>counts[3] && counts[5]===counts[4])
+    await page.locator('[name=ambient]').press('Home')
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage['starorbit.audio']).ambient),0)
     for (const name of ['armada','council','eclipse','coda']) {
       await page.selectOption('#sound-track',name)
       await waitFor(songs[name])
@@ -476,6 +513,7 @@ test('Chrome decodes the score, honours user choices and keeps silent during see
     assert.equal(await page.evaluate(() => {
       starts.length = 0
       audioModule.soundDay(12,{turn:6,result:{winners:'A'}},[],true,'B')
+      audioModule.soundSpace('fleet')
       return starts.length
     }),0)
     await page.keyboard.press('Escape')

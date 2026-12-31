@@ -1,12 +1,14 @@
-import { instruments } from './instruments.js'
+import { environments, instruments } from './instruments.js'
 import { songs, score, salvo, snapshot } from './soundtrack.js'
 
 const key = 'starorbit.audio'
-const prefs = { music: 36, fx: 56, muted: false, track: 'auto' }
+const prefs = { music: 36, fx: 56, ambient: 32, muted: false, track: 'auto' }
+const zero = () => !prefs.music && !prefs.fx && !prefs.ambient
 try {
   const saved = JSON.parse(localStorage.getItem(key))
   if (saved) {
-    for (const k of ['music', 'fx']) if (Number.isFinite(saved[k])) prefs[k] = Math.max(0, Math.min(100, saved[k]))
+    for (const k of ['music', 'fx', 'ambient']) if (Number.isFinite(saved[k])) prefs[k] = Math.max(0, Math.min(100, saved[k]))
+    if (!prefs.music && !prefs.fx && saved.ambient == null) prefs.ambient = 0
     prefs.muted = saved.muted === true
     if (Object.hasOwn(songs, saved.track)) prefs.track = saved.track
   }
@@ -15,9 +17,16 @@ try {
 const Audio = window.AudioContext || window.webkitAudioContext
 let ctx, music, duck, fx, play, changeTrack, status
 let theme = 'atlas', view = '', lastDay, lastCue, lastAccent = -10, lastDuck = -1
+let ambient, enter, space = ''
+
+export function soundSpace(scene) {
+  space = scene
+  if (ctx?.state === 'running') enter(prefs.muted || !prefs.ambient ? '' : space)
+}
 
 function syncTrack(immediate = false) {
   if (!ctx || ctx.state !== 'running' || document.hidden) return
+  soundSpace(space)
   const scene = theme === 'coda' ? theme : view || theme
   const track = prefs.track === 'auto' ? scene : prefs.track
   changeTrack(!prefs.muted && prefs.music ? track : null, immediate || scene === 'coda')
@@ -25,13 +34,13 @@ function syncTrack(immediate = false) {
 
 function levels() {
   if (!ctx) return
-  for (const [k, bus] of [['fx', fx], ['music', music]]) {
+  for (const [k, bus] of [['fx', fx], ['music', music], ['ambient', ambient]]) {
     bus.gain.setTargetAtTime(prefs.muted ? 0 : prefs[k] / 100, ctx.currentTime, .014)
   }
 }
 
 function unlock() {
-  if (document.hidden || prefs.muted || (!prefs.music && !prefs.fx) || !Audio) return
+  if (document.hidden || prefs.muted || zero() || !Audio) return
   if (!ctx) {
     try { ctx = new Audio() } catch { status('音频设备不可用'); return }
     const out = ctx.createDynamicsCompressor()
@@ -41,9 +50,12 @@ function unlock() {
     music = ctx.createGain()
     duck = ctx.createGain()
     fx = ctx.createGain()
-    music.gain.value = fx.gain.value = 0
+    ambient = ctx.createGain()
+    music.gain.value = fx.gain.value = ambient.gain.value = 0
     duck.connect(music).connect(out)
     fx.connect(out)
+    ambient.connect(out)
+    enter = environments(ctx, ambient)
     play = instruments(ctx, fx)
     changeTrack = score(ctx, duck, status)
     levels()
@@ -53,7 +65,7 @@ function unlock() {
   else syncTrack()
 }
 
-const foreground = new Set(['lance', 'death', 'cannon', 'victory', 'fall', 'alliance', 'war', 'crisis', 'betrayal'])
+const foreground = new Set(['lance', 'death', 'collapse', 'rescue', 'cannon', 'victory', 'fall', 'alliance', 'war', 'crisis', 'betrayal'])
 function cue(kind, pan = 0) {
   if (!kind || ctx?.state !== 'running' || document.hidden || prefs.muted || !prefs.fx) return
   const t = ctx.currentTime + .008
@@ -142,7 +154,7 @@ export function bindSound() {
   }
   current.onclick = () => syncTrack(true)
   function update() {
-    const silent = prefs.muted || (!prefs.music && !prefs.fx)
+    const silent = prefs.muted || zero()
     for (const b of buttons) {
       b.classList.toggle('silent', silent)
       b.title = silent ? '声音设置 · 已静音' : '声音设置'
@@ -156,12 +168,12 @@ export function bindSound() {
     }
     if (!prefs.music || silent) status('音乐已关闭')
   }
-  function save() {
+  function save(immediate = false) {
     try { localStorage.setItem(key, JSON.stringify(prefs)) } catch {}
     update()
     levels()
     if (ctx?.state !== 'running') unlock()
-    else syncTrack(true)
+    else syncTrack(immediate)
   }
   function toggle(button) {
     panel.hidden = !button
@@ -175,7 +187,7 @@ export function bindSound() {
     b.onclick = () => toggle(panel.hidden ? b : null)
     b.disabled = !Audio
   }
-  select.onchange = () => { prefs.track = select.value; save() }
+  select.onchange = () => { prefs.track = select.value; save(true) }
   for (const slider of panel.querySelectorAll('input')) {
     slider.oninput = () => {
       prefs[slider.name] = +slider.value
@@ -185,7 +197,7 @@ export function bindSound() {
     if (slider.name === 'fx') slider.onchange = () => cue('mail')
   }
   mute.onclick = () => {
-    if (!prefs.music && !prefs.fx) {
+    if (zero()) {
       for (const slider of panel.querySelectorAll('input')) prefs[slider.name] = +slider.defaultValue
       prefs.muted = false
     } else prefs.muted = !prefs.muted

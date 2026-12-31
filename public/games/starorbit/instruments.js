@@ -126,6 +126,33 @@ export function instruments(ctx, output) {
         thud(.56)
         voice(470 * detune, 143, .08, .28, 0, .002, 'triangle')
         break
+      case 'rescue':
+        air(2700, 810, .22, .64)
+        for (const [i, f] of [523, 784, 1047].entries()) {
+          voice(f * .97, f, .117, .82, .095 * i, .011)
+        }
+        break
+      case 'cover':
+        air(4900, 310, .27, .45)
+        voice(541, 103, .16, .58, 0, .014, 'triangle')
+        voice(815, 310, .076, .43, .048)
+        break
+      case 'surge':
+        voice(190, 1260, .105, .31, 0, .035, 'triangle')
+        air(600, 6500, .33, .43, 0, .062)
+        thud(.69, .086)
+        break
+      case 'retreat':
+        air(2800, 210, .29, 1.45, 0, .16)
+        voice(376, 62, .127, 1.32, 0, .089, 'triangle')
+        voice(380, 53, .087, 1.25, .029, .093)
+        break
+      case 'collapse':
+        thud(1.15)
+        thud(.87, .18)
+        air(3500, 60, .47, 2.3, .145, .12)
+        voice(152, 34, .239, 2.32, .1, .09, 'triangle')
+        break
       case 'death':
         thud(1.12)
         air(1700, 97, .67, 1.85, .094, .08, -pan)
@@ -154,4 +181,66 @@ export function instruments(ctx, output) {
     }
   }
   return play
+}
+
+// A stereo noise field, two beating engine harmonics and a slow filter sweep.
+// Envelopes run on the audio clock and do not depend on frame or replay rate.
+const beds = {
+  orbit: [147, 820, .056, .024, .066],
+  hole: [46, 160, .097, .063, .17],
+  fleet: [73.4, 352, .078, .058, .49],
+  lane: [110, 1440, .099, .043, .28],
+}
+
+export function environments(ctx, output) {
+  let current, release, wind
+  return function enter(scene) {
+    if (current === scene) return
+    current = scene
+    const t = ctx.currentTime
+    release?.(t)
+    release = null
+    if (!scene) return
+    if (!wind) {
+      wind = ctx.createBuffer(1, 3 * ctx.sampleRate, ctx.sampleRate)
+      const samples = wind.getChannelData(0)
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
+    }
+    const [pitch, center, air, tone, speed] = beds[scene]
+    const level = ctx.createGain(), nodes = []
+    level.connect(output)
+    level.gain.setValueAtTime(0, t)
+    level.gain.linearRampToValueAtTime(1, t + .85)
+    for (const side of [-1, 1]) {
+      const pan = ctx.createStereoPanner()
+      pan.pan.value = side * .67
+      pan.connect(level)
+      const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter()
+      const breeze = ctx.createGain(), lfo = ctx.createOscillator(), depth = ctx.createGain()
+      src.buffer = wind
+      src.loop = true
+      src.playbackRate.value = 1 + side * .14
+      filter.type = 'lowpass'
+      filter.frequency.value = center
+      breeze.gain.value = air
+      lfo.frequency.value = speed * (1 + side * .073)
+      depth.gain.value = center * .55
+      lfo.connect(depth).connect(filter.frequency)
+      src.connect(filter).connect(breeze).connect(pan)
+      const engine = ctx.createOscillator(), gain = ctx.createGain()
+      engine.type = scene === 'fleet' ? 'triangle' : 'sine'
+      engine.frequency.value = pitch * (1 + side * .004) * (side > 0 ? 2 : 1)
+      gain.gain.value = tone
+      engine.connect(gain).connect(pan)
+      nodes.push(src, lfo, engine)
+    }
+    for (const node of nodes) node.start(t)
+    release = now => {
+      const value = level.gain.value
+      level.gain.cancelScheduledValues(now)
+      level.gain.setValueAtTime(value, now)
+      level.gain.linearRampToValueAtTime(0, now + .52)
+      for (const node of nodes) node.stop(now + .53)
+    }
+  }
 }
