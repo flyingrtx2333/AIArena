@@ -54,11 +54,9 @@ function highway(world, req) {
     for (let s = start; s < end; s += 4) wall(side * 7.46, 0.32, req.s - s, 0.08, 0.32, 0.065)
   }
   if (!req.car) return
-  const { x, model = 0, v, impulses } = req.car
-  const lane = (t) =>
-    req.car.swerve
-      ? x + req.car.swerve * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - req.car.brake) / 1.6))) ** 2
-      : x
+  const { model = 0 } = req.car
+  const { carLane, carDistance } = require('../../public/games/moto/damage.js')
+  const lane = (t) => carLane(req.car, t)
   const gap = req.gap ?? 3.15
   const car = world.createRigidBody(D.kinematicPositionBased().setTranslation(lane(req.contact), 0, -gap))
   const box = (y, z, h, l, x = 0, width = 0.89) =>
@@ -90,26 +88,35 @@ function highway(world, req) {
     }
   } else box(0.5, 0, 0.39, 2.22)
   box(1.14 + model * 0.046, -0.25, 0.25 + model * 0.046, 1.27)
-  function travel(t) {
-    let s = v * t
-    if (req.car.brake != null) {
-      const u = Math.min(2.2, Math.max(0, t - req.car.brake)),
-        a = Math.min(u, 0.6),
-        r = Math.max(0, u - 0.6)
-      s += 4 * a * a + 4.8 * r - 1.5 * r * r
-    }
-    for (const [when, delta] of impulses) {
-      const age = Math.min(2, Math.max(0, t - when))
-      s += delta * age * (1 - age * 0.25)
-    }
-    return s
-  }
+  // Relative travel keeps the rigid body close to the contact origin.
+  const localCar = req.car.waits ? req.car : { ...req.car, s: 0 }
+  const travel = (t) => carDistance(localCar, t)
   return (t) => {
     flex?.(req.contact + t)
     car.setNextKinematicTranslation(
       V(lane(req.contact + t), 0, -gap - travel(req.contact + t) + travel(req.contact)),
     )
   }
+}
+
+function waitingCar(world, req, car, age) {
+  const { carDistance, carLane } = require('../../public/games/moto/damage.js')
+  const position = (t) => V(carLane(car, t), 0, req.s - carDistance(car, t))
+  const p = position(req.contact + age)
+  const body = world.createRigidBody(D.kinematicPositionBased().setTranslation(p.x, 0, p.z))
+  function part(width, h, l, y, z) {
+    world.createCollider(
+      C.roundCuboid(width, h, l, 0.055)
+        .setTranslation(0, y, z)
+        .setCollisionGroups(groups(GROUP.car, GROUP.rider | GROUP.bike))
+        .setFriction(0.46)
+        .setRestitution(0.12),
+      body,
+    )
+  }
+  part(0.927, 0.382, 2.306, 0.51, 0)
+  part(0.756, car.model ? 0.416 : 0.259, 1.318, car.model ? 1.32 : 1.15, -0.254)
+  return (t) => body.setNextKinematicTranslation(position(req.contact + t))
 }
 
 function motorcycle(world, req) {
@@ -323,6 +330,7 @@ function solve(world, queue, req) {
   const bike = motorcycle(world, req)
   const rider = ragdoll(world, req)
   const others = req.bodies.map((b) => fallenPilot(world, req.s, b))
+  const queueCars = Object.values(req.queue || {})
   const frames = [],
     strikes = [],
     impacts = []
@@ -360,6 +368,9 @@ function solve(world, queue, req) {
       if (step > lastHit && quiet >= 24 && land) break
     }
     if (step === req.leave) for (const c of rider.bodies) c.parent().setEnabled(false)
+    for (const entry of queueCars) {
+      if (entry.step === step) others.push(waitingCar(world, req, entry.car, step / HZ))
+    }
     for (const hit of req.hits)
       if (hit.step === step) {
         const center = bike.worldCom()

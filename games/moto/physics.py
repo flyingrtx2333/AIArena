@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 DT, SKID, FALL, HIT = .2, 8, 16, 32
 G, STEP, FPS = 9.81, 1 / 120, 30
 EDGE = 6.86  # Bike centre. The inside face of the W-beam is at 7.285 m.
+STOP_MARGIN = 4  # Space between a waiting vehicle and the edge of the pickup area.
 EPS = 1e-8
 
 
@@ -62,13 +63,92 @@ def lane_at(car, t):
     return car["x"] + car["swerve"] * math.sin(math.pi * u) ** 2
 
 
+def recovery_zone(c):
+    """Cover the resting chassis, the walk back and the 1.24 m pickup arc."""
+    s, x, _, _, _, rs, rx = c["frames"][-1][:7]
+    end = s + (2.25 * (c["cross"] - c["push"]) if "push" in c else 0)
+    # The bike rotates as it is raised. Allow room for its wheels, the
+    # rider's outstretched arms and the width of an approaching car.
+    return (min(s, rs) - 4, max(end, rs) + 4 + STOP_MARGIN, min(x - 2.85, rx - 1.65),
+            max(x + 2.85, rx + 1.65), c["contact"] + c["rise"] - .5, c["end"] + .6)
+
+
+def blocked_intervals(zones, lane):
+    """A stop line inside another recovery corridor is not a safe place to wait."""
+    intervals = []
+    for near, far, left, right, begin, end in sorted(zones):
+        if not left <= lane <= right:
+            continue
+        if intervals and near <= intervals[-1][1] + 7:
+            near, last, first, leave = intervals.pop()
+            far, begin, end = max(last, far), min(first, begin), max(leave, end)
+        intervals.append((near, far, begin, end))
+    return intervals
+
+
+def give_way(car, lead, zones, t):
+    """Brake to rest upstream of the recovery area, including the queue.
+
+    Every stop records its initial speed and two phase boundaries. A second
+    incident can extend a hold without changing any earlier position.
+    """
+    waits = car.get("waits")
+    leader = lead and lead.get("waits")
+    if not zones and not leader:
+        return False
+    s, v = traffic_at(car, t)
+    speed = -v
+    target = -math.inf
+    release = t
+    stopping = speed * speed / 16 + speed * DT
+    for near, far, begin, end in zones:
+        if not near < s <= far + stopping:
+            continue
+        # A car already through the site before the rider gets up must
+        # continue out, not stop in the runner's path.
+        if speed > EPS and (s - near < speed * (begin - t) or s - far + STOP_MARGIN > speed * (end - t)):
+            continue
+        target = max(target, far)
+        release = max(release, end)
+    if leader:
+        _, _, _, parked, leave = leader[-1]
+        # Both cars accelerate at the same rate in a lane. If a following
+        # car would catch its leader after launch, give it a later departure.
+        gap = s - parked - speed * (leave + speed / 12 - t)
+        if parked < s <= parked + 7 + stopping and (gap < 7 or (speed <= EPS and t < leave)):
+            target = max(target, parked + 7)
+            release = max(release, leave + .6)
+    if not math.isfinite(target):
+        return False
+    if waits and t <= waits[-1][4]:
+        waits[-1][4] = max(waits[-1][4], release)
+        return True
+    if speed <= EPS or s <= target - 5:
+        return False
+    # The first available reaction may be less than a normal stopping
+    # distance away. Spend the buffer before shortening the brake ramp.
+    distance = max(s - target, min(5., speed * speed / 20, s - target + 5))
+    stop = t + 2 * distance / speed
+    car.setdefault("waits", []).append([t, v, stop, s - distance, max(stop, release)])
+    return True
+
+
 def avoid(track, riders, t):
     """One emergency manoeuvre per driver. React only to the public pre-tick snapshot."""
     leaders = {}
+    zones = [recovery_zone(b.crash) for b in riders.values() if b.crash and "rise" in b.crash]
+    blocked = {}
     for car in track["traffic"]:
         x = car["x"]
         lead = leaders.get(x)
         leaders[x] = car
+        if "timeLimit" in track:
+            if x not in blocked:
+                blocked[x] = blocked_intervals(zones, x)
+            if give_way(car, lead, blocked[x], t):
+                continue
+        if car.get("waits") and t < car["waits"][-1][4] - car["v"] / 6:
+            continue
         if "brake" in car:
             continue
         if lead and "brake" in lead and t >= lead["brake"] + .35 and car["s"] - lead["s"] < 44:
@@ -85,16 +165,29 @@ def avoid(track, riders, t):
 def traffic_at(car, t):
     """A velocity impulse decays linearly as the driver regains speed over 2 s."""
     s, v = car["s"] + t * car["v"], car["v"]
-    if "brake" in car:
+    wait = next((r for r in reversed(car["waits"]) if r[0] <= t), None) if "waits" in car else None
+    since = -math.inf
+    if wait:
+        since, approach, stop, parked, leave = wait
+        if t < stop:
+            v = approach * (stop - t) / (stop - since)
+            s = parked - .5 * v * (stop - t)
+        else:
+            age = max(0., t - leave)
+            ramp = min(age, -car["v"] / 6)
+            v = -6 * ramp
+            s = parked + v * (age - .5 * ramp)
+    if "brake" in car and car["brake"] > since:
         u = clamp(t - car["brake"], 0, 2.2)
         a, r = min(u, .6), max(0, u - .6)
         s += 4 * a * a + 4.8 * r - 1.5 * r * r
         v += 8 * a - 3 * r
     for start, delta in car.get("impulses", ()):
-        if start <= t:
-            age = min(2, t - start)
-            s += delta * age * (1 - age * .25)
-            v += delta * (1 - age * .5)
+        if since <= start <= t:
+            duration = min(2, wait[2] - start) if wait and start < wait[2] else 2
+            age = min(duration, t - start)
+            s += delta * age * (1 - age / (2 * duration))
+            v += delta * (1 - age / duration)
     return s, v
 
 
@@ -368,8 +461,29 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                     gap -= solver.front_delta(i, start + elapsed, b.x - lane_at(car, start + elapsed))
                 if gap < -EPS or gap > left * (m.vs - car["v"]):
                     continue
-                time = max(0, gap) / (m.vs - velocity)
-                if "impulses" in car or "brake" in car:
+                if "waits" in car:
+                    # The car can be stationary, braking or pulling away
+                    # during this very tick. Never divide by a zero speed.
+                    lo, hi = 0., left
+
+                    def distance_after(delay):
+                        at = start + elapsed + delay
+                        pos, _ = traffic_at(car, at)
+                        offset = b.x + delay * m.vx - lane_at(car, at)
+                        depth = solver.front_delta(i, at, offset) if crushed else 0.
+                        return pos - b.s - delay * m.vs - 3.15 - depth
+
+                    if distance_after(hi) >= min(gap, 0):
+                        continue
+                    for _ in range(18):
+                        mid = (lo + hi) * .5
+                        if distance_after(mid) > 0:
+                            lo = mid
+                        else:
+                            hi = mid
+                    time = hi
+                elif "impulses" in car or "brake" in car:
+                    time = max(0, gap) / (m.vs - velocity)
                     # Re-solve against the recovering car if another rider follows.
                     for _ in range(3):
                         pos, v = traffic_at(car, start + elapsed + time)
@@ -378,6 +492,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                             at = start + elapsed + time
                             separation -= solver.front_delta(i, at, b.x + time * m.vx - lane_at(car, at))
                         time = max(0, time + separation / (m.vs - v))
+                else:
+                    time = max(0, gap) / (m.vs - velocity)
                 lane = lane_at(car, start + elapsed + time)
                 if time <= left and abs(b.x + time * m.vx - lane) <= 1.31 and (k, "car", i) not in touched:
                     choices.append((time, "traffic", k, i))
@@ -427,7 +543,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             event(kind, k, **point, other=other, side=side, strength=round(closing, 3))
             # Loaded bike versus a loose 205 kg chassis, restitution .16.
             impulse = min(3800., 1.16 * closing / (1 / 285 + 1 / 205))
-            solver.hit(down, when, impulse, ns, nx)
+            solver.hit(down, when, impulse, ns, nx, track.get("traffic", ()))
             recover(down, now)
             b.v = m.vs = clamp(m.vs - impulse * ns / 285, 0, 78)
             m.vx -= impulse * nx / 285

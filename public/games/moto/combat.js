@@ -11,6 +11,7 @@ function ease(t, a, b) {
 const beat = (t, a, b, c, d) => ease(t, a, b) * (1 - ease(t, c, d))
 
 export function combat({ samples, dt, seats, course }, events, path) {
+  const queues = course?.traffic?.filter((car) => car.waits) || []
   const hits = [],
     strikes = [],
     guards = [],
@@ -278,7 +279,7 @@ export function combat({ samples, dt, seats, course }, events, path) {
     for (const c of crashes) {
       if (t < c.contact || (t >= c.end && !c.push)) continue
       const p = poses[c.i]
-      p.wreck = wreck(c, t)
+      p.wreck = wreck(c, t, queues)
       p.wreck.spinSpeed = at(Math.floor(c.contact / dt), c.i)[2]
       p.surge = p.lunge = 0
       const age = t - c.contact

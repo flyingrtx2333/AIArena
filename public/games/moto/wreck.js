@@ -1,5 +1,8 @@
 // Distances, impulses, and the remount tick come from the server. Sample by
 // race time even when seeking backwards or jumping straight into a pickup.
+import { PUSH_STEP, RUN_STEP } from './gait.js'
+import { carDistance, carLane } from './damage.js'
+
 const { PI, cos, sin, atan2, hypot } = Math
 const mix = (a, b, u) => a + (b - a) * u
 const unit = (x) => Math.max(0, Math.min(1, x))
@@ -42,7 +45,31 @@ function approach(target, begin, age, s, x) {
   return { ds, dx, metres, travel, running }
 }
 
-export function wreck(c, t) {
+// A second hit can send the motorcycle past a queue that is already
+// stationary. Pick the passing side at the centre of each car, so the
+// runner doesn't flip sides halfway down its length. Blend from the
+// recorded landing, then steer back to the actual handlebar.
+function passQueue(s, x, fromS, fromX, ds, dx, amount, cars, t) {
+  for (const car of cars) {
+    const z = carDistance(car, t)
+    const lane = carLane(car, t)
+    if (Math.abs(s - z) > 5 || Math.abs(x - lane) > 3) continue
+    const along = fromS + ds * (dx ? unit((lane - fromX) / dx) : 0) - z
+    const across = fromX + dx * (ds ? unit((z - fromS) / ds) : 0) - lane
+    if (Math.abs(along) > 1.6 && Math.abs(dx) * 2 > Math.abs(ds)) {
+      const side = Math.sign(along)
+      const weight = 1 - ease(Math.abs(x - lane), 1.38, 3)
+      s += side * Math.max(0, 2.88 - side * (s - z)) * amount * weight
+    } else {
+      const side = Math.sign(across) || 1
+      const weight = 1 - ease(Math.abs(s - z), 2.78, 5)
+      x += side * Math.max(0, 1.46 - side * (x - lane)) * amount * weight
+    }
+  }
+  return { s, x }
+}
+
+export function wreck(c, t, queues = []) {
   const { side, contact, land, lift, mount, run, frames, fps } = c
   const age = t - contact
   const end = c.end - contact
@@ -99,11 +126,17 @@ export function wreck(c, t) {
     begin = leg.at
   }
   const { ds, dx, metres, travel, running: runSpeed } = approach(target, begin, age, fromS, fromX)
-  const stride = ((covered + travel * metres) * PI) / 1.36 + (pushDistance * PI) / 0.88
-  const running = runSpeed + (walking * 0.63) / (1 + pastLine * 0.32) ** 2
+  const stride = ((covered + travel * metres) * PI) / RUN_STEP + (pushDistance * PI) / PUSH_STEP
+  const running = runSpeed + walking / (1 + pastLine * 0.32) ** 2
   const lateral = side * (mix(1.24, 0.54, pull) + 0.24 * sin(PI * pull)) * (1 - step)
-  const rs = age < run ? bodyS : age < lift ? fromS + ds * travel : s + sin(yaw) * lateral
-  const rx = age < run ? bodyX : age < lift ? fromX + dx * travel : x + cos(yaw) * lateral
+  let rs = age < run ? bodyS : age < lift ? fromS + ds * travel : s + sin(yaw) * lateral
+  let rx = age < run ? bodyX : age < lift ? fromX + dx * travel : x + cos(yaw) * lateral
+  if (queues.length && age > rise && step < 1) {
+    const amount = ease(age, rise, rise + 0.4) * (1 - step)
+    const clear = passQueue(rs, rx, fromS, fromX, ds, dx, amount, queues, t)
+    rs = clear.s
+    rx = clear.x
+  }
   let restYaw = 0
   if (rig) {
     const [qx, qy, qz, qw] = frames.at(-1).slice(16, 20)
@@ -156,7 +189,7 @@ export function wreck(c, t) {
     s,
     x,
     side,
-    h,
+    h: h * (1 - pull),
     yaw,
     bank,
     pitch,

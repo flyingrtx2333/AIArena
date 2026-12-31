@@ -5,6 +5,8 @@ import { gunzipSync } from 'node:zlib'
 import { combat } from '../public/games/moto/combat.js'
 import { direct } from '../public/games/moto/director.js'
 import {
+  carDistance,
+  carLane,
   damageLog,
   damageUpdates,
   dentBike,
@@ -13,6 +15,7 @@ import {
   fragment,
 } from '../public/games/moto/damage.js'
 import { trajectory, wreck } from '../public/games/moto/wreck.js'
+import { armSwing, gait, PUSH_STEP, RUN_STEP } from '../public/games/moto/gait.js'
 import { attachment, flexMesh, shellAt } from '../public/games/moto/flex.js'
 import { raceLife } from '../public/games/moto/story.js'
 
@@ -20,6 +23,63 @@ const path = (s, x, y) => ({ pos: { s, x, y } })
 const exhibition = new URL('../games/moto/exhibition.json.gz', import.meta.url)
 const [frame, events] = JSON.parse(gunzipSync(readFileSync(exhibition)))
 const play = combat(frame, events, path)
+
+test('run and push cycles plant the supporting boot and keep joints in reach', () => {
+  for (const walk of [true, false]) {
+    const step = walk ? PUSH_STEP : RUN_STEP
+    const at = (p) => gait(2 * Math.PI * p, 1, walk)
+    for (let i = 0; i < 400; i++) {
+      const p = i / 400
+      const { feet, hip, cycle } = at(p)
+      for (const d of [-1, 1]) {
+        const { y, z, hipZ, pitch } = feet[d]
+        assert.ok(Math.hypot(hip - y, z - hipZ) < 0.79)
+        assert.ok(y - 0.095 * Math.cos(pitch) + 0.225 * Math.sin(pitch) >= 0)
+        assert.ok(y - 0.095 * Math.cos(pitch) - 0.09 * Math.sin(pitch) >= 0)
+        const { upper, fore } = armSwing(d, cycle)
+        assert.ok(Math.abs(Math.hypot(...upper) - 0.3) < 1e-8)
+        assert.ok(Math.abs(Math.hypot(...fore) - 0.32) < 1e-8)
+        assert.ok(upper[1] * fore[2] - upper[2] * fore[1] > 0)
+        const other = at(p + 0.5).feet[-d]
+        assert.ok(Math.hypot(y - other.y, z - other.z) < 1e-8)
+      }
+    }
+    assert.ok(at(0).feet[1].z < 0 && armSwing(1, at(0).cycle).upper[2] > 0)
+    const travel = at(0.18).feet[1].z - at(0.1).feet[1].z
+    assert.ok(Math.abs(travel - 0.08 * 2 * step) < 1e-8)
+  }
+})
+
+test('queued traffic brakes, holds and accelerates without changing past frames', () => {
+  const car = { s: 160, x: -1.64, v: -20, waits: [[1, -20, 3.4, 116, 9.6]] }
+  const samples = [0, 1, 2.2, 3.4, 7, 9.6, 10.6].map((t) => carDistance(car, t))
+  assert.deepEqual(samples, [160, 140, 122, 116, 116, 116, 113])
+  assert.equal(carDistance(car, 2.2), 122)
+  for (const e of events.filter((e) => e.kind === 'fall')) {
+    const queue = frame.course.traffic.filter((car) => car.waits)
+    for (let t = e.contact + e.rise; t < e.end; t += 1 / 60) {
+      const w = wreck(e, t, queue)
+      for (const c of frame.course.traffic) {
+        const z = carDistance(c, t),
+          x = carLane(c, t)
+        assert.ok(Math.abs(z - w.rs) >= 2.7 || Math.abs(x - w.rx) >= 1.32)
+        assert.ok(Math.abs(z - w.s) >= 3.3 || Math.abs(x - w.x) >= 1.5 || w.h > 1.8)
+      }
+    }
+  }
+})
+
+test('a runner takes a consistent side around a car already stopped before a secondary impact', () => {
+  const c = events.find((e) => e.cause === 'traffic')
+  const t = c.contact + (c.run + c.lift) / 2
+  const { rs, rx } = wreck(c, t)
+  const parked = { s: rs + 20, x: rx - 0.25, v: -20, waits: [[0, -20, 2, rs, c.end]] }
+  const around = (time) => wreck(c, time, [parked])
+  const past = around(t)
+  assert.ok(past.rx - parked.x >= 1.4)
+  assert.deepEqual(around(c.end), wreck(c, c.end))
+  assert.deepEqual(around(t), past)
+})
 
 test('director retains both seats, anticipates hits and returns identical cuts after a seek', () => {
   const original = JSON.stringify([frame, events])
@@ -132,7 +192,7 @@ test('flight, run and remount use recorded bodies, including at arbitrary seeks'
   assert.equal(desk.at(crash.end - 0.02).follow, seat)
   assert.equal(at(-0.001), undefined)
   const top = at(crash.land / 2)
-  assert.ok(top.height > 2 && top.h < 0.1 && top.s < top.rs)
+  assert.ok(top.height > top.h + 2 && top.s < top.rs)
   const parked = at(crash.run)
   assert.equal(parked.height, 0)
   const returning = at((crash.run + crash.lift) / 2)
@@ -349,8 +409,9 @@ test('race cues follow contacts and retain per-side damage across an arbitrary s
   assert.ok(damaged.damage.includes(1))
   assert.deepEqual(at(seat, 0).damage, [0, 0])
   assert.deepEqual(at(seat, crash.end), damaged)
-  assert.equal(life.phone.t, crash.contact)
-  assert.equal(life.phone.a, crash.seat)
+  const strongest = events.filter((e) => e.kind === 'fall').sort((a, b) => b.strength - a.strength)[0]
+  assert.equal(life.phone.t, strongest.contact)
+  assert.equal(life.phone.a, strongest.seat)
   assert.equal(life.after(end - 0.01), undefined)
   assert.equal(life.after(end + 3).focus, frame.seats.indexOf(frame.scores[0][0].seat))
   assert.notEqual(life.after(end + 8).other, -1)

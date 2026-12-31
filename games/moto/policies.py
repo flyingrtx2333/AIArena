@@ -21,7 +21,7 @@ s 为当前绝对里程，v 为负的纵向速度，{traffic}
 引擎自动沿路前进，横移最多1.1米/步。速度{minimum}至78，正常极速约66，刹车约每秒30。内线缩短路程，出界损伤减速。
 {contact}氮气每步耗4。格挡优先，减速免踢。其次侧踢相应方向横距不超过2.25米、
 纵距不超过2.8米的最近一车，冷却1.2秒。否则允许加速。{fall}
-75秒未冲线不得分。按冲线先后得25、18、15、12、10、8、6、4分。同分比较分站冠军数、总用时。"""
+{limit}秒未冲线不得分。按冲线先后得25、18、15、12、10、8、6、4分。同分比较分站冠军数、总用时。"""
 
 CLASSIC = "同线前方2至18米有车可借尾流加速补氮。侧踢伤34、推开并减速。"
 DUELS = """前方2至40米、横差小于2.5米可借尾流加速补氮，脱离后延续1秒。侧踢伤15，横推0.9米，减速3.5米/秒。
@@ -47,7 +47,13 @@ def rules(view):
         fall = (fall.replace("期间不能操作或完赛", "期间不能操作") +
                 "急滑时自动下脚救车，连续冲击可令车把失控摔车。重摔起身慢且需二次点火，"
                 "重摔停在终点前12米内则以2.25米/秒推车冲线。")
-    return (TASK.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
+    task = TASK.replace("{limit}", str(view.get("timeLimit", 75)))
+    if "timeLimit" in view:
+        task = task.replace("赛程米数。", "赛程米数，g.timeLimit 为本站限时秒数。")
+        if view.get("reactions"):
+            task = task.replace("v 为负的纵向速度", "v 为纵向速度，来车为负、停车为0")
+            traffic += "倒地车手起身和扶车时，来车可停车让行，后车可能排队。"
+    return (task.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
             .replace("{traffic}", traffic if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
             .replace("{minimum}", "0" if physics else "10")
             .replace("{fall}", fall))

@@ -162,6 +162,8 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   const { state, events } = await replay.json()
   const crash = events.find((e) => e.cause === 'traffic')
   assert.ok(crash && state.collisions && state.ragdoll)
+  assert.equal(state.course.length, 3200)
+  assert.equal(state.course.timeLimit, 120)
   const vehicle = events.find(
     (e) => e.kind === 'traffic' && e.seat === crash.seat && e.contact === crash.contact,
   )
@@ -256,6 +258,7 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   await p.click('#btn-rules')
   assert.match(await p.innerText('#rules'), /g\.me/)
   assert.match(await p.innerText('#rules'), /g\.rails/)
+  assert.match(await p.innerText('#rules'), /120 秒/)
   await p.keyboard.press('Escape')
   await p.click('#strategy')
   await p.waitForSelector('#thought-modal:visible')
@@ -304,6 +307,7 @@ test('roadside camera, restart, cooldown gestures and rewind keep the recorded s
   const p = await game(t, base + '?match=1&replay&paused=1')
   const { state, events } = await (await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')).json()
   const fall = events.find((e) => e.cause === 'traffic' && e.ignition?.length === 2)
+  const phone = events.filter((e) => e.kind === 'fall').sort((a, b) => b.strength - a.strength)[0]
   assert.ok(fall && state.reactions)
   const end = (state.samples.length - 1) * state.dt
   const seat = p.locator('.rank').nth(state.seats.indexOf(fall.seat))
@@ -314,11 +318,11 @@ test('roadside camera, restart, cooldown gestures and rewind keep the recorded s
   await p.click('#score')
   await p.click('[data-phone]')
   await p.waitForSelector('.phone #recording')
-  await p.waitForFunction((t) => Number(document.querySelector('#seek').value) > t, fall.contact + 0.35)
+  await p.waitForFunction((t) => Number(document.querySelector('#seek').value) > t, phone.contact + 0.35)
   await p.click('#play')
   assert.match(await p.innerText('#recording'), /^REC/)
   await checkTrack(p)
-  await seek(p, fall.contact + 0.49)
+  await seek(p, phone.contact + 0.49)
   assert.equal(await p.locator('#shell.phone').count(), 1)
   await snap(p, 'phone')
   await p.click('#play')
@@ -431,6 +435,11 @@ test('two offline model submissions, three stages, standings, history and usage'
   assert.equal(await p.inputValue('#stages'), '3')
   await p.selectOption('#stages', '6')
   assert.equal(await p.locator('#mc-preview .mc-leg').count(), 6)
+  const lengths = ['3,200 m', '3,600 m', '4,000 m']
+  assert.deepEqual(await p.locator('#mc-preview .mc-leg span small').allTextContents(), [
+    ...lengths,
+    ...lengths,
+  ])
   await p.fill('#cup-search', 'offline-1')
   await p.click('#cup-all')
   assert.equal(await p.locator('#mc-lineup li').count(), 1)
@@ -481,6 +490,7 @@ test('two offline model submissions, three stages, standings, history and usage'
   await p.waitForSelector('.mc-meter [data-state=finished]')
   await snap(p, 'finished')
   assert.equal(await p.locator('a.mc-leg').count(), 3)
+  assert.deepEqual(await p.locator('a.mc-leg > span:first-of-type small').allTextContents(), lengths)
   await p.setViewportSize({ width: 390, height: 844 })
   await snap(p, 'cup-mobile')
   assert.ok(await p.evaluate(() => document.querySelector('#mc').scrollWidth <= innerWidth))

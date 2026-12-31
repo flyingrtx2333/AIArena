@@ -141,6 +141,27 @@ class Race(unittest.TestCase):
             engine.advance(road, tick, {"A": bikes["A"]}, {"A": dict(GO, x=2)}, events)
         self.assertFalse(any(e["kind"] == "traffic" for e in events))
 
+    def test_long_stages_extend_original_courses_and_keep_old_cups(self):
+        for stage, (length, sprint) in enumerate(zip((3200, 3600, 4000), (1850, 2110, 2360)), 1):
+            old = engine.course(6727, stage, extended=False)
+            new = engine.course(6727, stage)
+            self.assertEqual((new["length"], old["length"]), (length, sprint))
+            self.assertEqual(new["sun"], old["sun"])
+            for field in ("traffic", "bends"):
+                self.assertGreater(len(new[field]), len(old[field]))
+                self.assertEqual(new[field][:len(old[field])], old[field])
+            self.assertGreater(new["traffic"][-1]["s"], length + 26 * 120)
+            self.assertGreater(new["bends"][-1]["start"], sprint)
+        for extended, length, limit in ((True, 3200, 120), (False, 1850, 75)):
+            config = dict(duels=True, collisions=True, reactions=True)
+            if extended:
+                config["extended"] = True
+            state = MotoManager.new_state(6727, list("AB"), 3, **config)
+            view = engine.opening_view(state, "A")
+            self.assertEqual(view["length"], length)
+            self.assertEqual(view.get("timeLimit"), limit if extended else None)
+            self.assertIn(f"{limit}秒", policies.rules(view))
+
     def test_ties_and_timeout(self):
         state = engine.initial(33, list("AB"), 1)
         flat = dict(bends=[], barriers=[], length=100)
@@ -151,7 +172,10 @@ class Race(unittest.TestCase):
             flat["length"] = 1300
             slow, _ = engine.run(state, lambda *_: dict(GO, gas=-1))
             self.assertEqual([r["points"] for r in slow["scores"][0]], [0, 0])
-            self.assertEqual(slow["riders"]["B"]["time"], 75)
+            self.assertEqual(slow["riders"]["B"]["time"], 120)
+            sprint = engine.initial(33, list("AB"), 1, extended=False)
+            old, _ = engine.run(sprint, lambda *_: dict(GO, gas=-1))
+            self.assertEqual(old["riders"]["B"]["time"], 75)
 
     def test_eight_rider_six_stage_cup_scores_all_finishes(self):
         state = engine.initial(6314, list("ABCDEFGH"), 6)
@@ -191,7 +215,9 @@ class Race(unittest.TestCase):
         views = {k: b.view() for k, b in bikes.items()}
         obs = engine.observation(track, 2, 1, views, "G")
         self.assertEqual(len(obs["others"]), 7)
-        self.assertEqual(set(obs), {"me", "others", "bends", "barriers", "traffic", "stage", "t", "length"})
+        self.assertEqual(set(obs), {"me", "others", "bends", "barriers", "traffic", "stage", "t", "length",
+                                    "timeLimit"})
+        self.assertEqual(obs["timeLimit"], 120)
         self.assertNotIn("kick", str(obs))
         self.assertTrue(all(b["start"] <= 320 for b in obs["bends"]))
         self.assertEqual(obs["barriers"], [])
@@ -429,6 +455,45 @@ class CollisionPhysics(unittest.TestCase):
 
 
 class RoadReactions(unittest.TestCase):
+    def test_traffic_waits_for_pickup_and_followers_keep_their_distance(self):
+        lead = dict(s=160, x=-1.64, v=-20)
+        tail = dict(lead, s=192)
+        clear = dict(lead, x=-4.84)
+        track = dict(traffic=[lead, tail, clear], timeLimit=120)
+        crash = dict(frames=[[108, -1, 0, 0, 0, 99, 0]], contact=0, rise=2, end=9)
+        rider = engine.Bike("A", -1, s=108, crash=crash)
+        for tick in range(65):
+            t = tick * physics.DT
+            physics.avoid(track, {"A": rider} if t < 9 else {}, t)
+            s, v = physics.traffic_at(lead, t)
+            self.assertGreaterEqual(physics.traffic_at(tail, t)[0] - s, 6.99)
+            if 2 <= t < 9:
+                self.assertGreaterEqual(s, 115)
+            if 4 <= t < 9:
+                self.assertEqual(v, 0)
+        self.assertNotIn("waits", clear)
+        self.assertEqual(physics.traffic_at(lead, 15)[1], -20)
+        for car in (lead, tail):
+            self.assertEqual(len(car["waits"]), 1)
+            begin, _, stop, _, leave = car["waits"][0]
+            for t in (begin, stop, leave):
+                before = physics.traffic_at(car, t - 1e-6)
+                after = physics.traffic_at(car, t + 1e-6)
+                for a, b in zip(before, after):
+                    self.assertAlmostEqual(a, b, places=4)
+
+    def test_overlapping_pickups_move_stop_line_and_extend_an_existing_hold(self):
+        car = dict(s=146, x=-1.64, v=-20)
+        zones = [(71, 98, -3, 1, 1, 9), (101, 120, -3, 1, 2, 7)]
+        blocked = physics.blocked_intervals(zones, car["x"])
+        self.assertEqual(blocked, [(71, 120, 1, 9)])
+        self.assertTrue(physics.give_way(car, None, blocked, 0))
+        history = physics.traffic_at(car, 1)
+        self.assertTrue(physics.give_way(car, None, [(80, 120, 4, 12)], 4))
+        self.assertEqual(physics.traffic_at(car, 1), history)
+        self.assertEqual(physics.traffic_at(car, 11), (120, 0))
+        self.assertLess(physics.traffic_at(car, 13)[0], 120)
+
     def test_avoidance_uses_snapshot_and_propagates_to_the_follower(self):
         lead = dict(s=38, x=-1.64, v=-26)
         tail = dict(lead, s=70)
@@ -475,8 +540,9 @@ class RoadReactions(unittest.TestCase):
     def test_late_rail_crash_scores_on_the_push_not_the_unattended_bike(self):
         state = engine.initial(242, list("AB"), 1)
         # A recent impact is carrying A towards the right rail near the line.
-        start = dict(A=engine.Bike("A", 6.3, s=1838, v=19, recoil=13.6, brace_until=10),
-                     B=engine.Bike("B", 3.3, s=1816, v=21))
+        line = state["course"]["length"]
+        start = dict(A=engine.Bike("A", 6.3, s=line - 12, v=19, recoil=13.6, brace_until=10),
+                     B=engine.Bike("B", 3.3, s=line - 34, v=21))
         with patch.object(engine, "grid", return_value=start):
             frame, events = engine.run(state, lambda k, g: dict(GO, x=min(6, g["me"]["x"]), gas=0))
         crash = next(e for e in events if e["kind"] == "fall")
@@ -557,7 +623,7 @@ class Tournament(unittest.TestCase):
         self.assertTrue(start["traffic"])
         track = m.frame(1, 1)["state"]["course"]
         for car in track["traffic"]:
-            for field in ("impulses", "brake", "swerve", "horn"):
+            for field in ("impulses", "brake", "swerve", "horn", "waits"):
                 car.pop(field, None)
         self.assertEqual(start, track)
         self.wire.assert_not_called()

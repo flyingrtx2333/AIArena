@@ -8,44 +8,65 @@ from aiarena.matches.strategy_sandbox import ScriptError
 from games.moto import physics, rig
 
 DT = physics.DT
-TIMEOUT = 75
+TIMEOUT = 120
+SPRINT_TIMEOUT = 75
 POINTS = (25, 18, 15, 12, 10, 8, 6, 4)
 SEATS = "ABCDEFGH"
-LENGTHS = (1850, 2110, 2360)
+LENGTHS = (3200, 3600, 4000)
+SPRINT_LENGTHS = (1850, 2110, 2360)
 DRAFT, BOOST, BLOCK, SKID, FALL, HIT = 1, 2, 4, physics.SKID, physics.FALL, physics.HIT
 
 
-def course(seed, stage):
+def course(seed, stage, *, extended=True):
     """A bend is a smooth half-sine curvature pulse, with positive curvature to the right."""
     rng = random.Random(seed * 101 + stage)
     kind = (stage - 1) % len(LENGTHS)
-    length = LENGTHS[kind]
+    length = SPRINT_LENGTHS[kind]
     bends = []
     start, sign = 75, rng.choice([-1, 1])
-    while start < length - 220:
-        span = rng.randrange(125, 192)
-        # Signed total deflection in radians. Every view and the renderer share this geometry.
-        angle = sign * round(rng.uniform(.52, 1.09) + .07 * kind, 3)
-        safe = round(65 - 21 * abs(angle) + .04 * (span - 155))
-        bends.append(dict(start=start, end=start + span, angle=angle, safe=safe))
-        start += span + rng.randrange(45, 145 - 20 * kind)
-        sign = -sign
-    # Store the centre at t=0 and signed velocity. Each lane has one cruising
-    # speed so cars never pass through each other, even in a 75-second replay.
+
+    def sections(limit):
+        nonlocal start, sign
+        while start < limit - 220:
+            span = rng.randrange(125, 192)
+            angle = sign * round(rng.uniform(.52, 1.09) + .07 * kind, 3)
+            safe = round(65 - 21 * abs(angle) + .04 * (span - 155))
+            bends.append(dict(start=start, end=start + span, angle=angle, safe=safe))
+            start += span + rng.randrange(45, 145 - 20 * kind)
+            sign = -sign
+
+    # Preserve the original turns, traffic and sunlight for a given seed.
+    sections(length)
     traffic = []
     s = rng.randrange(96, 126)
-    while s < length + 26 * TIMEOUT + 320:
-        inner = rng.random() < .39
-        traffic.append(dict(s=s, x=-1.64 if inner else -4.84, v=-26 if inner else -20,
-                            model=rng.randrange(3), paint=rng.randrange(8)))
-        s += rng.randrange(99, 216)
-    return dict(kind=kind, length=length, bends=bends, traffic=traffic, sun=rng.randrange(10000))
+
+    def populate(limit):
+        nonlocal s
+        while s < limit + 320:
+            inner = rng.random() < .39
+            traffic.append(dict(s=s, x=-1.64 if inner else -4.84, v=-26 if inner else -20,
+                                model=rng.randrange(3), paint=rng.randrange(8)))
+            s += rng.randrange(99, 216)
+
+    populate(length + 26 * SPRINT_TIMEOUT)
+    sun = rng.randrange(10000)
+    if extended:
+        length = LENGTHS[kind]
+        sections(length)
+        populate(length + 26 * TIMEOUT)
+    track = dict(kind=kind, length=length, bends=bends, traffic=traffic, sun=sun)
+    if extended:
+        track["timeLimit"] = TIMEOUT
+    return track
 
 
-def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True):
+def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True,
+            extended=True):
     riders = {k: dict(points=0, wins=0, time=0, hits=0, alive=True) for k in seats}
     state = dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
-                 course=course(seed, 1), standings=list(seats), scores=[])
+                 course=course(seed, 1, extended=extended), standings=list(seats), scores=[])
+    if extended:
+        state["extended"] = True
     if duels:
         if collisions:
             state["collisions"] = True
@@ -126,6 +147,8 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
                 t=round(tick * DT, 1), length=track["length"],
                 bends=[p for p in track["bends"] if me["s"] <= p["end"] and p["start"] <= me["s"] + 320],
                 traffic=sorted(traffic, key=lambda car: car["s"]), barriers=[])
+    if "timeLimit" in track:
+        view["timeLimit"] = track["timeLimit"]
     if track.get("reactions"):
         view["reactions"] = True
     if "rails" in track:
@@ -320,7 +343,9 @@ def run(state, decide):
 
 def _run(state, decide, solver):
     stage = state["turn"] + 1
-    track = course(state["seed"], stage)
+    extended = bool(state.get("extended"))
+    timeout = TIMEOUT if extended else SPRINT_TIMEOUT
+    track = course(state["seed"], stage, extended=extended)
     bikes = grid(state["seats"], stage)
     samples, events = [pack(bikes)], []
     # Absence of the ledger pins old championships to their original physics and JS input.
@@ -333,7 +358,7 @@ def _run(state, decide, solver):
     rivals = {k: {o: dict(v) for o, v in row.items()} for k, row in state.get("rivals", {}).items()}
     points = {k: row["points"] for k, row in state["riders"].items()}
     recent = []
-    for tick in range(round(TIMEOUT / DT)):
+    for tick in range(round(timeout / DT)):
         active = {k: b for k, b in bikes.items() if b.finish is None and not b.fault}
         if not active:
             break
@@ -375,7 +400,7 @@ def _run(state, decide, solver):
         samples.append(pack(bikes))
 
     def rank(b):
-        return (b.finish is None, b.finish or TIMEOUT, bool(b.fault), -b.s)
+        return (b.finish is None, b.finish or timeout, bool(b.fault), -b.s)
 
     results = []
     total = {k: dict(row) for k, row in state["riders"].items()}
@@ -389,7 +414,7 @@ def _run(state, decide, solver):
         row = total[b.seat]
         row["points"] += points
         row["wins"] += int(place == 1 and bool(b.finish))
-        row["time"] = round(row["time"] + (b.finish or TIMEOUT), 4)
+        row["time"] = round(row["time"] + (b.finish or timeout), 4)
         row["hits"] += b.hits
         results.append(dict(seat=b.seat, place=place, points=points, time=b.finish, hits=b.hits, fault=b.fault))
 
