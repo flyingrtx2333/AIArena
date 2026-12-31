@@ -56,7 +56,6 @@ struct ArmyRoom: View {
   @State private var pickingSeat: String?
   @State private var confirmingSurrender = false
   @State private var confirmingReset = false
-  @State private var turnObservedAt: Date = .now
   @State private var stage = FlagDirector()
   @State private var audio = ReplayAudio()
   @Environment(\.scenePhase) private var scene
@@ -75,10 +74,6 @@ struct ArmyRoom: View {
     return !moving && !waiting && !deploying && state["phase"].text != "deploy"
       && state["result"].text.isEmpty && !room["paused"].flag
       && !active.isEmpty && !seats[active]["human"].flag
-  }
-  private var thinkingStart: TimeInterval {
-    let server = room["thinkingStarted"].double
-    return server > 0 ? server : turnObservedAt.timeIntervalSince1970
   }
   private func deployStatus(for side: String) -> String? {
     let dep = room["deployment"]
@@ -366,9 +361,6 @@ struct ArmyRoom: View {
     }
     .onChange(of: room["stamp"].text, initial: true) { _, _ in
       let frame = room["state"]
-      if frame["turn"].int != stage.after["turn"].int || frame["active"].text != stage.after["active"].text {
-        turnObservedAt = .now
-      }
       stage.receive(frame, seat: seat, animate: scene == .active && !room["paused"].flag)
     }
     .task(id: "\(stage.after["turn"].int)-\(sound)-\(reduce)") {
@@ -470,7 +462,6 @@ struct ArmyRoom: View {
             won: winners.contains(side),
             isThinking: sideThinking,
             isMyTurn: sideMyTurn,
-            thinkingStarted: sideThinking ? thinkingStart : nil,
             deployLabel: deployStatus(for: side),
             quip: latestQuip(for: side), playing: !room["paused"].flag,
             reaction: reaction(for: side), orientation: orientation
@@ -543,6 +534,13 @@ struct ArmyRoom: View {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(Color(rgb: 0xc4d5f2))
         }
+      }
+
+      if keys.contains(where: { !seats[$0]["human"].flag && !seats[$0]["reserved"].flag }) {
+        Label(tr("军长 1.0 走棋 · 所选角色负责聊天", "General 1.0 plays · Selected characters chat"),
+              systemImage: "checkerboard.rectangle")
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(Color(rgb: 0xc4d5f2))
       }
 
       if host && freeSlots > 0 {

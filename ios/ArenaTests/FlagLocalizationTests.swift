@@ -3,6 +3,15 @@ import XCTest
 @testable import AIArena
 
 @MainActor final class FlagLocalizationTests: XCTestCase {
+  func testGeneralOnlyLabelsRecordedPolicyMoves() {
+    XCTAssertEqual(FlagText.policyLabel("军长1.0"), tr("军长 1.0", "General 1.0"))
+    for effort in ["", "local", "medium", "forced"] {
+      XCTAssertNil(FlagText.policyLabel(effort))
+    }
+    let reason = "北军军长1.0 暂不可用，棋局已保留"
+    XCTAssertEqual(FlagText.pause(reason), tr(reason, "North · General 1.0 is unavailable. Your game was saved."))
+  }
+
   func testTileSymbolsAreUniqueAndConsistentWithPrivateNotes() {
     XCTAssertEqual(Set(FlagText.symbols.keys), Set(FlagNote.options))
     XCTAssertEqual(Set(FlagText.symbols.values).count, FlagNote.options.count)

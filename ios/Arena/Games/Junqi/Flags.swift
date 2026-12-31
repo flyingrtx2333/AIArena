@@ -180,6 +180,9 @@ struct FlagsView: View {
             .font(.system(size: 12, weight: .bold, design: .monospaced))
             .foregroundStyle(Color(rgb: 0xc4d5f2))
         }
+        if s.practice {
+          Text(FlagText.general).font(.caption.bold()).foregroundStyle(Color.sand)
+        }
         if isDemo && !s.practice {
           Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand)
         }
@@ -703,7 +706,7 @@ struct FlagsView: View {
             }
             tab = i
           } label: {
-            Text([tr("AI 思考", "AI notes"), tr("布阵解读", "Formation"), gameText("行军记录")][i]).font(
+            Text([tr("战况", "Reports"), tr("布阵解读", "Formation"), gameText("行军记录")][i]).font(
               .system(size: 14, weight: .bold)
             ).frame(
               height: 34
@@ -788,6 +791,9 @@ struct FlagsView: View {
           Text(gameText("暗棋视角")).foregroundStyle(.secondary)
         }
       } else if canRead && !text.isEmpty {
+        if let policy = FlagText.policyLabel(p["report"]["effort"].text) {
+          Text(policy).font(.caption2.bold()).foregroundStyle(Color.sand)
+        }
         ArenaOriginalText(tr(text, text)).lineSpacing(2)
       } else {
         Text(

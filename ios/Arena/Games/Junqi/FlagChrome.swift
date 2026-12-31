@@ -478,7 +478,6 @@ struct FlagRoomCommander: View {
   var won = false
   var isThinking = false
   var isMyTurn = false
-  var thinkingStarted: TimeInterval?
   var deployLabel: String?
   var quip: String?
   var playing = true
@@ -575,8 +574,13 @@ struct FlagRoomCommander: View {
       )
       .scaleEffect(isThinking && glow ? 1.04 : 1.0, anchor: .bottom)
       .overlay(alignment: compact && badge.isEmpty ? .bottom : .top) {
-        if isThinking, let started = thinkingStarted, bubble == nil {
-          ThinkingPulseBadge(startedAt: started, compact: true)
+        if isThinking, bubble == nil {
+          Text(tr("军长行棋中", "General moving"))
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(Color(rgb: 0x3b2608))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Color.sand, in: Capsule())
+            .fixedSize()
             .scaleEffect(compact ? min(1, d / 300) : 1, anchor: .bottom)
             .offset(y: compact ? 0 : -d * 0.018)
         } else if isMyTurn && bubble == nil {
