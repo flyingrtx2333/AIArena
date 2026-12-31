@@ -1,3 +1,4 @@
+import { reserved } from './sites.js'
 import * as T from '/three.module.min.js'
 import { frontage } from './highway.js'
 import { paint, seeded } from './textures.js'
@@ -182,7 +183,7 @@ export function avenueTrees(group, batch, map, trees) {
   batch(group, grove, leaves, trees, true)
 }
 
-export function woodlands(group, track, path, strip, batch, scans, art, rand, stands) {
+export function woodlands(group, track, path, strip, batch, scans, art, rand, stands, sites) {
   const snow = track.world === 'snow',
     end = track.length + 236
   const leaves = foliage(art.canopy.clone())
@@ -239,7 +240,9 @@ export function woodlands(group, track, path, strip, batch, scans, art, rand, st
             x = 14 + hillside() * 22,
             h = 6 + hillside() * 6
           if (frontage(s, d) > 0.07) continue
-          gold.push([place(s, x, d, -0.38), 0.73 * h, h, 0.73 * h, hillside() * PI, '#c8b486'])
+          const yaw = hillside() * PI
+          if (reserved(sites, s, d, 6)) continue
+          gold.push([place(s, x, d, -0.38), 0.73 * h, h, 0.73 * h, yaw, '#c8b486'])
         }
       for (let i = 0; i < 49; i++) {
         const s = start + rand() * 112,
@@ -253,8 +256,10 @@ export function woodlands(group, track, path, strip, batch, scans, art, rand, st
         tint.multiplyScalar(0.69 + rand() * 0.67)
         const yaw = rand() * 6.28,
           tilt = (rand() - 0.5) * 0.079
-        trees[type].push([loc, w, h, w * (0.75 + 0.39 * rand()), yaw, tint, tilt])
+        const depth = w * (0.75 + 0.39 * rand())
         const diameter = h * (0.017 + rand() * 0.016)
+        if (x < 39 && reserved(sites, s, d, 8)) continue
+        trees[type].push([loc, w, h, depth, yaw, tint, tilt])
         trunks.push([loc, diameter, h, diameter, yaw, '#e0d2bd', tilt])
         roots[d === 1 ? 1 : 0].push([s, x, h])
       }
@@ -290,10 +295,10 @@ export function woodlands(group, track, path, strip, batch, scans, art, rand, st
         }
       }
     }
-    for (let i = 0; i < types.length; i++) render(types[i], leaves, trees[i], true, 354)
+    for (let i = 0; i < types.length; i++) render(types[i], leaves, trees[i], true, 293)
     render(grove, distant, groves, false, 422)
     render(aspen, distant, gold, true, 274)
-    render(trunk, barkMat, trunks, true, 354)
+    render(trunk, barkMat, trunks, true, 293)
     render(stone, mineral, rocks, true, 202)
     render(shrub, leaves, thicket, true, 211)
     render(grass, leaves, understory, false, 147)

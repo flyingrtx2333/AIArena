@@ -1,3 +1,4 @@
+import { reserved } from './sites.js'
 import { frontage } from './highway.js'
 import * as T from '/three.module.min.js'
 import { paint, seeded } from './textures.js'
@@ -104,27 +105,52 @@ const verge = (s, x, side) =>
       smoothstep(x, 13, 32) * (1.35 + sin(s * 0.062 + side) * 1.5 + cos(s * 0.09 + x * 0.4))) -
   smoothstep(x, 31, 68) * 42
 
-function bank(group, path, strip, length, side, map, shade) {
+// A wandering crest, steep lee slope and lower secondary ridge.
+function dune(s, x, d) {
+  const crest = 36 + 6 * sin(s * 0.039 + d) + 2 * sin(s * 0.079)
+  const u = (x - crest) / (x < crest ? 16 : 11)
+  const ridge = (9 + 4 * sin(s * 0.032 - d) + 1.3 * cos(s * 0.079)) * Math.exp(-u * u)
+  const back = (13 + 5 * cos(s * 0.05 + d)) * Math.exp(-(((x - 51 + sin(s * 0.102) * 3) / 8) ** 2))
+  return smoothstep(x, 15, 32) * (ridge + back)
+}
+
+function bank(group, path, strip, length, side, map, shade, dunes) {
   const widths = [6.85, 7.1, 8, 9, 11, 13, 15, 17, 20, 23, 27, 31, 37, 45, 56, 68]
+  if (dunes) widths.splice(9, 6, ...Array.from({ length: 20 }, (_, i) => 22 + i * 2))
   if (side === -1) widths.reverse()
-  const lanes = widths.map((x) => [side * x, (s) => verge(s, x, side)])
+  const lanes = widths.map((x) => [side * x, (s) => verge(s, x, side) + (dunes ? dune(s, x, side) : 0)])
   const earth = new T.MeshStandardMaterial({
     map,
     roughness: 0.94,
     aoMap: shade,
-    color: '#f3e1cc',
+    color: dunes ? '#ffe7bd' : '#f3e1cc',
     aoMapIntensity: 0.4,
     vertexColors: true,
   })
+  earth.customProgramCacheKey = () => (dunes ? 'sirocco' : 'canyon')
   earth.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `#include <map_fragment>
+      ${
+        dunes
+          ? `
+        vec2 p=vMapUv;
+        float wind=sin(91.*p.x+31.*p.y+2.8*sin(p.y*8.+p.x*4.));
+        float fine=1.-smoothstep(.002,.022,length(fwidth(p)));
+        float sand=texture2D(map,vMapUv*1.71).g;
+        float crest=smoothstep(1.8,4.2,abs(p.x));
+        vec3 ochre=mix(vec3(.55,.32,.16),vec3(.95,.78,.52),.5+.28*sin(1.33*p.x+p.y*.3));
+        diffuseColor.rgb*=ochre*(.8+.48*sand+wind*.075*fine)*(.68+.32*crest)*texture2D(aoMap,vAoMapUv).r;
+      `
+          : `
       vec3 grit=texture2D(map,vMapUv*3.61).rgb;
       float gravel=texture2D(map,vMapUv*.293).g;
       float weather=smoothstep(.12,.35,gravel);
       diffuseColor.rgb *= (.22+.78*texture2D(aoMap,vAoMapUv).r) *
          mix(vec3(.7,.51,.36),vec3(1.2,1.13,.89),weather)*(.65+grit.g*1.32);
+      `
+      }
       `,
     )
   }
@@ -358,16 +384,21 @@ function bunchGrass() {
   return geometry(verts, uv, index, colors)
 }
 
-function plantBank(path, d, track, shadow, patches) {
+function plantBank(path, d, track, shadow, patches, sites) {
   const random = seeded(track.sun + d)
   const end = track.length + 180
   const add = (key, s, x, w, h, color, depth = w) => {
     if (frontage(s, d) > 0.84) return
+    // Consume the original draw before clearing a lot. A local change must
+    // not relocate the trees, rock faces and their shadows down the course.
+    const angle = random() * PI
+    if (key !== 'grass' && reserved(sites, s, d, 4)) return
+    if (track.world === 'dunes' && (key === 'trees' || x > 15)) return
     const p = path(s, d * x, verge(s, x, d))
     p.slope = 0
     const page = Math.floor((s + 80) / 145)
     patches[page] ??= { trees: [], aloe: [], cacti: [], grass: [] }
-    patches[page][key].push([p, w, h, depth, random() * PI, color])
+    patches[page][key].push([p, w, h, depth, angle, color])
     if (key !== 'grass') shadow(s, x, w * 0.69, w * 0.63, 0.76)
     else shadow(s, x, w * 0.61, w * 0.68, 0.73)
   }
@@ -458,7 +489,8 @@ function thickets(group, atlas, batch, patches) {
   }
 }
 
-export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
+export function canyon(group, path, track, rand, atlas, strip, batch, scans, sites) {
+  const dunes = track.world === 'dunes'
   const [sediment, normal, sand] = scans.map((tex) => tex.clone())
   // Fill the floor below valleys on wide overhead views. A coarse world
   // grid avoids turning the far edges of a tight bend back onto the road.
@@ -527,6 +559,21 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
   rock.addEventListener('dispose', () => normal.dispose())
   const end = track.length + 260
   const patches = []
+  // Keep remote rock faces out of the main, mirror and shadow passes.
+  const sections = []
+  function rocks(geometry, rows, range) {
+    const chunks = new Map()
+    for (const row of rows) {
+      const page = Math.floor(row[0].station / 250)
+      if (!chunks.has(page)) chunks.set(page, [])
+      chunks.get(page).push(row)
+    }
+    for (const chunk of chunks.values()) {
+      const mesh = batch(group, geometry, rock, chunk, true)
+      mesh.computeBoundingSphere()
+      sections.push([mesh, (mesh.boundingSphere.radius + range) ** 2])
+    }
+  }
   const crags = [[], [], [], [], []],
     boulders = []
   for (const d of [-1, 1]) {
@@ -549,8 +596,10 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
           // Limit the end of each ledge on the inside of a tight bend.
           // The smallest legal turn radius is 64 m.
           const offset = width * Math.abs(sin(spin)) + (width * width) / 106
+          if (reserved(sites, a, d, width + 5) || (dunes && j !== 0)) continue
+          p.station = a
           const radius = Math.min(x - 8 - offset, span)
-          crags[variant].push([p, radius, h, width, spin, tint])
+          crags[variant].push([p, radius, dunes ? h * 0.42 : h, width, spin, tint])
           shadow(a, x, radius * 1.35, width * 1.25, 0.77)
         }
       }
@@ -559,14 +608,18 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
         const radius = Math.min(x - 7.5, 0.26 + rand() ** 3 * 3.4)
         const p = path(s, d * x, verge(s, x, d) - radius * 0.15)
         const color = new T.Color('#ffe4d1').multiplyScalar(0.81 + rand() * 0.64)
-        boulders.push([p, radius, radius * (0.45 + rand() * 0.47), radius * 0.84, rand() * PI, color])
+        const height = radius * (0.45 + rand() * 0.47)
+        const spin = rand() * PI
+        if ((x > 11 && reserved(sites, s, d)) || (dunes && x > 15)) continue
+        p.station = s
+        boulders.push([p, radius, height, radius * 0.84, spin, color])
         shadow(s, x, radius * 1.48, radius * 1.43, 0.87)
       }
-      plantBank(path, d, track, shadow, patches)
+      plantBank(path, d, track, shadow, patches, sites)
     })
-    bank(group, path, strip, end, d, sand, shade)
+    bank(group, path, strip, end, d, sand, shade, dunes)
   }
-  crags.forEach((rows, i) => batch(group, outcrop(i), rock, rows, true))
+  crags.forEach((rows, i) => rocks(outcrop(i), rows, 485))
   const pebbles = new T.IcosahedronGeometry(1, 1)
   const point = pebbles.attributes.position
   const tint = []
@@ -581,6 +634,13 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
   }
   pebbles.setAttribute('color', new T.Float32BufferAttribute(tint, 3))
   pebbles.computeVertexNormals()
-  batch(group, pebbles, rock, boulders, true)
+  rocks(pebbles, boulders, 165)
   thickets(group, atlas, batch, patches)
+  const plants = group.userData.cullPlants
+  group.userData.cullPlants = (eye) => {
+    plants(eye)
+    for (const [mesh, range] of sections) {
+      mesh.visible = mesh.boundingSphere.center.distanceToSquared(eye) < range
+    }
+  }
 }
