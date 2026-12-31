@@ -622,10 +622,13 @@ def public_speech(cmd, speak, state, seat, guesses, prior):
     if not text:
         return ""
     compact = re.sub(r"\W+", "", text)
-    if re.search(r"亮旗|敢亮|亮了", compact) and not any(
-        e.get("reveal") and state["turn"] - e["turn"] <= 2 for e in state["log"][:3]
-    ):
-        return ""
+    # A denial applies only to its own mention, e.g. “我没亮旗，你亮了”.
+    if re.search(r"(?<!没)(?<!没有)(?<!未)(?<!不)(?:亮旗|敢亮|亮了)", compact):
+        revealed = any(p.get("revealed") for p in state.get("players", {}).values())
+        if not revealed and not any(
+            e.get("reveal") and state["turn"] - e["turn"] <= 2 for e in state["log"][:3]
+        ):
+            return ""
     if _in_trouble(state, seat) and re.search(
         r"还得是你|现在慌了|看热闹|幸灾乐祸|我看乐了|活该|漂亮啊|干得漂亮", compact
     ):

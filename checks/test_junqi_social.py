@@ -200,7 +200,7 @@ class Reactions(unittest.TestCase):
         self.assertNotIn("还敢来碰", str(data))
         self.assertNotIn("刚才点名对你说", data)
 
-    def test_reveal_guard_includes_this_turn_and_only_two_previous_moves(self):
+    def test_reveal_guard_accepts_recent_events_without_a_persistent_record(self):
         st = g.create(0)
         st["turn"] = 10
         for age in (None, 0, 1, 2, 3):
@@ -212,6 +212,23 @@ class Reactions(unittest.TestCase):
             for text in ("还真敢亮啊", "怎么就亮旗了", "你亮了？"):
                 line = social.public_speech({"speech": text}, str, st, "C", (), [])
                 self.assertEqual(line, text if age in (0, 1, 2) else "")
+
+    def test_reveal_guard_allows_denials_and_persistent_public_flags(self):
+        st = g.create(0)
+        st["turn"] = 117
+
+        def say(text):
+            return social.public_speech({"speech": text}, str, st, "D", (), [])
+
+        for line in ("我还没亮旗呢", "我没有亮旗", "我未亮旗", "谁都不敢亮"):
+            self.assertEqual(say(line), line)
+        for line in ("旗都亮了", "你亮旗了", "我没亮旗，你亮了"):
+            self.assertFalse(say(line))
+        st["players"]["A"]["revealed"] = True
+        for line in ("旗都亮了", "早就亮旗了", "我还没亮旗呢"):
+            self.assertEqual(say(line), line)
+        self.assertFalse(say("亮旗了，旗在左边"))
+        self.assertFalse(say("旗都亮了，去52"))
 
     def test_second_speaker_hears_first_without_sampled_cues(self):
         st, _ = g.step(scenario({1: "B排长"}), {"A": (0, 1)})

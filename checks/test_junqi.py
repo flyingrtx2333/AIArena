@@ -214,6 +214,7 @@ class Deployment(unittest.TestCase):
                 self.assertEqual(len(row["mind"]), 2)
                 g.validate(row["pieces"])
 
+    @patch.object(ai.connections, "game_options", lambda: {})
     def test_budget_retry_keeps_ready_seats_without_repeating_board_or_thought(self):
         model = "flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1214"
         models = dict.fromkeys(g.SEATS, "local")
@@ -308,6 +309,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(rows["D"]["action"]["pieces"], deployment.parse(deployment.OPENINGS["中央突击"][0]))
         self.assertFalse(any(row["failed"] for row in rows.values()))
 
+    @patch.object(ai.connections, "game_options", lambda: {})
     def test_pending_legacy_match_revalidates_only_the_same_model_and_seat(self):
         with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
             from games.junqi.runner import JunqiManager
@@ -327,7 +329,7 @@ class Deployment(unittest.TestCase):
                     "model": models[s], "thought": "", "seconds": 1, "response": text,
                     "failed": ("ValueError" if text else "EmptyReply") + " · 布阵未完成",
                 })
-        with patch("aiarena.models.connections.settings", return_value={"mode": "auto"}):
+        with patch("aiarena.models.connections.settings", return_value=ai.connections.options()):
             info = manager.status_payload()["deployment"]
         self.assertEqual(info, {"ready": list("ABC"), "failed": ["D"]})
         self.assertNotIn("pending", manager.frame(mid, 0)["state"])
