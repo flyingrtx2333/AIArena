@@ -249,11 +249,26 @@ def hidden(view, pieces):
 
 
 def public_position(view, seat, names):
-    """Only public eliminations, revealed flags and turn order. Never infer an HQ."""
+    """Rebuild persistent public facts from the board, never infer an HQ."""
     live = [s for s in g.SEATS if view["players"][s]["alive"]]
     data = {}
     if out := [names[s] for s in g.SEATS if s not in live]:
         data["已出局"] = out
+    board = view["board"]
+    flags = {s: i for i in sorted(g.HQ) if (s := home(i)) in live
+             and view["players"][s].get("revealed") and board[i] == s + "旗"}
+    if flags:
+        data["已亮旗"] = [names[s] for s in flags]
+        if open_gates := [names[s] for s, i in flags.items() if not board[i - 5]]:
+            data["已亮旗正前一格为空"] = open_gates
+    occupied = []
+    for i in sorted(g.CAMPS):
+        side, intruder = home(i), board[i][:1]
+        if side in live and side in g.team(seat) and intruder and intruder not in g.team(seat):
+            camp = "旗上营" if flags.get(side) == i + 10 else "行营"
+            occupied.append(f"{names[intruder]}占着{names[side]}的{camp}")
+    if occupied:
+        data["敌子仍在我方营内"] = occupied
     active = view.get("active")
     if view.get("result") or active not in live:
         return data
@@ -262,39 +277,33 @@ def public_position(view, seat, names):
         (ours, len(live) - ours), "二对二"
     )
     order = live[live.index(active):] + live[:live.index(active)]
-    board = view["board"]
     threats = []
-    for defender in live:
-        if not view["players"][defender].get("revealed"):
-            continue
-        for flag in sorted(g.HQ):
-            if board[flag] != defender + "旗":
+    for defender, flag in flags.items():
+        # A foreign piece beside this HQ necessarily travelled here.
+        # All mobile ranks can take a flag along this one road.
+        attackers = {board[i][:1] for i in g.ROAD[flag] if i not in g.HQ}
+        for index, side in enumerate(order):
+            if view["turn"] + index >= view["max_turns"]:
+                break
+            if side not in attackers or side in g.team(defender):
                 continue
-            # A foreign piece beside this HQ necessarily travelled here.
-            # All mobile ranks can take a flag along this one road.
-            attackers = {board[i][:1] for i in g.ROAD[flag] if i not in g.HQ}
-            for index, side in enumerate(order):
-                if view["turn"] + index >= view["max_turns"]:
-                    break
-                if side not in attackers or side in g.team(defender):
+            before = [names[s] for s in order[:index] if s in g.team(defender)]
+            timing = "此前" + "、".join(before) + "可行动" if before else "此前守方全队无行动机会"
+            end = "，夺下即胜" if sum(s in g.team(defender) for s in live) == 1 else ""
+            when = "若盘面不变轮到时" if index else "本手"
+            threats.append(f"{names[side]}{when}可夺{names[defender]}已亮的旗，{timing}{end}")
+            if not before and seat in live:
+                if defender == seat:
+                    role = "危险的是我自己的旗，对手出手前我方已不能再动"
+                elif defender in g.team(seat):
+                    role = "危险的是队友的旗，对手出手前我方已不能再动"
+                elif side == seat:
+                    role = "我有机会夺旗，对方来不及再动"
+                elif side in g.team(seat):
+                    role = "队友有机会夺旗，对方来不及再动"
+                else:
                     continue
-                before = [names[s] for s in order[:index] if s in g.team(defender)]
-                timing = "此前" + "、".join(before) + "可行动" if before else "此前守方全队无行动机会"
-                end = "，夺下即胜" if sum(s in g.team(defender) for s in live) == 1 else ""
-                when = "若盘面不变轮到时" if index else "本手"
-                threats.append(f"{names[side]}{when}可夺{names[defender]}已亮的旗，{timing}{end}")
-                if not before and seat in live:
-                    if defender == seat:
-                        role = "危险的是我自己的旗，对手出手前我方已不能再动"
-                    elif defender in g.team(seat):
-                        role = "危险的是队友的旗，对手出手前我方已不能再动"
-                    elif side == seat:
-                        role = "我有机会夺旗，对方来不及再动"
-                    elif side in g.team(seat):
-                        role = "队友有机会夺旗，对方来不及再动"
-                    else:
-                        continue
-                    data.setdefault("我的处境", []).append(role)
+                data.setdefault("我的处境", []).append(role)
     if threats:
         data["公开夺旗机会"] = threats
     return data

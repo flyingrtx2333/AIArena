@@ -300,16 +300,10 @@ def _loss_hint(data, state, seat, event):
     loss = next((rank for t, rank in reversed(losses) if t == event["turn"]), None)
     if not loss:
         return
-    dst = event["path"][-1]
-    # The role follows the public location. A label exclusive to mines would
-    # reveal the exact rank even without ever spelling it out.
-    home_guard = seat == event["enemy"] and dst // 30 == g.SEATS.index(seat) and dst % 30 >= 20
     if loss in ("司令", "军长", "师长"):
         weight = "头号大子"
     elif loss in ("旅长", "团长", "炸弹"):
         weight = "中坚主力"
-    elif home_guard:
-        weight = "守门子"
     else:
         weight = "普通棋子"
     data["本步我的损失分量"] = weight
@@ -324,7 +318,12 @@ def fact(event, names, seat):
     if outcome == "攻克":
         text = persona.public_combat(event, names) or f"{a}吃掉{b}一子"
     elif outcome == "失利":
-        text = f"{a}进攻{b}失败，{a}损失一子，{b}守子存活"
+        dst = event["path"][-1]
+        side = facts.home(dst)
+        if side and side in g.team(actor) and any(dst in g.ROAD[h] for h in g.HQ):
+            text = f"{a}反击失败，{a}损失一子，{b}的棋子仍在{names[side]}本部门口"
+        else:
+            text = f"{a}进攻{b}失败，{a}损失一子，{b}守子存活"
     elif outcome == "同归于尽":
         text = persona.public_combat(event, names) or f"{a}和{b}互换，各损失一子"
     elif outcome == "夺旗":
@@ -476,7 +475,13 @@ def context(state, seat, models, lines, names, *, recent=None):
         known = state["players"][side]["revealed"] or any(
             r[3] in g.HQ and r[4] == side for r in state["_journal"][:-1]
         )
-        data["判定"] = "真旗已公开" if known else "尚未试旗，不知道这处是真是假"
+        if known:
+            data["判定"] = "真旗已公开"
+        elif side == seat:
+            # Identical for either HQ. Even the speaker's private flag stays out of chat.
+            data["判定"] = "对手已到你本部门口，你还没亮旗，别透露真假"
+        else:
+            data["判定"] = "尚未试旗，不知道这处是真是假"
         for prior in state["log"][1:5]:
             if (
                 prior["enemy"] == actor
@@ -524,7 +529,7 @@ def context(state, seat, models, lines, names, *, recent=None):
             )
     if not breach and prev and prev["enemy"] and not now.get("hq") and "连胜那颗" not in data:
         data["前因"] = fact(prev, raw_names, seat)
-        data["关系"] = "同一枚守子刚出手" if prev["seat"] == enemy else "同一枚进攻子"
+        data["关系"] = "被攻击的这枚刚出过手" if prev["seat"] == enemy else "同一枚进攻子"
     if now["outcome"] == "夺旗" or state["result"]:
         data.pop("前因", None)
         data.pop("关系", None)

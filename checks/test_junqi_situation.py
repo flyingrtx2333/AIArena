@@ -242,3 +242,50 @@ class Situation(unittest.TestCase):
         ):
             with self.assertRaises(Rejected):
                 decide(bad)
+
+
+class PersistentPosition(unittest.TestCase):
+    def test_enemy_camp_and_open_gate_survive_the_recent_log(self):
+        state = scenario({46: "A军长", 51: "", 48: "C工兵"})
+        state.update(active="B", turn=44, log=[])
+        state["players"]["A"]["revealed"] = True
+        state["players"]["B"]["revealed"] = True
+        for seat in ("B", "D"):
+            info = facts.public_position(g.view(state, None), seat, g.NAMES)
+            self.assertEqual(info["已亮旗"], ["南", "西"])
+            self.assertIn("西", info["已亮旗正前一格为空"])
+            self.assertEqual(info["敌子仍在我方营内"], ["南占着西的旗上营", "北占着西的行营"])
+        self.assertNotIn("敌子仍在我方营内", facts.public_position(g.view(state, None), "C", g.NAMES))
+        pos = Board(memory.project(state, "B", LINEUP["B"]))
+        moves = player.move_event(pos, pos.menu(), [])
+        self.assertIn("旗上营", str(moves["敌子仍在我方营内"]))
+        state["board"][51] = "B连长"
+        state["board"][46] = state["board"][48] = ""
+        info = facts.public_position(g.view(state, None), "B", g.NAMES)
+        self.assertNotIn("西", info.get("已亮旗正前一格为空", ()))
+        self.assertNotIn("敌子仍在我方营内", info)
+
+    def test_swapping_hidden_hqs_changes_no_public_view_or_chat(self):
+        contexts = []
+        for left, right in (("B旗", "B排长"), ("B排长", "B旗")):
+            state, _ = g.step(scenario({50: "A军长", 46: "C排长", 56: left, 58: right}),
+                              {"A": (50, 51)})
+            data = {s: social.context(state, s, LINEUP, [], g.NAMES)[0] for s in g.SEATS}
+            self.assertNotIn("不知道", data["B"]["判定"])
+            self.assertIn("你还没亮旗", data["B"]["判定"])
+            for seat in ("A", "C", "D"):
+                self.assertIn("不知道", data[seat]["判定"])
+            self.assertNotIn("旗上营", str(data))
+            self.assertNotIn("已亮旗正前一格为空", str(data))
+            contexts.append(data)
+        self.assertEqual(*contexts)
+
+    def test_failed_counterattack_is_not_defending_the_intruder(self):
+        state, _ = g.step(scenario({50: "A军长", 52: "B连长"}), {"A": (50, 51)})
+        state, _ = g.step(state, {"B": (52, 51)})
+        data = social.context(state, "B", LINEUP, [], g.NAMES)[0]
+        self.assertIn("你反击失败", data["本步结果"])
+        self.assertIn("对手南的棋子仍在你本部门口", data["本步结果"])
+        self.assertNotIn("守子存活", str(data))
+        self.assertNotIn("守门子", str(data))
+        self.assertEqual(data["本步我的损失分量"], "普通棋子")

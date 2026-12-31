@@ -377,7 +377,7 @@ class Reactions(unittest.TestCase):
             self.assertNotIn("本步我的损失分量", data)
         st, _ = g.step(scenario({50: "A工兵", 51: "B地雷"}), {"A": (50, 51)})
         data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
-        self.assertEqual(data["本步我的损失分量"], "守门子")
+        self.assertEqual(data["本步我的损失分量"], "普通棋子")
         self.assertNotRegex(str(data), "工兵|地雷")
 
     def test_bomb_speech_keeps_the_other_public_guards(self):
