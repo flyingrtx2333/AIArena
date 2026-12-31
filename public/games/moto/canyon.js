@@ -1,3 +1,4 @@
+import { frontage } from './highway.js'
 import * as T from '/three.module.min.js'
 import { paint, seeded } from './textures.js'
 
@@ -37,7 +38,7 @@ function outcrop(variant) {
     uv = [],
     index = [],
     colors = []
-  const count = 20
+  const count = 37
   const layers = [
     [-0.31, 1, 0.3],
     [0.05, 0.96, 0.74],
@@ -52,11 +53,11 @@ function outcrop(variant) {
   ]
   const blocks = Array.from({ length: count }, (_, i) => {
     const a = (i * 2 * PI) / count
-    const radius = 0.83 + random() * 0.17
+    const radius = 0.84 + random() * 0.16 - 0.09 * Math.pow(sin(a * 5 + variant), 8)
     return [
       Math.sign(cos(a)) * Math.pow(Math.abs(cos(a)), 0.71) * radius,
       Math.sign(sin(a)) * Math.pow(Math.abs(sin(a)), 0.71) * radius,
-      sin(3 * a) * 0.03 + random() * 0.065,
+      sin(3 * a) * 0.045 + random() * 0.053 + (variant === 1 ? 0.14 * sin(a * 4) : 0),
       radius,
     ]
   })
@@ -64,10 +65,11 @@ function outcrop(variant) {
     const offset = verts.length / 3
     for (let i = 0; i <= count; i++) {
       const [x, z, dy, joint] = blocks[i % count]
-      const r = edge * (1 + (random() - 0.5) * 0.095)
-      const y = elevation + (dy - 0.04) * edge + 0.095 * x * r + sin(j * 2) * 0.008
+      const profile = [0.04, 0.33, 0.15, 0.52, 0.26][variant]
+      const r = edge * (1 - profile * elevation) * (1 + (random() - 0.5) * 0.099)
+      const y = elevation + (dy - 0.04) * edge + (0.07 + 0.11 * variant) * x * r + sin(j * 2) * 0.008
       verts.push(x * r, y, z * r)
-      const k = ao * (0.94 + (joint - 0.9) * 1.5)
+      const k = ao * (0.86 + (joint - 0.9) * 2.88)
       colors.push(k, k, k)
       uv.push((i * 4) / count + sin(j * 0.08) * 0.12, (y - 0.11 * x * r) * 1.36)
       if (j && i) {
@@ -82,7 +84,7 @@ function outcrop(variant) {
   // Give mesa caps their own planar projection. Projecting the bedding
   // across the cap stretches the cliff scan into radial streaks overhead.
   const cap = verts.length / 3
-  verts.push(0, 1.015, 0)
+  verts.push(0, 1.026, 0)
   uv.push(0.5, 0.5)
   colors.push(1, 1, 1)
   for (let i = 0; i <= count; i++) {
@@ -97,8 +99,9 @@ function outcrop(variant) {
 
 const verge = (s, x, side) =>
   -0.09 +
-  smoothstep(x, 7.2, 18) * (0.7 + sin(s * 0.12 + x * 0.33) * 0.62 + 0.44 * sin(s * 0.28 - x * side)) +
-  smoothstep(x, 13, 32) * (1.35 + sin(s * 0.062 + side) * 1.5 + cos(s * 0.09 + x * 0.4)) -
+  (1 - frontage(s, side)) *
+    (smoothstep(x, 7.2, 18) * (0.7 + sin(s * 0.12 + x * 0.33) * 0.62 + 0.44 * sin(s * 0.28 - x * side)) +
+      smoothstep(x, 13, 32) * (1.35 + sin(s * 0.062 + side) * 1.5 + cos(s * 0.09 + x * 0.4))) -
   smoothstep(x, 31, 68) * 42
 
 function bank(group, path, strip, length, side, map, shade) {
@@ -117,7 +120,12 @@ function bank(group, path, strip, length, side, map, shade) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `#include <map_fragment>
-      diffuseColor.rgb *= .32+.68*texture2D(aoMap,vAoMapUv).r;`,
+      vec3 grit=texture2D(map,vMapUv*3.61).rgb;
+      float gravel=texture2D(map,vMapUv*.293).g;
+      float weather=smoothstep(.12,.35,gravel);
+      diffuseColor.rgb *= (.22+.78*texture2D(aoMap,vAoMapUv).r) *
+         mix(vec3(.7,.51,.36),vec3(1.2,1.13,.89),weather)*(.65+grit.g*1.32);
+      `,
     )
   }
   earth.addEventListener('dispose', () => shade.dispose())
@@ -217,36 +225,104 @@ function saguaro() {
   return geometry(verts, uv, index, colors)
 }
 
-// The acacia crown and the agaves have fixed, curved intersecting lobes.
-// Their silhouettes and shadows are independent of the spectator's camera.
-function brush(tree) {
-  const [x, y, w, h] = tree ? [5, 91, 730, 527] : [10, 706, 588, 461]
+// A crooked trunk splits into limbs of unequal reach. Foliage clusters
+// share a branch tip, with alternating pitches to close gaps from above.
+function mesquite() {
+  const random = seeded(932)
+  const positions = [],
+    uv = [],
+    indices = [],
+    colors = []
+  const V = (x, y, z) => new T.Vector3(x, y, z)
+  const dot = (p, u, v, k) => {
+    positions.push(...p.toArray())
+    uv.push(u / 1254, 1 - v / 1254)
+    colors.push(k, k, k)
+  }
+  function limb(a, b, r, tip) {
+    const axis = b.clone().sub(a).normalize()
+    const e = V(1, 0, 0).cross(axis).normalize(),
+      f = axis.clone().cross(e)
+    const first = positions.length / 3
+    for (let i = 0; i <= 7; i++) {
+      const angle = (i * PI * 2) / 7
+      const radial = e.clone().multiplyScalar(cos(angle)).addScaledVector(f, sin(angle))
+      for (const end of [0, 1]) {
+        const p = (end ? b : a).clone().addScaledVector(radial, end ? tip : r)
+        dot(p, 345 + 23 * sin(angle), 593 - end * 64, 0.49 + 0.46 * end)
+      }
+      const j = first + i * 2
+      if (i) indices.push(j - 2, j, j + 1, j - 2, j + 1, j - 1)
+    }
+  }
+  function leaves(o, azimuth, r) {
+    for (let j = 0; j < 4; j++) {
+      const a = azimuth + j * 2.41,
+        tilt = (j % 2 ? 1.1 : 0.23) + random() * 0.31
+      const horizontal = V(cos(a), 0, sin(a)),
+        vertical = V(-sin(a) * sin(tilt), cos(tilt), cos(a) * sin(tilt))
+      const stem = o.clone().addScaledVector(vertical, -0.16 * r)
+      const first = positions.length / 3
+      const width = r * (0.76 + 0.36 * random())
+      for (let row = 0; row <= 2; row++) {
+        for (let col = 0; col <= 2; col++) {
+          const pos = stem
+            .clone()
+            .addScaledVector(horizontal, (col - 1) * width)
+            .addScaledVector(vertical, row * r * 0.67)
+          pos.y -= (col - 1) ** 2 * r * 0.16
+          dot(
+            pos,
+            j % 2 ? 748 - col * 370 : 5 + col * 370,
+            520 - row * 219,
+            (0.51 + 0.32 * row) * (0.9 + random() * 0.22),
+          )
+          const i = first + row * 3 + col
+          if (row && col) indices.push(i - 4, i - 3, i, i - 4, i, i - 1)
+        }
+      }
+    }
+  }
+  const base = V(-0.027, -0.14, 0.013),
+    joint = V(0, 0.19, 0)
+  limb(base, joint, 0.039, 0.024)
+  for (let i = 0; i < 7; i++) {
+    const angle = i * 2.4,
+      extent = i === 6 ? 0.057 : 0.22 + random() * 0.16
+    const end = V(cos(angle) * extent, 0.46 + random() * 0.21 + 0.22 * (i === 6), sin(angle) * extent)
+    const fork = joint.clone().lerp(end, 0.47)
+    fork.y += 0.052 * random()
+    limb(joint, fork, 0.018, 0.011)
+    limb(fork, end, 0.011, 0.004)
+    leaves(end, angle, 0.184 + random() * 0.069)
+    const second = fork
+      .clone()
+      .add(V(cos(angle + 0.86) * 0.148, 0.13 + 0.14 * random(), sin(angle + 0.86) * 0.148))
+    limb(fork, second, 0.008, 0.002)
+    leaves(second, angle + 1, 0.119 + random() * 0.055)
+  }
+  return geometry(positions, uv, indices, colors)
+}
+
+function agave() {
   const verts = [],
     uv = [],
     index = [],
     colors = []
-  for (let axis = 0; axis < 3; axis++) {
-    for (let j = 0; j <= 2; j++) {
-      for (let i = 0; i <= 4; i++) {
-        const u = i / 4,
-          v = j / 2
-        const a = (axis * PI) / 2 + (u - 0.5) * 0.45
-        const k = verts.length / 3
-        const r = (u - 0.5) * (1 + v * 0.1)
-        // An arched upper canopy covers both lobes from above.
-        const crown = axis === 2
-        if (crown) {
-          const rise = 0.88 - (r * r + (v - 0.5) ** 2) * 1.27
-          verts.push(-r * 0.85, rise, (v - 0.5) * 0.78)
-        } else verts.push(cos(a) * r, v - 0.093, sin(a) * r)
-        const mirrored = axis ? 1 - u : u
-        const t = crown && tree ? 0.36 + 0.64 * v : v
-        uv.push((x + mirrored * w) / 1254, 1 - (y + (1 - t) * h) / 1254)
-        const c = crown ? 0.93 : 0.5 + v * 0.5
-        colors.push(c, c, c)
-        if (i && j) index.push(k - 6, k - 5, k, k - 6, k, k - 1)
+  for (let i = 0; i < 5; i++) {
+    const angle = (i * PI) / 5
+    for (let j = 0; j < 3; j++)
+      for (let k = 0; k < 5; k++) {
+        const r = (k - 2) * 0.25
+        const y = j * 0.5 - 0.085
+        const a = angle + y * 0.32
+        const n = verts.length / 3
+        verts.push(cos(a) * r, y, sin(a) * r)
+        uv.push((10 + k * 147) / 1254, 1 - (1167 - j * 230) / 1254)
+        const light = 0.44 + j * 0.33
+        colors.push(light, light, light)
+        if (j && k) index.push(n - 6, n - 5, n, n - 6, n, n - 1)
       }
-    }
   }
   return geometry(verts, uv, index, colors)
 }
@@ -282,6 +358,7 @@ function plantBank(path, d, track, shadow, patches) {
   const random = seeded(track.sun + d)
   const end = track.length + 180
   const add = (key, s, x, w, h, color, depth = w) => {
+    if (frontage(s, d) > 0.84) return
     const p = path(s, d * x, verge(s, x, d))
     p.slope = 0
     const page = Math.floor((s + 80) / 145)
@@ -291,10 +368,10 @@ function plantBank(path, d, track, shadow, patches) {
     else shadow(s, x, w * 0.61, w * 0.68, 0.73)
   }
   for (let s = -52; s < end; s += 6 + random() * 8) {
-    const w = 3.8 + random() * 5.8,
-      x = 11 + random() * 14
+    const w = 4.2 + random() * 7.9,
+      x = 10 + random() * 14
     if (sin(s * 0.036 + d) > 0.29 || random() < 0.32)
-      add('trees', s, x, w, w * (0.59 + random() * 0.23), random() < 0.5 ? '#ddddb5' : '#bcd9b7')
+      add('trees', s, x, w, w * (0.61 + random() * 0.35), random() < 0.5 ? '#ddddb5' : '#bcd9b7')
     else if (random() > 0.15) {
       const size = 2 + random() * 3
       add(
@@ -338,17 +415,17 @@ function thickets(group, atlas, batch, patches) {
   const leaves = new T.MeshLambertMaterial({
     map: atlas,
     emissiveMap: atlas,
-    emissive: 0x959595,
-    color: 0xc7c7c7,
+    emissive: 0x636661,
+    color: 0xcad4bb,
     vertexColors: true,
     side: T.DoubleSide,
-    alphaTest: 0.42,
+    alphaTest: 0.55,
   })
   const stem = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.83 })
   const straw = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
   const blades = bunchGrass(),
-    trees = brush(true),
-    aloe = brush(false),
+    trees = mesquite(),
+    aloe = agave(),
     cacti = saguaro()
   const sections = patches.map((rows) => {
     const normal = [
@@ -394,14 +471,51 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
   const rock = new T.MeshStandardMaterial({
     map: sediment,
     normalMap: normal,
-    normalScale: new T.Vector2(1.22, 1.22),
+    normalScale: new T.Vector2(0.85, 0.85),
     vertexColors: true,
     roughness: 0.93,
   })
+  rock.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'varying vec3 bed;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+      bed=(instanceMatrix*vec4(position,1.)).xyz;`,
+      )
+    shader.fragmentShader =
+      'varying vec3 bed;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `
+      // Metre-scaled detail runs across the breaks between ledges. The
+      // coarse scan remains in bedding UVs so adjacent faces keep their grain.
+      vec3 base=texture2D(map,vMapUv).rgb;
+      float h=bed.y-.083*bed.x+.048*bed.z+.18*sin(dot(bed.xz,vec2(.28,.13)));
+      vec2 q=vec2(bed.x*.193+bed.z*.161,h*.22);
+      vec3 detail=texture2D(map,q).rgb;
+      float streak=texture2D(map,vec2(q.x*.105,h*.137)).g;
+      float line=.72+.28*smoothstep(.02,.15,abs(fract(h*.43)-.47));
+      float cap=smoothstep(.05,.27,streak);
+      vec3 stain=mix(vec3(.69,.52,.44),vec3(1.26,1.18,1.05),cap);
+      diffuseColor.rgb*=sqrt(max(base*detail,vec3(.0001)))*stain*line;
+    `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+      vec3 layer=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
+      vec3 cracks=texture2D(normalMap,q).xyz*2.-1.;
+      layer.xy=clamp(layer.xy*.62+cracks.xy*.45,vec2(-.73),vec2(.73));
+      normal=normalize(tbn*normalize(vec3(layer.xy,max(.67,layer.z))));
+    `,
+        )
+  }
   rock.addEventListener('dispose', () => normal.dispose())
   const end = track.length + 260
   const patches = []
-  const crags = [[], [], []],
+  const crags = [[], [], [], [], []],
     boulders = []
   for (const d of [-1, 1]) {
     const shade = occlusion(end, (shadow) => {
@@ -411,14 +525,14 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
         const depth = 11 + rand() * 14
         for (let j = -3; j < 4; j++) {
           const a = s + j * depth * (0.36 + rand() * 0.31)
-          const x = center + rand() * 8 - 6
-          const h = height * (1 - Math.abs(j) * 0.19) * (0.65 + rand() * 0.66)
+          const x = center + rand() * 8 - 6 + 16 * frontage(a, d)
+          const h = height * (1 - Math.abs(j) * 0.187) * (0.58 + rand() * 0.85)
           const span = h * 0.35 + 5 + rand() * 9
           const width = depth * (0.55 + rand() * 0.34)
           const tint = new T.Color('#ffd5bc').multiplyScalar(0.72 + rand() * 0.56)
           const p = path(a, d * x, 0)
           p.slope = 0
-          const variant = Math.floor(rand() * 3)
+          const variant = Math.floor(rand() * crags.length)
           const spin = rand() * 0.36 - 0.18
           // Limit the end of each ledge on the inside of a tight bend.
           // The smallest legal turn radius is 64 m.
@@ -429,7 +543,7 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
         }
       }
       for (let s = -60; s < end; s += 1.7 + rand() * 3.3) {
-        const x = 8.3 + rand() * 10
+        const x = 8.3 + rand() * 10 + 18 * frontage(s, d)
         const radius = Math.min(x - 7.5, 0.26 + rand() ** 3 * 3.4)
         const p = path(s, d * x, verge(s, x, d) - radius * 0.15)
         const color = new T.Color('#ffe4d1').multiplyScalar(0.81 + rand() * 0.64)
@@ -441,14 +555,17 @@ export function canyon(group, path, track, rand, atlas, strip, batch, scans) {
     bank(group, path, strip, end, d, sand, shade)
   }
   crags.forEach((rows, i) => batch(group, outcrop(i), rock, rows, true))
-  const pebbles = new T.DodecahedronGeometry(1, 0)
+  const pebbles = new T.IcosahedronGeometry(1, 1)
   const point = pebbles.attributes.position
   const tint = []
   for (let i = 0; i < point.count; i++) {
     const y = point.getY(i)
     const k = 0.55 + 0.45 * y
     tint.push(k, k, k)
-    point.setY(i, y + sin(7 * point.getX(i)) * 0.16)
+    const x = point.getX(i),
+      z = point.getZ(i)
+    const k2 = 0.95 + 0.12 * sin(x * 11 + z * 4) * cos(y * 7)
+    point.setXYZ(i, x * k2, (y + sin(7 * x + 3 * z) * 0.19) * k2, z * k2)
   }
   pebbles.setAttribute('color', new T.Float32BufferAttribute(tint, 3))
   pebbles.computeVertexNormals()

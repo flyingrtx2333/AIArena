@@ -25,6 +25,11 @@ class MotoManager(ArcadeManager):
     def __init__(self, path=None):
         super().__init__(path or database_path("moto"), game="moto")
         self.cups = Championships(self)
+        # Only the built-in exhibition follows engine updates. Never resimulate
+        # or rewrite a player's completed race or an unfinished championship.
+        for (mid,) in self.db.execute("""SELECT id FROM matches
+                WHERE json_extract(config,'$.demo')=1 AND json_extract(config,'$.traffic') IS NULL""").fetchall():
+            self._load_exhibition(mid)
         with self.db:
             if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
                 self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
@@ -41,9 +46,15 @@ class MotoManager(ArcadeManager):
     def initial_match(self):
         # Frozen offline race. Opening the lobby never starts a sandbox or a model.
         mid = self.create(self.default_seed, self.default_models(), demo=True)
+        self._load_exhibition(mid)
+
+    def _load_exhibition(self, mid):
         state, events = json.loads(gzip.decompress((policies.HERE / "exhibition.json.gz").read_bytes()))
+        start = engine.initial(state["seed"], state["seats"], state["max_turns"])
         with self.db:
-            self.db.execute("INSERT INTO frames(match_id,turn,state,events) VALUES(?,1,?,?)",
+            self.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0", (json.dumps(start), mid))
+            self.db.execute("UPDATE matches SET config=json_set(config,'$.traffic',1) WHERE id=?", (mid,))
+            self.db.execute("INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,1,?,?)",
                             (mid, json.dumps(state), json.dumps(events)))
             self.db.execute("UPDATE matches SET latest=1,winner=?,result=? WHERE id=?",
                             (state["winner"], state["result"], mid))
@@ -70,7 +81,7 @@ class MotoManager(ArcadeManager):
             except BadStrategy as exc:
                 raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
         mid = super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
-                             rounds=stages, budget=strategy.common_budget("moto", models))
+                             rounds=stages, traffic=True, budget=strategy.common_budget("moto", models))
         if cup_name is not None:
             with self.db:
                 self.db.execute("INSERT INTO moto_cups(match_id,name) VALUES(?,?)", (mid, cup_name))

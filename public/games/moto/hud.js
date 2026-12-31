@@ -17,13 +17,14 @@ const labels = {
   kick: tr('踢中', 'kicked'),
   block: tr('格挡', 'blocked'),
   fall: tr('倒地', 'fell'),
+  traffic: tr('碰撞来车', 'hit oncoming traffic'),
   barrier: tr('撞路障', 'hit a barrier'),
   rail: tr('擦碰护栏', 'hit the rail'),
   finish: tr('冲线', 'finished'),
   fault: tr('策略异常 · 退赛', 'script error · retired'),
 }
 
-function mapTrace(path, riders, follow, course) {
+function mapTrace(path, riders, follow, course, t) {
   const c = $('map').getContext('2d')
   c.clearRect(0, 0, 450, 364)
   const p = riders[follow],
@@ -61,7 +62,16 @@ function mapTrace(path, riders, follow, course) {
     c.strokeStyle = color
     c.stroke()
   }
-  for (const b of course.barriers) {
+  for (const car of course.traffic || []) {
+    const s = car.s + t * car.v
+    if (s < p[0] - 55 || s > p[0] + 168 || s > course.length) continue
+    const [x, y] = coords(path(s, car.x - 2).pos)
+    c.fillStyle = '#b2270e'
+    c.fillRect(x - 4, y - 7, 8, 14)
+    c.fillStyle = '#fff8df'
+    c.fillRect(x - 4, y + 4, 8, 3)
+  }
+  for (const b of course.barriers || []) {
     if (Math.abs(b.s - p[0]) > 180) continue
     const [x, y] = coords(path(b.s, b.x).pos)
     c.fillStyle = '#ff4712'
@@ -217,7 +227,7 @@ export function hud(app, events, path) {
       $('events').replaceChildren(...recent.map(message))
       lastEvents = key
     }
-    mapTrace(path, riders, f, course)
+    mapTrace(path, riders, f, course, t)
   }
 }
 

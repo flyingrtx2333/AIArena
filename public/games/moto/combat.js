@@ -22,7 +22,8 @@ export function combat({ samples, dt, seats, course }, events, path) {
   const startTime = (step) => (gridKick ? step * dt + opening * clamp((4 - step) / 3, 0, 1) : step * dt)
   // Compress a wide starting grid only for the initial clash, then
   // converge on the recorded positions during the launch.
-  const gridWidth = Math.max(...samples[0].map((r) => abs(r[1])))
+  const center = course?.traffic ? 3.2 : 0
+  const gridWidth = Math.max(...samples[0].map((r) => abs(r[1] - center)))
   const gridScale = gridKick ? Math.min(1, (0.73 * (seats.length - 1)) / gridWidth) : 1
   for (const event of events || []) {
     const { seat, other, kind, t } = event
@@ -32,6 +33,9 @@ export function combat({ samples, dt, seats, course }, events, path) {
       // A block is logged against the defender. A hit is logged against the kicker.
       const attacker = kind === 'kick' ? to : seats.indexOf(other)
       contacts.set(step * seats.length + attacker, { kind, to: kind === 'kick' ? seats.indexOf(other) : to })
+    } else if (kind === 'traffic') {
+      const point = path(event.s + 0.82, event.x, 0.59).pos
+      hits.push({ kind, t: event.contact, point, from: to, to, side: event.side, power: 1.48 })
     } else if (kind === 'rail' || kind === 'barrier') {
       const [s, x] = at(step, to)
       const barrier = kind === 'barrier' && course.barriers.find((b) => b.s > at(step - 1, to)[0] && b.s <= s)
@@ -146,7 +150,7 @@ export function combat({ samples, dt, seats, course }, events, path) {
       while (start < 3 && t > startTime(start + 1)) start++
       const phase = ease(t, startTime(start), startTime(start + 1))
       poses.forEach((p, i) => {
-        const x = at(start, i)[1] * (start === 0 ? gridScale : 1)
+        const x = center + (at(start, i)[1] - center) * (start === 0 ? gridScale : 1)
         const target = x + (at(start + 1, i)[1] - x) * phase
         p.lunge = target - (at(k, i)[1] * (1 - mix) + at(k + 1, i)[1] * mix)
       })
@@ -203,7 +207,8 @@ export function combat({ samples, dt, seats, course }, events, path) {
       p.shock += amount * (whiplash - 0.35 * recover)
       p.yaw += amount * sin(age * 35) * exp(-age * 7) * 0.22
       p.jolt += h.power * (snap - 0.45 * whiplash)
-      p.pitch += (h.kind === 'barrier' ? 1 : -0.56) * h.power * (snap - 0.46 * whiplash)
+      p.pitch +=
+        (h.kind === 'barrier' || h.kind === 'traffic' ? 1 : -0.56) * h.power * (snap - 0.46 * whiplash)
     }
     return { poses, impacts }
   }

@@ -52,7 +52,21 @@ test('seeking across crashes preserves replay state and bounded rider positions'
   }
   assert.equal(JSON.stringify(play(0.346)), first)
   assert.equal(JSON.stringify(frame), original)
-  assert.ok(Math.abs(play(6.4).poses[3].spill) > 0.9)
-  assert.equal(play(8.4).poses[3].spill, 0)
+  const fall = events.find((e) => e.kind === 'fall')
+  const down = frame.seats.indexOf(fall.seat)
+  assert.ok(Math.abs(play(fall.t + 0.8).poses[down].spill) > 0.9)
+  assert.equal(play(fall.t + 2.4).poses[down].spill, 0)
   assert.equal(combat(frame, [], path)(0.15).impacts.length, 0)
+})
+
+test('oncoming impact respects sub-tick contact and rewinds cleanly', () => {
+  const event = { kind: 'traffic', seat: 'A', t: 0.2, contact: 0.075, s: 5.1, x: -1.64, side: 1 }
+  const sample = (s) => [[s, -1.64, 68, 100, 55, 0, 0]]
+  const replay = combat({ seats: ['A'], dt: 0.2, samples: [sample(0), sample(9)] }, [event], path)
+  const hit = replay(0.075).impacts[0]
+  assert.equal(hit.age, 0)
+  assert.equal(hit.point.x, event.x)
+  assert.ok(replay(0.125).poses[0].pitch > 0.5)
+  assert.equal(replay(0.074).impacts.length, 0)
+  assert.deepEqual(replay(0.075).impacts[0], hit)
 })

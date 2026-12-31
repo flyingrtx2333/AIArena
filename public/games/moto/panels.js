@@ -54,7 +54,7 @@ const rules = english
       ],
       [
         'Craft',
-        'Slipstream a rider 2–18 m ahead within 1.3 m of their line. Boost consumes 4 energy per tick. Cut inside bends for a shorter path. Overspeed causes a slide. Barriers cost 36 durability, rails 20.',
+        'Slipstream a rider 2–18 m ahead within 1.3 m of their line. Boost consumes 4 energy per tick. Cut inside bends for a shorter path. Overspeed causes a slide. Keep right. Oncoming traffic in the left lanes costs 48 durability on impact and leaves 46% speed. Rails cost 20 durability.',
       ],
       [
         'Contact',
@@ -66,7 +66,7 @@ const rules = english
       ],
       [
         'AI view',
-        'g.me and g.others include seat, distance s (m), lateral x (m, right positive), speed v (m/s), hp, nitro, cooldown and down (seconds). g.t, stage and length describe the race. g.bends covers 320 m with start, end, angle (right positive) and safe speed. g.barriers covers 220 m with s and x.',
+        'g.me and g.others include seat, distance s (m), lateral x (m, right positive), speed v (m/s), hp, nitro, cooldown and down (seconds). g.t, stage and length describe the race. g.bends covers 320 m with start, end, angle (right positive) and safe speed. g.traffic lists oncoming cars within 320 m, nearest first, with s, x and negative v. At 3.15 m longitudinal separation, keep over 1.31 m lateral clearance.',
       ],
       [
         'Orders',
@@ -80,7 +80,7 @@ const rules = english
       ],
       [
         '走线',
-        '跟在前车 2 至 18 米内、横向偏差小于 1.3 米，可借尾流加速、补充氮气。氮气加速每步消耗 4 点。弯道内线更短，超速会向外滑。撞路障损失 36 点耐久，撞护栏损失 20 点。',
+        '跟在前车 2 至 18 米内、横向偏差小于 1.3 米，可借尾流加速、补充氮气。氮气加速每步消耗 4 点。弯道内线更短，超速会向外滑。右侧通行，越过双黄线需避让来车。相撞扣 48 点耐久，速度降至 46%。擦碰护栏扣 20 点耐久。',
       ],
       [
         '交锋',
@@ -92,7 +92,7 @@ const rules = english
       ],
       [
         'AI 能看到什么',
-        'g.me 和 g.others 提供席位 seat、里程 s、横坐标 x、速度 v（米/秒）、耐久 hp、氮气 nitro、冷却 cooldown 和倒地剩余秒数 down。另有时间 t、分站 stage、全长 length、前方 320 米弯道 bends（起止里程 start、end，转角 angle，安全速度 safe）及 220 米内路障 barriers（s、x）。',
+        'g.me 和 g.others 提供席位 seat、里程 s、横坐标 x、速度 v（米/秒）、耐久 hp、氮气 nitro、冷却 cooldown 和倒地剩余秒数 down。另有时间 t、分站 stage、全长 length、前方 320 米弯道 bends（起止里程 start、end，转角 angle，安全速度 safe）及 320 米内对向车辆 traffic（s、x、负速度 v），纵距 3.15 米时横距须大于 1.31 米。',
       ],
       [
         '指令',

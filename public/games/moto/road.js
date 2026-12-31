@@ -1,6 +1,7 @@
 import * as T from '/three.module.min.js'
 import { paint, seeded } from './textures.js'
 import { layRoad } from './pavement.js'
+import { highway, frontage } from './highway.js'
 import { canyon } from './canyon.js'
 
 const { PI, sin, cos } = Math
@@ -138,6 +139,8 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
   const rand = seeded(track.sun)
   const end = track.length + 260
   layRoad(group, path, end, track, strip, albedo, normals)
+  const parked = highway(group, path, track, batch, strip, albedo)
+  group.userData.vehicles = [...(track.traffic || []), ...parked]
   const metal = new T.MeshStandardMaterial({ color: 0xffffff, metalness: 0.34, roughness: 0.43 })
   const posts = [],
     rails = [],
@@ -151,6 +154,7 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
       if (side > 0 && (s - 2) % 8 === 0) {
         studs.push([path(s, 0, 0.013), 0.093, 0.027, 0.118])
       }
+      if (frontage(s, side) > 0.97) continue
       if ((s - 2) % 16 === 0) {
         posts.push([path(s, side * 7.16, 0.42), 0.13, 1, 0.13, 0, '#faf6e8'])
         posts.push([path(s, side * 7.16, 0.67), 0.135, 0.18, 0.14, 0, '#26252b'])
@@ -170,13 +174,13 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
         start.slope = side * Math.asin(line.y / line.length())
         rails.push([start, 1, 1, line.length() + 0.027, side > 0 ? 0 : PI])
       }
-      if (bend && s % 16 === 2) {
+      if (bend && s % 32 === 2) {
         posts.push([path(s + 0.08, side * 7.48, 0.97), 0.072, 2.14, 0.076, 0, '#8e9296'])
-        arrows[side > 0 ? 0 : 1].push([path(s, side * 7.48, 1.53), 1.26, 1.26, 0.05, -side * 0.27])
+        arrows[side > 0 ? 0 : 1].push([path(s, side * 7.48, 1.53), 0.93, 0.93, 0.05, -side * 0.27])
       }
     }
     for (let s = 7; s < end; s += 18) {
-      if (s > 72 && s < track.length - 120 && s % 360 > 74) continue
+      if (s < track.length - 64 || s > track.length + 12) continue
       const pole = path(s, side * 7.94, 2.36)
       pole.slope = 0
       posts.push([pole, 0.054, 5.06, 0.054, 0, '#393d46'])
@@ -185,7 +189,8 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
       banners.push([mount, 0.89, 3.86, 1, -side * 0.54, s % 36 === 7 ? '#ff391d' : '#ffc228'])
     }
   }
-  for (const p of track.barriers) {
+  // Static barricades belong only to recorded races from the old rules.
+  for (const p of track.barriers || []) {
     hazard.push([path(p.s, p.x, 0.533), 1.76, 0.54, 0.4])
     pylons.push([path(p.s, p.x, 0.25), 1.83, 0.26, 0.61, 0, '#eb4d17'])
     pylons.push([path(p.s, p.x, 0.79), 1.83, 0.12, 0.48, 0, '#d43f18'])
@@ -277,17 +282,19 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
       true,
     )
   })
-  const caution = paint(256, 128, (c) => {
-    c.fillStyle = '#fff'
-    c.fillRect(0, 0, 256, 128)
-    c.fillStyle = '#ff3714'
-    c.transform(1, 0, -0.55, 1, 0, 0)
-    for (let x = 0; x < 340; x += 80) c.fillRect(x, 0, 44, 128)
-  })
-  batch(group, box, new T.MeshStandardMaterial({ map: caution }), hazard, true)
-
-  for (const s of [48, track.length]) {
-    // Each gate is a square steel truss. All braces and uprights share
+  if (hazard.length) {
+    const caution = paint(256, 128, (c) => {
+      c.fillStyle = '#fff'
+      c.fillRect(0, 0, 256, 128)
+      c.fillStyle = '#ff3714'
+      c.transform(1, 0, -0.55, 1, 0, 0)
+      for (let x = 0; x < 340; x += 80) c.fillRect(x, 0, 44, 128)
+    })
+    batch(group, box, new T.MeshStandardMaterial({ map: caution }), hazard, true)
+  }
+  {
+    const s = track.length
+    // The finish gate is a square steel truss. All braces and uprights share
     // one instanced buffer with the trackside hardware.
     const steel = '#85888b'
     const anchor = (x, y, z) => {
@@ -343,7 +350,7 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
       c.fillStyle = '#fff5dd'
       c.textAlign = 'center'
       c.font = 'italic 1000 103px sans-serif'
-      c.fillText(s === 48 ? 'SIERRA  RUN' : 'FINISH', w / 2, 102)
+      c.fillText('FINISH', w / 2, 102)
     })
     const signs = [-1, 1].map((dir) => [anchor(0, 6.405, 0.58 * dir), 16.87, 1.46, 1, dir > 0 ? 0 : PI])
     batch(
@@ -352,28 +359,26 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
       new T.MeshStandardMaterial({ map: banner, emissiveMap: banner, emissive: '#a39c97', roughness: 0.65 }),
       signs,
     )
-    if (s === track.length) {
-      const finish = paint(256, 32, (c) => {
-        for (let x = 0; x < 16; x++)
-          for (let y = 0; y < 2; y++) {
-            c.fillStyle = (x + y) % 2 ? 'white' : '#16121c'
-            c.fillRect(16 * x, 16 * y, 16, 16)
-          }
-      })
-      strip(
-        group,
-        path,
-        s - 1,
-        s + 1,
-        [
-          [-7, 0.015],
-          [7, 0.015],
-        ],
-        new T.MeshStandardMaterial({ map: finish, roughness: 0.74 }),
-        2,
-        1,
-      )
-    }
+    const finish = paint(256, 32, (c) => {
+      for (let x = 0; x < 16; x++)
+        for (let y = 0; y < 2; y++) {
+          c.fillStyle = (x + y) % 2 ? 'white' : '#16121c'
+          c.fillRect(16 * x, 16 * y, 16, 16)
+        }
+    })
+    strip(
+      group,
+      path,
+      s - 1,
+      s + 1,
+      [
+        [-7, 0.015],
+        [7, 0.015],
+      ],
+      new T.MeshStandardMaterial({ map: finish, roughness: 0.74 }),
+      2,
+      1,
+    )
   }
   batch(group, box, metal, posts, true)
   batch(

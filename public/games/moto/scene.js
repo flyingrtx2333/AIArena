@@ -1,3 +1,4 @@
+import { traffic } from './traffic.js'
 import { shutter } from './lens.js'
 import * as T from '/three.module.min.js'
 import { daylight } from './daylight.js'
@@ -43,6 +44,7 @@ export async function venue(canvas) {
   plate.wrapS = T.MirroredRepeatWrapping
   atlas.anisotropy = 4
   const light = daylight(scene, renderer, plate, lightweight, hdr)
+  const cars = traffic(scene, light)
   const bikes = [],
     puff = tyreSmoke(scene),
     chips = debris(scene)
@@ -138,6 +140,7 @@ export async function venue(canvas) {
     camera.updateMatrixWorld()
     road.userData.cullPlants(eye)
     light.move(eye, race.pos)
+    cars(road.userData.vehicles, course.length, path, t, primary, mode, eye)
     for (const [i, r] of riders.entries()) {
       // Avoid driving the lens through a trailing rider or hiding the selected bike.
       const offset = (mode === 2 ? 1 : -1) * (r.visualS - primary.visualS)
@@ -156,7 +159,7 @@ export async function venue(canvas) {
     }
     puff(frame, path, t)
     chips(impacts, riders)
-    shoot(scene, camera, mode === 3 || gentle ? 0 : speed, light.direction)
+    shoot(scene, camera, mode === 3 || gentle ? 0 : speed, light.sun, light.direction)
     return riders
   }
   return { load, draw }
