@@ -144,12 +144,12 @@ def declare(s, c, d, star):
     )
 
 
-def cease(s, key, payer="", detail=""):
+def cease(s, key, payer="", detail="", *, negotiated=False):
     # The neutral zone uses the normal non-aggression rules, with a fixed expiry.
     if key in s["wars"]:
         s["wars"].remove(key)
     s["pacts"][key] = "互"
-    days = 4 if payer else 3
+    days = 8 if negotiated and s.get('ruleset',1) >= 24 else (4 if payer else 3)
     s["truces"][key] = {"until": s["turn"] + days, "payer": payer}
     for k in (key, key[::-1]):
         s["objectives"].pop(k, None)

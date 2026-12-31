@@ -94,6 +94,7 @@ class Cabinets(unittest.TestCase):
         self.assertEqual(t["nations"]["D"]["civil"]["kind"], "机械")
         self.assertFalse(sovereign.charter("计划 攻打 机械 共生")[0])
         self.assertNotEqual(sovereign.unique_name("B", "归云", set(names)), "归云")
+        t["ruleset"] = 23
         t["age"].pop("charters")
         for c, n in t["nations"].items():
             n["nick"] = "国度" + c
@@ -410,3 +411,219 @@ class Campaign(unittest.TestCase):
         s["turn"] = 120
         engine.finish(s)
         self.assertEqual(s["result"], dict(winners="C", reason="文明胜利"))
+
+
+class Cooperation(unittest.TestCase):
+    def setUp(self):
+        self.s, _ = meeting(fresh())
+        contact(self.s)
+        self.n = self.s["nations"]
+        self.a = self.n["A"]["agent"]
+
+    def ask(self, c, extra="", policy="科研"):
+        sovereign.apply(
+            self.s,
+            c,
+            "国策 " + policy + " 工业 自动\n" + extra,
+            "复盘",
+            self.s["events"],
+        )
+
+    def crisis(self):
+        self.s["turn"] = 27
+        galaxy_age.crisis(self.s)
+        self.s["events"] = []
+        return self.s["age"]["crisis"]
+
+    def advance(self):
+        self.s["turn"] += 1
+        galaxy_age.crisis(self.s)
+
+    def diplomacy(self):
+        orders = {c: [] for c in self.n}
+        galaxy_age.diplomacy(self.s, orders)
+        return orders
+
+    def test_pledge_is_not_a_change_of_policy_and_stops_at_amount(self):
+        event = self.crisis()
+        self.ask("A", "救灾 6合金")
+        self.assertEqual(self.a["policy"], "科研")
+        self.n["A"]["economy"]["alloy"] = 3
+        self.advance()
+        self.assertEqual(event["aid"], {"A": 2})
+        self.assertEqual(galaxy_age.relief_due(self.s, "A"), 4)
+        self.n["A"]["economy"]["alloy"] = 10
+        self.advance()
+        self.advance()
+        self.assertEqual(self.n["A"]["economy"]["alloy"], 6)
+        self.assertEqual(self.n["A"]["economy"]["relief"], 3)
+        self.assertEqual(event["aid"], {"A": 6})
+        self.ask("A", "救灾 0")
+        self.assertEqual(event["pledges"]["A"], 6)
+
+    def test_last_two_alloy_can_arrive_on_deadline_without_overcharging(self):
+        event = self.crisis()
+        event["aid"] = {"B": 10, "C": 12}
+        self.s["turn"] = 35
+        before = sum(n["economy"]["alloy"] for n in self.n.values())
+        for c in "AD":
+            self.ask(c, "救灾 6")
+        self.advance()
+        self.assertTrue(event["success"])
+        self.assertEqual(event["resolved"], 36)
+        self.assertEqual(sum(event["aid"].values()), 24)
+        self.assertEqual(
+            before - sum(n["economy"]["alloy"] for n in self.n.values()), 2
+        )
+        self.assertEqual(self.n["B"]["agent"]["relations"]["C"]["trust"], 8)
+        self.assertNotIn("A", self.s["age"].get("pledges", {}))
+        self.s["turn"] = 58
+        galaxy_age.crisis(self.s)
+        self.assertEqual(self.s["age"]["crisis"]["pledges"], {})
+
+    def test_governor_renews_only_on_a_fresh_decision(self):
+        event = self.crisis()
+        self.n["A"]["economy"]["alloy"] = 30
+        self.ask("A", policy="救灾")
+        for _ in range(5):
+            self.advance()
+        self.assertEqual(event["aid"], {"A": 12})
+        self.ask("A", policy="救灾")
+        self.advance()
+        self.assertTrue(event["success"])
+        self.assertEqual(self.n["A"]["economy"]["alloy"], 6)
+
+    def test_explicit_cap_overrides_rescue_default_and_shortage_can_still_fail(self):
+        event = self.crisis()
+        self.ask("A", "救灾 4", "救灾")
+        for _ in range(9):
+            self.advance()
+        self.assertEqual(event["aid"], {"A": 4})
+        self.assertFalse(event["success"])
+
+    def test_crisis_does_not_wake_the_same_seat_every_day(self):
+        self.crisis()
+        self.a.update(last=24, since=25, interrupt="")
+        self.assertEqual(sovereign.cause(self.s, "A"), "")
+        self.advance()
+        self.assertEqual(sovereign.cause(self.s, "A"), "银河危机")
+        self.ask("A", "救灾 2")
+        self.advance()
+        self.assertFalse(sovereign.cause(self.s, "A"))
+
+    def test_unread_notes_survive_offers_and_are_private_until_review(self):
+        old = deepcopy(self.s)
+        self.ask("A", "外交 通 B 云海请开放边境")
+        self.ask("C", "信 B 接应我方运输舰")
+        self.diplomacy()
+        sovereign.review(old, self.s, "B")
+        sovereign.review(old, self.s, "D")
+        text = sovereign.brief(self.s, "B", "复盘")
+        self.assertIn("云海请开放边境", text)
+        self.assertIn("接应我方运输舰", text)
+        self.assertIn("通来自A", text)
+        self.assertNotIn("开放边境", sovereign.brief(self.s, "D", "复盘"))
+        self.ask("B", "外交 拒 A 暂停通行")
+        self.diplomacy()
+        self.assertNotIn("A", self.s["age"]["treaties"])
+        self.assertNotIn("inbox", self.n["B"]["agent"])
+        self.assertFalse(world.pact(self.s, "A", "B"))
+
+    def test_silent_or_uncontacted_seats_send_no_mail(self):
+        self.n["A"]["first_contacts"] = {}
+        self.s["events"] = []
+        self.ask("A", "外交 通 B 不可见\n信 C 不可见")
+        self.ask("C", "沉默")
+        self.diplomacy()
+        self.assertFalse(any(e["kind"] in ("offer", "mail") for e in self.s["events"]))
+
+    def test_proposal_cannot_self_renew_or_survive_explicit_rejection(self):
+        world.war(self.s, "A", "B")
+        self.ask("A", "外交 B 和 暂时停火")
+        self.diplomacy()
+        expires = self.s["age"]["treaties"]["A"]["until"]
+        self.s["turn"] += 3
+        self.ask("A", "外交 和 B")
+        self.diplomacy()
+        self.assertEqual(self.s["age"]["treaties"]["A"]["until"], expires)
+        self.ask("A", "外交 和 B")
+        self.ask("B", "外交 拒 A")
+        self.diplomacy()
+        self.assertNotIn("A", self.s["age"]["treaties"])
+        self.assertEqual(
+            sum(e["kind"] == "offer" and e["c"] == "A" for e in self.s["events"]), 1
+        )
+
+    def test_negotiated_peace_lasts_a_review_cycle_other_truces_are_unchanged(self):
+        from games.starorbit.simulation import orders, frontier
+
+        world.war(self.s, "A", "B")
+        self.ask("A", "外交 和 B")
+        self.ask("B", "外交 和 A")
+        seq = self.diplomacy()
+        orders.diplomacy(self.s, seq, {})
+        self.assertEqual(self.s["truces"]["AB"]["until"], self.s["turn"] + 8)
+        frontier.cease(self.s, "CD")
+        self.assertEqual(self.s["truces"]["CD"]["until"], self.s["turn"] + 3)
+
+    def test_v23_replay_does_not_gain_new_relief_or_truce_rules(self):
+        from games.starorbit.simulation import frontier
+
+        self.s["ruleset"] = 23
+        event = self.crisis()
+        self.ask("A", "救灾 10", "救灾")
+        self.advance()
+        self.assertEqual(event["aid"], {"A": 2})
+        self.assertNotIn("pledges", event)
+        frontier.cease(self.s, "AB", negotiated=True)
+        self.assertEqual(self.s["truces"]["AB"]["until"], self.s["turn"] + 3)
+
+    def test_labeled_charter_and_repair_avoid_an_invented_policy(self):
+        from games.starorbit.ai.inference import _correction
+
+        self.assertEqual(
+            sovereign.charter("国名=苍澜 文明=机械 思潮=自由"), ("苍澜", "机械", "自由")
+        )
+        self.assertEqual(
+            sovereign.decision("【国策】方针=科研 路线=舰工3 自动 光束 力场 乙")[:2],
+            ["科研", "舰工"],
+        )
+        self.assertIsNone(sovereign.decision("国策 科研 未知路线"))
+        self.crisis()
+        self.a["inbox"] = ["B·27日共守银心"]
+        original = sovereign.brief(self.s, "A", "复盘")
+        fixed = _correction(original, "格式无效")
+        self.assertLess(len(fixed.encode()), len(original.encode()))
+        self.assertIn("共守银心", fixed)
+        self.assertIn("缺24合金", fixed)
+        self.assertIn("格式无效", fixed)
+
+    def test_malformed_response_retries_only_that_seat_and_meters_both_attempts(self):
+        from games.starorbit.ai import inference
+
+        ai = Inference()
+        ai.phase = "command"
+        ai.options = lambda key: dict(mode="off", effort="low", budget=0)
+        ai.retry_wait = lambda *_: None
+        receipts = []
+        ai.log = lambda seat, key, reply, err: receipts.append((seat, reply, err))
+        prompt = sovereign.brief(self.s, "A", "复盘")
+        replies = [
+            dict(text="国策 科研 错误路线", input=400, output=10, finish="stop"),
+            dict(text="国策 科研 工业", input=300, output=10, finish="stop"),
+        ]
+        with patch.object(inference, "remote", side_effect=replies) as fake:
+            signed = ai.batch(
+                {"A": prompt},
+                CONFIG["models"],
+                192,
+                {"A": dict(sovereign=True, parties=[])},
+            )
+        self.assertEqual(list(signed), ["A"])
+        self.assertEqual([seat for seat, _, _ in receipts], ["A", "A"])
+        self.assertEqual(sum(r["input"] + r["output"] for _, r, _ in receipts), 720)
+        failure = receipts[0][1]
+        self.assertEqual(failure["diagnostics"]["format"], "invalid_policy")
+        self.assertNotIn("text", failure)
+        self.assertFalse(receipts[1][2])
+        self.assertLess(len(fake.call_args_list[1].args[1]), len(prompt))

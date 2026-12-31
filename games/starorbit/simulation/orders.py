@@ -190,7 +190,7 @@ def diplomacy(s, orders, offers):
             continue
         if op == "和" and k in s["wars"]:
             if frontier.enabled(s):
-                frontier.cease(s, k)
+                frontier.cease(s, k, negotiated=True)
                 blocked.add(k)
                 continue
             s["wars"].remove(k)
