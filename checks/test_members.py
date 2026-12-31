@@ -146,7 +146,7 @@ class MembersTest(unittest.TestCase):
         available = {"junqi", "mafia", "tank", "tetris"}
         sources = available | {"tycoon"}
         self.req.app = SimpleNamespace(
-            private_rooms=tables, sources=sources,
+            private_rooms=tables, sources=sources, public_archives={},
             lobby_summary=lambda **kwargs: ({key: [] for key in sources},
                                             {key: {} for key in sources}, [], {}),
         )
