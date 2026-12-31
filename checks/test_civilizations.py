@@ -829,3 +829,40 @@ class JointAction(unittest.TestCase):
         self.assertIn(
             "商约履行", s["nations"]["A"]["agent"]["relations"]["B"]["history"][-1]
         )
+
+    def test_explicit_limits_from_match_twelve_override_defaults_in_new_games(self):
+        self.alarm()
+        self.sign("A", 策="救灾", 交="我交6 认6")
+        self.sign("B", 策="救灾", 交=6, 认=0, 补=0)
+        self.sign("C", 策="救灾", 认=6, 交="和 D 至98日")
+        self.sign("D", 策="救灾", 救=4, 认缴=8)
+        self.assertEqual(self.s["age"]["crisis"]["pledges"], dict(A=6, B=0, C=6, D=4))
+        self.assertEqual(self.nations["C"]["agent"]["mandate"], ["和", "D"])
+        self.s["ruleset"] = 25
+        self.sign("B", 策="救灾", 交=6, 认=0, 补=0)
+        self.assertEqual(self.s["age"]["crisis"]["pledges"]["B"], 12)
+
+    def test_compact_diplomacy_and_separate_fields_do_not_add_extra_orders(self):
+        self.alarm()
+        self.sign("A", 交=6, 装=["鱼雷", "力场"])
+        self.assertFalse(self.s["age"]["crisis"]["pledges"])
+        self.assertEqual(self.nations["A"]["agent"]["weapon"], "鱼雷")
+        self.sign("A", 外交=["和停战 B 稳定局势"])
+        self.assertEqual(self.nations["A"]["agent"]["mandate"], ["和", "B"])
+        self.sign("B", 贸="A 我付 矿8 对付 晶3")
+        self.assertEqual(
+            self.nations["B"]["agent"]["mandate"], ["贸", "A", "矿8", "晶3"]
+        )
+        self.sign("C", 交="和 B", 贸="A 矿8 晶3")
+        self.assertEqual(self.nations["C"]["agent"]["mandate"], ["和", "B"])
+        self.sign("D", 允="A", 拒="B")
+        self.assertIsNone(self.nations["D"]["agent"]["mandate"])
+
+    def test_peace_acceptance_cannot_sign_a_trade(self):
+        self.sign("A", 交="贸 B 矿8 晶3")
+        self.settle()
+        self.sign("B", 和=[{"允": "A"}])
+        self.assertEqual(self.nations["B"]["agent"]["mandate"], ["和", "A"])
+        self.settle()
+        self.assertFalse(self.s.get("contracts"))
+        self.assertEqual(self.s["age"]["treaties"]["A"]["op"], "贸")

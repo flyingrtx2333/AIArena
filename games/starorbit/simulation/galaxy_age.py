@@ -138,9 +138,9 @@ def appeal(s, c):
     paid = event["aid"].get(c, 0)
     return (
         f"{event['name']}至{event['end']}日，缺{event['need'] - total}合金。{requested}"
-        f"我交{paid}/认{event['pledges'].get(c, 0)}，均摊建议累计{share(s, c)}。"
-        f"救=认缴总额(救灾策默认加12)，补=末2天额外上限(现{event.get('standby', {}).get(c, 0)})，"
-        "均填偶数，0拒捐。募=向一国求援填字母。末日缺料每3矿补1合金限2。"
+        f"已付{paid}，已授权{event['pledges'].get(c, 0)}，建议累计{share(s, c)}。"
+        f'本次填"救"(认缴总额，救灾策缺省加12)、"补"(末2天额外上限，现{event.get("standby", {}).get(c, 0)})，'
+        '均填偶数，0拒捐。可加"募"(向谁募捐填国字母)。末日每3矿可补1合金限2。'
         "每交2得1分，成功增繁荣，失败损8晶5合金。"
     )
 
