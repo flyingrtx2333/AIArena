@@ -1,6 +1,6 @@
 {
-  "strategy": ["starorbit", "junqi", "chess"],
+  "strategy": ["starorbit", "junqi", "chess", "wallstreet"],
   "action": ["prophunt", "tank", "moto", "strike", "bubble"],
   "casual": ["tetris", "bubble", "tycoon", "wilds", "newworld"],
-  "deduction": ["mafia", "mystery"]
+  "deduction": ["mafia", "mystery", "wallstreet"]
 }

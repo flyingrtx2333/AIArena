@@ -1,0 +1,307 @@
+/* Ink, brass and the red/green convention of a Chinese trading screen. */
+:root {
+  color-scheme:dark;
+  --bg:#091311;
+  --panel:#101e1c;
+  --surface:#142422;
+  --rule:#2b3b37;
+  --hover:#ffffff0c;
+  --text:#f1eee3;
+  --secondary:#a1b2ab;
+  --tint:#f2c574;
+  --accent:var(--tint);
+  --accent-rgb:242,197,116;
+  --bull:#ff806d;
+  --bear:#52d4ab;
+  --font:"PingFang SC","Microsoft YaHei",sans-serif;
+  --title:"Songti SC","Noto Serif CJK SC",serif;
+  --gutter:clamp(12px,1.65vw,28px);
+  --pad:clamp(13px,1.3vw,22px);
+  --gap:14px;
+}
+html { overflow:auto }
+body { overflow:visible; height:auto; font-size:14px }
+#shell { max-width:1780px; margin:auto; padding:0 var(--gutter) var(--gutter); }
+#shell :is(h1,h2,h3,p) { margin:0 }
+:where(#shell) button, #btn-rooms, .back {
+  font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer;
+  touch-action:manipulation; transition:background .15s,color .15s,border-color .15s;
+}
+#shell button:disabled { opacity:.43; cursor:not-allowed }
+#shell :focus-visible { outline:2px solid var(--tint); outline-offset:-2px }
+#shell a:hover, #shell button:enabled:hover { color:var(--tint) }
+#shell .bull { color:var(--bull) }
+#shell .bear { color:var(--bear) }
+#shell .flat { color:var(--secondary) }
+#shell :is(small,em,i) { font-style:normal }
+#shell h2 { font-size:17px; font-weight:680 }
+.mast,.mast nav,.back,.chart-title,.switch,.tabs,.send,.quantity,.lots,.estimate,#shell :is(form,#wire,dialog)>header,.row {
+  display:flex; align-items:center; gap:12px;
+}
+.mast { min-height:61px; gap:18px }
+.mast h1 { font:900 25px var(--title); color:var(--tint); letter-spacing:.03em }
+.mast .subtitle { font:600 15px var(--title); letter-spacing:.16em; color:#d6cfbb; padding-left:16px; border-left:1px solid var(--rule) }
+.mast nav { margin-left:auto; gap:4px; font-size:13px; color:var(--secondary) }
+#shell nav button, #btn-rooms { border-radius:5px; padding:8px 12px; white-space:nowrap }
+#shell nav button:hover, #btn-rooms:hover { background:var(--hover) }
+#btn-rooms, #shell #room-resume { color:var(--tint); border:1px solid #a286514f; margin-left:6px }
+#shell .back { gap:3px; font-size:13px; color:var(--secondary); padding:10px 0 }
+.back svg { width:17px; fill:none; stroke:currentColor; stroke-width:1.9 }
+#floor { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(342px,1fr); gap:var(--gap); grid-template-rows:auto minmax(0,1fr);
+  height:calc(100dvh - 61px - var(--gutter)); min-height:687px }
+#pocket { display:none }
+#traders { grid-column:1/-1; display:grid; grid-template-columns:repeat(6,1fr); background:var(--panel); border:1px solid var(--rule); border-radius:10px; overflow:hidden }
+#shell [data-seat] { text-align:left }
+#traders [data-seat] {
+  position:relative; isolation:isolate; display:flex; align-items:center; justify-content:center;
+  min-width:0; height:clamp(102px,14.2vh,148px); overflow:hidden;
+  background:linear-gradient(110deg,color-mix(in srgb,var(--actor) 14%,transparent),transparent 80%);
+}
+#traders [data-seat]+[data-seat] { border-left:1px solid var(--rule) }
+#traders [data-seat]:hover { background:color-mix(in srgb,var(--actor) 12%,transparent) }
+#traders .figure { align-self:flex-end; height:100%; width:48%; position:relative; z-index:-1 }
+#traders canvas { display:block; width:115%; max-width:139px; position:absolute; height:auto; top:3%; left:51%; transform:translateX(-50%); aspect-ratio:540/732 }
+#traders .trader-data { display:grid; gap:5px; width:52%; min-width:0; padding:0 7px 0 3px }
+.trader-data b { font-size:clamp(12px,1vw,16px); text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+.trader-data b svg { width:15px; height:15px; vertical-align:-2px; margin-right:4px }
+.trader-data strong { font:650 clamp(14px,1.19vw,19px) var(--mono) }
+.trader-data small { font:600 13px var(--mono) }
+.trader-data .rank { color:var(--secondary); font:12px var(--mono) }
+#traders .out { filter:grayscale(1); opacity:.55 }
+.terminal, #wire { min-width:0; background:var(--panel); border:1px solid var(--rule); border-radius:10px; overflow:hidden }
+.terminal { display:flex; flex-direction:column }
+#balance { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px var(--pad); border-bottom:1px solid var(--rule); background:#172825 }
+#balance>div { display:grid; gap:6px }
+#balance small { font-size:12px; color:var(--secondary); white-space:nowrap }
+#balance b { font:600 clamp(14px,1.16vw,19px) var(--mono); letter-spacing:-.035em }
+#balance .day { border-right:1px solid #48554c; padding-right:clamp(10px,1.8vw,38px); color:var(--tint) }
+#balance .day b { font:700 16px var(--font) }
+#balance .day span { font-size:13px; letter-spacing:.08em }
+#balance .equity { gap:3px }
+#balance .equity b { font-size:clamp(19px,1.65vw,26px); color:var(--tint) }
+#balance #standings { color:var(--tint); font:12px var(--mono); margin-left:5px }
+#quotes { display:grid; grid-template-columns:repeat(3,1fr); border-bottom:1px solid var(--rule) }
+#quotes button { position:relative; text-align:left; display:grid; gap:4px; padding:12px var(--pad); border-right:1px solid var(--rule) }
+#quotes button:last-child { border-right:0 }
+#quotes button[aria-pressed=true] { background:#d3ac5c10; box-shadow:inset 0 -2px var(--tint) }
+#quotes button:hover { background:var(--hover) }
+#quotes b { display:flex; align-items:center; gap:8px; font-size:14px }
+#quotes small { font:12px var(--mono); color:var(--secondary) }
+#quotes strong { font:650 clamp(17px,1.37vw,23px) var(--mono); letter-spacing:-.03em }
+#quotes i { font-size:13px }
+#quotes .position { font-size:12px }
+.spark { position:absolute; bottom:11px; right:7%; width:25%; fill:none; stroke:currentColor; stroke-width:2.5; opacity:.86 }
+.market { display:flex; flex-direction:column; flex:1; min-height:157px; padding:10px var(--pad) }
+.chart-title { gap:12px; font-size:13px }
+.switch,.lots { gap:4px }
+#shell :is(.switch,.lots) button { color:var(--secondary); font:550 13px var(--font); border-radius:4px; padding:6px 11px; background:var(--hover) }
+#shell .switch button[aria-pressed=true] { background:#edc37420; color:var(--tint) }
+#shell .switch .bull[aria-pressed=true] { background:#ff806d25; color:var(--bull) }
+#shell .switch .bear[aria-pressed=true] { background:#52d4ab25; color:var(--bear) }
+#shell :is(.switch,.lots) button:enabled:hover { background:#ffffff16 }
+#readout { margin-left:auto; color:var(--secondary); font:12px var(--mono) }
+#chart { position:relative; flex:1; margin-top:8px; touch-action:pan-y; cursor:crosshair }
+#chart svg { position:absolute; width:100%; height:100%; overflow:visible }
+#chart text { font:11px var(--mono); fill:var(--secondary) }
+#chart .last { fill:var(--bg); font-weight:750 }
+.guide { stroke:#ffffff12 }
+.start { stroke:#ddbd70a6; stroke-dasharray:2 4 }
+#cursor { stroke:#ffffff52; stroke-dasharray:4 3; opacity:0 }
+#chart:is(:hover,:focus-visible) #cursor { opacity:1 }
+#action { border-top:1px solid var(--rule); padding:14px var(--pad) 16px; background:var(--surface) }
+#action form, .end { display:grid; gap:10px }
+#shell form header, #shell #wire>header, #shell dialog header, .estimate { justify-content:space-between }
+.stock-name { color:var(--tint) }
+.line { display:flex; background:var(--bg); border:1px solid #344742; border-radius:6px; align-items:center; padding:0 12px; gap:12px; height:40px }
+.line:focus-within { border-color:var(--tint) }
+.line b, #action #who { font:550 13px var(--font); color:var(--secondary); white-space:nowrap }
+#action #who,.line>b:first-child { display:flex; gap:5px; align-items:center; min-width:88px; border-right:1px solid var(--rule); padding-right:10px }
+#action #who { color:var(--tint) }
+#action #who .portrait { width:23px; height:23px }
+#action input { min-width:0; flex:1; background:transparent; font:14px var(--font); outline:0; border:0; padding:0; height:100% }
+#action input::placeholder { color:#7e9088 }
+#action input:disabled { opacity:.82 }
+.send { justify-content:flex-end; gap:8px }
+.send small { margin-right:auto; color:var(--secondary); font-size:12px }
+#shell .send button, #shell .primary { padding:0 18px; min-height:38px; border-radius:6px; font-weight:650; background:var(--hover) }
+#shell button.primary { color:#271f12; background:var(--tint); min-width:135px }
+#shell button.primary:enabled:hover { color:#22170b; background:#ffda95 }
+.quantity .line { flex:1; min-width:0 }
+#shell .lots button { height:36px; padding:0 14px }
+.estimate { color:var(--secondary); font-size:13px; min-height:21px }
+.waiting { color:var(--tint); padding:28px 0; text-align:center }
+#wire { display:flex; flex-direction:column; min-height:0 }
+#wire>header { padding:16px var(--pad) 10px }
+#wire h2:before { content:''; display:inline-block; width:7px; height:7px; margin:0 9px 3px 0; border-radius:50%; background:var(--bear) }
+#mode { color:var(--secondary); font-size:12px }
+.tabs { padding:0 var(--pad); gap:clamp(16px,2vw,38px); border-bottom:1px solid var(--rule) }
+.tabs button { color:var(--secondary); line-height:41px; white-space:nowrap }
+.tabs [aria-pressed=true] { color:var(--tint); box-shadow:inset 0 -2px var(--tint) }
+#unread { color:var(--tint); font:600 13px var(--mono) }
+#tip { margin:4px var(--pad); background:#e9b85c10; padding:10px 13px; border-left:2px solid var(--tint) }
+#tip b,.official b { color:var(--tint); font-size:13px }
+#tip p, .official p { padding-top:6px }
+#feed { flex:1; height:0; overflow:auto; padding:0 var(--pad) 14px; scrollbar-gutter:stable; overflow-wrap:anywhere }
+.open-paper { margin-top:18px; background:var(--bg); border-radius:7px; overflow:hidden; padding-bottom:19px }
+.open-paper img { display:block; width:100%; max-height:31vh; object-fit:cover }
+#shell .open-paper h3 { font:850 clamp(18px,1.55vw,24px) var(--title); color:var(--tint); margin:17px 17px 0 }
+#shell .open-paper p { color:#c0cdc4; margin:9px 17px 0; line-height:1.75 }
+#feed .date { display:flex; gap:10px; align-items:center; color:var(--secondary); font-size:12px; padding-top:14px }
+#feed .date:after { content:''; flex:1; height:1px; background:var(--rule) }
+.msg { display:flex; align-items:flex-start; gap:11px; padding:13px 0; border-bottom:1px solid var(--rule) }
+.msg b { font-size:14px; overflow-wrap:anywhere }
+#shell .tag,.msg em { font-weight:550; font-size:12px; margin-left:9px }
+.msg em { color:var(--tint) }
+.msg.dm { background:#ebbe7109; box-shadow:inset 2px 0 var(--tint); padding-left:9px }
+.msg.dm .tag { color:var(--secondary) }
+#shell .msg p { margin-top:5px; line-height:1.55; color:#d9e0d8; overflow-wrap:anywhere }
+#shell .portrait { display:inline-block; width:36px; height:36px; border-radius:50%; background-color:#34433d; flex:none; vertical-align:middle; overflow:hidden }
+.official { padding:13px 0; line-height:1.5 }
+.print { display:flex; justify-content:space-between; gap:6px; font:13px/2 var(--mono) }
+.print span { font-family:var(--font); color:var(--secondary) }
+.alert { color:var(--bull) }
+.empty { text-align:center; padding:52px 0; color:var(--secondary) }
+#shell dialog { background:var(--surface); color:var(--text); border:1px solid #49645a; border-radius:12px; padding:0; width:min(470px,94vw) }
+#shell dialog::backdrop { background:#010807ab; backdrop-filter:blur(4px) }
+#shell #room-error { padding:22px }
+#sheet header { padding:12px 19px; border-bottom:1px solid var(--rule) }
+#sheet #close { font-size:24px; width:32px }
+#details { max-height:68dvh; overflow:auto; padding:12px 20px 20px; overflow-wrap:anywhere }
+#details p { margin:8px 0; line-height:1.7; color:#d7e1da }
+#details h3 { margin-top:18px; font-size:15px; color:var(--tint) }
+#details blockquote { margin:6px 0 16px; padding-left:10px; border-left:2px solid var(--tint) }
+#details .row { border-bottom:1px solid var(--rule); width:100%; padding:12px 0 }
+.row .value { font:14px var(--mono); margin-left:auto }
+#toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#ffe2b0; padding:12px 20px; color:#331e13; border-radius:8px; z-index:100 }
+#setup { display:flex; align-items:center; gap:5vw; margin:auto; max-width:1100px; height:calc(100dvh - 90px) }
+#setup .poster { width:45%; text-align:center; color:var(--secondary) }
+.poster img { display:block; width:100%; border-radius:10px }
+#setup .poster h2 { font:800 32px var(--title); margin:16px 0 10px; color:var(--tint) }
+#cost { padding-top:15px; line-height:1.6 }
+#shell #room-panel { height:100%; max-height:850px; background:var(--panel); padding:18px; border:1px solid var(--rule); border-radius:10px }
+#room-panel #room-go { background:var(--tint); color:#281e0c; font-size:16px; font-weight:650; box-shadow:none }
+#room-panel .seat-choice { display:flex; padding:4px; align-items:center }
+#room-panel .seat-actions button { padding:6px 10px }
+#room-panel .room-top button { padding:7px 0 }
+@media(max-width:1150px) {
+  #traders .trader-data { width:56% }
+  #traders .figure { width:44% }
+  .trader-data b svg { display:none }
+  #quotes strong i { font-size:12px }
+  .spark { bottom:8px }
+  #balance { gap:6px }
+  #balance .day { padding-right:9px }
+  #readout { font-size:11px }
+  #symbol { display:none }
+  #floor { grid-template-columns:minmax(0,1.7fr) minmax(315px,1fr) }
+}
+@media(max-width:990px) {
+  #balance>div:last-child { display:none }
+  #traders [data-seat] { height:92px }
+  #traders canvas { width:130%; left:46% }
+  #traders .trader-data { gap:3px }
+  .trader-data small { font-size:11px }
+  #shell .lots button { padding:0 9px }
+}
+@media(max-width:850px) {
+  :root { --gap:9px; --gutter:10px }
+  #floor { display:flex; flex-direction:column; min-height:0; height:auto }
+  #traders { grid-template-columns:repeat(3,1fr) }
+  #traders [data-seat] { height:83px }
+  #traders [data-seat]:nth-child(n+4) { border-top:1px solid var(--rule) }
+  #traders [data-seat]:nth-child(4) { border-left:0 }
+  #traders .figure { max-width:86px }
+  #traders canvas { width:110%; left:50% }
+  .trader-data .rank { position:absolute; right:8px; bottom:8px }
+  #wire { min-height:250px; height:clamp(250px,30dvh,370px) }
+  #wire>header { padding:12px var(--pad) 4px }
+  .terminal { display:contents }
+  #balance, #quotes, #action, .market { border-radius:7px; border:1px solid var(--rule); background:var(--panel) }
+  #balance>div:nth-last-child(-n+2),.market { display:none }
+  .market.open { display:flex; flex:none; height:205px }
+  #pocket { display:flex; justify-content:space-between; padding:0 var(--pad); color:var(--secondary); font-size:12px; align-items:center }
+  #pocket button { padding:5px 0 5px 10px; color:var(--tint) }
+  #action { order:2 }
+  .open-paper { display:flex; margin-top:10px; padding:0; align-items:center }
+  .open-paper img { width:35%; min-height:108px; align-self:stretch }
+  #shell .open-paper h3 { font-size:16px; margin:6px 9px }
+  #shell .open-paper p { font-size:13px; line-height:1.5; margin:4px 9px 9px }
+  #shell .open-paper p:last-child { display:none }
+  .mast .subtitle { display:none }
+  #setup { flex-direction:column; gap:8px; height:calc(100dvh - 80px) }
+  #setup .poster { width:auto }
+  .poster img,#setup .poster>p:not(#cost),#setup .poster h2 { display:none }
+  #cost { padding:0 }
+  #shell #room-panel { width:100%; padding:14px }
+}
+@media(max-width:600px) {
+  :root { --pad:11px; --gutter:7px; --gap:7px }
+  .mast { min-height:48px; gap:10px }
+  .mast h1 { font-size:19px; white-space:nowrap }
+  #shell .back { font-size:0; gap:0 }
+  .mast nav { gap:1px }
+  #shell nav button,#btn-rooms { padding:7px 6px; font-size:12px }
+  #traders [data-seat] { height:67px }
+  #traders .figure { width:40% }
+  #traders canvas { width:132%; left:42% }
+  #traders .trader-data { width:60%; padding:0 3px; gap:2px }
+  .trader-data .rank { display:none }
+  .trader-data strong { font-size:13px }
+  .trader-data b { font-size:12px }
+  #balance { display:grid; grid-template-columns:auto auto auto; padding:9px 10px }
+  #balance>div { gap:3px }
+  #balance>div:nth-last-child(-n+2) { display:none }
+  #balance .equity b { font-size:17px }
+  #balance .day b { font-size:14px }
+  #balance .day span { font-size:12px }
+  #balance #standings { margin-left:1px; font-size:11px }
+  #quotes button { padding:9px; gap:3px }
+  #quotes strong { font-size:15px }
+  #quotes strong i { font-size:11px }
+  #quotes b { font-size:13px; gap:5px }
+  #quotes small { font-size:10px }
+  .spark { display:none }
+  .market.open { height:160px; min-height:0; padding:6px var(--pad) }
+  .chart-title { gap:4px; flex-wrap:wrap }
+  #shell .chart-title button { padding:4px 6px; font-size:12px }
+  #readout { font-size:10px; word-spacing:-2px }
+  #action { padding:10px var(--pad) }
+  #shell h2 { font-size:15px }
+  #shell :is(.switch,.lots) button { padding:6px 8px; font-size:12px }
+  #action input { font-size:16px }
+  #action .line { height:38px; padding:0 9px; gap:8px }
+  #action #who,.line>b:first-child { min-width:68px; padding-right:6px }
+  #action form { gap:8px }
+  .send { gap:5px }
+  #shell .send button { padding:0 12px; min-width:0 }
+  .send small { font-size:11px }
+  .estimate { font-size:12px }
+  .quantity { gap:6px }
+  .tabs { justify-content:space-between; gap:12px }
+  #wire { height:clamp(225px,calc(100dvh - 594px),370px); min-height:0 }
+  #wire:has(#tip:not([hidden])) { min-height:265px }
+  #wire>header { padding:7px var(--pad) 0 }
+  #wire h2 { font-size:13px }
+  #wire .tabs button { font-size:13px; line-height:34px }
+  #feed .date { padding-top:6px }
+  #feed .msg { padding-block:9px }
+  #feed .msg p { margin-top:3px }
+  #tip { font-size:13px; margin:4px 9px 0; padding:6px 10px }
+  #tip p { padding-top:2px }
+  #toast { width:max-content; max-width:92vw }
+}
+@media(max-width:400px) {
+  #readout { width:100% }
+  #symbol { display:inline }
+  #quotes strong i { display:block; margin-top:2px; font-size:11px }
+  #quotes .position { font-size:11px }
+  #quotes button { padding:7px }
+  .open-paper img { width:30% }
+  #shell .open-paper h3 { font-size:14px }
+  #shell .open-paper p { font-size:12px }
+  #shell .send button { padding:0 8px }
+  #shell :is(.switch,.lots) button { padding:6px; font-size:12px }
+}
+@media(prefers-reduced-motion:reduce) {
+  #shell * { transition:none!important; animation:none!important }
+}

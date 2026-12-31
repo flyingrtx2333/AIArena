@@ -162,6 +162,25 @@ _GAMES = [
     ),
     Game(
         {
+            "id": "wallstreet",
+            "title": "AI华尔街",
+            "en_title": "AI WALL STREET",
+            "genre": "假新闻操盘战",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/wallstreet",
+            "accent": "#e9b85c",
+            "cover": "/game-previews/wallstreet.webp",
+            "desc": "与六名 AI 买卖三只虚拟股票。公开喊单、编造消息，或私下联手做空，收盘时比拼净资产。",
+            "players": "1 真人 + 6 AI",
+        },
+        rooms=True,
+        room_hooks=True,
+        practice="POST",
+        info="rules",
+    ),
+    Game(
+        {
             "id": "prophunt",
             "title": "AI 躲猫猫",
             "en_title": "PROP HUNT",

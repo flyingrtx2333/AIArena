@@ -793,7 +793,7 @@ class ViewerHTTP(unittest.TestCase):
                          "/api/games/tank/status", "/api/games/tetris/status"):
                 self.assertEqual(self.request(path, cookie=cookie)[0], 200, path)
             for path in ("/games/tycoon", "/en/games/bubble/index.html", "/index.html", "/games/strike",
-                         "/games/wilds"):
+                         "/games/wallstreet", "/games/wilds"):
                 code, headers, _ = self.request(path, cookie=cookie)
                 self.assertEqual(code, 303)
                 self.assertTrue(headers["Location"].endswith("/#all-games"))
@@ -802,10 +802,18 @@ class ViewerHTTP(unittest.TestCase):
             self.assertEqual(self.request("/api/games/tycoon/status", cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/games/wilds/plan", {}, cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/games/mystery/practice", {}, cookie=cookie)[0], 403)
+            self.assertEqual(self.request("/api/games/wallstreet/practice", {}, cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/games/tycoon/practice", cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/rooms", {"action": "enter", "game": "tycoon"}, cookie=cookie)[0], 403)
         data = json.loads(self.request("/api/hub/summary", cookie=owner)[2])
         self.assertTrue(any(g["id"] == "tycoon" and g["route"] for g in data["catalog"]))
+        self.assertIn("wallstreet", data["roomGames"])
+        for game in ("wallstreet",):
+            self.assertTrue(any(g["id"] == game and g["route"] == f"/games/{game}" for g in data["catalog"]))
+            for op in ("rules", "status"):
+                path = f"/api/games/{game}/{op}"
+                self.assertEqual(self.request(path)[0], 403)
+                self.assertEqual(self.request(path, cookie=owner)[0], 200)
         self.assertEqual(self.request("/api/games/tycoon/status", cookie=owner)[0], 200)
 
     def test_guest_home_is_public_and_respects_sessions(self):

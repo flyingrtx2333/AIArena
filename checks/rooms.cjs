@@ -761,7 +761,7 @@ async function checkNavigation(host, guest) {
     await p.waitForSelector('#room-games > *')
     assert.deepEqual(await layout(p), original)
     assert.deepEqual(await p.locator('#room-games > *').evaluateAll(nodes => nodes.map(n => n.dataset.game).sort()),
-      p === host ? ['junqi', 'mafia', 'mystery', 'tycoon'] : ['junqi', 'mafia'])
+      p === host ? ['junqi', 'mafia', 'mystery', 'tycoon', 'wallstreet'] : ['junqi', 'mafia'])
     await shot(p, p === host ? 'lobby-desktop' : 'lobby-guest')
   }
   await guest.click('#room-games [data-game=mafia]')

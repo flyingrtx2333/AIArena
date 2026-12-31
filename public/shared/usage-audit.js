@@ -75,7 +75,7 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSig
 const gameColors = new Map(Object.entries({
   starorbit: '#63bbff', tetris: '#a992ff', tank: '#ffae69', moto: '#ff6742', bubble: '#5ddbc3',
   mafia: '#ff798d', junqi: '#eed371', tycoon: '#afd872',
-  mystery: '#edc187',
+  mystery: '#edc187', wallstreet: '#e9b85c',
   strike: '#8898ff', life: '#36d6ac', wilds: '#79e1bd', newworld: '#ffcf89', test: '#abb1c0',
 }))
 

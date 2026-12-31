@@ -35,6 +35,7 @@ export function createRoomTable({
   update,
   picker,
   manage,
+  fixedSeats = false,
   relation = (s, me) => (s === me ? '我' : ''),
   startLabel = '开始游戏',
   invitationText = (next) => english ? 'play ' + t(next.title) : '参加 ' + next.title,
@@ -86,7 +87,7 @@ export function createRoomTable({
     let buttons = ''
     if (s === data.me && (data.owner || game === 'junqi')) {
       buttons = '<button data-room="rename">改昵称</button>'
-    } else if (data.owner) {
+    } else if (data.owner && !fixedSeats) {
       if (ai) buttons = (data.code ? `<button data-room="reserve-code" aria-label="${label} 房号邀请">房号邀请</button>` : '') +
         `<button data-room="reserve" aria-label="邀请真人加入${label}">链接邀请</button>`
       else if (p.reserved)
@@ -114,7 +115,7 @@ export function createRoomTable({
     const free = players.filter(p => !p.human || p.byCode).length
     const open = players.filter(p => p.byCode).length
     const fill = open && data.canFill && players.every(p => !p.human || p.ready || p.byCode)
-    const prompt = !data.canManageModels ? '请选择 AI 形象或邀请真人' : game === 'mafia' ? '请选择大模型或邀请真人' : '请更换已停用模型'
+    const prompt = fixedSeats ? '请选择模型' : !data.canManageModels ? '请选择 AI 形象或邀请真人' : game === 'mafia' ? '请选择大模型或邀请真人' : '请更换已停用模型'
     const title = disabled ? prompt : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
     const billing = credit?.noCharge ? (english ? 'No credit charge' : '暂不扣积分') : (english ? 'Pay per use' : '按量计费')
     panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="members">成员</button><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
@@ -126,7 +127,7 @@ export function createRoomTable({
               .join('')}</div>`
           : ''
       }
-      ${data.owner && free ? `<div class="room-friends"><label>房号邀请
+      ${data.owner && !fixedSeats && free ? `<div class="room-friends"><label>房号邀请
         <select aria-label="房号邀请人数" id="room-count">${Array.from({length: free + 1}, (_, i) =>
           `<option value="${i}" ${i === open ? 'selected' : ''}>${i} 人</option>`).join('')}</select></label>
         ${open ? '<button data-room="copy-code">复制房号</button>' : ''}</div>` : ''}
@@ -305,7 +306,7 @@ export function createRoomTable({
     }
     picker.open({
       title: live ? t('更换本局模型') + ' · ' + wing(s) + ' ' + people[s].name : '选择' + wing(s) + '选手',
-      seatActions: live || data.paused ? [] : [
+      seatActions: fixedSeats || live || data.paused ? [] : [
         { label: '我坐' + wing(s), run: () => guard(() => send('swap', { seat: s, ticket })) },
         { label: '链接邀请', run: () => guard(() => send('reserve', { seat: s, ticket })) },
         ...(data.code ? [{ label: '房号邀请', run: () => guard(() => send('reserve', { seat: s, ticket, byCode: true })) }] : []),
@@ -449,7 +450,7 @@ export function createRoomTable({
 
 // Games keep their own renderer, sound and input handlers. Serialize polls
 // with actions so an older read never replaces a newer move or a seat change.
-export function mountRoom({ game, picker, notice, manage, update, exit }) {
+export function mountRoom({ game, picker, notice, manage, update, exit, fixedSeats }) {
   const home = localPath('/games/' + game)
   let pending = Promise.resolve(),
     active = false, timer, polling = false
@@ -465,7 +466,7 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
     schedule()
     return update(next, old, table)
   }
-  const table = createRoomTable({ game, guard, picker, notice, manage, update: updateRoom })
+  const table = createRoomTable({ game, guard, picker, notice, manage, fixedSeats, update: updateRoom })
   $('room-reset').onclick = () => {
     const { phase, closeVersion } = table.data
     return withButton($('room-reset'), () => guard(async () => {
