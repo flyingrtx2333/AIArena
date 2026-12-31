@@ -232,7 +232,9 @@ class ArenaPages(unittest.TestCase):
         self.assertFalse(any(path.startswith("/games/") for path in links))
         self.assertIn('as="image" fetchpriority="low" href="/highlights/', lobby)
         self.assertNotIn('as="video"', lobby)
-        self.assertNotIn('/shared/model-names.json', lobby)
+        # avatars.js imports the public cast from model-names.js on the home page.
+        self.assertIn("/shared/model-names.js", links)
+        self.assertEqual(lobby.count('as="json" href="/shared/model-names.json"'), 1)
         duel = self.page("/games/tetris")
         self.assertIn('as="json" href="/shared/model-names.json"', duel)
         self.assertEqual(duel.count('href="/api/games/tetris/status"'), 1)

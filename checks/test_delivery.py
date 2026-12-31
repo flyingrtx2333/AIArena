@@ -181,7 +181,7 @@ class Packed(unittest.TestCase):
     def test_public_entries(self):
         for route in pages.PAGES:
             result = self.bundle.prepare(route)
-            if route == "/games/strike":
+            if route in pages.LOCAL_ROUTES:
                 self.assertIsNone(result)
                 continue
             html, hints = result
