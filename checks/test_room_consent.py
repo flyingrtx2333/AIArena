@@ -121,3 +121,37 @@ class RoomConsent(unittest.TestCase):
         quick = self.send(self.host, "quick", game="junqi", size=4, name="秋天")
         self.assertEqual(quick["phase"], "lobby")
         self.assertFalse(quick["aiPrivacy"]["allowed"])
+
+    def test_public_actor_requires_consent_before_reserving_credits(self):
+        import tempfile
+        from pathlib import Path
+        from aiarena.billing import wallet
+        from aiarena.models import catalog
+
+        profiles = Path(self.enterContext(tempfile.TemporaryDirectory())) / "profiles"
+        self.enterContext(patch.object(connections, "FILE", profiles))
+        connections._write_json(catalog._public_path(), {"xiaoyu": {"route": A, "open": True}})
+        player = dict(id="private-player", name="秋天", avatar="yi")
+
+        def ask(action, view=None, **kw):
+            body = dict(action=action, **kw)
+            if view:
+                body.update(id=view["id"], ticket=view["ticket"])
+            return self.api.request(self.other, "spectator", body, player)[0]
+
+        with self.api.db:
+            balance = wallet.read(self.api.db, player["id"], "claim")["balance"]
+        room = ask("create", game="mafia", size=6)
+        chosen = ask("model", room, seat="B", model="xiaoyu", all=True)
+        self.assertEqual(chosen["aiPrivacy"]["providers"], ["OpenAI"])
+        self.assertNotIn(A, str(chosen))
+        quote = dict(points=1, rateVersion=chosen["credit"]["version"])
+        with self.assertRaisesRegex(ValueError, "第三方 AI"):
+            ask("start", chosen, **quote)
+        self.assertEqual(self.api.db.execute("SELECT COUNT(*) FROM credit_games").fetchone()[0], 0)
+        self.spawn.assert_not_called()
+        approved = ask("ai_consent", chosen, scope=chosen["aiPrivacy"]["scope"], allow=True)
+        playing = ask("start", approved, **quote)
+        self.assertEqual(playing["phase"], "playing")
+        self.assertEqual(playing["usageCredit"]["balance"], balance)
+        self.assertTrue(playing["aiPrivacy"]["allowed"])
