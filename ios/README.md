@@ -77,6 +77,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、反弹点及音频解码和停止。[游戏界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐沿用项目媒体。
 
+## TestFlight 1.0 (31)
+
+2026-12-31 从提交 `3219978` 构建。移除《三国烽火》和《天道争锋》及其专用资源，重排大厅中八款游戏的动态预览。旧链接不再打开这两款游戏，房间、收藏和续看列表跳过已移除的项目。
+
+66 项单元测试和 2 项模拟器界面测试通过。交付编号 `7f3d4ea2-4c58-45da-87c6-ae3862d8b552`。Apple 返回 `BUILD-STATUS: VALID`，安装包大小和校验值与本地签名包一致（`ARTIFACT_MATCH`）。内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`，中英文测试说明已回读。产物和记录见 `build/TestFlight-1.0-31/`。尚未在真机安装此版本验证。
+
 ## TestFlight 1.0 (30)
 
 2026-12-30 从提交 `a4d2253` 构建。最近对局、回放和坦克历史弹窗按时间展示锦标赛，赛事编号与普通回放分开。狼人杀真人房间增加圆桌姓名和本人标识，修正发言特写头像位置，键盘弹出时保留座位姓名。
