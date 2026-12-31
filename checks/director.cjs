@@ -326,3 +326,22 @@ test('private talks keep agreements in order and separate successor governments'
   assert.deepEqual(conversations(events, 'B').map(t => t.key), ['AB-6'])
   assert.deepEqual(conversations(events.slice(3), 'A').map(t => t.last.turn), [7, 5])
 })
+
+test('diplomatic battle links require visible aid and both fleets inside the tour', async () => {
+  const text = readFileSync(join(__dirname, '../public/games/starorbit/conversations.js')).toString('base64')
+  const { conversations, letterText } = await import('data:text/javascript;base64,' + text)
+  const battle = { kind: 'battle', turn: 4, at: 1, forces: { A: 2, B: 3, C: 4 } }
+  const aid = { kind: 'support', turn: 3, until: 7, c: 'B', other: 'A', at: 1, relation: '增援' }
+  const note = { turn: 1, kind: 'mail', c: 'A', to: 'B', body: '请支援，交' }
+  const events = [{ ...battle, turn: 7 }, battle, { ...battle, lane: true },
+    { ...battle, at: 2 }, { ...battle, forces: { B: 3, C: 4 } }, aid, note]
+  assert.deepEqual(conversations(events, 'A')[0].messages, [note, aid, battle])
+  assert.deepEqual(conversations(events, 'C'), [])
+  assert.deepEqual(conversations([battle, { ...aid, relation: '撤回' }, aid, note])[0].messages.map(e => e.kind), ['mail', 'support', 'support'])
+  assert.equal(letterText(note.body), '请支援')
+  assert.equal(letterText('同意。交长贸云海', '云海'), '同意。')
+  assert.equal(letterText('守约，复=允赤霄', '赤霄'), '守约')
+  assert.equal(letterText('守约，交战在即', '云海'), '守约，交战在即')
+  assert.equal(letterText('互补，交割如期'), '互补，交割如期')
+  assert.equal(note.body, '请支援，交')
+})

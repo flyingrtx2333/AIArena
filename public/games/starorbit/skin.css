@@ -2642,4 +2642,5 @@ body.open:has(#drawer:is([data-panel="settlement"],[data-panel="rank"])) { --dra
 }
 .talk-terms { display: block; margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); color: var(--gold) }
 #body .talk-outcome { color: var(--gold); font-size: 11px; text-align: center; padding: 5px }
+#body .talk-outcome.joint-battle { background: #20343f; color: #8ae8d9; font-size: 12px; padding: 8px; margin: 4px 0 }
 #body :is(.talk-line,.talk-outcome,.talk-preview):hover { background: var(--surface) }

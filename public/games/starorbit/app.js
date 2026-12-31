@@ -1,4 +1,4 @@
-import { conversations } from './conversations.js'
+import { conversations, letterText } from './conversations.js'
 import { formatTokens, tokenHTML } from '../../shared/token-format.js'
 import { createModelPicker, describeModel, shortModelName, probeProvider, probeBatch, showModelPrices } from '../../shared/providers-modal.js'
 import { openingGet } from '/shared/opening.js'
@@ -549,11 +549,15 @@ const resolveNames = (text, n = nations()) => {
       return keys.map((key) => empireName(key, n)).join('、') + (id ? '·' + id : '')
     })
 }
+function displayLetter(e) {
+  const s = frames[e.turn ?? at]?.state
+  return s?.ruleset >= 34 ? letterText(e.body, s.nations[e.to]?.nick) : e.body
+}
 function displayEvent(e) {
   const t = e.text
   if (e.kind === 'mail' && e.body && e.to?.length === 1 && state().ruleset >= 33) {
     const roster = frames[e.turn ?? at]?.state.nations
-    return empireName(e.c, roster) + ' → ' + empireName(e.to, roster) + '　' + e.body + (e.terms ? ' · ' + e.terms : '')
+    return empireName(e.c, roster) + ' → ' + empireName(e.to, roster) + '　' + displayLetter(e) + (e.terms ? ' · ' + e.terms : '')
   }
   if (e.kind === 'support') {
     const s = frames[e.turn ?? at].state
@@ -1463,7 +1467,7 @@ function diplomaticChat(threads, overview) {
   const card = ({ key, last: e, count }) =>
     `<button class="talk-preview" data-act="conversation" data-key="${esc(key)}">
       <span>${country(e.c, e)} → ${country(e.to, e)}<time>第 ${e.turn} 天</time></span>
-      <span><span>${esc(e.body)}</span><small>${count} 条</small></span>
+      <span><span>${esc(displayLetter(e))}</span><small>${count} 条</small></span>
     </button>`
   if (overview) return threads.length ? card(threads[0]) : ''
   const current = threads.find(t => t.key === conversation)
@@ -1474,6 +1478,12 @@ function diplomaticChat(threads, overview) {
   const right = fog || pair[1]
   const rows = messages.map(e => {
     const link = `data-act="event" data-key="${e.turn}:${e.at ?? ''}:${e.kind}"`
+    if (e.kind === 'battle') {
+      const star = frames[e.turn].state.stars[e.at].name
+      const lost = pair.reduce((total, c) => total + (e.lost?.[c] || 0), 0)
+      const total = pair.reduce((sum, c) => sum + e.forces[c], 0)
+      return `<button class="talk-outcome joint-battle" ${link}>第 ${e.turn} 天 · ${esc(star)}联防战 · 联军 ${total} 艘，损失 ${lost} 艘 ↗</button>`
+    }
     if (e.kind === 'support') {
       return `<button class="talk-outcome" ${link}>第 ${e.turn} 天 · ${esc(displayEvent(e))} ↗</button>`
     }
@@ -1488,16 +1498,17 @@ function diplomaticChat(threads, overview) {
     const reply = e.replyTo ? ' · 回复第 ' + e.replyTo + ' 天' : ''
     return `<button class="talk-line ${e.c === right ? 'reply' : ''}" style="--c:${color(e.c)}" ${link}>
       <span>${country(e.c, e)}<time>第 ${e.turn} 天${reply}</time></span>
-      <span>${esc(e.body)}${e.terms ? '<small class="talk-terms">' + esc(e.terms) + '</small>' : ''}</span></button>`
+      <span title="${esc(e.body)}">${esc(displayLetter(e))}${e.terms ? '<small class="talk-terms">' + esc(e.terms) + '</small>' : ''}</span></button>`
   })
   return title + '<div class="talk-log">' + rows.join('') + '</div>'
 }
 
 function eventPanel(mail) {
-  const events = history().filter((e) => !mail || diplomatic.includes(e.kind))
+  const visibleEvents = history()
+  const events = mail ? visibleEvents.filter(e => diplomatic.includes(e.kind)) : visibleEvents
   let html = mail || filter ? '' : recap(events.map(e=>({...e,text:displayEvent(e)})), row, action, stardate)
   if(!filter && !mail && state().age?.mode)html=galaxyHistory(events)+html
-  const threads = mail && state().age && state().ruleset >= 33 ? conversations(events, fog) : null
+  const threads = mail && state().age && state().ruleset >= 33 ? conversations(visibleEvents, fog) : null
   const filters = mail
     ? { '': '全部', mail: threads ? '会谈 ' + threads.length : '密谈', offer: '提案', trade: '交割', pact: '条约' }
     : { '': '全部', story: '战史', fronts: '战役', moments: '转折', battle: '战斗', move: '调动', claim: '领土', build: '建设', anomaly: '事件', invalid: '未执行' }
