@@ -145,6 +145,10 @@ def industry(s, c, income):
     day, kind = s["turn"], n["civil"]["kind"]
     if s["ruleset"] >= 27:
         industries.produce(s, c, income)
+    if s["ruleset"] >= 32:
+        from .statecraft import mobilization
+
+        mobilization(s, c, income)
     policy = a["policy"]
     colonies = [s["stars"][i] for i in owned(s, c)]
     machine = kind == "机械"

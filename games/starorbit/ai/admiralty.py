@@ -31,6 +31,12 @@ def long_game(s):
 
 def interval(s, c):
     a = s["nations"][c]["agent"]
+    if (
+        s["ruleset"] >= 32
+        and len(s["nations"]) > 8
+        and a.get("interrupt") in ("舰队重创", "首都迁移", "超级武器曝光")
+    ):
+        return 8
     if a.get("interrupt") in (
         "首都迁移",
         "收到外交提案",

@@ -182,6 +182,11 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
 
     Object.assign(data, opening(dir, true))
     const age = data.frame.state.age
+    age.fronts = {
+      AB: { since: 0, last: 0, loss: { A: 8, B: 27 }, fatigue: { A: 8, B: 16 } },
+      DF: { since: 0, last: 0, loss: { D: 34, F: 0 }, fatigue: { D: 17, F: 0 } },
+    }
+    data.frame.state.contracts = { CE: { start: 0, term: 12, goods: { C: '晶3', E: '能8' } } }
     const research = data.frame.state.nations.F.research
     research.tree.舰工 = [...age.tree.舰工.slice(0, 5), '蜂群船坞']
     research.count = 6
@@ -241,7 +246,10 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await click('#close')
     await click('.rail-close')
     await click('header [data-open="mail"]')
+    await click('.front-report summary')
     const own = await p.locator('#body').innerText()
+    assert.match(own, /损失 8 艘 · 厌战 8 · 矿能 −10%/)
+    assert.doesNotMatch(own, /损失 27 艘|损失 34 艘|长期商路/)
     assert.match(own, /矿产供应/)
     assert.equal(await p.locator('.industry-list .row').count(), 1)
     assert.match(own, /军事通行/)
@@ -253,7 +261,10 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await shot('private-relief')
     await goto()
     await click('header [data-open="mail"]')
+    await click('.front-report summary')
     const all = await p.locator('#body').innerText()
+    assert.match(all, /损失 34 艘 · 厌战 17 · 矿能 −20%/)
+    assert.match(all, /长期商路余 11 天/)
     assert.equal(await p.locator('.industry-list .row').count(), 6)
     assert.match(all, /互补/)
     assert.match(all, /秘密同盟/)

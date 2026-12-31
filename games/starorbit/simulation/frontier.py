@@ -145,12 +145,13 @@ def declare(s, c, d, star):
     )
 
 
-def cease(s, key, payer="", detail="", *, negotiated=False):
+def cease(s, key, payer="", detail="", *, negotiated=False, protection=0):
     # The neutral zone uses the normal non-aggression rules, with a fixed expiry.
     if key in s["wars"]:
         s["wars"].remove(key)
     s["pacts"][key] = "互"
     days = 8 if negotiated and s.get('ruleset',1) >= 24 else (4 if payer else 3)
+    days = max(days, protection)
     s["truces"][key] = {"until": s["turn"] + days, "payer": payer}
     for k in (key, key[::-1]):
         s["objectives"].pop(k, None)
@@ -266,9 +267,13 @@ def contacted(s, c, d):
     )
 
 
-def subscribe(s, c, d, give, take, oid, *, signed=False):
+def subscribe(s, c, d, give, take, oid, *, signed=False, term=3):
     """The recipient explicitly accepted both the delivery schedule and any new treaty."""
     key = target(s, c, d)
+    require(
+        term == 3 or (term == 12 and signed and s.get("ruleset", 1) >= 32),
+        "商约期限无效",
+    )
     require(valid_goods(give, take), "商约需每日互换不同资源，至少8矿、8能或3晶")
     require(key not in s.get("contracts", {}), "已有商约")
     if signed:
@@ -276,7 +281,10 @@ def subscribe(s, c, d, give, take, oid, *, signed=False):
 
         require(can_address(s, d, c), "尚未双向接触")
         if key in s["truces"]:
-            require(s["truces"][key]["until"] >= s["turn"] + 3, "停战期不足三天")
+            require(
+                s["truces"][key]["until"] >= s["turn"] + term,
+                "停战期短于商约" if term != 3 else "停战期不足三天",
+            )
         require(s["age"].get("embargo", {}).get(key, 0) < s["turn"], "商约违约期")
         require(
             all(
@@ -286,7 +294,7 @@ def subscribe(s, c, d, give, take, oid, *, signed=False):
             "首期库存不足",
         )
         if key in s["wars"]:
-            cease(s, key, negotiated=True)
+            cease(s, key, negotiated=True, protection=term)
     else:
         require(contacted(s, c, d), "发起商约需先发现对方星系")
         require(key not in s["wars"] and key not in s["truces"], "交战或停战保护中")
@@ -298,11 +306,12 @@ def subscribe(s, c, d, give, take, oid, *, signed=False):
         "start": s["turn"],
         "offer": oid,
         **({"signed": True} if signed else {}),
+        **({"term": term} if term != 3 else {}),
     }
     emit(
         s,
         "pact",
-        f"{c} 与 {d} 签订三日商约 · 每日{give}换{take}",
+        f"{c} 与 {d} 签订{'十二' if term == 12 else '三'}日商约 · 每日{give}换{take}",
         c,
         private=key,
         other=d,
@@ -376,6 +385,19 @@ def deliveries(s, record_exchange):
             relation="交易",
             offer=deal["offer"],
             installment=day,
+            **({"term": deal["term"]} if "term" in deal else {}),
         )
-        if day >= 3:
+        if day > 3 and day % 3 == 0 and deal.get("term") == 12:
+            for c in key:
+                s["nations"][c]["research"]["points"] += 6
+            emit(
+                s,
+                "trade",
+                f"{a} 与 {b} 长期商路 · 双方研究点 +6",
+                a,
+                other=b,
+                private=key,
+                relation="商路红利",
+            )
+        if day >= deal.get("term", 3):
             del s["contracts"][key]

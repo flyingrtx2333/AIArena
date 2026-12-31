@@ -6,7 +6,7 @@ from games.starorbit.simulation.founding import prepare, roster
 from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
-RULESET = 31
+RULESET = 32
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -153,7 +153,14 @@ def observe(s):
                 "turn": s["turn"],
                 "owner": x["owner"],
                 "guard": x["guard"],
-                "ships": dict(garrisons.get(i,{})),
+                **(
+                    {"capital": True}
+                    if s.get("ruleset", 1) >= 32
+                    and x["owner"]
+                    and s["nations"][x["owner"]]["home"] == i
+                    else {}
+                ),
+                "ships": dict(garrisons.get(i, {})),
                 "works": len(x["works"]),
                 **(
                     {"port": x.get("population", 1)}

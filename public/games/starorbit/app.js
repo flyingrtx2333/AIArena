@@ -1234,7 +1234,7 @@ function open(name, value, view='orbit') {
   $('body').scrollTop = 0
 }
 const pactLabel = {互:'互不侵犯', 通:'军事通行', 密:'秘密同盟'}
-const offerNames = { ...pactLabel, 贸:'三日商约', 和:'停战', 盟:'组建联邦', 保护:'提供保护', 附庸:'成为附庸' }
+const offerNames = { ...pactLabel, 贸:'三日商约', 长贸:'十二日商约', 和:'停战', 盟:'组建联邦', 保护:'提供保护', 附庸:'成为附庸' }
 function accords(s, seat) {
   return Object.entries(s.pacts || {})
     .filter(([k, kind]) => (!seat || k.includes(seat)) && (kind !== '密' || !fog || k.includes(fog)))
@@ -1389,6 +1389,21 @@ function reliefReport(s, seat = '') {
     '</summary>' + cards + '</details>'
 }
 
+function warReport(s) {
+  const fronts = Object.entries(s.age?.fronts || {}).filter(([pair]) =>
+    (!fog || pair.includes(fog)) && (!correspondents || [...pair].every(c => correspondents.includes(c))))
+  if (!fronts.length) return ''
+  const rows = fronts.sort(([, a], [, b]) => b.last - a.last).map(([pair, war]) => {
+    const stats = [...pair].filter(c => !fog || c === fog).map(c => {
+      const fatigue = war.fatigue[c]
+      const penalty = fatigue >= 16 ? ' · 矿能 −20%' : fatigue >= 8 ? ' · 矿能 −10%' : ''
+      return row(empireName(c), '损失 ' + war.loss[c] + ' 艘 · 厌战 ' + fatigue + penalty, c)
+    }).join('')
+    return section(formatPairs([pair]) + ' · 第 ' + (s.turn - war.since + 1) + ' 天') + stats
+  }).join('')
+  return '<details class="relief-history front-report"><summary>战线损耗 · ' + fronts.length + ' 处</summary>' + rows + '</details>'
+}
+
 function openProposals(s) {
   const list = Object.entries(s.age?.treaties || {}).filter(([c, offer]) => {
     const pair = [c, offer.to]
@@ -1428,6 +1443,7 @@ function eventPanel(mail) {
   if(!filter && !mail && state().age?.mode)html=galaxyHistory(events)+html
   if (mail) {
     if (state().ruleset >= 24) html += reliefReport(state()) + openProposals(state())
+    if (state().ruleset >= 32) html += warReport(state())
     if (state().ruleset >= 27) html += industryList(state())
     if (fog) html += contactList(fog)
     html +=
@@ -1437,8 +1453,8 @@ function eventPanel(mail) {
     for (const [sides, { until, payer }] of Object.entries(state().truces || {}))
       html += row(payer ? empireName(payer) + ' 附属期限' : formatPairs([sides]), '停战至 ' + stardate(until))
     for(const [pair, deal] of Object.entries(state().contracts || {})) {
-      if (fog && !pair.includes(fog)) continue
-      html += row('商约余 '+(deal.start+2-at)+' 天', [...pair].map(c=>empireName(c)+'付'+deal.goods[c]).join(' · '))
+      if ((fog && !pair.includes(fog)) || (correspondents && ![...pair].every(c => correspondents.includes(c)))) continue
+      html += row((deal.term === 12 ? '长期商路' : '商约')+'余 '+(deal.start+(deal.term || 3)-1-at)+' 天', [...pair].map(c=>empireName(c)+'付'+deal.goods[c]).join(' · '))
     }
     for (const [pair, until] of Object.entries(state().age?.embargo || {})) {
       if (until <= at || (fog && !pair.includes(fog))) continue
@@ -1569,6 +1585,8 @@ function civilizationPanel(s, c) {
     '<div class="national-policy"><b>' + esc(a.policy + ' · ' + a.school) + '</b><small>' +
     esc(a.since ? stardate(a.since) + '　' + a.alert : '建国前夕') + '</small><p>' + esc(resolveNames(a.goal)) + '</p></div>' +
     (a.review ? row('任内变化', a.review, c) : '') +
+    (a.rally ? row(a.rally.phase+' · '+s.stars[a.rally.at].name, '出发前 '+a.rally.ready+' / '+a.rally.need+' 艘',c) : '') +
+    (a.relieve != null ? row('紧急增援',s.stars[a.relieve].name,c) : '') +
     (a.operation != null ? row('行动目标', s.stars[a.operation].name, c) : '') +
     row('新舰配装', [a.ship || '自动选型', a.weapon, a.plating].join(' · ')) +
     fold('决策履历 · ' + a.reviews + ' 次', diary + (relations ? section('外交记忆') + relations : '')) +
@@ -1586,14 +1604,15 @@ function civilizationRules() {
     '<p><b>银心阵列</b>　第 '+s.age.arrayDay+' 日起，完成六项基础科技，连续 3 天连通银心和至少两处运转晶脉。联邦可分头控制。</p>' +
     '<p><b>文明胜利</b>　第 '+s.deadline+' 日按连通星系 × 4、科技 × 2、繁荣每三点、天梯进度和救灾贡献计分。联邦取成员均值，同分并列第一则平局。</p>') +
     section('国家决策') +
-    (s.ruleset>=30 && (s.age.mode!=='civil'||ids.length>8) ? '<p>各国在和平期每 24 天、战争期每 8 天复盘。提案、危机和重创可提前召集内阁。预算不足暂停。</p>' : '<p>各国独立观察和记忆，通常每 8 天复盘。首都迁移、外交提案等会提前召集内阁。每日按国策执行生产、调动和研究，预算不足时继续执行常令。</p>') +
+    (s.ruleset>=30 && (s.age.mode!=='civil'||ids.length>8) ? '<p>各国在和平期每 24 天、战争期每 '+(ids.length>8?'12':'8')+' 天复盘。提案、危机和重创可提前召集内阁。预算不足暂停。</p>' : '<p>各国独立观察和记忆，通常每 8 天复盘。首都迁移、外交提案等会提前召集内阁。每日按国策执行生产、调动和研究，预算不足时继续执行常令。</p>') +
     '<p>十条科技路线各有五级研究和一次二选一。火控、舰工、防护、电子、工业、动力各达到二级可解锁基础科技。光束克装甲，动能克力场，鱼雷克重舰。敌对舰队沿同一航道相向行进时会在途中交火。</p>' +
     '<p>殖民地的粮食、宜居度与民心影响人口和迁徙，动乱可能导致分离。机械文明消耗能源维生。环日天梯建成后每天增产能源与稀有元素。</p>' +
     (state().ruleset >= 27 ?
       (state().ruleset >= 29 ? '<p>无畏舰、天启和焚天神兵需要跨路线专项研究。舰工六级可选泰坦或蜂巢母舰。实验舰与终极兵器每型限役一艘。点击顶部科技树查看前置条件与造价。</p>' : '') +
       section('产业与合作') +
       '<p>特产每天多产 8 矿、8 能或 3 晶。第 7 天起，短缺资源的基础产量降至四分之一。库存低于两批时暂停特产增产，转产保供。</p>' +
-      '<p>商约连续交割三天。进口所缺的对方特产，每天可加工一批，得 3 合金和 3 繁荣。异业联邦每天各得 2 科研，盟友可供应的短缺资源恢复至一半产量。</p>' +
+      (s.ruleset >= 32 ? '<p>商约交割 3 天，长期商路交割 12 天。长约第 6、9、12 天完成交割，双方各得 6 研究点。战时签长约同步停战 12 天。</p><p>双边战斗每损失一舰增加 1 点厌战，失守星系增加 2 点，战线平静时每天减少 1 点。取最高一条战线，达到 8 / 16 点时矿能减产 10% / 20%。议和清除该战线的厌战。联邦共同对敌时双方每日各得 2 合金。</p>' : '<p>商约连续交割三天。</p>') +
+      '<p>进口所缺的对方特产，每天可加工一批，得 3 合金和 3 繁荣。异业联邦每天各得 2 科研，盟友可供应的短缺资源恢复至一半产量。</p>' +
       '<p>救援失败后，受灾行业暂停增产 8 天。至少两国各交满 6 合金且联合救援成功，达标国随后 6 天每天各回收 1 合金。</p>' : '') +
     (state().ruleset >= 24 ?
       '<p>条约提案保留 12 天，双方同意后生效。协商停战维持 8 天。附庸向保护国纳贡，也可争取独立。</p>' +

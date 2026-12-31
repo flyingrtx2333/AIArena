@@ -208,9 +208,27 @@ def upkeep(s):
             emit(s, "fall", f"{c} 失去最后一颗星，帝国覆灭", c)
             continue
         if n["home"] not in land:
-            n["home"] = max(
-                land, key=lambda i: (len(fleet(s, c, i)), sum(s["stars"][i]["prod"]))
-            )
+            if s.get("ruleset", 1) >= 32:
+                # Move the government to a defensible core, not an advancing spearhead.
+                domain = set(land)
+
+                def refuge(i):
+                    x = s["stars"][i]
+                    interior = sum(j in domain for j in x["links"])
+                    defenders = min(6, len(fleet(s, c, i)))
+                    return (
+                        x.get("culture") == c,
+                        2 * interior + defenders,
+                        x["guard"],
+                        sum(x["prod"]),
+                    )
+
+                n["home"] = max(land, key=refuge)
+            else:
+                n["home"] = max(
+                    land,
+                    key=lambda i: (len(fleet(s, c, i)), sum(s["stars"][i]["prod"])),
+                )
         open_lanes = {
             i
             for i in land
@@ -496,6 +514,10 @@ def resolve(snapshot, orders, offers=None, messages=None):
         frontier.deliveries(s,campaign.record_exchange)
         if s.get("ruleset", 1) >= 25 and "age" in s:
             galaxy_age.performance(s)
+    if s.get("ruleset", 1) >= 32:
+        from .statecraft import war_report
+
+        war_report(s)
     if s.get("ruleset",1)>=30:
         from .epochs import succession
         succession(s)
