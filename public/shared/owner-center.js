@@ -11,6 +11,7 @@ const pages = {
   reports: [english ? 'Player reports' : '玩家举报', 'M5 21V4m0 1c5-5 9 4 15-1v10c-6 5-10-4-15 1'],
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
+  performance: [english ? 'Server performance' : '服务器性能', 'M2 12h5l3-8 4 16 3-8h5'],
   costs: [english ? 'Business dashboard' : '经营看板', 'M3 20h18M5 16v-4m6 4V5m6 11V9'],
   models: ['模型中心', 'M2 6h5m4 0h11M2 17h11m4 0h5M7 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
   gameOptions: [english ? 'Game AI' : '游戏 AI 设置', 'M7 6h10q3 0 4 5l1 6q0 4-4 2l-4-4h-4l-4 4q-4 2-4-2l1-6q1-5 4-5zM6 11h4m-2-2v4m7-1h.5m2-2h.5'],
@@ -27,7 +28,7 @@ const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${pat
 const format = n => n.toLocaleString('zh-CN')
 const stat = (name, value) => `<div><small>${name}</small><strong>${format(value)}</strong></div>`
 const groups = [
-  ['', ['home']],
+  ['', ['home', 'performance']],
   [english ? 'Operations' : '运营管理', ['users', 'reports', 'costs', 'usage']],
   [english ? 'AI models' : '模型管理', ['models', 'gameOptions', 'cast', 'slang']],
   [english ? 'Content' : '内容管理', ['library', 'films', 'rooms']],
@@ -379,7 +380,13 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
         <div class="smtp-activity">${loading.rows(4)}</div></div>`
       else panel.innerHTML = loading.rows(5)
     }
-    if (page === 'library') {
+    if (page === 'performance') {
+      const controller = new AbortController()
+      dispose = () => controller.abort()
+      panel.innerHTML = loading.rows(4)
+      const { mountPerformance } = await import('./owner-performance.js')
+      if (!controller.signal.aborted) mountPerformance(panel, controller.signal, view)
+    } else if (page === 'library') {
       panel.style.cssText = 'display:flex;flex:1;min-height:0;padding:0'
       panel.innerHTML = '<iframe title="素材库" style="border:0;width:100%;flex:1" src="/api/library/"></iframe>'
     } else if (page === 'films') {

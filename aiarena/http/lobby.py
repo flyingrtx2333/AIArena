@@ -103,6 +103,21 @@ def _gzip_json(data):
 
 
 def get(request, role, name, url):
+    if name == "api/hub/performance":
+        if role != "owner":
+            return request.send({}, 403, cache="no-store")
+        from aiarena.performance import SPANS
+        from games.junqi import general
+
+        span = parse_qs(url.query).get("span", ["300"])[0]
+        if span not in {str(s) for s in SPANS}:
+            return request.send({}, 400, cache="no-store")
+        data = request.app.performance.snapshot(int(span))
+        if not data:
+            return request.send({}, 503, cache="no-store")
+        data["stale"] = time.time() - data["at"] > 20
+        data["policy"] = general.performance()
+        return request.send(data, cache="no-store", compress=True)
     if name == "api/hub/history":
         params = parse_qs(url.query, keep_blank_values=True)
         game = params.get("game", [None])[0]

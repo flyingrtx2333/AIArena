@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from functools import partial
 from http.server import ThreadingHTTPServer
 
-from aiarena import network
+from aiarena import network, performance
 from aiarena.application import Application
 from aiarena.http import HTTP
 from aiarena.identity import members, owner
@@ -68,6 +68,9 @@ def main():
     with ExitStack() as resources:
         app = Application()
         resources.callback(app.close)
+        app.performance = performance.Monitor()
+        app.performance.start()
+        resources.callback(app.performance.close)
 
         def listen(ip, listener_port, audience, *, background=False):
             server = resources.enter_context(ArenaServer((ip, listener_port), audience, app, bundles))

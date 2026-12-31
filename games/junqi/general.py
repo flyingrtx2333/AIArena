@@ -3,7 +3,10 @@
 import hashlib
 import os
 import threading
+import time
+from collections import deque
 from pathlib import Path
+from statistics import median
 
 from games.junqi import engine as g, intelligence, tactics
 
@@ -157,11 +160,28 @@ def session():
         return _session
 
 
+_recent = deque(maxlen=256)
+_metrics_lock = threading.Lock()
+
+
+def performance():
+    with _metrics_lock:
+        values = sorted(_recent)
+    return dict(label=LABEL, enabled=enabled(), loaded=_session is not None,
+                samples=len(values), limit=_recent.maxlen,
+                median=round(median(values), 2) if values else None,
+                p95=round(values[(len(values)*95-1)//100], 2) if values else None)
+
+
 def choose(view, legal, moves):
     import numpy as np
 
+    start = time.perf_counter()
     features = inputs(view, legal, moves)
     scores, = session().run(["scores"], features)
     if scores.shape != (1, len(moves)) or not np.isfinite(scores).all():
         raise ValueError(f"{LABEL} 未返回有效评分")
-    return int(scores[0].argmax()) + 1
+    chosen = int(scores[0].argmax()) + 1
+    with _metrics_lock:
+        _recent.append((time.perf_counter() - start) * 1000)
+    return chosen

@@ -623,3 +623,28 @@
 .oc-report > div { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
 .oc-report small { margin-left:auto }
 .oc-report button { min-height:36px; padding:4px 12px; border-radius:8px; background:#ffffff10 }
+
+/* Server performance */
+.perf-controls, .perf-axis, .perf-disk { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+#login .perf-controls button { font-size:13px; padding:6px 10px; color:var(--muted); background:none; border:0; border-radius:7px }
+#login .perf-controls button[aria-pressed=true] { color:var(--oc-accent); background:#72dec51a }
+.perf-controls small { margin-left:auto }
+.perf-data { font-size:13px; font-variant-numeric:tabular-nums }
+.perf-meta, .perf-axis { color:var(--muted); font-size:12px; margin:12px 0 }
+.perf-charts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.perf-charts section { background:#ffffff04; border:1px solid var(--stroke); border-radius:10px; padding:12px; min-width:0 }
+.perf-charts strong { display:block; margin-top:5px; font-size:21px; font-weight:600; color:var(--line-color) }
+.perf-charts svg { display:block; color:var(--line-color); width:100%; height:58px; margin:5px 0 }
+.perf-axis { justify-content:space-between }
+.perf-policy { display:grid; grid-template-columns:2fr 1fr 1fr 1fr; gap:14px; padding:16px 0; border-block:1px solid var(--stroke) }
+.perf-policy b { display:block; margin-top:5px; font-size:15px }
+.perf-disk { margin-top:14px }
+.perf-disk meter { flex:1; min-width:40px; height:12px }
+@container owner (max-width: 700px) {
+  .perf-charts, .perf-policy { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .perf-charts section { padding:9px; font-size:12px }
+  .perf-charts strong { font-size:17px }
+  .perf-controls { gap:3px }
+  #login .perf-controls button { padding:5px 6px; font-size:12px }
+  .perf-policy b { font-size:13px }
+}
