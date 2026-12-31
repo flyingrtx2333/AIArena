@@ -96,6 +96,57 @@ def encounters(s):
         s["stars"][i]["enclave"] = who
 
 
+def pledge(s, c, amount):
+    """A sovereign signs a cumulative limit for this crisis, never for future crises."""
+    event = s["age"]["crisis"]
+    if not event or "pledges" not in event:
+        return
+    paid = event["aid"].get(c, 0)
+    event["pledges"][c] = max(paid, min(amount, event["need"]))
+
+
+def relief_due(s, c):
+    event = s["age"]["crisis"]
+    if not event or "pledges" not in event:
+        return 0
+    target = event["pledges"].get(c, 0)
+    return min(
+        max(0, target - event["aid"].get(c, 0)),
+        event["need"] - sum(event["aid"].values()),
+    )
+
+
+def _collect(s, event, live):
+    # Split the remaining bill in two-alloy lots. The rotating first donor
+    # prevents the first seat from always paying for the final lot.
+    if not live:
+        return
+    first = (s["seed"] + s["turn"]) % len(live)
+    donors = live[first:] + live[:first]
+    grants = {}
+    while donors:
+        eligible = []
+        for c in donors:
+            e = s["nations"][c]["economy"]
+            if e["alloy"] < 2 or relief_due(s, c) < 2:
+                continue
+            e["alloy"] -= 2
+            e["relief"] += 1
+            event["aid"][c] = event["aid"].get(c, 0) + 2
+            grants[c] = grants.get(c, 0) + 2
+            eligible.append(c)
+        donors = eligible
+    for c, amount in grants.items():
+        emit(
+            s,
+            "relief",
+            f"{event['name']} · 交付 {amount} 合金，本国累计 {event['aid'][c]}",
+            c,
+            private=c,
+            amount=amount,
+        )
+
+
 def crisis(s):
     age, day = s["age"], s["turn"]
     live = [c for c in s["nations"] if active(s, c)]
@@ -105,6 +156,8 @@ def crisis(s):
         age["crisis"] = dict(
             name=topic, start=day, end=day + 9, at=at, aid={}, need=6 * len(live)
         )
+        if s.get("ruleset", 1) >= 24:
+            age["crisis"]["pledges"] = {}
         emit(
             s,
             "crisis",
@@ -116,13 +169,27 @@ def crisis(s):
         return
     topic, at = event["name"], event["at"]
     x = s["stars"][at]
+    if "pledges" in event:
+        for c in live:
+            if (
+                s["nations"][c]["agent"]["policy"] == "救灾"
+                and c not in event["pledges"]
+            ):
+                pledge(s, c, 12)
+        _collect(s, event, live)
     for c in live:
         n = s["nations"][c]
         e = n["economy"]
-        if n["agent"]["policy"] == "救灾" and e["alloy"] >= 2:
+        if (
+            "pledges" not in event
+            and n["agent"]["policy"] == "救灾"
+            and e["alloy"] >= 2
+        ):
             e["alloy"] -= 2
             event["aid"][c] = event["aid"].get(c, 0) + 2
             e["relief"] += 1
+        if "pledges" in event and sum(event["aid"].values()) >= event["need"]:
+            continue
         if day == event["start"] or day % 3 or knows(n, "深空避难所"):
             continue
         planets = [s["stars"][i] for i in owned(s, c)]
@@ -158,6 +225,11 @@ def crisis(s):
         elif not knows(n, "深空避难所"):
             n["bank"][2] = max(0, n["bank"][2] - 8)
             n["economy"]["alloy"] = max(0, n["economy"]["alloy"] - 5)
+    if "pledges" in event:
+        for c in event["aid"]:
+            for d in event["aid"]:
+                if c != d and can_address(s, c, d):
+                    remember(s["nations"][c], d, 8 if success else 3, "共同救灾", day)
     event.update(resolved=day, success=success)
     age["history"].append(event)
     age["crisis"] = None
@@ -179,6 +251,27 @@ def diplomacy(s, orders):
     for c, offer in list(treaties.items()):
         if day > offer["until"] or not active(s, c) or not active(s, offer["to"]):
             del treaties[c]
+    modern = s.get("ruleset", 1) >= 24
+    declined = set()
+    if modern:
+        # Only reject offers that were visible at the beginning of this turn.
+        for c in orders:
+            mandate = s["nations"][c]["agent"].get("mandate")
+            if not mandate or mandate[0] != "拒":
+                continue
+            d = mandate[1]
+            if treaties.get(d, {}).get("to") == c:
+                op = treaties.pop(d)["op"]
+                declined.add((d, c, op))
+                emit(
+                    s,
+                    "offer",
+                    f"{c} → {d} · 拒绝{op}",
+                    c,
+                    private=c + d,
+                    to=d,
+                    declined=True,
+                )
     for c, n in s["nations"].items():
         if c not in orders:
             continue
@@ -186,10 +279,24 @@ def diplomacy(s, orders):
         if not mandate:
             continue
         op, d, *target = mandate
-        treaties.pop(c, None)
         if not can_address(s, c, d) or not active(s, d):
             continue
         key = pair(c, d)
+        if modern:
+            old = treaties.get(c, {})
+            if op in ACCORDS:
+                if (c, d, op) in declined or (old.get("to") == d and old["op"] == op):
+                    continue
+                if (
+                    key in s["truces"]
+                    or (op == "和" and key not in s["wars"])
+                    or pact(s, c, d) == op
+                ):
+                    continue
+            if op in ACCORDS or (op in ("战", "解", "独立") and old.get("to") == d):
+                treaties.pop(c, None)
+        else:
+            treaties.pop(c, None)
         if op in ACCORDS:
             treaties[c] = dict(to=d, op=op, until=day + 11)
             emit(s, "offer", f"{c} → {d} · 提议{op}", c, private=c + d, to=d)
@@ -266,6 +373,16 @@ def diplomacy(s, orders):
 
 def relations(s):
     day, age = s["turn"], s["age"]
+    if s.get("ruleset", 1) >= 24:
+        for c, offer in list(age["treaties"].items()):
+            d = offer["to"]
+            if (
+                day >= offer["until"]
+                or not active(s, c)
+                or not active(s, d)
+                or (offer["op"] == "和" and pair(c, d) not in s["wars"])
+            ):
+                del age["treaties"][c]
     for c, n in s["nations"].items():
         proxy = n["agent"].get("proxy")
         if proxy and (day >= proxy["end"] or pair(c, proxy["enemy"]) not in s["wars"]):

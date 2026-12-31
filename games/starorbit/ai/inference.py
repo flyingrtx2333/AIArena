@@ -302,6 +302,9 @@ class RetryDecision(ValueError):
 def _correction(prompt, feedback):
     note = "【对局程序】" + feedback
     if not isinstance(prompt, dict):
+        if prompt.startswith("【星海内阁】") and "\n仅逐行指令" in prompt:
+            from games.starorbit.ai.sovereign import repair_brief
+            return repair_brief(prompt, feedback)
         return prompt + "\n" + note + "请按原格式直接提交。"
     if prompt.get("dispatch"):
         note += "方案已预检。立即选最有利的一项，只提交编号，可省略说明。"
@@ -581,6 +584,8 @@ class Inference:
             finish = reply.get("finish")
             if spec and spec.get("sovereign"):
                 valid = _valid_policy(reply)
+                if not valid and finish not in INCOMPLETE:
+                    meta["format"] = "invalid_policy" if "国策" in reply.get("text", "") else "missing_policy"
             else:
                 valid = brain.recognized_decision(self.phase, reply.get("text", ""), c)
             if finish in INCOMPLETE or not valid:

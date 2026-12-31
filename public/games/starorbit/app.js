@@ -120,7 +120,7 @@ let ids = [],
   draft = null,
   lastProvider = 'flyingrtx'
 const names = {
-  crisis: '银河危机', policy: '国策', encounter: '遭遇', society: '社会', wonder: '巨构',
+  relief: '救灾交付', crisis: '银河危机', policy: '国策', encounter: '遭遇', society: '社会', wonder: '巨构',
   mail: '私信',
   broadcast: '公告',
   offer: '提案',
@@ -530,6 +530,10 @@ function displayEvent(e) {
     const reason=issues.join(' · ').replace(/需矿能晶\[(\d+), (\d+), (\d+)\]/,(_,m,e,x)=>
       '需要'+[+m && m+' 矿',+e && e+' 能',+x && x+' 晶'].filter(Boolean).join('、'))
     return (cmd ? cmd.tag+' · '+cmd.text : resolveNames(command))+' · '+resolveNames(reason)
+  }
+  if (e.kind === 'offer' && state().ruleset >= 24) {
+    const offer = t.match(/^(.) → (.) · (提议|拒绝)(互|通|密|和|盟|保护|附庸)$/)
+    if (offer) return empireName(offer[1]) + ' → ' + empireName(offer[2]) + ' · ' + offer[3] + offerNames[offer[4]]
   }
   if (e.kind === 'trade') {
     const match = t.match(/^(.) 交付 (.+)，(.) 交付 (.+)$/)
@@ -1200,6 +1204,7 @@ function open(name, value, view='orbit') {
   $('body').scrollTop = 0
 }
 const pactLabel = {互:'互不侵犯', 通:'军事通行', 密:'秘密同盟'}
+const offerNames = { ...pactLabel, 和:'停战', 盟:'组建联邦', 保护:'提供保护', 附庸:'成为附庸' }
 function accords(s, seat) {
   return Object.entries(s.pacts || {})
     .filter(([k, kind]) => (!seat || k.includes(seat)) && (kind !== '密' || !fog || k.includes(fog)))
@@ -1295,10 +1300,48 @@ function revealChapter() {
   const mark = container.querySelector('.storyline [aria-current]')
   if (mark) container.scrollTop += mark.getBoundingClientRect().top-container.getBoundingClientRect().top-container.clientHeight*.44
 }
+function reliefReport(s, seat = '') {
+  const active = s.age.crisis
+  const rounds = seat ? [active].filter(Boolean) : [active, ...s.age.history.slice().reverse()].filter(Boolean)
+  if (!rounds.length) return ''
+  const cards = rounds.map(event => {
+    const paid = Object.values(event.aid).reduce((sum, n) => sum + n, 0)
+    const left = event.need - paid
+    const summary = event.resolved
+      ? '第 ' + event.resolved + ' 日 · ' + (event.success ? '联合救援成功' : '救援失败')
+      : '至第 ' + event.end + ' 日 · 缺 ' + left + ' 合金'
+    const members = seat ? [seat] : Object.keys(event.aid).filter(identified)
+    const lines = members.map(c => {
+      const pledged = event.pledges?.[c]
+      const amount = event.aid[c] || 0
+      const promise = pledged != null && (!fog || fog === c) ? ' / 认缴 ' + pledged : ''
+      return row(seat ? '本国救援' : empireName(c), '已交 ' + amount + promise, c)
+    }).join('')
+    return '<div class="relief-report">' + row(event.name, summary) +
+      '<div class="relief-meter"><progress aria-label="已交合金" value="' + paid + '" max="' + event.need + '"></progress>' +
+      '<b>' + paid + ' / ' + event.need + '</b></div>' + lines + '</div>'
+  }).join('')
+  return seat ? cards : '<details class="relief-history"' + (active ? ' open' : '') +
+    '><summary>联合救援 · ' + (active ? '进行中' : s.age.history.filter(e => e.success).length + ' / ' + rounds.length + ' 次成功') +
+    '</summary>' + cards + '</details>'
+}
+
+function openProposals(s) {
+  const list = Object.entries(s.age?.treaties || {}).filter(([c, offer]) => {
+    const pair = [c, offer.to]
+    return offer.until > s.turn && (!fog || pair.includes(fog)) &&
+      (!correspondents || pair.every(k => correspondents.includes(k)))
+  })
+  if (!list.length) return ''
+  return section('待回复') + list.map(([c, offer]) =>
+    row(empireName(c) + ' → ' + empireName(offer.to), (offerNames[offer.op] || offer.op) + ' · 至第 ' + offer.until + ' 日', c)).join('')
+}
+
 function eventPanel(mail) {
   const events = history().filter((e) => !mail || diplomatic.includes(e.kind))
   let html = mail || filter ? '' : recap(events.map(e=>({...e,text:displayEvent(e)})), row, action, stardate)
   if (mail) {
+    if (state().ruleset >= 24) html += reliefReport(state()) + openProposals(state())
     if (fog) html += contactList(fog)
     html +=
       row(state().ruleset >= 17 ? '联邦' : '正式联盟', formatPairs(state().allies)) + accords(state()) + row('交战', formatPairs(state().wars))
@@ -1421,7 +1464,7 @@ function civilizationPanel(s, c) {
     section(n.civil.origin + ' · ' + n.civil.kind + ' / ' + n.civil.ideal) +
     info(n.civil.trait) +
     (a.vision ? row('立国使命', resolveNames(a.vision), c) : '') +
-    (crisis ? row(crisis.name, '救援 ' + Object.values(crisis.aid).reduce((x, y) => x + y, 0) + ' / ' + crisis.need + ' · 至第 ' + crisis.end + ' 日', c) : '') +
+    (s.ruleset >= 24 ? reliefReport(s, c) : crisis ? row(crisis.name, '救援 ' + Object.values(crisis.aid).reduce((x, y) => x + y, 0) + ' / ' + crisis.need + ' · 至第 ' + crisis.end + ' 日', c) : '') +
     '<div class="national-policy"><b>' + esc(a.policy + ' · ' + a.school) + '</b><small>' +
     esc(a.since ? stardate(a.since) + '　' + a.alert : '建国前夕') + '</small><p>' + esc(resolveNames(a.goal)) + '</p></div>' +
     (a.review ? row('任内变化', a.review, c) : '') +
@@ -1444,7 +1487,10 @@ function civilizationRules() {
     '<p>各国独立观察和记忆，通常每 8 天复盘。首都迁移、外交提案等会提前召集内阁。每日按国策执行生产、调动和研究，预算不足时继续执行常令。</p>' +
     '<p>十条科技路线各有五级研究和一次二选一。火控、舰工、防护、电子、工业、动力各达到二级可解锁基础科技。光束克装甲，动能克力场，鱼雷克重舰。敌对舰队沿同一航道相向行进时会在途中交火。</p>' +
     '<p>殖民地的粮食、宜居度与民心影响人口和迁徙，动乱可能导致分离。机械文明消耗能源维生。环日天梯建成后每天增产能源与稀有元素。</p>' +
-    '<p>条约提案保留 12 天。附庸以矿产换取保护，也可争取独立。银河危机期间，各国可共同投入合金救灾。</p>'
+    (state().ruleset >= 24 ?
+      '<p>条约提案保留 12 天，双方同意后生效。协商停战维持 8 天。附庸向保护国纳贡，也可争取独立。</p>' +
+      '<p>危机期间，各国可单独认缴合金。每次选择救灾国策默认加认 12，库存不足时分批交付。每交 2 合金得 1 分，达到目标即停止。联合救援成功增加繁荣，失败损失晶体和合金。</p>' :
+      '<p>条约提案保留 12 天。附庸以矿产换取保护，也可争取独立。银河危机期间，各国可共同投入合金救灾。</p>')
 }
 
 function victoryProgress(s, c) {

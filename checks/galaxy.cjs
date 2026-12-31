@@ -180,6 +180,9 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.doesNotMatch(mail, /kimi/i)
 
     Object.assign(data, opening(dir, true))
+    const age = data.frame.state.age
+    age.crisis = { name: '裂隙入侵', start: 27, end: 36, need: 36, aid: { A: 4, C: 6 }, pledges: { A: 12, C: 16 } }
+    age.treaties = { A: { op: '通', to: 'B', until: 12 }, C: { op: '密', to: 'D', until: 10 } }
     await goto()
     await click('#fresh')
     assert.equal(await p.locator('#era').inputValue(), 'civil')
@@ -192,7 +195,22 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await click('.country[data-key="A"]')
     await p.waitForSelector('#drawer .national-policy')
     assert.equal(await p.locator('.research-path span').count(), 70)
+    assert.match(await p.locator('.relief-report').innerText(), /已交 4 . 认缴 12/)
+    assert.equal(await p.locator('.relief-meter progress').getAttribute('value'), '10')
     assert.ok(await p.locator('.civilization').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await click('#close')
+    await click('.rail-close')
+    await click('header [data-open="mail"]')
+    const own = await p.locator('#body').innerText()
+    assert.match(own, /军事通行/)
+    assert.match(own, /缺 26 合金/)
+    assert.doesNotMatch(own, /秘密同盟|认缴 16/)
+    await shot('private-relief')
+    await goto()
+    await click('header [data-open="mail"]')
+    const all = await p.locator('#body').innerText()
+    assert.match(all, /秘密同盟/)
+    assert.match(all, /认缴 16/)
     assert.deepEqual(errors, [])
   } finally {
     await b.close()

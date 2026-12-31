@@ -3,6 +3,7 @@
 from random import Random
 
 from games.starorbit.simulation import campaign, frontier
+from games.starorbit.simulation.galaxy_age import relief_due
 from games.starorbit.simulation.technology import TREE, advance, level, knows
 from games.starorbit.simulation.world import (
     countries,
@@ -250,7 +251,7 @@ def industry(s, c, income):
     income[0] -= alloy * 2
     e["alloy"] += alloy
     e["rare"] += len(frontier.mines(s, c)) + int(day % (3 if forge >= 4 else 6) == 0)
-    if policy == "巨构" and e["alloy"] >= 4 and e["rare"] and e["project"] < 20:
+    if policy == "巨构" and e["alloy"] >= 4 + relief_due(s,c) and e["rare"] and e["project"] < 20:
         e["alloy"] -= 4
         e["rare"] -= 1
         e["project"] += 1
