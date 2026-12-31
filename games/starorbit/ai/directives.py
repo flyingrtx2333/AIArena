@@ -154,6 +154,29 @@ ALIASES = {
 
 
 def diplomacy(s, c, values, peers):
+    if s["ruleset"] >= 28 and values:
+        # Only split complete action/seat tokens. Never extract orders from prose.
+        if compact := re.fullmatch(r"(贸|贸易|盟|结盟|和|停|停战|允|拒)([A-H])", values[0]):
+            values = [*compact.groups(), *values[1:]]
+        if values[0] == "停":
+            values = ["和", *values[1:]]
+        if (
+            len(values) == 3
+            and values[0] in ("贸", "贸易", "商约")
+            and values[1] in ("允", "拒")
+        ):
+            # A trade-specific reply cannot authorize any other kind of pact.
+            sender = country(s, values[2], peers)
+            bid = s["age"]["treaties"].get(sender)
+            if not (
+                bid
+                and bid["op"] == "贸"
+                and bid["to"] == c
+                and bid["until"] > s["turn"]
+                and bid.get("goods")
+            ):
+                return None, ""
+            return [values[1], sender], ""
     if len(values) < 2:
         return None, ""
     op, target, *rest = values
@@ -198,8 +221,9 @@ def _diplomacy(s, c, view):
     a = n["agent"]
     yield "接触 " + " ".join(view["contacts"])
     if s["ruleset"] >= 27:
+        form = "动作 国字母 可选短信" if s["ruleset"] >= 28 else "动作 国字母"
         yield (
-            '外交可选"交":"动作 国字母"。贸=按不同特产报价，互换3天(每日矿8/能8/晶3)，战时停战，'
+            f'外交可选"交":"{form}"。贸=按不同特产报价，互换3天(每日矿8/能8/晶3)，战时停战，'
             '进口所缺每天加工1批得3合金3繁荣。盟=异业联邦每天各+2研，互补缓解减产，共用银心同胜。'
             '也可和(8天)/互/通/密/附庸/保护/战/解/援/独立/制裁/代理/信，附言称国名。'
         )
@@ -217,10 +241,13 @@ def _diplomacy(s, c, view):
         line = f"{offer['op']}{source}{details}至{offer['until']}日"
         if d == c:
             yield line
+        elif s["ruleset"] >= 28:
+            pending.append(f"{line}(允{d}/拒{d})")
         else:
             pending.append(line)
     if pending:
-        yield "待复(允或拒 国字母) " + " ".join(pending)
+        prefix = "待复 " if s["ruleset"] >= 28 else "待复(允或拒 国字母) "
+        yield prefix + " ".join(pending)
     for key, deal in s.get("contracts", {}).items():
         if c in key:
             d = key.replace(c, "")

@@ -973,3 +973,46 @@ class JointAction(unittest.TestCase):
                 industries.produce(s, c, income)
                 suspended = supply == event["sector"] and day <= 8
                 self.assertEqual(sum(income), 0 if suspended else industries.LOT[supply])
+
+    def test_compact_actions_require_exact_known_targets(self):
+        for text, mandate in (
+            ("贸B", ["贸", "B", "能8", "晶3"]),
+            ("盟B", ["盟", "B"]),
+            ("停战B", ["和", "B"]),
+            ("和B", ["和", "B"]),
+            ("停 B", ["和", "B"]),
+            ("允B", ["允", "B"]),
+            ("拒B", ["拒", "B"]),
+            ("不允B", None),
+            ("贸B或C", None),
+            ("贸B 矿2 晶3", None),
+            ("贸A", None),
+            ("贸E", None),
+        ):
+            self.sign("A", 交=text)
+            self.assertEqual(self.nations["A"]["agent"]["mandate"], mandate, text)
+        self.s["ruleset"] = 27
+        self.sign("A", 交="贸B")
+        self.assertIsNone(self.nations["A"]["agent"]["mandate"])
+
+    def test_trade_reply_only_binds_to_visible_unchanged_trade(self):
+        self.sign("C", 交="贸 B")
+        self.settle()
+        self.sign("A", 交="贸 允 C")
+        self.assertIsNone(self.nations["A"]["agent"]["mandate"])
+        self.sign("B", 交="贸 允 C")
+        self.assertEqual(self.nations["B"]["agent"]["mandate"], ["允", "C"])
+        self.sign("C", 交="盟 B")
+        self.settle()
+        self.assertFalse(self.s.get("contracts"))
+        self.sign("B", 交="贸 允 C")
+        self.assertIsNone(self.nations["B"]["agent"]["mandate"])
+        self.settle()
+        self.assertFalse(self.s["allies"])
+
+    def test_qualified_acceptance_preserves_the_actual_bid(self):
+        self.sign("C", 交="贸 B 矿9 晶4")
+        self.settle()
+        self.sign("B", 交="贸 允 C")
+        self.settle()
+        self.assertEqual(self.s["contracts"]["BC"]["goods"], {"B": "晶4", "C": "矿9"})
