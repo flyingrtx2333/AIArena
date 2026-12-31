@@ -1,5 +1,6 @@
 import * as T from '/three.module.min.js'
 import { gait, armSwing } from './gait.js'
+import { gauntlet, footwear } from './gear.js'
 import { leathers } from './leathers.js'
 import { racingHelmet } from './helmet.js'
 
@@ -21,7 +22,8 @@ function panels(profile, spacing) {
   return [...rows, profile.at(-1)]
 }
 const ridge = (t) => Math.exp(-t * t)
-function drape(strip, h, u, x, z, angle) {
+function drape(strip, h, u, x, z, angle, bent) {
+  if (u === 0 || u === 1) return 0
   if (strip === -1) {
     // Shorter ripples on the waist gusset, longer tension creases from the
     // shoulder blade to the underarm. Keep the number panel relatively taut.
@@ -29,29 +31,54 @@ function drape(strip, h, u, x, z, angle) {
     const belt = h - 0.155 + 0.018 * z + 0.024 * sin(angle * 3)
     const seam = sin(belt * 173 + sin(angle * 5) * 0.62)
     const pull = h + 0.081 * z + 0.029 * x
+    // The active shoulder draws a diagonal ridge into the opposite flank.
+    // Keep the collar, belt and the middle of the printed panel pinned.
+    const stress = bent * x
+    const bias = h - 0.313 - 0.159 * stress + 0.037 * z
+    const drag =
+      0.011 * ridge(bias / 0.109) * sin(74 * bias + 1.2 * z) +
+      0.009 * ridge((bias + 0.08) / 0.031) -
+      0.005 * ridge((bias + 0.105) / 0.023)
+    // Curved welt along the two sides of the back insert.
+    const welt = Math.abs(angle) - (0.77 + 0.12 * sin((h - 0.32) * 15))
+    const edge =
+      ridge((h - 0.398) / 0.132) * (0.006 * ridge(welt / 0.104) - 0.004 * ridge((welt - 0.115) / 0.092))
     return (
-      (0.003 + 0.005 * side) * ridge(belt / 0.102) * seam +
-      0.0052 * side * ridge((pull - 0.325) / 0.116) * sin(pull * 89 + 0.85 * sin(angle * 5)) +
-      0.008 * side * ridge((h - 0.433) / 0.098) * sin(angle * 6.5 + 0.16) +
+      edge +
+      Math.abs(stress) * Math.max(0, z) * ridge((h - 0.334) / 0.176) * drag +
+      (0.0026 + 0.0034 * side) * ridge(belt / 0.102) * seam +
+      0.0074 * side * ridge((pull - 0.325) / 0.116) * sin(pull * 89 + 0.85 * sin(angle * 5)) +
+      0.008 * side * ridge((h - 0.433) / 0.098) * sin(angle * 7 + 0.16) +
       0.005 * ridge((h + 0.023) / 0.052) * sin(126 * h + 3 * x + z) +
       0.012 * ridge((h - 0.436) / 0.102) * ridge((Math.abs(x) - 0.5) / 0.22) * Math.max(0, z)
     )
   }
   if (strip === 3) return 0.0033 * ridge((u - 0.65) / 0.13) * sin(u * 84 + 3 * z)
   const joint = strip === 1 ? 0.33 : strip === 0 ? 0.69 : 0.71
-  const fold = u + 0.048 * z + 0.025 * sin(2 * angle + u * 7)
+  const fold = u + 0.048 * z + 0.025 * sin(2 * angle + u * 7) + 0.051 * bent * z
   const inside = 0.68 - 0.32 * z
   const crease =
-    0.009 * ridge((fold - joint) / 0.181) * inside * (0.62 * sin(fold * 49) + 0.38 * sin(fold * 85 + 2 * x))
+    (0.0025 + 0.012 * bent) *
+    ridge((fold - joint) / 0.181) *
+    inside *
+    (0.62 * sin(fold * 49) + 0.38 * sin(fold * 85 + 2 * x))
   // Raised shoulder cup, elbow and knee protectors over the stretch layer.
   const cup = strip === 0 ? 0.24 : strip === 1 ? 0.19 : 0.8
   const guard = 0.014 * smoothstep(z, 0.18, 0.89) * ridge((u - cup) / 0.154)
-  return sin(PI * u) * (crease + guard + 0.0026 * sin(u * 34 + z * 2.6 + x * 3))
+  let rim = 0
+  if (strip === 0) {
+    // Low, chamfered sliding surface with a raised flange, fitted over
+    // the deltoid. The three ribs take the curve of the elbow cup.
+    const shield = ((u - 0.218 + 0.038 * x) / 0.144) ** 4 + (angle / 1.33) ** 4
+    rim = 0.012 * (1 - smoothstep(shield, 0.33, 1.25)) + 0.004 * ridge((shield - 1.8) / 0.58)
+    rim += 0.005 * smoothstep(z, 0.18, 0.81) * ridge((u - 0.835) / 0.092) * (1 + sin(u * 182 + 2.6 * x))
+  }
+  return rim + sin(PI * u) * (crease + guard + 0.0026 * sin(u * 34 + z * 2.6 + x * 3))
 }
 
 // Cross-sections run along the length of a body part. Rings carry physical
 // dimensions, recess shading and optional offsets for the aerodynamic hump.
-function tailor(parent, material, profile, strip, steps = 24) {
+function cut(profile, strip, steps, d) {
   const points = [],
     uv = [],
     indices = [],
@@ -59,8 +86,8 @@ function tailor(parent, material, profile, strip, steps = 24) {
   const torso = strip < 0
   const low = profile[0][0],
     high = profile.at(-1)[0]
-  const long = high - low > 0.3
-  const rings = long ? panels(profile, torso ? 0.009 : 0.011) : profile
+  const rings = panels(profile, torso ? 0.008 : 0.009)
+  const targets = torso ? [[], []] : strip === 3 ? [] : [[]]
   for (const [height, w, r, light, center = 0, hump = 0] of rings) {
     const u = (height - low) / (high - low)
     const first = points.length / 3
@@ -70,16 +97,34 @@ function tailor(parent, material, profile, strip, steps = 24) {
       const x = sin(angle),
         z = cos(angle),
         back = Math.max(0, z)
-      const fold = long ? drape(strip, height, u, x, z, angle) : 0
+      const fold = drape(strip, height, u, x, z, angle, 0)
       const depth = (r + fold) * z + center + hump * back ** 5
       // Round the shoulders, flatten the lumbar plate and ease the suit over the saddle.
-      const y = height - (torso && height > 0.42 ? 0.023 * x * x * sin((height - 0.42) * 13) : 0)
+      const slope = torso ? smoothstep(height, 0.42, 0.535) * (1 - smoothstep(height, 0.535, 0.604)) : 0
+      const y = height - 0.023 * x * x * slope
       points.push((w + fold) * x, y, depth)
+      for (let k = 0; k < targets.length; k++) {
+        const bent = drape(strip, height, u, x, z, angle, k ? -1 : 1)
+        targets[k].push((w + bent) * x, y, depth + (bent - fold) * z)
+      }
       const shade =
         light *
         clamp(1 + fold * 37, 0.55, 1.08) *
         (torso ? 1 - 0.25 * x ** 4 - 0.21 * back ** 3 * Math.exp(-((height - 0.59) ** 2) / 0.005) : 1)
-      colors.push(shade, shade, shade)
+      // R carries diffuse occlusion, GB the exposed left/right parts of
+      // the shoulder, hip, outside elbow or knee, independent of the pose.
+      const contact = torso
+        ? x * (ridge(height / 0.09) + ridge((height - 0.496) / 0.084))
+        : d *
+          smoothstep(z, 0, 0.82) *
+          (strip === 0
+            ? ridge((u - 0.23) / 0.16) + ridge((u - 0.86) / 0.15)
+            : strip === 1
+              ? ridge((u - 0.19) / 0.21)
+              : strip === 2
+                ? ridge((u - 0.82) / 0.17)
+                : ridge((u - 0.13) / 0.21))
+      colors.push(shade, Math.max(0, -contact), Math.max(0, contact))
       if (torso) {
         // Locate the patch below the hump in the tucked riding pose.
         const shift =
@@ -89,8 +134,7 @@ function tailor(parent, material, profile, strip, steps = 24) {
           smoothstep(back, 0.16, 0.86)
         uv.push(f, 1 - (550 * (1 - u) - shift) / 1024)
       } else {
-        // Short pieces (glove and boot) only use the cuff and toe of the cut.
-        const y = long ? 572 + 449 * u : strip === 1 ? 889 + 126 * u : 1014 - 133 * u
+        const y = 572 + 449 * u
         uv.push((strip * 256 + 2 + 252 * f) / 1024, 1 - y / 1024)
       }
       if (first && i) {
@@ -108,6 +152,23 @@ function tailor(parent, material, profile, strip, steps = 24) {
   ])
     geometry.setAttribute(key, new T.Float32BufferAttribute(data, size))
   geometry.setIndex(indices)
+  smooth(geometry, steps)
+  // Pre-bake normal and position targets once, then use Three's built-in
+  // morph path for the main render, the road mirror and the shadow pass.
+  for (const target of targets) {
+    const shape = new T.BufferGeometry()
+    shape.setIndex(geometry.index)
+    shape.setAttribute('position', new T.Float32BufferAttribute(target, 3))
+    smooth(shape, steps)
+    for (const key of ['position', 'normal']) {
+      geometry.morphAttributes[key] ??= []
+      geometry.morphAttributes[key].push(shape.attributes[key])
+    }
+  }
+  return geometry
+}
+
+function smooth(geometry, steps) {
   geometry.computeVertexNormals()
   const normal = geometry.attributes.normal
   for (let i = 0; i < normal.count; i += steps + 1) {
@@ -118,7 +179,19 @@ function tailor(parent, material, profile, strip, steps = 24) {
     normal.setXYZ(i, n.x, n.y, n.z)
     normal.setXYZ(i + steps, n.x, n.y, n.z)
   }
-  const mesh = new T.Mesh(geometry, material)
+  // All the UV splits at a pole belong to one physical point.
+  for (let i = 0; i <= steps; i++) {
+    normal.setXYZ(i, 0, -1, 0)
+    normal.setXYZ(normal.count - 1 - i, 0, 1, 0)
+  }
+}
+
+// All riders share the same cuts. Each keeps independent morph weights.
+const patterns = new Map()
+function tailor(parent, material, profile, strip, d, steps = 24) {
+  const key = `${strip}:${d}`
+  if (!patterns.has(key)) patterns.set(key, cut(profile, strip, steps, d))
+  const mesh = new T.Mesh(patterns.get(key), material)
   mesh.castShadow = mesh.receiveShadow = true
   parent.add(mesh)
   return mesh
@@ -194,12 +267,12 @@ function arm(lean, material, d) {
     lean,
     material,
     [
-      [-0.099, 0.01, 0.01, 0.66],
-      [-0.092, 0.044, 0.044, 0.88],
-      [-0.077, 0.069, 0.071, 1],
-      [-0.052, 0.085, 0.087, 1],
-      [-0.018, 0.096, 0.093, 1],
-      [0.022, 0.096, 0.093, 1],
+      [-0.099, 0, 0, 1],
+      [-0.091, 0.046, 0.046, 0.94],
+      [-0.075, 0.066, 0.074, 1],
+      [-0.052, 0.082, 0.093, 1],
+      [-0.025, 0.092, 0.096, 1],
+      [0.022, 0.094, 0.092, 1],
       [0.053, 0.09, 0.09, 0.96],
       [0.065, 0.085, 0.084, 0.78],
       [0.076, 0.086, 0.086, 1],
@@ -213,15 +286,17 @@ function arm(lean, material, d) {
       [0.3, 0.075, 0.074, 0.83],
       [0.329, 0.067, 0.065, 0.7],
       [0.351, 0.046, 0.045, 0.61],
-      [0.36, 0.008, 0.008, 0.58],
+      [0.36, 0, 0, 0.58],
     ],
     0,
+    d,
+    36,
   )
   const sleeve = tailor(
     lean,
     material,
     [
-      [-0.052, 0.009, 0.009, 0.55],
+      [-0.052, 0, 0, 0.55],
       [-0.04, 0.051, 0.05, 0.7],
       [-0.018, 0.071, 0.07, 0.84],
       [0.019, 0.079, 0.074, 0.9],
@@ -237,58 +312,35 @@ function arm(lean, material, d) {
       [0.244, 0.052, 0.05, 0.8],
       [0.28, 0.05, 0.049, 0.7],
       [0.315, 0.043, 0.04, 0.54],
+      [0.321, 0, 0, 0.48],
     ],
     1,
+    d,
   )
   const grip = v(d * 0.326, 1.01, -0.37)
-  const glove = tailor(
-    lean,
-    material,
-    [
-      [-0.054, 0.02, 0.025, 0.41],
-      [-0.044, 0.046, 0.047, 0.62],
-      [-0.01, 0.055, 0.061, 0.81],
-      [0.021, 0.054, 0.065, 0.85],
-      [0.042, 0.045, 0.054, 0.93],
-      [0.055, 0.031, 0.031, 0.85],
-      [0.058, 0, 0, 0.8],
-    ],
-    1,
-    16,
-  )
-  glove.position.copy(grip)
-  glove.rotation.x = -0.64
-  const index = new T.Mesh(new T.CapsuleGeometry(0.014, 0.067, 3, 6), material)
-  index.visible = false
-  lean.add(index)
+  const glove = gauntlet(lean, material, d)
   const outside = v(d, 0.04, 0.75)
   return (body, guard, force, free) => {
     const shoulder = v(0.204 * d, 0.494, -0.002).applyMatrix4(body.matrix)
     const hand = free ? free.hand(d) : grip
     let target,
-      wrist = free?.wrist
+      pitch = free ? (free.wrist + 0.64) * (1 - free.sit) : 0
     if (free?.swing) {
       const motion = armSwing(d, free.cycle)
       target = shoulder.clone().add(v(...motion.upper))
       hand.lerp(target.clone().add(v(...motion.fore)), free.swing)
-      wrist = lerp(wrist, motion.wrist, free.swing)
+      // Continue the swinging forearm along the glove's forward (-Z) axis.
+      pitch = lerp(pitch, Math.atan2(motion.fore[1], -motion.fore[2]), free.swing)
     }
     const axis = v().subVectors(hand, shoulder)
     if (free && !free.physical) {
       axis.clampLength(0.08, 0.615)
       hand.copy(shoulder).add(axis)
     }
-    index.visible = (free?.point || 0) * d > 0.74
-    if (index.visible) {
-      index.position.copy(hand)
-      index.position.x += 0.082 * d
-      index.rotation.z = -d * 1.52
-    }
-    glove.position.copy(hand)
+    glove(hand, pitch, Math.max(0, (free?.point || 0) * d))
     const strike = free?.attack?.side === d ? free.attack : null
     if (!weapon && (strike?.move === 'bat' || strike?.move === 'chain')) weapon = equipment(lean)
     weapon?.(strike, hand, d)
-    glove.rotation.x = free ? lerp(wrist, -0.64, free.sit) : -0.64
     const span = axis.length()
     axis.normalize()
     const reach = clamp((span * span + 0.3 ** 2 - 0.32 ** 2) / (2 * span), 0, 0.3)
@@ -301,6 +353,7 @@ function arm(lean, material, d) {
       .addScaledVector(bend, sqrt(0.3 ** 2 - reach ** 2))
     if (free?.joint) elbow.lerp(free.joint(d, 0), free.weight)
     if (free) elbow.y = Math.max(0.078, elbow.y)
+    upper.morphTargetInfluences[0] = sleeve.morphTargetInfluences[0] = 1 - smoothstep(span, 0.255, 0.6)
     align(upper, shoulder, elbow, outside, 0.3)
     align(sleeve, elbow, hand, outside, 0.32)
   }
@@ -314,7 +367,7 @@ function leg(lean, material, d) {
     lean,
     material,
     [
-      [-0.103, 0.014, 0.02, 0.37],
+      [-0.103, 0, 0, 0.37],
       [-0.077, 0.061, 0.064, 0.53],
       [-0.033, 0.093, 0.09, 0.68],
       [0.035, 0.11, 0.103, 0.8],
@@ -332,12 +385,13 @@ function leg(lean, material, d) {
       [0.511, 0, 0, 0.58],
     ],
     2,
+    d,
   )
   const shin = tailor(
     lean,
     material,
     [
-      [-0.061, 0.012, 0.013, 0.51],
+      [-0.061, 0, 0, 0.51],
       [-0.041, 0.071, 0.063, 0.74],
       [0, 0.088, 0.081, 0.81],
       [0.062, 0.078, 0.072, 0.91],
@@ -351,33 +405,12 @@ function leg(lean, material, d) {
       [0.283, 0.062, 0.058, 0.84],
       [0.31, 0.057, 0.059, 0.61],
       [0.366, 0.041, 0.042, 0.53],
+      [0.372, 0, 0, 0.48],
     ],
     3,
+    d,
   )
-  const boot = tailor(
-    lean,
-    material,
-    [
-      [-0.096, 0, 0, 0.45, -0.055],
-      [-0.092, 0.064, 0.149, 0.59, -0.065],
-      [-0.071, 0.069, 0.157, 0.71, -0.066],
-      [-0.063, 0.069, 0.157, 0.68, -0.066],
-      [-0.039, 0.071, 0.15, 0.9, -0.064],
-      [-0.019, 0.067, 0.114, 0.86, -0.042],
-      [0.012, 0.065, 0.083, 0.89, -0.015],
-      [0.043, 0.059, 0.068, 0.82],
-      [0.074, 0.049, 0.06, 0.76],
-      [0.094, 0, 0, 0.6],
-    ],
-    3,
-    20,
-  )
-  const pad = new T.Mesh(
-    new T.SphereGeometry(1, 10, 7),
-    new T.MeshStandardMaterial({ color: '#373a43', roughness: 0.65 }),
-  )
-  pad.scale.set(0.036, 0.062, 0.071)
-  lean.add(pad)
+  const { boot, pad } = footwear(lean, material, d)
   return (body, strike, guard, bank, free, life) => {
     const kick = strike?.side === d ? strike : null
     const chamber = kick?.chamber || 0
@@ -430,15 +463,19 @@ function leg(lean, material, d) {
       .addScaledVector(pole, sqrt(thighLength ** 2 - along ** 2))
     if (free?.joint) knee.lerp(free.joint(d, 6), free.weight)
     if (free) knee.y = Math.max(0.097, knee.y)
-    pad.position.copy(knee)
-    pad.position.x += d * 0.079
-    pad.position.y -= 0.031
+    align(shin, knee, ankle, out, shinLength)
+    pad.quaternion.copy(shin.quaternion)
+    pad.position
+      .set(-0.031 * d, 0.018, 0.077)
+      .applyQuaternion(shin.quaternion)
+      .add(knee)
+    if (free) pad.position.y = Math.max(0.073, pad.position.y)
     if (foot > 0.73 || kneeOut > 0.52) {
       const contact = (foot ? ankle : pad.position).clone().applyEuler(lean.rotation).add(lean.position)
       if (contact.y < (foot ? 0.135 : 0.105)) life.scrape = contact
     }
+    thigh.morphTargetInfluences[0] = 1 - smoothstep(span, 0.38, 0.79)
     align(thigh, hip, knee, out, thighLength)
-    align(shin, knee, ankle, out, shinLength)
     boot.position.copy(ankle)
     boot.rotation.set(0.11 - 0.29 * chamber, -0.38 * d * chamber, d * (0.38 * chamber + 1.04 * drive), 'ZXY')
     if (free) boot.rotation.set(free.toe(d), 0, 0)
@@ -452,11 +489,11 @@ export function racer(lean, color, number, hide) {
   const { material, setLogo, dampen: dampenSuit } = leathers(color, number, hide)
   const body = group(lean, v(0, 0.924, 0.19))
   // Seat, belt, stretch gussets, ribcage, sculpted scapulae, collar.
-  tailor(
+  const jacket = tailor(
     body,
     material,
     [
-      [-0.139, 0.012, 0.012, 0.31],
+      [-0.139, 0, 0, 0.31],
       [-0.121, 0.125, 0.106, 0.41],
       [-0.087, 0.168, 0.142, 0.58],
       [-0.04, 0.191, 0.152, 0.71],
@@ -499,12 +536,20 @@ export function racer(lean, color, number, hide) {
       [0.771, 0, 0, 0.16, -0.02],
     ],
     -1,
+    0,
     64,
   )
   const head = group(body, v(0, 0.745, -0.022))
   const visor = racingHelmet(head, color, number)
   const arms = [-1, 1].map((d) => arm(lean, material, d))
   const legs = [-1, 1].map((d) => leg(lean, material, d))
+  function tension() {
+    const { x, y, z } = body.rotation
+    const twist = clamp(1.34 * y - 0.81 * z, -1, 1)
+    const lean = 0.36 * smoothstep(-x, 0.12, 1.04)
+    jacket.morphTargetInfluences[0] = Math.max(0, twist) + (1 - Math.abs(twist)) * lean
+    jacket.morphTargetInfluences[1] = Math.max(0, -twist) + (1 - Math.abs(twist)) * lean
+  }
   function pose(bank, steer, motion, distance, speed, t) {
     const { strike, guard, boost, accel, jolt, pitch: impactPitch, shock, spill } = motion
     const { side = 0, twist = 0, thrust = 0, counter = 0, chamber = 0 } = strike || {}
@@ -536,6 +581,7 @@ export function racer(lean, color, number, hide) {
       0.21 * bank + side * (0.24 * thrust - 0.11 * twist) - 0.27 * shock + 0.3 * spill,
       'ZXY',
     )
+    tension()
     body.updateMatrix()
     // Lead the shoulder rotation with a glance, then look down the road
     // again while the leg retracts. The bars stay pinned under both gloves.
@@ -587,6 +633,7 @@ export function racer(lean, color, number, hide) {
   function dismount(w, grip) {
     const free = recovery(body, head, w, grip)
     if (w.rig && w.rig.blend < 1) articulated(body, head, w, free)
+    tension()
     body.updateMatrix()
     for (const pose of arms) pose(body, 0, 0, free)
     for (const pose of legs) pose(body, null, 0, 0, free)
@@ -595,8 +642,8 @@ export function racer(lean, color, number, hide) {
     pose,
     dismount,
     setLogo,
-    dampen(level) {
-      dampenSuit(level)
+    dampen(level, scuffs) {
+      dampenSuit(level, scuffs)
       visor(level)
     },
   }

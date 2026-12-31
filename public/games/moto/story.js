@@ -75,6 +75,10 @@ export function raceLife(frame, events) {
     if (e.kind === 'brace') add(i, 'foot', t - 0.17, e.side)
     if (e.kind === 'fall' && e.frames) {
       add(i, 'damage', t + 0.12, e.side, 1)
+      // The suit first touches asphalt on landing. Old replays have a
+      // fall direction but no recorded orientation at rest.
+      const side = e.rest === 'left' ? -1 : e.rest === 'right' ? 1 : e.side
+      add(i, 'slide', t + (e.land ?? 0), side, 0.52 + 0.48 * unit(e.severity ?? 0.5))
       for (const at of e.ignition || [])
         sounds.push({ i, t: at, kind: at === e.ignition.at(-1) ? 'start' : 'cough' })
     }
@@ -193,12 +197,17 @@ export function raceLife(frame, events) {
       stand: 0,
       shake: 0,
       damage: [0, 0],
+      scuffs: [0, 0],
       wave: 0,
       twist: 0,
     }
     for (const { kind, t: at, d, power } of cues[i]) {
       const a = t - at
       if (a < 0) break
+      if (kind === 'slide') {
+        const side = d > 0 ? 1 : 0
+        p.scuffs[side] = min(1, p.scuffs[side] + power * ease(a / 0.36))
+      }
       if (kind === 'damage') {
         const side = d > 0 ? 1 : 0
         p.damage[side] = min(1, p.damage[side] + power)

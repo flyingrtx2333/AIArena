@@ -45,9 +45,10 @@ function pattern(c, color, number, linear, logo) {
   const grey = linear ? weaveRG : hide
   const white = linear ? stripeRG : trim
   const armour = linear ? guardRG : '#424449'
+  const slider = linear ? '#d36100' : '#999893'
   const team = linear
     ? hideRG
-    : '#' + new T.Color(color).lerp(new T.Color('#73716b'), 0.102).multiplyScalar(0.58).getHexString()
+    : '#' + new T.Color(color).lerp(new T.Color('#73716b'), 0.14).multiplyScalar(0.52).getHexString()
   const stitch = linear ? '#b6d000' : '#c6b59c9a'
   const channel = linear ? '#37bd00' : '#090b0e'
   function rect(x, y, w, h, fill) {
@@ -95,7 +96,15 @@ function pattern(c, color, number, linear, logo) {
   // One continuous print panel across the curved spine protector.
   patch('M379 12 Q512 -6 645 12 L686 118 L658 231 L567 312 L457 312 L366 231 L338 118Z', dark, true)
   patch('M397 48 Q512 30 627 48 L674 136 L651 230 L552 263 L472 263 L373 230 L350 136Z', grey, true)
-  patch('M380 86 L644 86 L667 142 L645 218 L512 235 L379 218 L357 142Z', dark)
+  patch('M380 86 L644 86 L667 142 L645 218 L512 235 L379 218 L357 142Z', dark, true)
+  // Perforated bib with a contrast binding. The print bridges the small
+  // perforations, rather than duplicating every mark into the height map.
+  c.save()
+  c.clip(new Path2D('M403 93 H621 L638 146 L627 212 L512 226 L397 212 L386 146Z'))
+  for (let y = 94; y < 227; y += 6) {
+    for (let x = 386 + (y % 4); x < 638; x += 6) rect(x, y, 2, 2, linear ? '#54b600' : '#1011159c')
+  }
+  c.restore()
   patch('M440 239 L584 239 L559 252 L465 252Z', team)
   // Piping welded around the number panel and reflective shoulder welts.
   for (const side of [-1, 1]) {
@@ -106,6 +115,8 @@ function pattern(c, color, number, linear, logo) {
     patch('M117 84 L138 105 L154 141 L149 147Z', white)
     patch('M105 221 L127 210 L102 234 L40 248Z', white)
     patch('M99 82 L112 100 L124 145 L116 156Z', armour)
+    patch('M92 97 L99 100 L117 143 L112 172 L109 147Z', white)
+    patch('M131 153 L127 195 L124 202 L126 160Z', white)
     patch('M151 145 L196 120 L226 177 L204 218 L195 152Z', dark, true)
     for (let i = 0; i < 3; i++) patch(`M${161 + 5 * i} ${152 + 12 * i} l18 -11 3 5 -18 10Z`, grey)
     c.restore()
@@ -155,37 +166,6 @@ function pattern(c, color, number, linear, logo) {
   }
   patch('M38 63 L126 77 L141 103 L43 100Z', dark, true)
   patch('M985 63 L898 77 L883 103 L980 100Z', dark, true)
-  if (!linear) {
-    c.textAlign = 'center'
-    c.fillStyle = trim
-    c.font = 'italic 1000 31px Arial, sans-serif'
-    c.fillText('SIERRA', 512, 87, 148)
-    c.font = 'italic 1000 133px "Arial Black", sans-serif'
-    c.shadowColor = '#08090b'
-    c.shadowOffsetY = 3
-    c.shadowBlur = 2
-    if (logo) {
-      // Cut the two halves on a bias to compensate for the raised spine.
-      c.save()
-      c.translate(443, 165)
-      c.transform(1, 0.23, 0, 1, 0, 0)
-      c.drawImage(logo, -62, -56, 124, 112)
-      c.restore()
-      c.save()
-      c.translate(577, 218)
-      c.transform(1, -0.23, 0, 1, 0, 0)
-      c.fillText(number, 0, 0, 128)
-      c.restore()
-    } else {
-      c.fillText(number, 508, 214, 181)
-    }
-    c.shadowColor = 'transparent'
-    c.font = 'italic 900 29px Arial, sans-serif'
-    c.fillText('SR  /  RACING', 512, 441, 144)
-    c.font = 'italic 900 21px Arial, sans-serif'
-    c.fillText('SIERRA', 88, 95, 78)
-    c.fillText(number, 939, 96, 67)
-  }
   // Shoulder, glove cuff, thigh slider and high boot.
   for (let i = 0; i < 4; i++) {
     c.save()
@@ -197,11 +177,32 @@ function pattern(c, color, number, linear, logo) {
       rect(0, 0, 256, 10, team)
       patch('M48 46 Q130 9 207 52 L190 166 Q137 215 65 169Z', dark, true)
       patch('M66 64 Q127 32 190 68 L176 151 Q133 181 80 155Z', armour, true)
-      patch('M83 80 Q133 52 170 78 L164 115 Q133 100 93 124Z', grey, true)
+      // Compound moulding over the shoulder, with a brushed skid plate,
+      // a black rubber gasket and recessed, countersunk vents.
+      patch('M67 59 Q108 38 187 50 L183 109 Q165 139 84 144Z', channel)
+      patch('M71 63 Q110 42 184 54 L178 103 Q166 132 87 139Z', slider)
+      patch('M73 65 Q112 47 183 56 L177 63 Q122 53 78 79Z', white)
+      patch('M82 87 Q108 66 173 68 L167 96 Q144 118 91 119Z', armour)
+      patch('M110 126 L172 105 L164 115 L129 125Z', grey)
+      for (const [x, y] of [
+        [84, 80],
+        [173, 65],
+        [94, 129],
+        [164, 104],
+      ]) {
+        rect(x - 3, y - 3, 6, 6, channel)
+        rect(x - 2, y - 2, 4, 4, slider)
+        rect(x - 1, y - 1, 2, 2, channel)
+      }
       patch('M56 62 L12 114 L19 128 L55 92Z', white)
       patch('M192 61 L227 76 L237 97 L197 88Z', white)
       patch('M88 143 L169 121 L157 140 L101 154Z', team)
-      for (let k = 0; k < 4; k++) rect(93 + k * 19, 85, 10, 15, channel)
+      for (let k = 0; k < 5; k++) {
+        const x = 92 + k * 15,
+          y = 94 - k * 4
+        patch(`M${x} ${y} l11 -4 -4 17 -7 2Z`, channel)
+        rect(x + 1, y + 13, 6, 2, grey)
+      }
       patch('M6 221 L250 168 L226 209 L24 259Z', white)
       patch('M7 258 L247 208 L207 229 L39 266Z', dark)
       patch('M76 339 L180 312 L193 454 L66 454Z', armour, true)
@@ -282,6 +283,42 @@ function pattern(c, color, number, linear, logo) {
     for (let j = 0; j < h; j += 7)
       for (let k = 0; k < w; k += 7) c.fillRect(x + k + (j % 2) * 3, y + j, 3.3, 2.9)
   }
+  if (!linear) {
+    // Reserve the top half of the colour atlas alpha range for transfer
+    // ink. This also covers arbitrary SVG marks and their antialiased edges.
+    c.save()
+    c.globalCompositeOperation = 'destination-out'
+    rect(0, 0, 1024, 1024, '#00000080')
+    c.restore()
+    c.textAlign = 'center'
+    c.fillStyle = trim
+    c.font = 'italic 1000 133px "Arial Black", sans-serif'
+    c.strokeStyle = '#111218'
+    c.lineWidth = 5
+    c.lineJoin = 'round'
+    if (logo) {
+      // Cut the two halves on a bias to compensate for the raised spine.
+      c.save()
+      c.translate(443, 165)
+      c.transform(1, 0.23, 0, 1, 0, 0)
+      c.drawImage(logo, -62, -56, 124, 112)
+      c.restore()
+      c.save()
+      c.translate(577, 218)
+      c.transform(1, -0.23, 0, 1, 0, 0)
+      c.strokeText(number, 0, 0, 128)
+      c.fillText(number, 0, 0, 128)
+      c.restore()
+    } else {
+      c.strokeText(number, 508, 214, 181)
+      c.fillText(number, 508, 214, 181)
+    }
+    c.font = 'italic 900 29px Arial, sans-serif'
+    c.fillText('SR  /  RACING', 512, 441, 144)
+    c.font = 'italic 900 21px Arial, sans-serif'
+    c.fillText('SIERRA', 88, 95, 78)
+    c.fillText(number, 939, 96, 67)
+  }
   const pixels = c.getImageData(0, 0, 1024, 1024)
   const a = pixels.data
   // Keep the grain in tangent space. Mips average the *slopes* of seams,
@@ -330,6 +367,7 @@ export function leathers(color, number, hideNormal) {
     surface.colorSpace = T.NoColorSpace
   }
   const water = { value: 0 }
+  const abrasion = new T.Vector2()
   const material = new T.MeshPhysicalMaterial({
     name: 'racing-suit',
     vertexColors: true,
@@ -337,16 +375,26 @@ export function leathers(color, number, hideNormal) {
     normalMap: hideNormal,
     roughness: 1,
     metalness: 0,
-    sheen: 0.38,
+    sheen: 0.51,
     sheenColor: 0xd9d1c0,
     sheenRoughness: 0.83,
-    specularIntensity: 0.43,
+    specularIntensity: 0.62,
   })
+  material.defines.RACING_SUIT = ''
   material.onBeforeCompile = (shader) => {
     shader.uniforms.dampness = water
+    shader.uniforms.slide = { value: abrasion }
     shader.fragmentShader =
-      'uniform float dampness;\n' +
+      'uniform float dampness; uniform vec2 slide;\n' +
       shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
+          diffuseColor.rgb*=vColor.r;
+          float wear=dot(slide,vColor.gb);
+          float printMask=clamp(2.*sampledDiffuseColor.a-1.,0.,1.);
+        `,
+        )
         .replace(
           '#include <roughnessmap_fragment>',
           `
@@ -355,36 +403,59 @@ export function leathers(color, number, hideNormal) {
         float cloth=smoothstep(.79,.88,panel.b);
         float cap=1.-smoothstep(.54,.65,panel.b);
         float hide=1.-cloth-cap;
+        float plate=1.-smoothstep(.4,.474,panel.b);
         vec2 cut=vMapUv*vec2(2.3,1.72);
         vec2 pores=texture2D(normalMap,cut).xy*2.-1.;
         vec2 folds=texture2D(normalMap,cut*.19).xy*2.-1.;
         float loft=clamp(.5+dot(folds,vec2(.79,1.2)),0.,1.);
-        float exposed=clamp(dampness*(.41+.73*loft),0.,1.);
-        float roughnessFactor=clamp(panel.b+.079*(loft-.5)-exposed*(.13+.07*cap),.39,.96);
+        // Waxed leather beads up. Stretch fabric absorbs water and
+        // darkens, retaining a broad lobe. Printed ink seals the grain.
+        float exposed=clamp(dampness*(.36+.92*loft+.26*folds.y),0.,1.);
+        float film=exposed*(1.-.78*cloth);
+        float roughnessFactor=clamp(panel.b+.15*(loft-.5)-film*(.31+.045*cap)-printMask*.105,.246,.97);
         diffuseColor.rgb*=mix(1.,.70,exposed)*(1.-.46*length(stitches))*(.87+.24*loft);
         // Slight directional variation in the dye, most visible on team colours.
-        diffuseColor.rgb*=1.+clamp(pores.y*.47+folds.x*.3,-.25,.25)*hide;
+        diffuseColor.rgb*=1.+clamp(pores.y*.47+folds.x*.42,-.25,.25)*hide;
+        // A slide breaks the dye along fine directional scratches. Sample
+        // the same mip-filtered scan so the streaks cannot crawl on replay.
+        vec2 skid=texture2D(normalMap,mat2(1.4,.26,1.2,-.22)*cut).xy-.5;
+        float rubbed=smoothstep(.19,.91,wear*(1.+.42*folds.y+.53*pores.x));
+        float fray=wear*smoothstep(-.015,.11,skid.r+.33*skid.g)*rubbed;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.18,.135,.092),.32*rubbed);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.43,.39,.32),.72*fray);
+        roughnessFactor=mix(roughnessFactor,.86,rubbed*.64);
+        diffuseColor.rgb*=1.+plate*clamp(skid.r*1.9,-.32,.34);
       `,
         )
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=.72*plate*(1.-rubbed);')
         .replace(
           '#include <normal_fragment_maps>',
           `
-        vec2 slopes=stitches*(.87-.18*cap)+(pores*.73+folds*.54)*(.25+.65*hide);
-        normal=normalize(tbn*vec3(slopes,1.));
+        vec2 slopes=stitches*(.91-.22*cap)+(pores*.91+folds*.68)*(.31+.63*hide);
+        slopes*=1.-.23*film-.39*printMask;
+        // Lift the cut edge of the transfer in screen space, without a
+        // fixed painted shadow. Diffuse wrap remains locked to the UVs.
+        vec3 inkEdge=dFdx(printMask)*vec3(1.,0.,0.)+dFdy(printMask)*vec3(0.,1.,0.);
+        normal=normalize(tbn*vec3(slopes,1.)-.22*inkEdge);
       `,
         )
         .replace(
           '#include <lights_physical_fragment>',
           `
         #include <lights_physical_fragment>
-        material.specularColor*=.68+.55*cap+.34*exposed;
-        material.sheenColor*=mix(.071,.49,cloth)*(1.-.56*exposed);
+        material.specularColor*=mix(.83+.37*cap+.77*film-.28*printMask,1.,plate);
+        material.sheenColor*=mix(.093,.58,cloth)*(1.-.68*exposed)*(1.-.86*printMask);
       `,
         )
         .replace(
           '#include <lights_fragment_end>',
           `
-        iblIrradiance*=1.26;
+        iblIrradiance*=1.19;
+        // Fuzzy textile edges catch broad sky light, while worn leather
+        // rolls into a sharper highlight and the metal sliders stay clear.
+        float grazing=pow(1.-clamp(dot(geometryViewDir,nonPerturbedNormal),0.,1.),3.);
+        float nap=(.017+.047*cloth)*(1.-cap)*(1.-.69*film)*(1.-printMask);
+        reflectedLight.indirectSpecular+=(iblIrradiance+irradiance)*nap*grazing;
         #include <lights_fragment_end>
       `,
         )
@@ -400,8 +471,9 @@ export function leathers(color, number, hideNormal) {
   return {
     material,
     setLogo,
-    dampen(level) {
+    dampen(level, scuffs) {
       water.value = level
+      abrasion.fromArray(scuffs)
     },
   }
 }
