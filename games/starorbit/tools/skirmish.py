@@ -8,10 +8,10 @@ from games.starorbit.simulation.founding import adopt
 from games.starorbit.simulation.world import array_unlocked, fleet, owned, start
 
 
-def create(archive, seed):
+def create(archive, seed, *, civilizations=False):
     if not 0 < seed < 2**31:
         raise ValueError("星图种子无效")
-    config = {"demo": True, "width": 4, "limit": 72,
+    config = {"demo": True, "civilizations": civilizations, "width": 4, "limit": 72,
                   "models": {c: "电脑" for c in "ABCD"}}
     s = start(seed, config)
     for c, name in zip("ABCD", ("赤霄", "逐光", "幽冥", "长夜")):
@@ -71,6 +71,9 @@ def disrupt(s, c):
 
 
 def step(s):
+    if "age" in s:
+        from games.starorbit.ai.sovereign import simulate
+        return simulate(s)
     stars = s["stars"]
     orders = {}
     modern = s.get("ruleset", 1) >= 21

@@ -37,7 +37,7 @@ def play(s, *orders):
 
 class Stories(unittest.TestCase):
     def test_same_orders_cover_buys_one_more_day_in_sol(self):
-        s = game(5)
+        s = dict(game(5), ruleset=21)  # Recorded approach to Sol before lane interceptions.
         for _ in range(3):
             s, _ = skirmish.step(s)
         self.assertEqual((s["incidents"][0]["topic"], s["incidents"][0]["at"]), ("meteor", 9))
@@ -225,7 +225,7 @@ class Stories(unittest.TestCase):
         self.assertFalse(cabinet.use_dispatch(s, "A", 150000, 200))
 
     def test_offline_exhibition_is_bounded_and_has_followups(self):
-        s = game()
+        s = game(4)
         found = set()
         while not s["result"]:
             s, _ = skirmish.step(s)

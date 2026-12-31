@@ -26,6 +26,12 @@ def phase_options(opts, style, phase):
     return opts
 
 
+def _valid_policy(reply):
+    from games.starorbit.ai.sovereign import decision
+
+    return bool(decision(reply.get("text", "")))
+
+
 def _cached_tokens(usage):
     usage = usage or {}
     details = usage.get("prompt_tokens_details") or {}
@@ -358,6 +364,8 @@ class Inference:
         cap = opts["budget"]
         if opts.get("game_budget"):
             return cap
+        if isinstance(prompt, str) and prompt.startswith("【星海内阁】"):
+            return connections.capped(cap, 1024)
         if isinstance(prompt, dict) and prompt.get("dispatch"):
             return connections.capped(cap, 1024)
         if self.budgeted_campaign and not cap:
@@ -571,7 +579,11 @@ class Inference:
             else:
                 reply = remote(key, prompt, budget)
             finish = reply.get("finish")
-            if finish in INCOMPLETE or not brain.recognized_decision(self.phase, reply.get("text", ""), c):
+            if spec and spec.get("sovereign"):
+                valid = _valid_policy(reply)
+            else:
+                valid = brain.recognized_decision(self.phase, reply.get("text", ""), c)
+            if finish in INCOMPLETE or not valid:
                 usage = {"prompt_tokens": reply.get("input"),
                          "completion_tokens": reply.get("output"),
                          "prompt_cache_hit_tokens": reply.get("cached"),
@@ -692,6 +704,9 @@ class Inference:
                     if reply.get("cut") or reply.get("finish") in INCOMPLETE:
                         invalid.append(c)
                         self.log(c, models[c], reply, "本地回复未完成")
+                    elif (spec.get(c) or {}).get("sovereign") and not _valid_policy(reply):
+                        invalid.append(c)
+                        self.log(c, models[c], reply, "未收到可识别的国策")
                     else:
                         out[c] = reply
                         self.log(c, models[c], reply, "")

@@ -1,0 +1,307 @@
+"""Seeded non-player actors, expedition chains, treaties and galaxy-wide crises."""
+
+from games.starorbit.simulation.technology import knows
+from games.starorbit.simulation.world import (
+    active,
+    can_address,
+    emit,
+    fleet,
+    owned,
+    pact,
+    pair,
+    war,
+)
+
+ENCLAVES = ("海盗", "独立城邦", "星际商团", "原始文明", "未知生命", "远古遗民")
+CRISES = ("遗民觉醒", "智能叛乱", "星疫", "裂隙入侵", "恒星熄灭", "巨构争夺")
+ACCORDS = ("互", "通", "密", "和", "盟", "保护", "附庸")
+ACTIONS = (*ACCORDS, "独立", "解", "战", "援", "制裁", "代理")
+
+
+def seed_galaxy(s, rng):
+    stars = [x for x in s["stars"][1:] if not x["owner"]]
+    rng.shuffle(stars)
+    for actor, x in zip(ENCLAVES, stars):
+        x["enclave"] = actor
+    # Different opponents every campaign; the order is not serialized in advance.
+    s["age"]["actors"] = {actor: x["id"] for actor, x in zip(ENCLAVES, stars)}
+
+
+def encounters(s):
+    day = s["turn"]
+    actors = s["age"]["actors"]
+    for who, i in list(actors.items()):
+        x = s["stars"][i]
+        c = x["owner"]
+        if who in ("海盗", "星际商团", "未知生命") and day % 5 == 0:
+            links = [j for j in x["links"] if j not in actors.values()]
+            if not links:
+                links = [i]
+            i = links[(s["seed"] + day // 5) % len(links)]
+            actors[who] = i
+            x.pop("enclave", None)
+            x = s["stars"][i]
+            c = x["owner"]
+            x["enclave"] = who
+        if not c or not active(s, c):
+            continue
+        n = s["nations"][c]
+        e = n["economy"]
+        if who == "海盗" and day % 5 == 0:
+            if fleet(s, c, i) or knows(n, "武装商队"):
+                e["alloy"] += 3
+                detail = "护航舰击退劫掠，回收 3 合金"
+            else:
+                n["bank"][1] = max(0, n["bank"][1] - 12)
+                x["shutdown"] = day + 1
+                detail = "航运受阻，港口停产"
+        elif who == "星际商团" and day % 5 == 0 and n["bank"][0] >= 5:
+            n["bank"][0] -= 5
+            e["rare"] += 2
+            detail = "以 5 矿购入 2 稀有元素"
+        elif who == "未知生命" and day % 5 == 0:
+            if n["agent"]["policy"] in ("科研", "民生"):
+                n["research"]["points"] += 9
+                detail = "完成活体观测，获得 9 研究点"
+            else:
+                x["morale"] = max(0, x["morale"] - 10)
+                detail = "共鸣干扰，民心下降"
+        elif who in ("远古遗民", "原始文明", "独立城邦"):
+            project = s["age"]["missions"].setdefault(who, dict(stage=0, owner=c))
+            if project["owner"] != c:
+                project.update(stage=0, owner=c)
+            if project["stage"] and day < project["due"]:
+                continue
+            if not project["stage"]:
+                project.update(stage=1, due=day + 5)
+                detail = "发现地下遗迹，五日后开掘 · 选择科研、民生或开发"
+            else:
+                policy = n["agent"]["policy"]
+                if policy in ("科研", "民生", "通商"):
+                    x["landmark"] = dict(name=who + "使馆", bonus=[0, 2, 2])
+                    e["prosperity"] += 6
+                    detail = "签订共居公约，永久设立使馆"
+                else:
+                    e["alloy"] += 14
+                    x["morale"] = max(0, x["morale"] - 30)
+                    detail = "拆取遗迹，获得 14 合金，当地抗议"
+                del actors[who]
+                x.pop("enclave", None)
+                project["stage"] = 2
+        else:
+            continue
+        emit(s, "encounter", f"{x['name']} · {who} · {detail}", c, i, actor=who)
+
+    for who, i in actors.items():
+        s["stars"][i]["enclave"] = who
+
+
+def crisis(s):
+    age, day = s["age"], s["turn"]
+    live = [c for c in s["nations"] if active(s, c)]
+    if day in (27, 58, 87) and live:
+        topic = CRISES[(s["seed"] + (27, 58, 87).index(day) * 5) % len(CRISES)]
+        at = (day * 13 + s["seed"]) % len(s["stars"])
+        age["crisis"] = dict(
+            name=topic, start=day, end=day + 9, at=at, aid={}, need=6 * len(live)
+        )
+        emit(
+            s,
+            "crisis",
+            f"{topic} · {s['stars'][at]['name']} 发出警报，各国可联合救灾",
+            at=at,
+        )
+    event = age["crisis"]
+    if not event:
+        return
+    topic, at = event["name"], event["at"]
+    x = s["stars"][at]
+    for c in live:
+        n = s["nations"][c]
+        e = n["economy"]
+        if n["agent"]["policy"] == "救灾" and e["alloy"] >= 2:
+            e["alloy"] -= 2
+            event["aid"][c] = event["aid"].get(c, 0) + 2
+            e["relief"] += 1
+        if day == event["start"] or day % 3 or knows(n, "深空避难所"):
+            continue
+        planets = [s["stars"][i] for i in owned(s, c)]
+        if not planets:
+            continue
+        col = max(planets, key=lambda y: y["population"])
+        if topic == "星疫" and n["civil"]["kind"] != "机械":
+            col["population"] = max(1, col["population"] - 1)
+        elif topic == "智能叛乱":
+            col.update(shutdown=day + 1, morale=max(0, col["morale"] - 12))
+        elif topic == "恒星熄灭":
+            n["bank"][1] = max(0, n["bank"][1] - 15)
+            col["habitat"] = max(25, col["habitat"] - 4)
+        elif topic == "裂隙入侵":
+            for f in fleet(s, c):
+                if not s["stars"][f["at"]]["linked"]:
+                    f["hp"] = max(1, f["hp"] - 4)
+        elif topic == "遗民觉醒":
+            for i in col["links"]:
+                if not s["stars"][i]["owner"]:
+                    s["stars"][i]["guard"] += 5
+            col["guard"] = max(0, col["guard"] - 5)
+        elif topic == "巨构争夺" and x["owner"] == c:
+            e["project"] = min(20, e["project"] + 2)
+    total = sum(event["aid"].values())
+    if total < event["need"] and day < event["end"]:
+        return
+    success = total >= event["need"]
+    for c in live:
+        n = s["nations"][c]
+        if success:
+            n["economy"]["prosperity"] += 4 + int(event["aid"].get(c, 0) > 0) * 4
+        elif not knows(n, "深空避难所"):
+            n["bank"][2] = max(0, n["bank"][2] - 8)
+            n["economy"]["alloy"] = max(0, n["economy"]["alloy"] - 5)
+    event.update(resolved=day, success=success)
+    age["history"].append(event)
+    age["crisis"] = None
+    result = "联合干预成功" if success else "救援失败 · 损失晶体与合金"
+    emit(s, "crisis", f"{topic} · {result} · 援助 {total}/{event['need']}", at=at)
+
+
+def remember(n, d, change, text, day):
+    rel = n["agent"]["relations"].setdefault(d, dict(trust=0, history=[]))
+    rel["trust"] = max(-100, min(100, rel["trust"] + change))
+    rel["history"] = (rel["history"] + [f"{day}日{text}"])[-5:]
+
+
+def diplomacy(s, orders):
+    """Signed proposals remain valid for 12 days; silence never constitutes assent."""
+    age = s["age"]
+    day = s["turn"] + 1
+    treaties = age["treaties"]
+    for c, offer in list(treaties.items()):
+        if day > offer["until"] or not active(s, c) or not active(s, offer["to"]):
+            del treaties[c]
+    for c, n in s["nations"].items():
+        if c not in orders:
+            continue
+        mandate = n["agent"].pop("mandate", None)
+        if not mandate:
+            continue
+        op, d, *target = mandate
+        treaties.pop(c, None)
+        if not can_address(s, c, d) or not active(s, d):
+            continue
+        key = pair(c, d)
+        if op in ACCORDS:
+            treaties[c] = dict(to=d, op=op, until=day + 11)
+            emit(s, "offer", f"{c} → {d} · 提议{op}", c, private=c + d, to=d)
+        elif op in ("战", "解") and key not in s["truces"]:
+            orders[c].append(f"{op} {d}")
+        elif op == "制裁":
+            orders[c].append(f"议 制裁 {d}")
+        elif op == "独立" and age["mandates"].get(c) == d:
+            del age["mandates"][c]
+            orders[c].append(f"战 {d}")
+            emit(s, "war", f"{c} 发动独立战争", c, other=d)
+        elif op in ("援", "代理") and n["bank"][0] >= 8:
+            recipient = s["nations"][d]
+            if op == "代理":
+                if (
+                    not target
+                    or target[0] not in s["nations"]
+                    or pair(d, target[0]) not in s["wars"]
+                    or pact(s, c, target[0])
+                ):
+                    continue
+                if n["economy"]["alloy"] < 3:
+                    continue
+                n["economy"]["alloy"] -= 3
+            n["bank"][0] -= 8
+            recipient["bank"][0] += 8
+            remember(recipient, c, 12, "战时军援" if op == "代理" else "救助", day)
+            if op == "代理":
+                recipient["economy"]["alloy"] += 3
+                recipient["agent"]["proxy"] = dict(
+                    sponsor=c, enemy=target[0], end=day + 7
+                )
+            emit(
+                s,
+                "trade",
+                f"{c} 向 {d} 提供{'秘密军援' if op == '代理' else '物资'}",
+                c,
+                private=key,
+                other=d,
+                offer="军援" if op == "代理" else "援助",
+            )
+    for c, proposal in list(treaties.items()):
+        d, op = proposal["to"], proposal["op"]
+        if (
+            c >= d
+            or d not in treaties
+            or treaties[d]["to"] != c
+            or pair(c, d) in s["truces"]
+        ):
+            continue
+        reply = treaties[d]["op"]
+        if {op, reply} == {"保护", "附庸"}:
+            subject, patron = (d, c) if op == "保护" else (c, d)
+            if not any(
+                k in age["mandates"] or k in age["mandates"].values() for k in (c, d)
+            ):
+                age["mandates"][subject] = patron
+                emit(
+                    s,
+                    "pact",
+                    f"{patron} 成为 {subject} 的保护国",
+                    patron,
+                    other=subject,
+                )
+                op = "通"
+            else:
+                continue
+        elif op != reply:
+            continue
+        orders[c].append(f"{op} {d}")
+        orders[d].append(f"{op} {c}")
+        del treaties[c], treaties[d]
+
+
+def relations(s):
+    day, age = s["turn"], s["age"]
+    for c, n in s["nations"].items():
+        proxy = n["agent"].get("proxy")
+        if proxy and (day >= proxy["end"] or pair(c, proxy["enemy"]) not in s["wars"]):
+            n["agent"].pop("proxy")
+    for c, d in list(age["mandates"].items()):
+        if not active(s, c) or not active(s, d) or not pact(s, c, d):
+            del age["mandates"][c]
+            continue
+        subject, patron = s["nations"][c], s["nations"][d]
+        levy = min(subject["bank"][0], max(0, subject["income"][0] // 5))
+        subject["bank"][0] -= levy
+        patron["bank"][0] += levy
+        for other in s["nations"]:
+            if (
+                other not in (c, d)
+                and pair(c, other) in s["wars"]
+                and not pact(s, d, other)
+                and pair(d, other) not in s["truces"]
+            ):
+                war(s, d, other)
+    for e in s["events"]:
+        c = e["c"]
+        if e["kind"] == "claim" and e.get("old"):
+            victim = s["nations"][e["old"]]
+            remember(victim, c, -15, "夺取" + s["stars"][e["at"]]["name"], day)
+            victim["agent"]["claim"] = e["at"]
+        if e["kind"] == "pact" and (d := e.get("other")):
+            breach = "毁约" in e["text"] or "退出" in e["text"]
+            for who, peer in ((c, d), (d, c)):
+                remember(
+                    s["nations"][who],
+                    peer,
+                    -35 if breach else 8,
+                    "毁约" if breach else e.get("relation", "签约"),
+                    day,
+                )
+    law = s.get("council", {}).get("law", "")
+    if law.startswith("制裁 "):
+        age["sanctions"][law.split()[1]] = day + 2

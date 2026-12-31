@@ -1,3 +1,4 @@
+import { combatSound } from './audio.js'
 import * as T from '../../three.module.min.js'
 import { warship, shipyard } from './shipyard.js'
 
@@ -90,8 +91,23 @@ function explosion(stage, halo, camera, position, id) {
   const flare = halo(stage, 0xff9427, 7.8, 1)
   const fire = halo(stage, 0xfff1b0, 3.5, 1)
   const shock = new T.Mesh(
-    new T.RingGeometry(0.96, 1, 64),
-    new T.MeshBasicMaterial({ ...glow, color: 0xffb867, side: T.DoubleSide }),
+    new T.RingGeometry(.67, 1, 80),
+    new T.ShaderMaterial({
+      ...glow,
+      uniforms: { energy: { value: 0 } },
+      vertexShader: `varying vec2 wave;
+        void main(){
+          wave=position.xy;
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }`,
+      fragmentShader: `varying vec2 wave; uniform float energy;
+        void main(){
+          float r=length(wave);
+          float halo=exp(-abs(r-.952)/(.015+fwidth(r)));
+          float tail=smoothstep(.67,.96,r)*(1.-smoothstep(.94,1.,r));
+          gl_FragColor=vec4(mix(vec3(1.,.31,.06),vec3(1.,.91,.69),halo),energy*(.29*tail+halo));
+        }`,
+    }),
   )
   const debris = new T.BufferGeometry()
   const xyz = new Float32Array(60 * 3)
@@ -104,7 +120,24 @@ function explosion(stage, halo, camera, position, id) {
       .toArray(xyz, i * 3)
   }
   debris.setAttribute('position', new T.BufferAttribute(xyz, 3))
-  const dust = new T.Points(debris, new T.PointsMaterial({ ...glow, color: 0xffd494, size: 0.095 }))
+  const dust = new T.Points(debris, new T.ShaderMaterial({
+    ...glow,
+    uniforms: { age: { value: 0 }, height: { value: 0 } },
+    vertexShader: `uniform float age,height; varying float heat;
+      void main(){
+        vec4 p=modelViewMatrix*vec4(position,1.);
+        heat=exp(-age*(1.4+length(position)));
+        gl_Position=projectionMatrix*p;
+        gl_PointSize=clamp(height*(.038+.082*heat)/max(.1,-p.z),1.5,22.);
+      }`,
+    fragmentShader: `varying float heat;
+      void main(){
+        float d=length(gl_PointCoord-.5);
+        float spark=exp(-d*d*55.);
+        vec3 tint=mix(vec3(1.,.24,.038),vec3(1.,.96,.74),heat*spark);
+        gl_FragColor=vec4(tint,heat*(spark+.42*(1.-smoothstep(.0,.5,d))));
+      }`,
+  }))
   stage.add(shock, dust)
   for (const o of [flare, fire, shock, dust]) o.position.copy(position)
   return (p) => {
@@ -112,9 +145,10 @@ function explosion(stage, halo, camera, position, id) {
     if (!flare.visible) return
     shock.quaternion.copy(camera.quaternion)
     shock.scale.setScalar(0.35 + 3.7 * p)
-    shock.material.opacity = 0.95 * Math.exp(-4.2 * p)
+    shock.material.uniforms.energy.value = 1.3 * Math.exp(-4.2 * p)
     dust.scale.setScalar(0.1 + 3.2 * p)
-    dust.material.opacity = Math.exp(-2.1 * p)
+    dust.material.uniforms.age.value = p
+    dust.material.uniforms.height.value = camera.view.fullHeight * Math.min(2, devicePixelRatio)
     flare.material.opacity = 2.7 * Math.exp(-4 * p)
     fire.material.opacity = 3 * Math.exp(-7 * p)
   }
@@ -125,6 +159,11 @@ function explosion(stage, halo, camera, position, id) {
 function weapons(stage, halo, ships, shots, colors, camera) {
   const up = V(0, 1, 0)
   const bolts = []
+  // One light follows the strongest impact. Keep the number of lights stable
+  // so scrubbing through a volley doesn't recompile the hull material.
+  const spill = shots.length ? new T.PointLight(0xff9850, 0, 6) : null
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  if (spill) stage.add(spill)
   const paths = shots.map(([start, end, from, to, damage]) => {
     const a = ships.get(from),
       b = ships.get(to)
@@ -133,9 +172,10 @@ function weapons(stage, halo, ships, shots, colors, camera) {
     const delta = dst.clone().sub(src)
     const length = delta.length()
     const rotation = new T.Quaternion().setFromUnitVectors(up, delta.normalize())
-    b.hits.push({ end, damage })
+    const incoming = delta.negate()
+    b.hits.push({ end, damage, incoming })
     a.fire.push(start)
-    return { start, end, src, dst, rotation, length, color: colors[a.of], damage }
+    return { start, end, src, dst, rotation, length, color: colors[a.of], damage, incoming, fatal: end === b.death }
   })
   function bolt() {
     // A camera-facing ribbon with a hot core and a feathered wake. Project
@@ -173,6 +213,7 @@ function weapons(stage, halo, ships, shots, colors, camera) {
   }
   return (tick) => {
     let used = 0
+    if (spill) spill.intensity = 0
     for (const shot of paths) {
       const { start, end, src, dst, color, length, rotation, damage } = shot
       if (tick < start || tick > end + 1.65) continue
@@ -192,7 +233,15 @@ function weapons(stage, halo, ships, shots, colors, camera) {
       }
       impact.visible = !!damage && tick >= end
       impact.position.copy(dst)
-      impact.material.opacity = 2.1 * Math.exp(-2 * (tick - end))
+      if (impact.visible) {
+        const energy = Math.exp(-2 * (tick - end))
+        impact.material.opacity = 2.1 * energy
+        const power = (shot.fatal ? 13 : 4) * energy
+        if (!reduced.matches && power > spill.intensity) {
+          spill.position.copy(dst).addScaledVector(shot.incoming, 1.15)
+          spill.intensity = power
+        }
+      }
     }
     for (let i = used; i < bolts.length; i++) {
       const b = bolts[i]
@@ -419,15 +468,28 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
       new T.SphereGeometry(a.id ? 1.39 : 2, 28, 16),
       new T.ShaderMaterial({
         ...glow,
-        uniforms: { tint: { value: new T.Color(tint) }, pulse: { value: 0 } },
+        uniforms: { tint: { value: new T.Color(tint) }, age: { value: 0 }, incoming: { value: V() } },
         vertexShader: `varying float edge;
+          varying vec3 shell;
           void main(){
+            shell=normal;
             vec4 v=modelViewMatrix*vec4(position,1.);
             edge=1.-max(0.,dot(normalize(normalMatrix*normal),normalize(-v.xyz)));
             gl_Position=projectionMatrix*v;
           }`,
-        fragmentShader: `uniform vec3 tint;uniform float pulse;varying float edge;
-          void main(){gl_FragColor=vec4(tint*1.8,pulse*(.04+pow(edge,2.)*1.6));}`,
+        fragmentShader: `
+          uniform vec3 tint,incoming;
+          uniform float age;
+          varying vec3 shell;
+          varying float edge;
+          void main(){
+            float radius=length(normalize(shell)-incoming);
+            float wave=radius-1.17*age;
+            float rim=exp(-abs(wave)/(.027+fwidth(radius)));
+            float shock=exp(-abs(wave)*6.)*(.6+.4*cos(wave*41.));
+            float glow=exp(-age*1.34)*(.045+2.4*edge*edge+shock*.49+rim);
+            gl_FragColor=vec4(mix(tint*1.64,vec3(.77,.91,1.),rim),glow);
+          }`,
       }),
     )
     stage.add(shield)
@@ -519,8 +581,10 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
       }
     }
   }
-  function show(age) {
+  const sound = authentic && combatSound(battle.action)
+  function show(age, moving = false) {
     const t = age / stepTime
+    if (sound) sound(t, moving)
     const bounds = new T.Box3()
     for (const a of ships.values()) {
       const { obj, sample, end, shield } = a
@@ -561,7 +625,8 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
       shield.visible = !!a.hit
       if (a.hit) {
         shield.position.copy(obj.position)
-        shield.material.uniforms.pulse.value = 1.6 * Math.exp(-(t - a.hit.end) * 1.3)
+        shield.material.uniforms.age.value = t - a.hit.end
+        shield.material.uniforms.incoming.value.copy(a.hit.incoming)
       }
       if (a.id || a.fire.some((i) => Math.abs(i - t) < 8) || a.hit) bounds.expandByPoint(obj.position)
     }
@@ -594,7 +659,11 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
     }
     if (t >= steps + 3) {
       const claim = data.visible.find((e) => e.kind === 'claim' && e.at === x.id)
-      if (claim) message = data.identities[claim.c].nick + '占领' + x.name
+      if (battle?.lane) {
+        const surviving = tracks.filter(a => !a.death)
+        const passed = surviving.filter(a => !a.returned).length
+        message = surviving.length ? passed + ' 艘突破 · ' + (surviving.length - passed) + ' 艘返航' : '双方全灭'
+      } else if (claim) message = data.identities[claim.c].nick + '占领' + x.name
       else if (
         authentic &&
         teams.filter((c) => [...ships.values()].some((a) => a.of === c && a.obj.visible)).length > 1

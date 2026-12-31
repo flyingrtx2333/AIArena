@@ -2,11 +2,11 @@
 
 import math
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from copy import deepcopy
 from itertools import combinations
 
-from games.starorbit.simulation import campaign, frontier, incidents, tactical
+from games.starorbit.simulation import campaign, civilization, frontier, galaxy_age, incidents, tactical
 from games.starorbit.simulation.orders import diplomacy, issue
 from games.starorbit.simulation.world import (
     Invalid,
@@ -149,6 +149,9 @@ def combat(s, x):
             destroyed, record["action"] = tactical.engage(s, x)
         else:
             destroyed = _legacy_salvos(s, x, present, hostile, group)
+        for c, losses in destroyed.items():
+            if "age" in s and losses and "逆向工程" in s["nations"][c]["research"]["perks"]:
+                s["nations"][c]["research"]["points"] += 2 * losses
         emit(
             s,
             "battle",
@@ -177,6 +180,8 @@ def combat(s, x):
                 sorted(remaining)
             )
         x["owner"] = winner
+        if "age" in s and owner != winner:
+            x["ruler"] = owner
         emit(
             s,
             "claim",
@@ -223,7 +228,8 @@ def upkeep(s):
         for i in land:
             x = s["stars"][i]
             x["linked"] = i in supplied
-            campaign.colony(x, income, s["turn"])
+            if "age" not in s:
+                campaign.colony(x, income, s["turn"])
             if not x["linked"]:
                 continue
             if x.get("shutdown", -1) < s["turn"]:
@@ -235,12 +241,16 @@ def upkeep(s):
             if frontier.enabled(s) and frontier.running(x, s["turn"]):
                 income[2] += 3
             cap = 7 if i == n["home"] else 0
+            if "age" in s:
+                cap += (15 if i == n["home"] else 2) + n["legitimacy"] // 25
             for w in x["works"]:
                 mine, power, fort = w["stats"]
                 income[0] += mine
                 income[1] += power
                 cap += fort * 4
-            x["guard"] = min(cap, x["guard"] + 2)
+            x["guard"] = min(cap, x["guard"] + (4 if "age" in s and i == n["home"] else 2))
+        if "age" in s:
+            civilization.industry(s, c, income)
         ships = fleet(s, c)
         if campaign.modern(s):
             campaign.maintain(s, c, income)
@@ -251,13 +261,20 @@ def upkeep(s):
         n["bank"] = [max(0, v + inc) for v, inc in zip(n["bank"], income)]
         for f in ships:
             if f["at"] in supplied and n["bank"][1]:
-                f["hp"] = min(f["hp"] + 2, 6 + 3 * f["stats"][1])
+                repair = 2 + 2 * ("纳米复原" in n.get("research", {}).get("perks", []))
+                f["hp"] = min(f["hp"] + repair, 6 + 3 * f["stats"][1])
             elif not n["bank"][1]:
                 f["hp"] = max(1, f["hp"] - 2)
 
 
 def finish(s):
     live = [c for c in s["nations"] if active(s, c)]
+    if "age" in s:
+        winners, why = civilization.finish(s)
+        if why:
+            s["result"] = {"winners": winners, "reason": why}
+            emit(s, "end", "、".join(winners) + " · " + why if winners else why)
+        return
     if federation_rules(s):
         s["streak"] = {}
         winners, why = campaign.races(s, live)
@@ -341,6 +358,8 @@ def visible(s, c, e):
         "end",
         "broadcast",
         "council",
+        "crisis",
+        "wonder",
         "race",
     ]:
         return True
@@ -348,6 +367,53 @@ def visible(s, c, e):
         return True
     k = s["nations"][c]["known"].get(str(e["at"]), {})
     return k.get("turn") == s["turn"]
+
+
+def intercept(s, moving):
+    """Fight once per undirected lane, before landing or firing system defences."""
+    lanes = defaultdict(list)
+    for f in s["ships"]:
+        if f["id"] in moving:
+            lane = tuple(sorted((f["at"], moving[f["id"]])))
+            lanes[lane].append(f)
+    for (lo, hi), ships in sorted(lanes.items()):
+        columns = {(f["at"], f["of"]) for f in ships}
+        enemies = [
+            (a, b) for a, b in combinations(sorted(columns), 2)
+            if a[0] != b[0] and not pact(s, a[1], b[1])
+        ]
+        if not enemies:
+            continue
+        engaged = {column for opposing in enemies for column in opposing}
+        ships = [f for f in ships if (f["at"], f["of"]) in engaged]
+        sources = {f["id"]: f["at"] for f in ships}
+        forces = Counter(f["of"] for f in ships)
+        participants = "".join(sorted(forces))
+        # Negative replay locations never alias a star or another lane in this galaxy.
+        at = -(lo * len(s["stars"]) + hi)
+        a, b = s["stars"][lo], s["stars"][hi]
+        midpoint = [(u + v) / 2 for u, v in zip(a["p"], b["p"])]
+        site = dict(id=at, p=midpoint, owner=None, guard=0)
+        lost, action = tactical.engage(s, site, crossing=sources)
+        through = set()
+        for track in action["tracks"]:
+            if track.get("returned") or "death" in track:
+                del moving[track["id"]]
+            else:
+                through.add(track["id"])
+        for move in s["events"]:
+            if move["kind"] == "move" and move["ship_ids"][0] in sources:
+                count = sum(k in through for k in move["ship_ids"])
+                move.update(encounter=at, arrived=count, private=participants)
+                move["text"] += f" · {count} 艘通过"
+        report = " / ".join(f"{c} 损失 {lost[c]}/{v}" for c, v in sorted(forces.items()))
+        emit(
+            s, "battle", f"{lo}↔{hi} 航道遭遇 · {report}", min(forces), at,
+            private=participants, lane=[lo, hi], participants=list(participants),
+            lost=dict(lost), forces=dict(forces), action=action,
+        )
+        for (_, attacker), (_, defender) in enemies:
+            war(s, attacker, defender)
 
 
 def resolve(snapshot, orders, offers=None, messages=None):
@@ -377,6 +443,8 @@ def resolve(snapshot, orders, offers=None, messages=None):
             except Invalid as e:
                 emit(s, "invalid", f"{line} · {e}", c, private=c)
     campaign.intelligence(s)
+    if s.get("ruleset", 1) >= 22:
+        intercept(s, moving)
     for f in s["ships"]:
         if f["id"] in moving:
             f.pop("orbit", None)
@@ -398,7 +466,13 @@ def resolve(snapshot, orders, offers=None, messages=None):
         incidents.advance(s)
     if frontier.enabled(s):
         frontier.after_battles(s)
+    if "age" in s:
+        civilization.occupations(s)
     upkeep(s)
+    if "age" in s:
+        galaxy_age.encounters(s)
+        galaxy_age.crisis(s)
+        galaxy_age.relations(s)
     if frontier.enabled(s):
         frontier.tribute(s)
     if s.get("ruleset", 1) < 18:

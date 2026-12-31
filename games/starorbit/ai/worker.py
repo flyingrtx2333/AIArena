@@ -35,7 +35,7 @@ def main():
             sampler=make_sampler(temp=0.86, top_p=0.94),
             prefill_step_size=384,
         )
-        ids = gen.insert(tokens, logits_processors=[[Grammar(tok, d, max_tokens=limit)] for d in rules])
+        ids = gen.insert(tokens, logits_processors=[[] if d.get("sovereign") else [Grammar(tok, d, max_tokens=limit)] for d in rules])
         results = {uid: [] for uid in ids}
         while responses := gen.next_generated():
             for r in responses:

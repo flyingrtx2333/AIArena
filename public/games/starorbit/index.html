@@ -88,12 +88,24 @@
       </div>
       <div class="tools">
         <!--locale-->
+        <button type="button" class="sound-toggle" title="声音设置" aria-expanded="false" aria-controls="sound-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 9h4l5-5v16l-5-5H3Z"/>
+            <path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18 5a9.5 9.5 0 0 1 0 14"/>
+            <path class="cross" d="m16 9 6 6m-6 0 6-6"/>
+          </svg>
+        </button>
         <button data-open="usage" data-icon="usage" title="AI 调用与用量"></button>
         <button data-act="providers" data-icon="settings" title="模型设置"></button>
         <button data-open="rules" title="规则与操作" data-icon="help"></button>
         <button id="fresh" data-open="new" data-icon="plus">新对局</button>
       </div>
     </header>
+    <div id="sound-panel" role="group" aria-label="声音设置" hidden>
+      <label>音乐<input type="range" name="music" min="0" max="100" value="36" /></label>
+      <label>音效<input type="range" name="fx" min="0" max="100" value="56" /></label>
+      <button id="sound-mute" aria-pressed="false">全部静音</button>
+    </div>
     <div id="command">
       <button id="result" hidden></button>
       <aside id="rail" aria-label="参战帝国">

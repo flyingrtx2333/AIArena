@@ -20,7 +20,7 @@ def entry(s, x, src):
     return atan2(b - x["p"][2], a - x["p"][0])
 
 
-def deploy(s, x, units, sources):
+def deploy(s, x, units, sources, *, lane=False):
     """Arrivals enter from their lane. Ships still engaged resume at yesterday's coordinates."""
     groups = defaultdict(list)
     for f in units:
@@ -44,7 +44,7 @@ def deploy(s, x, units, sources):
             row, col = divmod(j, 7)
             wing_pos = col - (min(7, len(wing) - row * 7) - 1) / 2
             radius = (
-                (7.8 if x["guard"] and src is None else 19.5)
+                (13.5 if lane else 7.8 if x["guard"] and src is None else 19.5)
                 + row * 1.7
                 + abs(wing_pos) * 0.6
             )
@@ -61,6 +61,7 @@ def deploy(s, x, units, sources):
                 "of": c,
                 "stats": f["stats"],
                 "ship": f["name"],
+                **{k: f[k] for k in ("weapon", "plating", "jam") if k in f},
                 "hp": f["hp"],
                 "path": [point],
                 "tactic": f.get("tactic", "巡航"),
@@ -78,7 +79,7 @@ def deploy(s, x, units, sources):
     return tracks
 
 
-def advance(ship, goal, points, reach, flank, falling_back=False):
+def advance(ship, goal, points, reach, flank, falling_back=False, *, lane=False):
     """Steer in the orbital plane, bank above the star, separate nearby hulls."""
     x, y, z = points[ship["id"]]
     a, b, c = points[goal]
@@ -113,7 +114,7 @@ def advance(ship, goal, points, reach, flank, falling_back=False):
     r = hypot(x, z)
     # Keep clear of the photosphere. Turn across the approach instead of
     # stalling on the boundary when the target is on the opposite side.
-    if 0 < r < 7.5:
+    if not lane and 0 < r < 7.5:
         approach = min(0, (vx * x + vz * z) / r)
         bend = min(1, (7.5 - r) / 2)
         across = bend * flank * abs(approach)
@@ -123,7 +124,9 @@ def advance(ship, goal, points, reach, flank, falling_back=False):
     if r > 21:
         vx -= (r - 21) * x / r
         vz -= (r - 21) * z / r
-    height = 2.24 + flank * 0.48 + max(0, 5.8 - r) * 0.60
+    height = 2.24 + flank * 0.48
+    if not lane:
+        height += max(0, 5.8 - r) * 0.60
     if gap < 6 and goal:
         height = max(height, b - 0.9)
     vy = max(-0.31, min(0.31, (height - y) * 0.3))
@@ -162,24 +165,33 @@ def field_hit(key, shooter, target, damage, hp, penetration, scouts, used):
     return delta
 
 
-def engage(s, x):
-    """Fire from post-move positions. Already launched rounds survive their shooter."""
+def engage(s, x, *, crossing=None):
+    """Resolve a system or a lane. Already launched rounds survive their shooter."""
     at = x["id"]
-    units = sorted(fleet(s, at=at), key=lambda f: f["id"])
-    sources = {
+    ships = fleet(s, at=at) if crossing is None else (f for f in s["ships"] if f["id"] in crossing)
+    units = sorted(ships, key=lambda f: f["id"])
+    sources = crossing if crossing is not None else {
         fid: e["src"]
         for e in s["events"]
         if e["kind"] == "move" and e["at"] == at
         for fid in e["ship_ids"]
     }
-    tracks = deploy(s, x, units, sources)
-    field = next((e["field"] for e in fields(s) if e["at"] == at and e["start"] < s["turn"] <= e["due"]), None)
+    tracks = deploy(s, x, units, sources, lane=crossing is not None)
+    field = None
+    if crossing is None:
+        field = next((e["field"] for e in fields(s)
+                      if e["at"] == at and e["start"] < s["turn"] <= e["due"]), None)
     used, assists = set(), []
     scouts = {c for c, n in s["nations"].items() if at in n.get("scans", ())}
     scouts.update(a["of"] for a in tracks.values() if a["tactic"] == "侦察")
-    owners = {a["of"] for a in tracks.values()}
+    # A nation can send ships both ways. Only opposing columns intercept each other.
+    side = {k: (a["of"], a["src"] if crossing is not None else None) for k, a in tracks.items()}
     foes = {
-        c: {k for k, a in tracks.items() if not pact(s, c, a["of"])} for c in owners
+        (c, src): {
+            k for k, a in tracks.items()
+            if (src is None or src != a["src"]) and not pact(s, c, a["of"])
+        }
+        for c, src in set(side.values())
     }
     tech = {
         k: s["nations"][a["of"]].get("branches", []) if k else []
@@ -213,12 +225,12 @@ def engage(s, x):
     for tick in range(1, STEPS + 1):
         points = {k: a["path"][-1] for k, a in tracks.items() if k in alive}
         choices = {c: sorted(enemies & alive) for c, enemies in foes.items()}
-        if not any(choices[tracks[k]["of"]] for k in alive) and not impacts:
+        if not any(choices[side[k]] for k in alive) and not impacts:
             break
         aims = {}
         for k, point in points.items():
             ship = tracks[k]
-            enemies = choices[ship["of"]]
+            enemies = choices[side[k]]
             if not enemies:
                 continue
 
@@ -267,6 +279,7 @@ def engage(s, x):
                         min(reach[k], 8.8) if "隐身" in tech[aims[k]] else reach[k],
                         flank[k],
                         tick < falling_back.get(k, 0),
+                        lane=crossing is not None,
                     )
                     if k in aims
                     else point
@@ -284,7 +297,7 @@ def engage(s, x):
             if adaptive and ship["tactic"] == "集火" and pending[c, j] >= hp[j]:
                 # Switch at launch, including salvos fired by other ships this tick.
                 alternatives = []
-                for i in choices[c]:
+                for i in choices[side[k]]:
                     if pending[c, i] >= hp[i]:
                         continue
                     gap = dist(ship["path"][-1], tracks[i]["path"][-1])
@@ -300,6 +313,9 @@ def engage(s, x):
             power += int(distance < 5.5 and "激光" in tech[k])
             power += int(distance < 4.6 and ship["tactic"] == "突击")
             power += int(distance > 8.45 and "航母" in tech[k])
+            if "age" in s and k and j:
+                from games.starorbit.simulation.technology import strike
+                power += strike(ship, tracks[j], s["nations"][c], distance)
             penetration = max(1, power - armour[j])
             if adaptive:
                 pending[c, j] += penetration
@@ -330,18 +346,23 @@ def engage(s, x):
             if ship["tactic"] != "撤退" or hp[k] * 2 > 6 + 3 * ship["stats"][1]:
                 continue
             c = ship["of"]
-            rear = next((i for i in x["links"] if s["_rear"].get(i) == c), None)
+            rear = sources[k] if crossing is not None else next((i for i in x["links"] if s["_rear"].get(i) == c), None)
             if rear is not None:
                 ship.update(exit=tick, rear=rear)
                 alive.remove(k)
-                emit(s, "retreat", f"{c} 第{k}舰撤往 {rear} 星", c, at)
+                if crossing is None:
+                    emit(s, "retreat", f"{c} 第{k}舰撤往 {rear} 星", c, at)
     for f in units:
         k = f["id"]
         f["hp"] = hp[k]
-        if "exit" in tracks[k]:
+        if crossing is not None:
+            if hp[k] > 0:
+                tracks[k]["returned"] = k not in alive or bool(foes[side[k]] & alive)
+            f.pop("orbit", None)
+        elif "exit" in tracks[k]:
             f.update(at=-1, retreat=tracks[k]["rear"])
             f.pop("orbit", None)
-        elif foes[f["of"]] & alive:
+        elif foes[side[k]] & alive:
             f["orbit"] = tracks[k]["path"][-1]
         else:
             f.pop("orbit", None)

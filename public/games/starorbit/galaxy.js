@@ -1,5 +1,6 @@
 import { warship } from './shipyard.js'
 import { cosmos } from './cosmos.js'
+import { battleSite } from './director.js'
 import { createSystem } from './system.js'
 import { createRoutes } from './routes.js'
 import * as T from '../../three.module.min.js'
@@ -25,20 +26,20 @@ const noise = [
   'float ns(vec3 p){vec3 j=floor(p),u=fract(p);u=u*u*(3.-2.*u);vec2 a=vec2(0.,1.);return mix(mix(mix(hash(j),hash(j+a.yxx),u.x),mix(hash(j+a.xyx),hash(j+a.yyx),u.x),u.y),mix(mix(hash(j+a.xxy),hash(j+a.yxy),u.x),mix(hash(j+a.xyy),hash(j+a.yyy),u.x),u.y),u.z);}',
   'float fb(vec3 p){return ns(p)*.54+ns(p*2.1)*.26+ns(p*4.5)*.13+ns(p*11.)*.07;}',
 ].join('\n')
-const planetShader =
-  noise +
-  [
-    'varying vec3 pos;varying vec3 n;uniform vec3 tint;uniform float seed;uniform float sun;',
-    'void main(){vec3 p=normalize(pos);float surf=fb(p*4.+seed);float cloud=fb(p*8.+surf+seed);',
-    'float edge=pow(1.-abs(n.z),2.1);vec3 col;',
-    'if(sun>0.){float a=fb(p*12.+cloud*4.);col=tint*(.68+1.15*a)+mix(tint,vec3(1.),.65)*smoothstep(.28,.94,a)+edge*.34+vec3(.45)*pow(abs(n.z),3.);}',
-    'else{float light=dot(n,normalize(vec3(.74,.42,.32)));float land=smoothstep(.45,.54,surf);',
-    'col=mix(vec3(.022,.08,.20),tint*.49,land);col=mix(col,vec3(1.),smoothstep(.51,.78,cloud)*.74);',
-    'if(sun<0.){float stripe=sun< -1.?fb(vec3(p.y*24.+surf,2.,seed)) : cloud;col=tint*(.5+stripe)+.12*stripe;}',
-    'col*=.12+smoothstep(-.22,.8,light)*1.22; col+=vec3(.94,.52,.18)*smoothstep(.72,.93,ns(220.*p))*land*max(0.,-light);',
-    'col+=vec3(.17,.48,.95)*(edge+.22*pow(edge,.47))*(1.+light);}',
-    'gl_FragColor=vec4(col,1.);}',
-  ].join('\n')
+const starShader = noise + `
+  varying vec3 pos, n;
+  uniform vec3 tint;
+  uniform float seed;
+  void main() {
+    vec3 p=normalize(pos);
+    float a=fb(p*8.+seed);
+    float cells=fb(p*21.+3.1*a);
+    float center=pow(abs(n.z),.55);
+    vec3 light=mix(tint*tint,tint,.38+cells*.61);
+    float granules=smoothstep(.24,.72,cells+.38*(a-.5));
+    vec3 color=light*(.54+.64*granules+.47*center)+vec3(.36*center+.18*granules);
+    gl_FragColor=vec4(color,1.);
+  }`
 const territoryShader = (count) =>
   noise +
   [
@@ -122,14 +123,14 @@ function ring(parent, r, c, a, start = 0, end = 2 * Math.PI) {
     a,
   )
 }
-function globe(parent, r, c, seed, sun = 0) {
+function globe(parent, r, c, seed) {
   return mesh(
     parent,
     new T.SphereGeometry(r, 52, 36),
     new T.ShaderMaterial({
       vertexShader: vertex,
-      fragmentShader: planetShader,
-      uniforms: { tint: { value: new T.Color(c) }, seed: { value: seed }, sun: { value: sun } },
+      fragmentShader: starShader,
+      uniforms: { tint: { value: new T.Color(c) }, seed: { value: seed } },
     }),
   )
 }
@@ -147,35 +148,68 @@ function blackHole(parent, r) {
       }`,
     }),
   )
-  const disc = mesh(
-    parent,
-    new T.RingGeometry(1.08, 3.55, 140, 4),
-    new T.ShaderMaterial({
-      vertexShader: vertex,
-      fragmentShader:
-        noise +
-        `
-      varying vec3 pos;
-      uniform float t;
-      void main(){
-        float d=length(pos.xy);
-        float a=atan(pos.y,pos.x)-t*.48/d+1.6*d;
-        float streams=fb(vec3(cos(a)*2.,sin(a)*2.,d*13.));
-        float bright=(.55+.48*pos.x/d)*(.36+1.5*streams);
-        float power=(1.-smoothstep(1.09,3.55,d))*(bright+.94*exp(-6.*(d-1.08)));
-        vec3 tint=mix(vec3(1.,.86,.57),vec3(1.,.21,.04),smoothstep(1.12,2.45,d));
-        gl_FragColor=vec4(tint*power,min(power,1.));
+  // Project the spin axis into the camera plane. Two bent images of the
+  // far side wrap the opaque shadow, even when viewed nearly edge-on.
+  const disc = mesh(parent, new T.PlaneGeometry(9, 9), new T.ShaderMaterial({
+    vertexShader: `
+      varying vec2 point;
+      varying float tilt;
+      void main() {
+        vec3 axis=mat3(viewMatrix)*normalize(vec3(.17,.87,-.46));
+        tilt=clamp(abs(axis.z),.105,.99);
+        vec2 y=normalize(axis.xy+vec2(1e-5));
+        point=vec2(dot(position.xy,vec2(y.y,-y.x)),dot(position.xy,y));
+        vec4 center=modelViewMatrix[3];
+        // Draw the near stream in front of the shadow, preserving its angular size.
+        float radius=length(modelViewMatrix[0].xyz);
+        float scale=radius*inversesqrt(max(.25,1.-pow(radius/max(.01,-center.z),2.)));
+        gl_Position=projectionMatrix*(center+vec4(position.xy*scale,0.,0.));
+        vec4 front=projectionMatrix*(center+vec4(0.,0.,radius*1.01,0.));
+        gl_Position.z=front.z/max(front.w,.01)*gl_Position.w;
       }`,
-      uniforms: { t: { value: 0 } },
-      side: T.DoubleSide,
-      blending: T.AdditiveBlending,
-      transparent: true,
-      depthWrite: false,
-    }),
-  )
+    fragmentShader: noise + `
+      varying vec2 point;
+      varying float tilt;
+      uniform float t;
+      void main() {
+        float r=length(point);
+        float x=point.x, y=point.y;
+        float aa=max(fwidth(r),.002);
+        float bend=1.-smoothstep(.17,.95,tilt);
+        float side=clamp(x/max(r,.01),-1.,1.);
+        // Direct disc, lensed counter-image and narrow photon ring.
+        float d=length(vec2(x,y/tilt));
+        float rad=abs(r-1.035);
+        float ring=exp(-rad/(.013+.55*aa));
+        float lensWidth=y>0.?.28:.084;
+        float lensR=1.065+lensWidth*(1.-side*side);
+        float lens=exp(-abs(r-lensR)/(lensWidth+.012))*bend;
+        float a=atan(y/tilt,x+1e-6);
+        float u=mix(d,1.+rad*4.,smoothstep(1.6,3.,d)*bend);
+        float phase=a+u*1.15-t*.85/(u+.25);
+        float flow=fb(vec3(cos(phase)*1.7,sin(phase)*1.7,u*9.));
+        float threads=ns(vec3(cos(phase),sin(phase),u*56.+flow*3.));
+        float streams=.35+.98*flow+.41*(threads-.5)*(1.-smoothstep(.016,.09,aa));
+        float film=exp(-.89*max(0.,d-1.1))*(1.-smoothstep(2.84,4.46,d));
+        float shoulder=exp(-abs(y)/.095-abs(x)*.56)*bend;
+        float brightness=(film*.75+lens*.87+shoulder*.53)*streams*(1.+side*.52*bend);
+        // The foreground of the disc crosses the shadow at low inclinations.
+        float h=y+tilt*(1.79-.18*x*x);
+        float strip=abs(h)/(.022+.22*tilt+aa);
+        float front=exp(-strip)*bend*(1.-smoothstep(1.,3.65,abs(x)));
+        float knots=ns(vec3(x-t*.35,h*39.,t*.1));
+        front*=.48+knots*1.22+.53*exp(-strip*3.);
+        vec3 hue=mix(vec3(1.,.28,.072),vec3(1.,.83,.51),exp(-.82*rad));
+        vec3 col=hue*brightness+vec3(1.,.92,.8)*(ring*1.95+.22*brightness*brightness);
+        col*=smoothstep(.989,1.011,r);
+        col+=front*vec3(1.86,1.17,.64)*(.95+.21*x);
+        float mask=max(exp(-max(0.,r-1.18)*2.4),smoothstep(.0,.42,brightness));
+        gl_FragColor=vec4(1.-exp(-col*vec3(2.28,1.85,1.42)),max(mask,min(1.,front*4.)));
+      }`,
+    uniforms: { t: { value: 0 } },
+    transparent: true, depthWrite: false,
+  }))
   disc.scale.setScalar(r)
-  disc.rotation.x = -Math.PI / 2 - 0.19
-  disc.rotation.y = 0.14
   hole.userData.disc = disc
   return hole
 }
@@ -187,9 +221,8 @@ function dispose(obj) {
   })
   obj.removeFromParent()
 }
-// Each movement flies its own world-space arc. Opposite orders pass on
-// opposite sides of the same lane, even after the viewer rotates the map.
-function convoy(world, move, from, to) {
+// A contested route has two legs. Only surviving ships fly the second leg.
+function convoy(world, move, from, to, phase = '') {
   const color = colors[move.c]
   const axis = to.clone().sub(from)
   const normal = V(-axis.z, 0, axis.x).normalize()
@@ -197,7 +230,8 @@ function convoy(world, move, from, to) {
     .clone()
     .lerp(to, 0.5)
     .addScaledVector(normal, Math.min(1.9, axis.length() * 0.4))
-  high.y += 1.18
+  if (phase) high.copy(from).lerp(to, 0.5)
+  else high.y += 1.18
   const arc = new T.QuadraticBezierCurve3(from, high, to)
   const root = group(world)
   const craft = []
@@ -212,8 +246,9 @@ function convoy(world, move, from, to) {
     craft.push(wing)
   }
   const wake = line(root, arc.getPoints(40), color, 0.94)
-  return (u, enabled) => {
-    root.visible = enabled && u < 1
+  return (time, enabled) => {
+    const u = phase === 'out' ? (time - 3.65) / 1.65 : time / (phase ? 1.5 : 3.05)
+    root.visible = enabled && u >= 0 && u < 1
     if (!root.visible) return
     const p = 0.08 + 0.86 * T.MathUtils.smootherstep(u, 0, 1)
     const head = Math.round(40 * p)
@@ -273,6 +308,7 @@ export function createGalaxy(onSelect, onDrag) {
     rate = 1,
     stopped = false,
     arrive = null,
+    centers = new Map(),
     convoys = [],
     captures = [],
     badges = [],
@@ -381,7 +417,7 @@ export function createGalaxy(onSelect, onDrag) {
           const c = info(x).owner,
             same = c && sovereign(info(s.stars[j]).owner) === sovereign(c)
           const dim = outdated(x) || outdated(s.stars[j])
-          line(links, [position(x.id), position(j)], same ? '#ced6ee' : '#aec7ed', dim ? 0.12 : same ? 0.64 : 0.39)
+          line(links, [position(x.id), position(j)], same ? '#ced6ee' : '#aec7ed', dim ? 0.15 : same ? 0.69 : 0.53)
         }
     nodes = s.stars.map((x) => {
       const i = x.id,
@@ -409,11 +445,11 @@ export function createGalaxy(onSelect, onDrag) {
                 ? 0.095
                 : 0.164
       const body = group(o)
-      const star = hole ? blackHole(body, r) : globe(body, r, light, i + 1, 1)
+      const star = hole ? blackHole(body, r) : globe(body, r, light, i + 1)
       const glow = halo(body, light, r * (hole ? 7 : 11), old ? 0.2 : 0.8)
       if (hole) glow.scale.setScalar(6 * r)
       const ray = halo(body, light, 1, old ? 0 : hole ? 0.13 : 0.53)
-      ray.scale.set(r * 15, r * 0.62, 1)
+      ray.scale.set(r * (home ? 25 : 19), r * .52, 1)
       if (!old && x.kind === '中子星') {
         for (const sign of [1, -1]) {
           const jetH = r * 7.8
@@ -447,6 +483,10 @@ export function createGalaxy(onSelect, onDrag) {
           jet.position.set(sign * r * 1.65, sign * r * 3.5, 0)
           jet.rotation.z = (sign === 1 ? 0 : Math.PI) - 0.44
         }
+      }
+      if (!old && home) {
+        const spike = halo(body, light, 1, .53)
+        spike.scale.set(r * .49, r * 12, 1)
       }
       const radius = Math.max(r * 1.6, 0.34 * scale)
       const circle = ring(body, radius, color, old ? 0.15 : c ? 0.88 : 0.18)
@@ -541,6 +581,7 @@ export function createGalaxy(onSelect, onDrag) {
             const member = document.createElement('button')
             member.dataset.act = 'nation'
             member.dataset.key = d
+            member.style.setProperty('--c', colors[d])
             member.innerHTML = crest + '<small></small>'
             member.querySelector('small').textContent = prefix
             member.title = nick + ' · ' + prefix
@@ -650,7 +691,23 @@ export function createGalaxy(onSelect, onDrag) {
     })
     moves = events.filter((e) => e.kind === 'move').sort((a, b) => b.num - a.num)
     battles = events.filter((e) => e.kind === 'battle')
-    convoys = moves.map((e) => convoy(world, e, position(e.src), position(e.at)))
+    centers = new Map(battles.filter(e => e.lane).map(({at, lane: [a, b]}) =>
+      [at, position(a).lerp(position(b), 0.5)]))
+    convoys = moves.map(e => {
+      const from = position(e.src), to = position(e.at), point = centers.get(e.encounter)
+      if (!point) return convoy(world, e, from, to)
+      const inbound = convoy(world, e, from, point, 'in')
+      const returned = battles.find(b => b.at === e.encounter).action.tracks
+        .filter(t => t.returned && e.ship_ids.includes(t.id)).length
+      const onward = e.arrived && convoy(world, { ...e, num: e.arrived }, point, to, 'out')
+      const back = returned && convoy(world, { ...e, num: returned }, point, from, 'out')
+      return (time, enabled) => {
+        const head = inbound(time, enabled)
+        if (onward) onward(time, enabled)
+        if (back) back(time, enabled)
+        return head
+      }
+    })
     captures = events
       .filter((e) => e.kind === 'claim')
       .map((e) => {
@@ -677,9 +734,9 @@ export function createGalaxy(onSelect, onDrag) {
         value.textContent = count
         balance.append(value)
       }
-      el.querySelector('strong').textContent = s.stars[e.at].name
+      el.querySelector('strong').textContent = e.lane ? '航道遭遇' : s.stars[e.at].name
       const names = Object.keys(e.forces).map((c) => data.identities[c].nick + ' ' + e.forces[c])
-      el.title = s.stars[e.at].name + ' · ' + names.join(' 对 ')
+      el.title = battleSite(s, e.at).name + ' · ' + names.join(' 对 ')
       el.setAttribute('aria-label', el.title)
       labels.append(el)
       return { e, el, phase: el.querySelector('small') }
@@ -695,7 +752,7 @@ export function createGalaxy(onSelect, onDrag) {
     }
   }
   function focus(i, mode) {
-    if (nodes[i]) local.focus(i, mode)
+    if (nodes[i] || centers.has(i)) local.focus(i, mode)
   }
   function home() {
     arrive = null
@@ -858,15 +915,15 @@ export function createGalaxy(onSelect, onDrag) {
       }
       const used = []
       const positions = nodes.map((n) => {
-        const farSize = n.i === 0 ? 0.68 : n.home ? 0.72 : 0.46
+        const farSize = n.i === 0 ? 0.91 : n.home ? 0.89 : 0.64
         n.body.scale.setScalar(1 - (1 - farSize) * far)
         return [...project(n.o.position), (n.r * n.body.scale.x * H * 0.5) / depth]
       })
       const time = reduced.matches ? 6 : elapsed * (5.5 / Math.min(5.5, span))
-      const transit = clamp(time / 3.05, 0, 1)
+      for (const [at, center] of centers) positions[at] = [...project(center), 5]
       const enabled = params.ships && !params.diplomacy
       const leaders = convoys.map((advance) => {
-        const head = advance(transit, enabled)
+        const head = advance(time, enabled)
         return head && project(head)
       })
       for (const update of captures) update(time)
@@ -893,9 +950,9 @@ export function createGalaxy(onSelect, onDrag) {
         if (el.hidden) continue
         const lost = Object.values(e.lost).reduce((a, b) => a + b, 0)
         const info =
-          time < 2.35 && moves.some((m) => m.at === e.at)
+          (e.lane ? time < 1.5 : time < 2.35 && moves.some((m) => m.at === e.at))
             ? '接近中'
-            : time < 5.15
+            : time < (e.lane ? 3.65 : 5.15)
               ? '接战'
               : '损失 ' + lost + ' 艘'
         if (phase.textContent !== info) phase.textContent = info
@@ -934,7 +991,7 @@ export function createGalaxy(onSelect, onDrag) {
         leaders,
         broadcast,
         time,
-        (site, p) => project(nodes[site].o.position.clone().addScaledVector(V(...p), 0.052)),
+        (site, p) => project((centers.get(site) || nodes[site].o.position).clone().addScaledVector(V(...p), 0.052)),
       )
       for (const { group, tag, home } of realms) {
         if (!overview) {
@@ -1016,7 +1073,7 @@ export function createGalaxy(onSelect, onDrag) {
         }
         n.star.rotation.y = clock * 0.07
         if (n.star.userData.disc) n.star.userData.disc.material.uniforms.t.value = clock
-        n.glow.material.opacity = n.old ? 0.26 : 0.9 + 0.08 * Math.sin(clock * 1.8 + i)
+        n.glow.material.opacity = n.old ? 0.26 : n.star.userData.disc ? .32 : .94 + .08 * Math.sin(clock * 1.8 + i)
       }
     }
     backdrop(dt, aspect, renderer.getPixelRatio(), zoom)
@@ -1050,7 +1107,7 @@ export function createGalaxy(onSelect, onDrag) {
       arrive = null
     },
     follow(e, enter) {
-      const point = nodes[e.at].o.position
+      const point = centers.get(e.at) || nodes[e.at].o.position
       const inbound = moves.find((m) => m.at === e.at)
       goal.copy(point)
       if (inbound) goal.lerp(nodes[inbound.src].o.position, 0.21)

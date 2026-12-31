@@ -1,7 +1,7 @@
 import { tokenHTML } from '../../shared/token-format.js'
 import { estimate, charge, costLabel, costNote, usdCny, reviewed } from '../../shared/pricing.js'
 import { historyUsage, tokens } from '../../shared/usage-data.js'
-import { arrayRace, territoryTarget, finalOutcome } from './director.js'
+import { battleSite, arrayRace, territoryTarget, finalOutcome } from './director.js'
 
 function diagnostic(r, info) {
   const d = r.diagnostics
@@ -94,7 +94,7 @@ function rankStats(s, c, stats) {
   const ships = s.ships.filter((x) => x.of === c).length
   const income = (k.income || []).reduce((a, b) => a + b, 0)
   const bank = (k.bank || []).reduce((a, b) => a + b, 0)
-  const tech = s.deadline ? (k.branches || []).length : Object.keys(k.tech || {}).length
+  const tech = s.age ? (k.research?.count ?? k.discoveries ?? 0) : s.deadline ? (k.branches || []).length : Object.keys(k.tech || {}).length
   const allies = (s.allies || []).filter((p) => p.includes(c)).length
   const wars = (s.wars || []).filter((p) => p.includes(c)).length
   const score = k.dead ? 0 : s.deadline ? (s.influence[c] ?? 4) : stars * 100 + ships * 15 + income * 6 + tech * 25 + bank
@@ -155,7 +155,7 @@ export function leaderboard({
   const s = state(),
     n = s.nations
   const tabs = [
-    ['score', s.deadline ? '影响力' : '综合'],
+    ['score', s.age ? '文明分' : s.deadline ? '影响力' : '综合'],
     ['stars', '星系'],
     ['ships', '舰队'],
     ['income', '产能'],
@@ -197,7 +197,8 @@ export function leaderboard({
     rankChart(history, rows, stats, rankSort, color, stardate) +
     list +
     (rankSort === 'score'
-      ? s.ruleset >= 17 ? '<details class="score-help"><summary>影响力仅供参考</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
+      ? s.age ? '<details class="score-help"><summary>第 120 日文明分</summary>连通星系 × 4 ＋ 科技 × 2 ＋ 繁荣每 3 点 ＋ 天梯进度 ＋ 救灾贡献。联邦按成员均值计。</details>'
+        : s.ruleset >= 17 ? '<details class="score-help"><summary>影响力仅供参考</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
         : s.deadline ? '<details class="score-help"><summary>第 ' + s.deadline + ' 日影响力规则</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
         : '<details class="score-help"><summary>综合分怎么算</summary>星系 × 100 ＋ 舰艇 × 15 ＋ 产能 × 6 ＋ 科技 × 25 ＋ 资源储备</details>'
       : '')
@@ -207,6 +208,8 @@ export function leaderboard({
 function victoryReason(s, winners) {
   const winner = winners[0]
   switch (s.result.reason) {
+    case '文明胜利':
+      return '第 ' + s.turn + ' 日文明分最高' + (winners.length > 1 ? '，按联邦成员均值计。' : '。')
     case '联合称霸':
     case '独立称霸': {
       const target = territoryTarget(s, winners)
@@ -218,6 +221,7 @@ function victoryReason(s, winners) {
     case '军事统一':
       return '其他国家均已失去全部星系，' + (winners.length > 1 ? '该联邦' : '该帝国') + '成为唯一幸存国。'
     case '平局':
+      if (s.age && s.turn >= s.deadline) return '第 120 日，最高文明分并列。'
       return s.turn >= s.deadline ? '第 ' + s.turn + ' 天结束，无人实现军事统一或科技胜利。' : '所有国家均已覆灭。'
     case '科技胜利':
       if (arrayRace(s)) return '银心阵列完成。点满 6 项科技后，连续 3 天保持银心连通、至少 2 处晶脉运转。'
@@ -281,7 +285,7 @@ export function settlement({ frames, stats, color, crest, empireName, modelName,
     }).join('')
   const highlights = battles.sort((a, b) => b.loss - a.loss || b.day - a.day).slice(0, 3).map((e) =>
     `<button class="score-battle" data-act="event" data-key="${e.day}:${e.at}:battle">
-      <time>${stardate(e.day).slice(5)}</time><span>${esc(s.stars[e.at].name)}</span>
+      <time>${stardate(e.day).slice(5)}</time><span>${esc(battleSite(frames[e.day].state, e.at).name)}</span>
       <small>损失 ${e.loss} 艘</small><b>▶</b></button>`).join('')
   return `<div class="settlement">
     <div class="score-outcome">${territory ? `<b>${totalHeld} <span>/ ${s.stars.length} 星系</span></b>` : ''}<small>${esc(s.result.reason === '平局' ? '终局' : s.result.reason)}</small>

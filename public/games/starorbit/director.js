@@ -16,6 +16,7 @@ export function arrayRace(s) {
 }
 
 export function arrayUnlocked(s) {
+  if (s.ruleset >= 23) return s.turn >= (s.age?.arrayDay ?? 96)
   return s.ruleset >= 21 && Object.values(s.science?.levels || {}).filter(v => v >= 5).length >= 2
 }
 
@@ -71,7 +72,7 @@ export function firstContacts(frames, day, seat) {
       if (e.private && !e.private.includes(seat)) continue
       const inSight = e.at != null && known[e.at]?.turn === s.turn
       if (e.kind === 'battle' && (inSight || e.participants?.includes(seat))) {
-        for (const c of e.participants || []) meet(c, '舰队交战', e.at)
+        for (const c of e.participants || []) meet(c, e.lane ? '航道遭遇' : '舰队交战', e.lane ? null : e.at)
       } else if (e.kind === 'move' && inSight) meet(e.c, '发现舰队', e.at)
       else if (e.kind === 'claim' && (e.old === seat || e.c === seat)) {
         meet(e.c === seat ? e.old : e.c, '星系易主', e.at)
@@ -86,13 +87,21 @@ export function firstContacts(frames, day, seat) {
   return found
 }
 
+// A lane is an event location only. It never owns territory or gets a stellar garrison.
+export function battleSite(s, i) {
+  if (!(i < 0)) return s.stars[i]
+  const { lane } = s.events.find(e => e.at === i && e.lane)
+  return { id: i, name: lane.map(j => s.stars[j].name).join(' ↔ '), kind: '航道', lane }
+}
+
 export function campaignAt(frames, day, visible, fog) {
   const s = frames[day].state
   const previous = frames[Math.max(0, day - 1)].state
   const today = s.events.filter((e) => visible(s, e))
   const fights = today.filter((e) => e.kind === 'battle')
   const claims = today.filter((e) => e.kind === 'claim')
-  const moves = today.filter((e) => e.kind === 'move')
+  const moves = today.filter(e => e.kind === 'move' && e.arrived !== 0)
+    .map(e => e.encounter ? { ...e, num: e.arrived } : e)
   const incidents = [
     ...(s.result ? [] : (s.incidents || []).filter(e => visible(s, e))),
     ...(s.front_event && !s.result && visible(s, s.front_event) ? [s.front_event] : []),
@@ -100,12 +109,13 @@ export function campaignAt(frames, day, visible, fog) {
   ]
   const sites = new Set([...fights, ...claims, ...moves, ...incidents].map((e) => e.at))
   const actions = new Map()
-  let first = true
+  let first = true, firstLane = true
   for (let i = 1; i <= day; i++) {
     const snap = frames[i].state
     for (const e of snap.events) {
       if (!(e.kind === 'battle' || (e.kind === 'claim' && e.old)) || !visible(snap, e)) continue
       if (i < day && e.kind === 'battle') first = false
+      if (i < day && e.lane) firstLane = false
       const record = actions.get(e.at) || { first: i, transfers: 0, lost: 0, fights: 0, dates: [] }
       if (e.kind === 'battle') {
         record.lost += loss(e)
@@ -179,7 +189,7 @@ export function campaignAt(frames, day, visible, fog) {
   }
   const candidates = [...sites]
     .map((i) => {
-      const star = s.stars[i],
+      const star = battleSite(s, i),
         fight = fights.find((e) => e.at === i),
         claim = claims.find((e) => e.at === i)
       const inbound = moves.filter((e) => e.at === i).sort((a, b) => b.num - a.num)
@@ -187,6 +197,7 @@ export function campaignAt(frames, day, visible, fog) {
       const capital = !fog && Object.values(previous.nations).some((n) => n.home === i)
       let weight = inbound.reduce((v, e) => v + e.num, 0)
       if (fight) weight += hot(fight) * 2 + (capital ? 35 : 0)
+      if (fight?.lane && firstLane) weight += 42
       if (fight?.action?.field?.hits.length) weight += 14
       if (claim) weight += (claim.old ? 25 : 6) + (claim.old && capital ? 86 : 0) + (star.vein ? 65 : 0)
       if (claim && critical.includes(i) && leader === claim.c) weight += 200
@@ -247,6 +258,11 @@ export function headline(shot, s, name) {
       detail: broken ? '连续运转天数归零' : '满科技后连续 3 天连通银心、维持至少 2 处晶脉运转',
       of: event.c,
     }
+  }
+  if (!s.result && !count && s.age?.crisis) {
+    const { name: title, aid, need, end } = s.age.crisis
+    const progress = Object.values(aid).reduce((sum, value) => sum + value, 0)
+    return { tag: '银河危机', title, detail: `联合救援 ${progress} / ${need} · 至第 ${end} 日` }
   }
   const ready = s.joint?.ready?.[0]
   if (!s.result && !count && ready) {
@@ -320,8 +336,8 @@ export function headline(shot, s, name) {
       .join('  ·  ')
   } else if (m.fight) {
     const field = m.fight.action?.field
-    tag = field?.hits.length ? field.title : m.capital ? '首都会战' : shot.cut ? '舰队会战' : '前线交火'
-    title = x + (rec?.fights > 1 ? '争夺战' : '之战')
+    tag = m.fight.lane ? '航道遭遇' : field?.hits.length ? field.title : m.capital ? '首都会战' : shot.cut ? '舰队会战' : '前线交火'
+    title = m.fight.lane ? x : x + (rec?.fights > 1 ? '争夺战' : '之战')
     detail =
       m.fight.participants.map((k) => name(k) + ' ' + m.fight.forces[k]).join('  ×  ') +
       '   ·   ' +

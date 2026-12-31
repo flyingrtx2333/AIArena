@@ -11,14 +11,14 @@ const origin = 'http://arena.test'
 const game = '/games/starorbit'
 
 // Real opening position, no live database, saved credentials or inference.
-function opening(dir) {
+function opening(dir, civil = false) {
   return JSON.parse(execFileSync(process.env.PYTHON || 'python3', ['-B', '-c', `
 import json
 from aiarena.models import connections
 from games.starorbit.archive import Archive
 
 archive = Archive()
-mid = archive.create(65532, dict(models=dict.fromkeys("ABCDEF", "local"), width=8, limit=72, style="quality"))
+mid = archive.create(65532, dict(models=dict.fromkeys("ABCDEF", "local"), width=8, limit=72, style="quality", civilizations=${civil ? "True" : "False"}))
 frame = archive.frame(mid, 0)
 status = dict(id=mid, ruleset=frame["state"]["ruleset"], matches=archive.listing(),
               models={"local": "Qwen3 1.7B"}, profiles=connections.public(), streams={},
@@ -79,13 +79,18 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.equal(await p.locator('.tag').count(), 49)
     assert.equal(await p.locator('.country .identityName strong').first().textContent(), '第1帝国')
     assert.equal(await p.locator('.country .identityName small').first().textContent(), 'Qwen3 1.7B')
-    const faces = await p.locator('.country img.leader-face').evaluateAll((imgs) => imgs.map((img) => img.src))
-    assert.equal(new Set(faces).size, 6)
+    const logos = p.locator('.country .standard svg.mark-qwen')
+    assert.equal(await logos.count(), 6)
+    assert.equal(await p.locator('.realm svg.mark-qwen').count(), 6)
+    assert.equal(new Set(await logos.evaluateAll(nodes => nodes.map(n => getComputedStyle(n).fill))).size, 6)
+    assert.equal(await p.locator('.country img').count(), 0)
     await shot('galaxy')
     await click('.country')
     await p.waitForSelector('#drawer .ruler')
     assert.equal(await p.locator('#drawer .seat-model-name').textContent(), 'Qwen3 1.7B')
     assert.match(await p.locator('#vision').getAttribute('aria-label'), /第1帝国视角.*战争迷雾/)
+    assert.equal(await p.locator('.country.unknown .seal').count(), 0)
+    assert.ok(await p.locator('.country.unknown').count() > 0)
     await shot('identity')
     await click('.ruler [data-act="fog"][data-key=""]')
     await click('[data-open="mail"]')
@@ -118,10 +123,19 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.match(await p.locator('#local-kind').innerText(), /黑洞/)
     assert.equal(await p.locator('#local-name').innerText(), '人马座中心黑洞')
     await shot('singularity', 1600)
+    await click('.marker.primary-star')
+    assert.ok(await p.locator('#local-reset').isEnabled())
+    await shot('accretion', 1500)
     await goto('&star=太阳系')
     await p.waitForSelector('#drawer')
     assert.match(await p.locator('#body').innerText(), /海王星/)
     await shot('sol', 1700)
+    const earth = p.locator('#drawer .body-grid button').filter({ hasText: '地球' })
+    await earth.click()
+    assert.equal(await earth.getAttribute('aria-pressed'), 'true')
+    await shot('earth', 1600)
+    await click('#local-reset')
+    assert.equal(await earth.getAttribute('aria-pressed'), 'false')
     await goto('&providers=flyingrtx')
     assert.equal(await p.locator('#providers-modal .pm-vendor.active').getAttribute('data-key'), 'flyingrtx')
     assert.equal(await p.locator('#providers-modal .pm-url').innerText(), 'https://api.flyingrtx.com/v1')
@@ -138,6 +152,47 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await p.waitForSelector('#drawer .ruler')
     assert.match(await p.locator('#vision').getAttribute('aria-label'), /第6帝国视角.*战争迷雾/)
     await shot('phone-nation')
+    await click('#close')
+    await click('header .sound-toggle')
+    await p.locator('#sound-panel input[name="music"]').press('Home')
+    await click('#sound-mute')
+    assert.equal(await p.locator('#sound-mute').getAttribute('aria-pressed'), 'true')
+
+    // Identical models must not substitute player nicknames into diplomatic text.
+    for (const seat of ['A', 'B', 'C']) data.status.matches[0].config.models[seat] = 'moonshot|kimi-k3.2-flash'
+    data.frame.state.nations.A.nick = '沧澜'
+    data.frame.state.nations.B.nick = '铁壁'
+    data.frame.state.nations.C.nick = '玄枢'
+    data.frame.state.events.push({
+      kind: 'mail', c: 'A', to: 'BC', private: 'ABC', at: null,
+      text: 'A → BC　B，请与C会合于天狼星A。AI',
+    })
+    await goto()
+    assert.equal(await p.locator('.country svg.mark-kimi').count(), 3)
+    assert.equal(await p.locator('.realm svg.mark-kimi').count(), 3)
+    await click('header .sound-toggle')
+    assert.equal(await p.locator('#sound-panel input[name="music"]').inputValue(), '0')
+    assert.equal(await p.locator('#sound-mute').getAttribute('aria-pressed'), 'true')
+    await p.keyboard.press('Escape')
+    await click('header [data-open="mail"]')
+    const mail = await p.locator('#body .entry').first().textContent()
+    assert.match(mail, /沧澜 → 铁壁、玄枢　铁壁，请与玄枢会合于天狼主星。AI/)
+    assert.doesNotMatch(mail, /kimi/i)
+
+    Object.assign(data, opening(dir, true))
+    await goto()
+    await click('#fresh')
+    assert.equal(await p.locator('#era').inputValue(), 'civil')
+    assert.equal(await p.locator('#targetTokens').inputValue(), '100000')
+    assert.match(await p.locator('#goal').innerText(), /第 120 日文明分/)
+    await p.selectOption('#era', 'classic')
+    assert.match(await p.locator('#goal').innerText(), /领先至少 2 项/)
+    await click('#close')
+    await click('#rail-tab')
+    await click('.country[data-key="A"]')
+    await p.waitForSelector('#drawer .national-policy')
+    assert.equal(await p.locator('.research-path span').count(), 70)
+    assert.ok(await p.locator('.civilization').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     assert.deepEqual(errors, [])
   } finally {
     await b.close()

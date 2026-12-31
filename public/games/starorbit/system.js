@@ -1,4 +1,5 @@
 import { cosmos } from './cosmos.js'
+import { battleSite } from './director.js'
 import { theatre } from './battle.js'
 import * as T from '../../three.module.min.js'
 import { planet, star, orbit, debris } from './orbits.js'
@@ -55,10 +56,8 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
   const scene = new T.Scene(),
     stage = new T.Group()
   scene.add(stage)
-  const key = new T.DirectionalLight(0xffeed4, 3.35)
-  key.position.set(6, 5, 3)
-  const back = new T.DirectionalLight(0xaacfff, 3.65)
-  back.position.set(-3, 2, -6)
+  const key = new T.DirectionalLight(0xffffff, 3.35)
+  const back = new T.DirectionalLight()
   scene.add(key, back, new T.HemisphereLight(0xc0d9ff, 0x516799, 1.2))
   const center = V(),
     target = V()
@@ -102,7 +101,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     yaw = yawGoal = mode === 'fleet' && fight ? fight.yaw : 0
     pitch = mode === 'orbit' ? 0.68 : 0.94
     zoom = zoomGoal = 1
-    center.set(0, 0, mode === 'orbit' ? 3.3 : 0)
+    center.set(0, 0, mode === 'orbit' ? 1.15 : 0)
     target.copy(center)
     pinned = null
     selected = null
@@ -132,6 +131,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
         const angle = T.MathUtils.euclideanModulo(light - yaw + Math.PI, Math.PI * 2) - Math.PI
         yawGoal = yaw + angle - (Math.sign(angle) || 1) * 1.04
       }
+      if (type === 'primary-star' && object.userData.disc) pitch = .68
       if (type === 'flotilla') {
         pitch = .31
         yawGoal = -.68
@@ -161,7 +161,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       const disc = hole.userData.disc
       hole.position.copy(sun)
       disc.position.copy(sun)
-      const bloom = halo(stage, 0xffa160, r * 10, 0.33)
+      const bloom = halo(stage, 0xff8436, r * 11, 0.16)
       bloom.position.copy(sun)
       update.push((t) => (disc.material.uniforms.t.value = t))
       return hole
@@ -219,7 +219,41 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       })
     })
   }
+  // Fix the distant scenery in world space relative to the two entry gates.
+  // It never participates in targeting, picking, orbit markers or camera framing.
+  function laneHorizon(x, heading) {
+    const basis = new T.Euler(-.94, heading, 0, 'YXZ')
+    const point = (x, y, depth) => V(x, y, -depth).applyEuler(basis)
+    const seed = x.lane[0] * 31 + x.lane[1]
+    const surface = ['jupiter', 'neptune', 'venus_atmosphere', 'uranus'][seed % 4]
+    const light = point(-123, 87, 348)
+    const world = planet(stage, surface, 82, point(106, 82, 168), light, 1 + seed % 5)
+    const sun = star(stage, 3.7, '#ffd79e', light, halo)
+    update.push(world.tick, sun.tick)
+    // A cold reflection from the giant, a hot rim from the distant star.
+    key.position.copy(point(74, 52, -89))
+    key.color.set(0xcde8ff)
+    back.position.copy(light)
+    back.color.set(0xffcb8f)
+    back.intensity = 5.8
+    const belt = debris(stage, 67, seed)
+    belt.rotation.order = 'YXZ'
+    belt.rotation.y = heading
+    belt.rotation.z = -.28
+    belt.position.copy(point(-3, -18, 52))
+    update.push((_, dt) => belt.rotateY(.004 * dt))
+  }
   function buildOrbit(x, k) {
+    if (battle?.lane) {
+      fight = theatre({ stage, halo, camera, data, x, battle, units, colors, fog })
+      laneHorizon(x, fight.yaw)
+      return
+    }
+    key.position.set(6, 5, 3)
+    key.color.set(0xffeed4)
+    back.position.set(-3, 2, -6)
+    back.color.set(0xaacfff)
+    back.intensity = 3.65
     const sun = V()
     const hole = x.kind === '黑洞'
     const tint = spectra[x.kind]?.[0] || '#ffda95'
@@ -271,7 +305,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     }
     const belt = debris(stage, hole ? 13.4 : 13.35, 100 + x.id)
     update.push((_, dt) => (belt.rotation.y += dt * 0.009))
-    if (!hole) mark(primary, x.name === '太阳系' ? '太阳' : x.name, r, 'primary-star', tint)
+    mark(primary, hole ? '银心' : x.name === '太阳系' ? '太阳' : x.name, hole ? r * 1.65 : r, 'primary-star', tint)
     if (battle || mode === 'fleet') {
       fight = theatre({ stage, halo, camera, data, x, battle, units, colors, fog })
       return
@@ -335,7 +369,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       age = fight.run
       playback(false)
     }
-    const bounds = fight.show(age)
+    const bounds = fight.show(age, delta > 0)
     if (mode !== 'fleet' || bounds.isEmpty() || pinned) return
     const ext = bounds.getSize(V())
     bounds.getCenter(target)
@@ -343,7 +377,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     const opening = 1 - T.MathUtils.smoothstep(age, 0.55, 5)
     const fit = clamp(12 + spread * 1.44, 23, 84)
     const tall = Math.hypot(ext.z * Math.cos(yaw), ext.x * Math.sin(yaw))
-    const view = Math.max(54 * opening, fit, 4 + tall * 1.98)
+    const view = Math.max((battle?.lane ? 44 : 54) * opening, fit, 4 + tall * 1.98)
     framing += (view - framing) * (1 - Math.exp(-dt * 2.2))
   }
   function clear() {
@@ -364,14 +398,14 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     sky ??= cosmos(scene)
     index = i
     const s = data.state,
-      x = s.stars[i]
+      x = battleSite(s, i)
     const k = fog ? s.nations[fog].known[i] : x
     const current = k && (!fog || k.turn === s.turn)
     owner = current ? k.owner : null
     units = current ? s.ships.filter((f) => f.at === i) : []
     battle = data.visible.find((e) => e.kind === 'battle' && e.at === i)
     const hasFleet = !!(units.length || battle)
-    const next = view === 'fleet' && hasFleet ? 'fleet' : 'orbit'
+    const next = battle?.lane || (view === 'fleet' && hasFleet) ? 'fleet' : 'orbit'
     if (next !== mode) keep = false
     mode = next
     if (!same) {
@@ -382,7 +416,8 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     fightFrame = data.state
     document.body.classList.add('in-system')
     $('local-name').textContent = x.name
-    $('local-kind').textContent = 'S-' + String(i).padStart(2, '0') + '   /   ' + (x.kind || '恒星')
+    $('local-orbit').hidden = !!battle?.lane
+    $('local-kind').textContent = battle?.lane ? '航道遭遇战' : 'S-' + String(i).padStart(2, '0') + '   /   ' + (x.kind || '恒星')
     $('local-fleet').hidden = !hasFleet
     $('local-orbit').setAttribute('aria-pressed', String(mode === 'orbit'))
     $('local-fleet').setAttribute('aria-pressed', String(mode === 'fleet'))
@@ -398,8 +433,8 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       if (still.matches && !manualReplay) age = fight.run
     }
     if (!keep) {
-      distance = mode === 'orbit' && !battle ? 35 : 54
-      framing = 54
+      framing = battle?.lane ? 44 : 54
+      distance = mode === 'orbit' && !battle ? 39 : framing
       reset()
     }
     if (prior != null) {
@@ -450,8 +485,10 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     else if (pinned) reset()
     center.lerp(target, blend)
     zoom += (zoomGoal - zoom) * blend
-    const overview = (mode === 'orbit' ? (battle ? 54 : 35) : framing) *
-      Math.max(H / height, ((mode === 'orbit' ? (mobile ? 1.72 : 1.44) : mobile ? 1.22 : 1.29) * H) / width)
+    const fitWidth = mode === 'orbit' ? (mobile ? 1.72 : 1.44)
+      : mobile ? (battle?.lane ? 1.02 : 1.22) : 1.29
+    const overview = (mode === 'orbit' ? (battle ? 54 : 39) : framing) *
+      Math.max(H / height, fitWidth * H / width)
     // A close-up is sized from the subject's own radius, not the extent of
     // the fleet. Mercury and a ship stay legible even in very large battles.
     let range = overview

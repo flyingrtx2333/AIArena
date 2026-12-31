@@ -6,7 +6,7 @@ from games.starorbit.simulation.founding import prepare, roster
 from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
-RULESET = 21
+RULESET = 23
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -63,7 +63,7 @@ def start(seed, config=None):
     width = config.get("width", 6)
     s = {
         "seed": seed,
-        "ruleset": RULESET,
+        "ruleset": RULESET if config.get("civilizations") else min(22, RULESET),
         "turn": 0,
         "serial": 0,
         "stars": layout(seed, len(ids), width),
@@ -106,6 +106,9 @@ def start(seed, config=None):
     from games.starorbit.simulation.frontier import seed_frontiers
 
     seed_frontiers(s, width)
+    if s["ruleset"] >= 23:
+        from games.starorbit.simulation.civilization import initialize
+        initialize(s)
     observe(s)
     return s
 
@@ -193,7 +196,10 @@ def record_contacts(s, seat, nation):
         seen = nation["known"].get(str(site), {}).get("turn") == s["turn"]
         if e["kind"] == "battle" and (seen or seat in e["participants"]):
             for peer in e["participants"]:
-                meet(peer, "舰队交战", site)
+                if e.get("lane"):
+                    meet(peer, "航道遭遇")
+                else:
+                    meet(peer, "舰队交战", site)
         elif e["kind"] == "move" and seen:
             meet(e["c"], "发现舰队", site)
         elif e["kind"] == "claim" and seat in (e["c"], e.get("old")):
@@ -214,10 +220,24 @@ def diplomatic_peers(s, c):
     return [d for d in s["nations"] if d != c and active(s, d) and can_address(s, c, d)]
 
 
+def address_book(s, c):
+    if s.get("ruleset", 1) < 22:
+        return ""
+    names = [
+        f"{d}={s['nations'][d]['nick']}" for d in [c, *diplomatic_peers(s, c)]
+        if s["nations"][d].get("nick")
+    ]
+    if not names:
+        return ""
+    return "。信中称国名，指令用代号。" + "、".join(names) + "。"
+
+
 def contact_brief(s, c):
     if s.get("ruleset", 1) < 20:
         return ""
     peers = "".join(diplomatic_peers(s, c)) or "无"
+    if s.get("ruleset", 1) >= 22:
+        return f"可广播，定向仅限已接触国（{peers}）" + (address_book(s, c) or "。")
     return f"定向外交仅限已接触国（{peers}）。可向全体广播，侦察或收到对方信号后次日可联络。"
 
 
@@ -286,12 +306,18 @@ VICTORY = (
 
 
 def victory_rule(s):
+    if "age" in s:
+        return "统一银河，或第96日起满六项基础能力并维持银心阵列三天。第120日文明分最高胜，联邦取均值。"
+    if s.get("ruleset", 1) >= 22:
+        return VICTORY + "敌舰同日对向先在航道交战，未突破则返航。"
     return VICTORY if s.get("ruleset", 1) >= 21 else LEGACY_VICTORY
 
 
 def array_unlocked(s, levels=None):
     if s.get("ruleset", 1) < 21:
         return False
+    if "age" in s:
+        return s["turn"] >= s["age"]["arrayDay"]
     if levels is None:
         levels = research_levels(s)
     return sum(v >= 5 for v in levels.values()) >= 2
@@ -332,7 +358,8 @@ def alliance_brief(s, c):
 
 
 def order_limit(s, c):
-    return min(16, 8 + len(owned(s, c)) // 3)
+    extra = 2 if "战时内阁" in s["nations"][c].get("research", {}).get("perks", []) else 0
+    return min(16, 8 + len(owned(s, c)) // 3 + extra)
 
 
 TREATIES = {

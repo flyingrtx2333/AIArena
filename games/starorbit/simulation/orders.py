@@ -239,7 +239,11 @@ def issue(s, c, line, moving):
     def count(*choices):
         require(len(a) in choices, "参数数量不符")
 
-    if op in ("进", "调"):
+    if op == "船" and "age" in s:
+        from games.starorbit.simulation.technology import construct
+        count(2)
+        construct(s, c, *a)
+    elif op in ("进", "调"):
         campaign.dispatch(s, c, op, a, moving)
     elif op == "守" and s.get("ruleset", 1) >= 8:
         count(2)

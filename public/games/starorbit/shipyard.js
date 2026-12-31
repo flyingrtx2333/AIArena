@@ -37,24 +37,46 @@ function armourShader(shader) {
     vec3 choosePlane=abs(hullNormal);
     vec2 xy=choosePlane.x > max(choosePlane.y,choosePlane.z) ? hullPosition.zy :
         choosePlane.y>choosePlane.z ? hullPosition.xz : hullPosition.xy;
-    vec2 cell=xy*vec2(4.5,8.);
+    vec2 pitch=vec2(2.85,5.2);
+    vec2 cell=xy*pitch;
+    float footprint=length(fwidth(cell));
     cell.x+=floor(cell.y)*.41;
     vec2 local=fract(cell);
     vec2 edge=min(local,1.-local);
     float grain=fract(sin(dot(floor(xy*109.),vec2(11.943,13.643)))*18367.);
     grain=mix(grain,.5,smoothstep(.003,.011,length(fwidth(xy))));
     float panel=fract(sin(dot(floor(cell),vec2(17.789,56.341)))*36281.);
-    float fade=1.-smoothstep(.12,.56,length(fwidth(xy)*vec2(4.5,8.)));
-    float seam=smoothstep(.0,.075,min(edge.x,edge.y));
+    float fade=1.-smoothstep(.064,.29,footprint);
+    float fine=1.-smoothstep(.025,.13,footprint);
+    float border=min(min(edge.x,edge.y),.71*(edge.x+edge.y-.088));
+    float seam=smoothstep(-.35*footprint,.046+.36*footprint,border);
     float rivet=1.-smoothstep(.04,.09,length(edge-vec2(.11,.18)));
     float vent=step(.85,panel)*step(.21,local.y)*step(local.y,.76)*step(.18,edge.x)*step(.46,fract(local.x*7.));
-    diffuseColor.rgb*=mix(.92,(.70+.42*panel+.14*grain)*(.45+.55*seam)*(1.-.73*vent),fade);
-    diffuseColor.rgb*=.66+.34*smoothstep(-.52,.14,hullPosition.y);
-    diffuseColor.rgb+=fade*rivet*.13;
+    float brush=sin(xy.y*588.+grain*1.8)*(.5+.5*sin(xy.x*11.));
+    brush*=1.-smoothstep(.001,.005,fwidth(xy.y));
+    diffuseColor.rgb*=mix(.92,(.67+.36*panel+.12*grain+.08*brush)*(.49+.51*seam)*(1.-.78*vent*fine),fade);
+    diffuseColor.rgb*=.54+.46*smoothstep(-.52,.14,hullPosition.y);
+    diffuseColor.rgb+=fine*rivet*.11;
   `,
-    ).replace('#include <opaque_fragment>', `
-      float edgeLight=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
-      outgoingLight+=edgeLight*vec3(.09,.17,.27);
+    ).replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor=clamp(roughnessFactor+fade*(.25*(.5-panel)+.31*vent*fine-.08*(1.-seam)+.09*brush),.25,.86);
+    `).replace('#include <normal_fragment_begin>', `
+      #include <normal_fragment_begin>
+      // Recess the panel gaps, then light their bevels in the same space as the hull.
+      float relief=.0014*seam+fine*(.0009*rivet-.0012*vent+.00013*brush);
+      vec3 px=dFdx(-vViewPosition), py=dFdy(-vViewPosition);
+      vec3 tx=cross(py,normal), ty=cross(normal,px);
+      float det=dot(px,tx);
+      vec3 slope=tx*dFdx(relief)+ty*dFdy(relief);
+      normal=normalize(normal-fade*sign(det)*slope/max(abs(det),1e-9));
+    `).replace('#include <opaque_fragment>', `
+      vec3 eye=normalize(vViewPosition);
+      float edgeLight=pow(1.-clamp(dot(normal,eye),0.,1.),3.);
+      vec3 reflected=inverseTransformDirection(reflect(-eye,normal),viewMatrix);
+      float horizon=exp(-abs(reflected.y+.12)*8.);
+      outgoingLight+=edgeLight*vec3(.07,.16,.28);
+      outgoingLight+=horizon*(1.-roughnessFactor)*vec3(.14,.2,.28);
       #include <opaque_fragment>
     `)
 }
@@ -189,9 +211,12 @@ function drives(width, color) {
       varying float facing;
       void main(){
         float core=1.-step(1.1,plume.y);
-        float alpha=pow(max(0.,1.-plume.x),1.8)*(.31+core*.32);
-        alpha*=smoothstep(0.,.86,abs(facing)+.06);
-        gl_FragColor=vec4(mix(tint,vec3(.68,.94,1.),core),alpha);
+        float axial=plume.x*plume.y;
+        float cells=.5+.5*cos(15.*axial+1.4*abs(facing));
+        float heat=exp(-axial*1.35)*(.68+.32*cells);
+        float alpha=pow(max(0.,1.-plume.x),1.33)*(.29+core*.35);
+        alpha*=smoothstep(0.,.88,abs(facing)+.06)*(.78+.42*cells);
+        gl_FragColor=vec4(mix(tint,vec3(.79,.95,1.),min(1.,heat+core*.48)),alpha);
       }`,
   }))
 }
@@ -201,7 +226,7 @@ export function warship(color, stats, detailed) {
   const [attack, armour, speed, reach, scan] = stats
   const width = 0.77 + armour * 0.047
   const team = new T.Color(color),
-    enamel = team.clone().lerp(new T.Color(0xe6e8f6), 0.32)
+    enamel = team.clone().lerp(new T.Color(0xe6e8f6), 0.15)
   shell(carbon, [
     [-3.3, 0.46, 0.59],
     [-2.45, 0.68, 1.01],
