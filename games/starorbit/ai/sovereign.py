@@ -28,7 +28,7 @@ from games.starorbit.simulation.world import (
     pact,
     pair,
 )
-from games.starorbit.ai import directives, admiralty
+from games.starorbit.ai import directives, admiralty, fronts
 from games.starorbit.ai.strategy import route
 
 WEAPONS = ("光束", "动能", "鱼雷")
@@ -140,7 +140,10 @@ def observe(s, c):
     a, e = n["agent"], n["economy"]
     land = owned(s, c)
     peers = []
-    for d in diplomatic_peers(s, c):
+    known_peers = diplomatic_peers(s, c)
+    if s["ruleset"] >= 32:
+        peers = directives.contacts(s, c, known_peers)
+    for d in known_peers if s["ruleset"] < 32 else ():
         other = s["nations"][d]
         r = a["relations"].get(d, {})
         status = pact(s, c, d) or ("战" if pair(c, d) in s["wars"] else "中立")
@@ -172,17 +175,15 @@ def observe(s, c):
             x.get("vein") or int(i) == 0 or x.get("enclave")
         ):
             continue
-        if (
-            info["owner"]
-            and info["owner"] != c
-            and info["owner"] not in diplomatic_peers(s, c)
-        ):
+        if info["owner"] and info["owner"] != c and info["owner"] not in known_peers:
             continue
         label = "银心" if int(i) == 0 else "晶脉" if x.get("vein") else ""
         label += x.get("enclave", "")
+        if s["ruleset"] >= 32 and info.get("capital"):
+            label += "首都"
         intel.append(
             (
-                not label,
+                (not info.get("capital"), not label),
                 int(i),
                 f"{i}{label}/{info['owner'] or '空'}/{sum(info['ships'].values())}舰",
             )
@@ -489,6 +490,13 @@ def apply(s, c, text, cause, events):
                     a["solicit"] = d
             elif re.fullmatch(r"[0-9]{1,2}", values[0]):
                 galaxy_age.reserve(s, c, int(values[0]))
+        elif (
+            s["ruleset"] >= 32
+            and op == "答复"
+            and len(values) == 2
+            and values[1] in peers
+        ):
+            a["reply"] = values
         elif modern and op == "外交":
             if not a["mandate"]:
                 a["mandate"], attached = _dispatch(s, c, values, peers)
@@ -596,6 +604,8 @@ def execute(s, c, seq):
         crystal -= reserved["晶"]
     land = owned(s, c)
     target = choose_target(s, c)
+    if s["ruleset"] >= 32:
+        target = fronts.objective(s, c, target, seq)
     a["operation"] = target
     if (vote := a.pop("vote", "")) and not any(line.startswith("议 ") for line in seq):
         seq.append(vote)
@@ -713,7 +723,18 @@ def execute(s, c, seq):
             seq.append(f"谍 {target} {mission}")
             fuel -= 5
     # Civilian routes and patrols use only the most recent recon, never the enemy order book.
+    muster = fronts.rally(s, c, groups, target, fuel) if s["ruleset"] >= 32 else None
+    returning = set()
+    if s["ruleset"] >= 32:
+        # A negotiated truce repatriates all ships in the other party's territory
+        # before the movement phase. They cannot also leave their old position.
+        returning = {line.split()[1] for line in seq if line.startswith("和 ")}
+        for goods in s["age"].get("ratified", []):
+            if c in goods:
+                returning.update(d for d in goods if d != c and pair(c, d) in s["wars"])
     for i, count in groups.most_common():
+        if returning and s["stars"][i]["owner"] in returning:
+            continue
         if len(seq) >= order_limit(s, c) or fuel < 3:
             break
         links = s["stars"][i]["links"]
@@ -723,8 +744,30 @@ def execute(s, c, seq):
             if (k := n["known"].get(str(j))) and k["turn"] == day and not k["owner"]
         ]
         dest=admiralty.destination(s,c,i,target) if modern_fleet else target
+        if a.get("relieve") is not None:
+            dest = target
+            if i == target:
+                continue
+        if muster:
+            if i == target:
+                continue
+            if target in links and i in land:
+                if muster["phase"] != "突击":
+                    if i == muster["at"]:
+                        continue
+                    dest = muster["at"]
+                else:
+                    dest = target
+            elif dest == target:
+                dest = muster["at"]
         route_to = route(s, c, i, dest) if i != dest else []
-        if dest==target and neutral and (a["policy"] == "开拓" or not route_to or day < 5):
+        if (
+            not muster
+            and a.get("relieve") is None
+            and dest == target
+            and neutral
+            and (a["policy"] == "开拓" or not route_to or day < 5)
+        ):
             j = max(
                 neutral,
                 key=lambda j: (j == target, bool(s["stars"][j].get("vein")), -j),
@@ -744,6 +787,10 @@ def execute(s, c, seq):
                 pact(s, c, other) == "互"
                 or f"互 {other}" in seq
                 or f"和 {other}" in seq
+                or (
+                    s["ruleset"] >= 32
+                    and any(c in g and other in g for g in s["age"].get("ratified", []))
+                )
                 or (a["policy"] == "固守" and not pact(s, c, other))
             )
         ):
@@ -751,8 +798,10 @@ def execute(s, c, seq):
         reserve = int(
             i == home or (i in land and (s["stars"][i].get("vein") or i == 0))
         )
+        if muster:
+            reserve = fronts.reserve(s, c, i)
         amount = min(count - reserve, fuel // 3)
-        if j in neutral:
+        if j in neutral and not muster:
             amount = min(amount, 3)
         if amount < 1:
             continue

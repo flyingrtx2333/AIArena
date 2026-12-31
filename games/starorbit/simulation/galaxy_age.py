@@ -1,6 +1,6 @@
 """Seeded non-player actors, expedition chains, treaties and galaxy-wide crises."""
 
-from games.starorbit.simulation import industries
+from games.starorbit.simulation import industries, statecraft
 from games.starorbit.simulation.technology import knows
 from games.starorbit.simulation.world import (
     active,
@@ -384,13 +384,13 @@ def _accept(s, orders):
         op = offer["op"]
         other = actions.get(d)
         goods = offer.get("goods")
-        if other and other[0] in (*ACCORDS, "贸", "战", "独立", "解"):
+        if other and other[0] in (*ACCORDS, *statecraft.TRADE, "战", "独立", "解"):
             # A replacement offer or withdrawal cannot inherit a stale acceptance.
             signed = [op, c] + ([goods[d], goods[c]] if goods else [])
             if other != signed:
                 continue
         if goods:
-            agent["mandate"] = ["贸", d, goods[c], goods[d]]
+            agent["mandate"] = [op, d, goods[c], goods[d]]
         else:
             agent["mandate"] = [{"附庸": "保护", "保护": "附庸"}.get(op, op), d]
 
@@ -401,10 +401,21 @@ def diplomacy(s, orders):
     day = s["turn"] + 1
     treaties = age["treaties"]
     for c, offer in list(treaties.items()):
-        if day > offer["until"] or not active(s, c) or not active(s, offer["to"]):
+        if (
+            day > offer["until"]
+            or not active(s, c)
+            or not active(s, offer["to"])
+            or (
+                s["ruleset"] >= 32
+                and offer["op"] == "盟"
+                and not statecraft.can_federate(s, c, offer["to"])
+            )
+        ):
             del treaties[c]
     if s.get("ruleset", 1) >= 25:
         _appeals(s, orders)
+        if s["ruleset"] >= 32:
+            statecraft.replies(s, orders)
         _accept(s, orders)
     modern = s.get("ruleset", 1) >= 24
     declined = set()
@@ -437,7 +448,11 @@ def diplomacy(s, orders):
         if not can_address(s, c, d) or not active(s, d):
             continue
         key = pair(c, d)
-        if op == "贸" and s.get("ruleset", 1) >= 25:
+        if op == "盟" and s["ruleset"] >= 32 and not statecraft.can_federate(s, c, d):
+            continue
+        if op == "长贸" and s["ruleset"] < 32:
+            continue
+        if op in statecraft.TRADE and s.get("ruleset", 1) >= 25:
             from games.starorbit.simulation.frontier import valid_goods
 
             if len(target) != 2 or not valid_goods(*target) or (c, d, op) in declined:
@@ -448,12 +463,12 @@ def diplomacy(s, orders):
             ):
                 continue
             goods = {c: target[0], d: target[1]}
-            if treaties.get(c, {}).get("goods") != goods:
+            if treaties.get(c, {}).get("goods") != goods or treaties[c]["op"] != op:
                 treaties[c] = dict(op=op, to=d, goods=goods, until=day + 11)
                 emit(
                     s,
                     "offer",
-                    f"{c} → {d} · 提议三日商约 · 每日{target[0]}换{target[1]}",
+                    f"{c} → {d} · 提议{'十二' if op == '长贸' else '三'}日商约 · 每日{target[0]}换{target[1]}",
                     c,
                     private=key,
                     to=d,
@@ -523,16 +538,16 @@ def diplomacy(s, orders):
             or d not in treaties
             or treaties[d]["to"] != c
             or (
-                op != "贸"
+                op not in statecraft.TRADE
                 and pair(c, d) in s["truces"]
                 and not (op == "盟" and can_upgrade_truce(s, pair(c, d)))
             )
         ):
             continue
         reply = treaties[d]["op"]
-        if op == "贸":
-            if proposal["goods"] == treaties[d].get("goods"):
-                age.setdefault("ratified", []).append(proposal["goods"])
+        if op in statecraft.TRADE:
+            if op == reply and proposal["goods"] == treaties[d].get("goods"):
+                statecraft.queue_contract(age, proposal["goods"], op)
                 del treaties[c], treaties[d]
             continue
         if {op, reply} == {"保护", "附庸"}:
@@ -562,11 +577,19 @@ def ratify(s):
     from games.starorbit.simulation import frontier
     from games.starorbit.simulation.world import Invalid
 
+    long_deals = s["age"].pop("longDeals", [])
     for goods in s["age"].pop("ratified", []):
         c, d = sorted(goods)
         try:
             frontier.subscribe(
-                s, c, d, goods[c], goods[d], f"{s['turn']}{c}{d}", signed=True
+                s,
+                c,
+                d,
+                goods[c],
+                goods[d],
+                f"{s['turn']}{c}{d}",
+                signed=True,
+                term=12 if pair(c, d) in long_deals else 3,
             )
         except Invalid as exc:
             emit(
@@ -583,7 +606,7 @@ def ratify(s):
 def performance(s):
     """Only the defaulting party loses credit. Termination by defeat is not default."""
     for e in s["events"]:
-        if e["kind"] == "trade" and e.get("installment") == 3:
+        if e["kind"] == "trade" and e.get("installment") == e.get("term", 3):
             c, d = e["c"], e["other"]
             for a, b in ((c, d), (d, c)):
                 remember(s["nations"][a], b, 12, "商约履行", s["turn"])

@@ -3,7 +3,8 @@
 import json
 import re
 
-from games.starorbit.simulation import civilization, industries, technology
+from games.starorbit.simulation import civilization, industries, technology, statecraft
+from games.starorbit.simulation.world import alliance, pair, pact
 
 
 def _field(value):
@@ -120,6 +121,9 @@ def unpack(text, *, ruleset=25):
             parts += [field("文明"), field("思潮")]
         if parts:
             result.append([action, *parts])
+    if ruleset >= 32 and (reply := field("复")):
+        if match := re.fullmatch(r"(允|拒)\s*([A-ZΓΔΘΛΣΩ])", reply):
+            result.append(["答复", *match.groups()])
     if ruleset>=30:
         for key in ("军略","编队","专项"):
             if field(key):result.append([key,*field(key).split()])
@@ -162,7 +166,9 @@ ALIASES = {
 def diplomacy(s, c, values, peers):
     if s["ruleset"] >= 28 and values:
         # Only split complete action/seat tokens. Never extract orders from prose.
-        if compact := re.fullmatch(r"(贸|贸易|盟|结盟|和|停|停战|允|拒)([A-ZΓΔΘΛΣΩ])", values[0]):
+        if compact := re.fullmatch(
+            r"(长贸|贸|贸易|盟|结盟|和|停|停战|允|拒)([A-ZΓΔΘΛΣΩ])", values[0]
+        ):
             values = [*compact.groups(), *values[1:]]
         if values[0] == "停":
             values = ["和", *values[1:]]
@@ -205,14 +211,17 @@ def diplomacy(s, c, values, peers):
         return None, ""
     if op == "代理" and rest:
         rest[0] = country(s, rest[0], peers)
-    if op == "贸":
+    if op == "贸" or (op == "长贸" and s["ruleset"] >= 32):
         from games.starorbit.simulation import frontier
 
         if s["ruleset"] >= 27:
             quote = industries.quote(s, c, d)
             # Short form signs only the public standard lots. Do not infer
             # quantities for other goods or reinterpret an invalid custom bid.
-            if quote and (not rest or rest[:2] == [item[0] for item in quote]):
+            # An explicitly delimited note can accompany a standard quote.
+            if s["ruleset"] >= 32 and quote and rest and rest[0].startswith("信:"):
+                rest = quote + [rest[0][2:], *rest[1:]]
+            elif quote and (not rest or rest[:2] == [item[0] for item in quote]):
                 rest = quote + rest[2:]
         if len(rest) < 2 or not frontier.valid_goods(*rest[:2]):
             return None, ""
@@ -222,11 +231,55 @@ def diplomacy(s, c, values, peers):
     return [op, d, *rest], None
 
 
+def contacts(s, c, peers):
+    """Rank known partners only. Do not inspect foreign stocks, plans or private offers."""
+    n = s["nations"][c]
+    age = s["age"]
+    picks = []
+    for d in peers:
+        other = s["nations"][d]
+        key = pair(c, d)
+        offer = age["treaties"].get(d, {})
+        status = pact(s, c, d) or ("战" if key in s["wars"] else "")
+        war = age.get("fronts", {}).get(key, {})
+        fatigue = war.get("fatigue", {}).get(c, 0)
+        if key in s["truces"]:
+            status += f"停至{s['truces'][key]['until']}"
+        if fatigue:
+            status += f"疲{fatigue}"
+        common = statecraft.common_enemies(s, c, d)
+        if common and (alliance(s, c) == d or statecraft.can_federate(s, c, d)):
+            status += "共敌" + common[0]
+        role = other["industry"]
+        trust = n["agent"]["relations"].get(d, {}).get("trust", 0)
+        score = (
+            100 * (offer.get("to") == c)
+            + 70 * (status.startswith("盟"))
+            + 30 * bool(common)
+            + 18 * (role["supply"] == n["industry"]["need"])
+            + 12 * (role["need"] == n["industry"]["supply"])
+            + min(15, trust)
+            + fatigue * 2
+        )
+        if (
+            role["supply"] == n["industry"]["need"]
+            and role["need"] == n["industry"]["supply"]
+        ):
+            status += "互补"
+        if trust:
+            status += f"信{trust}"
+        label = f"{d}{other.get('nick', '')}产{role['supply']}缺{role['need']}{status}"
+        picks.append((-score, (ord(d) + s["turn"]) % 37, label))
+    return [entry[-1] for entry in sorted(picks)]
+
+
 def _diplomacy(s, c, view):
     n, age = s["nations"][c], s["age"]
     a = n["agent"]
     yield "接触 " + " ".join(view["contacts"])
-    if s["ruleset"]>=30 and (age['mode']!="civil" or len(s['nations'])>8):
+    if s["ruleset"] >= 32:
+        yield "交=动作 国字母。贸/长贸换特产3/12天，战时停战。长贸6/9/12日各+6研。盟共享侦察，共敌日+2合。疲8/16矿能减1/2成，和停8天清疲。互/通/战/解/援/信，称国名。"
+    elif s["ruleset"] >= 30 and (age["mode"] != "civil" or len(s["nations"]) > 8):
         yield "交=动作 国字母 可选短信。贸按特产互换3天加工+3合金繁荣，盟互补+2研，共享侦察。和8天/互/通/密/战/解/援/制裁/信，称国名。"
     elif s["ruleset"] >= 27:
         form = "动作 国字母 可选短信" if s["ruleset"] >= 28 else "动作 国字母"
@@ -249,17 +302,21 @@ def _diplomacy(s, c, view):
         line = f"{offer['op']}{source}{details}至{offer['until']}日"
         if d == c:
             yield line
+        elif s["ruleset"] >= 32 and offer["op"] in statecraft.REPLIES:
+            pending.append(f"{line}(复=允{d}/拒{d})")
         elif s["ruleset"] >= 28:
             pending.append(f"{line}(允{d}/拒{d})")
         else:
             pending.append(line)
     if pending:
         prefix = "待复 " if s["ruleset"] >= 28 else "待复(允或拒 国字母) "
+        if s["ruleset"] >= 32:
+            prefix = "待复(复可与交并用，各一国) "
         yield prefix + " ".join(pending)
     for key, deal in s.get("contracts", {}).items():
         if c in key:
             d = key.replace(c, "")
-            yield f"和{d}商约余{deal['start'] + 2 - s['turn']}天每日付{deal['goods'][c]}收{deal['goods'][d]}"
+            yield f"和{d}商约余{deal['start'] + deal.get('term', 3) - 1 - s['turn']}天每日付{deal['goods'][c]}收{deal['goods'][d]}"
     for key, until in age.get("embargo", {}).items():
         if c in key and until > s["turn"]:
             yield f"与{key.replace(c, '')}暂停商约至{until}日"
@@ -315,7 +372,15 @@ def brief(s, c, reason, view):
         lines[1]=f"{n['civil']['kind']}·{n['civil']['ideal']} 产{n['industry']['supply']}缺{n['industry']['need']}"
         lines[2]=f"己星{len(view['land'])}舰{view['fleets']} 矿能晶粮合稀{view['stores']}"
         lines[3]="星/属/舰 "+" ".join(view['targets'][:5])
-        if len(view['contacts'])>5:
+        if s["ruleset"] >= 32:
+            lines[2] = (
+                f"{len(view['land'])}星{view['fleets']}舰 矿能晶粮合稀"
+                + "/".join(map(str, view["stores"]))
+            )
+            lines[3] = "星/属/舰 " + " ".join(view["targets"][:4])
+            lines[4] = "研 " + "".join(k + str(len(v)) for k, v in tree.items())
+            view = dict(view, contacts=view["contacts"][:4])
+        elif len(view["contacts"]) > 5:
             needed={d for d,v in s['age']['treaties'].items() if v['to']==c}
             view=dict(view,contacts=sorted(view['contacts'],key=lambda item:(item[0] not in needed,'战' not in item and '盟' not in item,(ord(item[0])+day)%31))[:max(5,len(needed))])
     if short and not lean:
@@ -370,4 +435,10 @@ def brief(s, c, reason, view):
         + "/".join(civilization.POLICIES)
         + f"。可填研({study})、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰(舰级名)、计(短计划)、议(科研共享/救援 国/弃权)和上述字段。"
     )
+    if s["ruleset"] >= 32 and lean:
+        lines[-1] = (
+            '只回JSON。必填"策"选'
+            + "/".join(civilization.POLICIES)
+            + "。选填研(路线或专项，专项持续)、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰、计、议及上述字段。"
+        )
     return "\n".join(lines)
