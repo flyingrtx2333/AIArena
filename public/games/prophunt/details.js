@@ -151,5 +151,5 @@ export function details(scene,kit,mat,model,stock){
    a.needsUpdate=true;o.geometry.computeVertexNormals()
   }
  }
- return {vine,geranium,spray,sign,streetSign,tavern,span,coping,animate}
+ return {vine,geranium,spray,sign,streetSign,tavern,span,coping,animate,cloth:cloth.map(([o])=>o)}
 }

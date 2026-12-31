@@ -145,5 +145,5 @@ export async function town(scene,map,model,library){
  hillside(kit,m,detail,model);kit.finish();extra.finish()
  const reflections=streetReflections(scene,m)
  if(innerWidth>=740)penumbra([m.pave,m.fan,m.wood,m.timber,m.brick,m.stone,m.limestone,m.trim,...m.wall])
- return {sun,feet,animate:detail.animate,reflections}
+ return {sun,feet,animate:detail.animate,cloth:detail.cloth,reflections}
 }

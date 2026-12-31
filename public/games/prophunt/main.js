@@ -6,6 +6,8 @@ import {scenery} from './scenery.js'
 import {squad} from './actors.js'
 import {tagger} from './weapon.js'
 import {lighting} from './light.js'
+import {poseAt,frameBudget} from './presentation.js'
+import {townShadows} from './shadows.js'
 import {narrowPhase} from './precision.js'
 
 const el=id=>document.getElementById(id),arg=new URL(location.href).searchParams
@@ -27,6 +29,7 @@ const positions=()=>[0,1,2,3].map(()=>V())
 let pipeline,stage,gun,rigs,precise,mode='auto',dirty=true,paused=arg.has('paused'),speed=1
 let current,tape,who=-1,time=0,past=0,lag=0,low=innerWidth<740||arg.has('fast'),lastVoice=-1
 let ultra=arg.has('ultra')&&!low
+let auto=!low&&!ultra,scale=1,budget=frameBudget()
 const looks=[{},{}],point=positions(),keys=new Set(),press={},joy={x:0,z:0}
 let yaw=0,pitch=0,shooting=false,ads=false,zoom=0,drag
 let ctx,on=false
@@ -35,11 +38,11 @@ const clock=t=>t>=60?'01:00':nowText(t)
 const name=i=>(i<2?'躲藏':'搜捕')+' 0'+(i%2+1)
 function resize(){
  const dpi=ultra?Math.min(2,3840/screen.clientWidth,2160/screen.clientHeight):
-   Math.min(devicePixelRatio,1920/screen.clientWidth,1680/screen.clientHeight)*(low?.72:1)
+   Math.min(devicePixelRatio,1920/screen.clientWidth,1680/screen.clientHeight)*(auto?scale:low?.72:1)
  const w=Math.round(screen.clientWidth*dpi),h=Math.round(screen.clientHeight*dpi)
  cam.aspect=w/h;cam.updateProjectionMatrix()
  gl.setSize(w,h,false);pipeline.resize(w,h);dirty=true
- el('quality').textContent=ultra?'超清':low?'流畅':'精细'
+ el('quality').textContent=auto?'自动':ultra?'超清':low?'流畅':'精细'
 }
 function tone(freq,length,level,type='sine',end=freq){
  if(!on||!ctx)return
@@ -76,6 +79,7 @@ function viewControls(){
  el('tap').textContent=who===0?'变身':'标记';el('alt').textContent=who===0?'锁定':'换弹'
 }
 function join(i,fresh=true){
+ past=performance.now()
  const s=fresh?seed:current?.seed||seed
  current=new Match(id,s,precise)
  tape=current.tape();who=i;time=0;lag=0;paused=false;speed=1;lastVoice=-1;zoom=0
@@ -86,7 +90,7 @@ function join(i,fresh=true){
  if(matchMedia('(pointer:fine)').matches)screen.requestPointerLock?.()?.catch(()=>{})
 }
 function watch(record){
- who=-1;tape=record;current=null;zoom=0;time=0;past=0;lastVoice=-1
+ who=-1;tape=record;current=null;zoom=0;time=0;past=performance.now();lastVoice=-1
  el('timebar').max=(tape.frames.length-1)/hz
  el('duration').textContent=clock(Math.ceil(+el('timebar').max))
  el('marks').replaceChildren()
@@ -128,10 +132,11 @@ function notice(message){
 function input(){
  window.addEventListener('resize',resize)
  el('quality').onclick=()=>{
-  if(ultra){low=true;ultra=false}
+  scale=1;budget=frameBudget()
+  if(auto){auto=false;low=true}
   else if(low)low=false
-  else if(innerWidth>=1024&&gl.capabilities.maxTextureSize>=4096)ultra=true
-  else low=true
+  else if(!ultra&&innerWidth>=1024&&gl.capabilities.maxTextureSize>=4096)ultra=true
+  else{ultra=false;low=innerWidth<740;auto=!low}
   resize()
  }
  el('map').value=id;el('map').onchange=e=>{location.search='?map='+e.target.value}
@@ -222,15 +227,7 @@ function input(){
  el('tap').onlostpointercapture=()=>shooting=false
  orbit.addEventListener('change',()=>dirty=true)
 }
-function sample(t){
- const n=Math.min(t*hz,tape.frames.length-1),i=Math.floor(n),r=n-i
- return tape.frames[i].map((a,k)=>{
-  const b=(tape.frames[i+1]||tape.frames[i])[k],out={...a}
-  for(const key of ['x','y','z','pitch','path','speed'])out[key]+=r*(b[key]-a[key])
-  out.yaw+=r*wrap(b.yaw-a.yaw)
-  return out
- })
-}
+const sample=(t,live)=>poseAt(tape.frames,t,live)
 const sight=V(),follow=V(),origin=V()
 const cover=map.solid.slice()
 if(map.port)for(const o of map.solid){
@@ -323,20 +320,24 @@ function camera(units){
  cam.updateProjectionMatrix();cam.lookAt(sight);orbit.target.copy(sight)
  return fp?i:-1
 }
+function label(id,value){
+ const node=el(id),s=String(value)
+ if(node.textContent!==s)node.textContent=s
+}
 function hud(units,fp,shot){
  const alive=units.filter(u=>u.hp>0)
- el('hideN').textContent=alive.filter(u=>u.skin).length
- el('seekN').textContent=alive.filter(u=>!u.skin).length
- el('phase').textContent=!current&&time>=(tape.frames.length-1)/hz?'回放结束':time<prep?'藏身准备':'搜捕中'
- el('clock').textContent=clock(Math.ceil((time<prep?prep:limit)-time))
+ label('hideN',alive.filter(u=>u.skin).length)
+ label('seekN',alive.filter(u=>!u.skin).length)
+ label('phase',!current&&time>=(tape.frames.length-1)/hz?'回放结束':time<prep?'藏身准备':'搜捕中')
+ label('clock',clock(Math.ceil((time<prep?prep:limit)-time)))
  el('reticle').toggleAttribute('hidden',fp<0||zoom>.8)
  const localShot=shot&&shot.by===fp&&time-shot.t<.32
  el('hit').toggleAttribute('hidden',!(localShot&&shot.victim!=null))
  const last=tape.events.findLast(e=>e.t<=time&&e.t>time-1.83&&['out','open','end'].includes(e.kind))
  const eliminated=last?.kind==='out'
- el('tip').textContent=eliminated?name(last.by)+' 已出局':last?.kind==='open'?'开始搜捕':last?.kind==='end'?(last.winner==='seek'?'搜捕方胜利':'躲藏方胜利'):''
+ label('tip',eliminated?name(last.by)+' 已出局':last?.kind==='open'?'开始搜捕':last?.kind==='end'?(last.winner==='seek'?'搜捕方胜利':'躲藏方胜利'):'')
  el('blind').hidden=who!==2||time>=prep;el('mobile').hidden=who<0||!el('blind').hidden||!units[who].hp
- el('count').textContent=Math.max(0,Math.ceil(prep-time))
+ label('count',Math.max(0,Math.ceil(prep-time)))
  let clue=''
  if(who===2){
   const a=units[who],sound=tape.events.filter(e=>e.kind==='whistle'&&e.t<=time&&e.t>time-2.7)
@@ -347,25 +348,35 @@ function hud(units,fp,shot){
   if(localShot)clue=shot.victim!=null?'标记命中':'误射  −12 HP'
  }
  if(who===0&&time>prep&&time<56)clue='下次哨声  '+(12-(Math.floor(time)-prep)%12)+' 秒'
- if(who>=0){el('trace').textContent=clue;el('trace').hidden=!clue}
+ if(who>=0){label('trace',clue);el('trace').hidden=!clue}
  if(who!==-1){
   const u=units[who]
-  el('identity').textContent=u.hp?u.skin?forms[u.skin][0]+(u.locked?'　已锁定':'　可移动'):'搜捕 01　·　误射扣 12 HP':'已出局　观战队友'
-  el('hp').textContent=u.hp
-  el('alt').textContent=who===0?u.locked?'解锁':'锁定':'换弹'
-  el('detail').textContent=u.skin?u.cool>0?'变身 '+u.cool.toFixed(1)+' 秒':'拟物就绪':u.reload?'换弹中':u.ammo+' / '+mag
+  label('identity',u.hp?u.skin?forms[u.skin][0]+(u.locked?'　已锁定':'　可移动'):'搜捕 01　·　误射扣 12 HP':'已出局　观战队友')
+  label('hp',u.hp)
+  label('alt',who===0?u.locked?'解锁':'锁定':'换弹')
+  label('detail',u.skin?u.cool>0?'变身 '+u.cool.toFixed(1)+' 秒':'拟物就绪':u.reload?'换弹中':u.ammo+' / '+mag)
  }else{
-  el('elapsed').textContent=clock(time>=(tape.frames.length-1)/hz?Math.ceil(time):time);el('timebar').value=time
+  label('elapsed',clock(time>=(tape.frames.length-1)/hz?Math.ceil(time):time));el('timebar').value=time
   el('played').style.width=100*time/(+el('timebar').max||1)+'%'
-  el('play').textContent=paused?'▶':'Ⅱ'
-  el('caption').textContent=mode==='auto'?observed:''
+  label('play',paused?'▶':'Ⅱ')
+  label('caption',mode==='auto'?observed:'')
  }
 }
 let demo
 const trace=new T.Mesh(new T.CylinderGeometry(.009,.003,1,6),new T.MeshBasicMaterial({color:0xffd492}))
 const flash=new T.PointLight(0xffaf65,0,3)
 function render(){
- const units=sample(time)
+ // Interpolate motion between completed simulation ticks. Input, hit tests,
+ // inventory and the recorded tape stay on the authoritative 30 Hz clock.
+ const live=current&&!current.winner
+ const frameTime=live?Math.max(0,time-1/hz+lag):time
+ const units=sample(frameTime,live)
+ // The searcher's preparation mask is opaque. Keep simulating under it
+ // without rendering the entire town behind the countdown.
+ if(who===2&&time<prep){
+  hud(units,2,null)
+  return
+ }
  const fp=camera(units)
  const shot=tape.events.findLast(e=>e.kind==='shot'&&e.t<=time),since=shot?time-shot.t:99
  for(const u of units){
@@ -380,7 +391,7 @@ function render(){
    rig.root.visible=i!==fp&&u.hp>0
    if(rig.root.visible){
     rig.root.position.copy(p);rig.root.rotation.y=u.yaw;rig.root.updateMatrixWorld(true)
-    rig.pose(u.path*3.29+i*1.57,clamp(u.speed/4,0,1),true,!u.ground,false,false,time,.505)
+    rig.pose(u.path*3.29+i*1.57,clamp(u.speed/4,0,1),true,!u.ground,false,false,frameTime,.505)
     rig.rifle.rotation.x=-u.pitch+.055+(shot?.by===i?.09*Math.exp(-since*18):0)
     rig.rifle.position.set(.096,i===3?1.123:1.205,.187)
    }
@@ -404,21 +415,28 @@ function render(){
   trace.quaternion.setFromUnitVectors(V(0,1,0),b.sub(a).normalize())
  }
  if(cam.position.y>7.66)cam.layers.disable(1);else cam.layers.enable(1)
- cam.updateMatrixWorld();stage.animate?.(time)
- gl.shadowMap.needsUpdate=true;gl.info.reset()
+ cam.updateMatrixWorld();stage.animate?.(frameTime)
+ gl.info.reset()
+ if(stage.updateShadows)stage.updateShadows(gl)
+ else gl.shadowMap.needsUpdate=true
  stage.reflections?.update(gl,cam,low?0:ultra?2:1)
  if(low)gl.render(scene,cam)
  else pipeline.render(mode==='map'||mode==='free'?16:fp>=0?12:Math.max(3.7,cam.position.distanceTo(orbit.target)))
  if(fp>=0){
   const l=stage.sun.position.clone().sub(stage.sun.target.position).normalize()
-  gun.draw(gl,cam,units[fp],time,shot?.by===fp?since:99,zoom,map.solid.some(o=>enter(o,cam.position,l)<40))
+  gun.draw(gl,cam,units[fp],frameTime,shot?.by===fp?since:99,zoom,map.solid.some(o=>enter(o,cam.position,l)<40))
  }
  hud(units,fp,shot)
  if(on&&!paused)for(const e of tape.events)if(e.t>lastVoice&&e.t<=time&&time-e.t<.2&&!(who===2&&time<prep))sound(e)
  lastVoice=time
 }
 function draw(now){
- const dt=Math.min(.12,Math.max(0,(now-past)/1000));past=now
+ const interval=(now-past)/1000;past=now
+ const dt=clamp(interval,0,.12)
+ if(auto&&!paused&&!document.hidden&&!(who===2&&time<prep)){
+  const next=budget(interval)
+  if(next){scale=next;low=scale<.7;resize()}
+ }
  if(current&&!current.winner){
   lag+=dt;zoom+=(+ads-zoom)*(1-Math.exp(-dt*19))
   while(lag>=1/hz&&!current.winner){current.step(controls());lag-=1/hz}
@@ -435,7 +453,6 @@ export async function start(){
  el('loading').textContent=titles[id]+'　/　正在装载地图'
  if(arg.has('clean'))document.body.classList.add('clean')
  ;[stage,rigs,gun]=await Promise.all([scenery(scene,map),squad(),tagger(scene)])
- if(!low)stage.reflections?.capture(gl)
  precise=narrowPhase(stage.form,new T.Raycaster())
  scene.add(trace,flash)
  for(let i=0;i<2;i++){
@@ -445,6 +462,13 @@ export async function start(){
   const rig=rigs[i+2],rifle=rig.rifle=new T.Group()
   rig.boots=['LeftFoot','RightFoot'].map(n=>rig.root.getObjectByName(n))
   const gunBody=gun.third.clone();gunBody.rotation.y=Math.PI;rifle.add(gunBody);rig.root.add(rifle);scene.add(rig.root)
+  rig.root.visible=false
+ }
+ if(map.town){
+  const moving=[...stage.cloth,rigs[2].root,rigs[3].root,...looks.flatMap(Object.values)]
+  stage.updateShadows=townShadows(scene,stage.sun,moving,low)
+  stage.updateShadows(gl)
+  if(!low)stage.reflections.capture(gl)
  }
  const opening=new Match(id,seed,precise)
  while(!opening.winner)opening.step()

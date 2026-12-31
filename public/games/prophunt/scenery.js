@@ -52,9 +52,21 @@ export async function models(scene,dir,names){
  }
  function finish(){
   for(const [{geo,mat},parts] of instances){
-   const inst=new T.InstancedMesh(geo,mat,parts.length)
-   parts.forEach(([m,c],i)=>{inst.setMatrixAt(i,m);inst.setColorAt(i,new T.Color(c))})
-   inst.castShadow=inst.receiveShadow=true;scene.add(inst)
+   // A single bounding sphere for e.g. thirty street lamps spans the whole
+   // map. Keep cheap props batched but cull dense decorations by street.
+   const faces=(geo.index??geo.attributes.position).count/3
+   const cells=new Map()
+   for(const item of parts){
+    const e=item[0].elements
+    const key=faces*parts.length>38000?Math.floor(e[12]/9)+','+Math.floor(e[14]/9):''
+    if(!cells.has(key))cells.set(key,[])
+    cells.get(key).push(item)
+   }
+   for(const cell of cells.values()){
+    const inst=new T.InstancedMesh(geo,mat,cell.length)
+    cell.forEach(([m,c],i)=>{inst.setMatrixAt(i,m);inst.setColorAt(i,new T.Color(c))})
+    inst.castShadow=inst.receiveShadow=true;scene.add(inst)
+   }
   }
   instances.clear()
  }

@@ -2,6 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {writeFileSync} from 'node:fs'
 import {Match,enter,height,prep,hz,limit} from '../../../public/games/prophunt/game.js'
+import {frameBudget,poseAt} from '../../../public/games/prophunt/presentation.js'
 import {precision} from '../headless.mjs'
 import {layout,exhibitionSeed} from '../../../public/games/prophunt/maps.js'
 const freeze=[{},{},{},{}]
@@ -133,4 +134,36 @@ test('borgo all three raised doors have accessible stairs',()=>{
   for(let i=0;i<Math.round((1.28+.36*stairs.length)*hz/4.24);i++)m.step([{},{},{dz},{}])
   assert.equal(u.y,a.y+a.h)
  }
+})
+
+test('live steps draw intermediate poses without delaying an action or changing the tape',()=>{
+ const p={x:0,y:1,z:3,pitch:0,yaw:Math.PI-.2,path:3,speed:1,locked:false,skin:'barrel'}
+ const q={...p,x:2,y:2,path:5,locked:true,yaw:-Math.PI+.2,skin:'pot'}
+ const frames=[[p],[q]],saved=structuredClone(frames)
+ const [live]=poseAt(frames,.5/hz,true)
+ assert.equal(live.x,1)
+ assert.equal(live.y,1.5)
+ assert.equal(live.path,4)
+ assert.ok(Math.abs(live.yaw-Math.PI)<1e-6)
+ assert.equal(live.locked,true)
+ assert.equal(live.skin,'pot')
+ assert.equal(poseAt(frames,.5/hz)[0].skin,'barrel')
+ assert.deepEqual(poseAt(frames,3),[q])
+ assert.deepEqual(frames,saved)
+})
+
+test('quality adjustment ignores brief stalls and recovers only after sustained headroom',()=>{
+ const budget=frameBudget()
+ const sample=(n,dt)=>Array.from({length:n},()=>budget(dt)).filter(Boolean)
+ assert.deepEqual(sample(32,.02),[])
+ assert.equal(budget(.6),undefined)
+ assert.deepEqual(sample(50,.025),[])
+ assert.deepEqual(sample(12,.025),[.86])
+ assert.deepEqual(sample(300,1/60),[])
+ assert.deepEqual(sample(300,1/60),[1])
+})
+
+test('slow devices skip one resolution step and bound reductions',()=>{
+ const budget=frameBudget()
+ assert.deepEqual(Array.from({length:250},()=>budget(.05)).filter(Boolean),[.72,.6])
 })

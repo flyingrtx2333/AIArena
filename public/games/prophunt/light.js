@@ -7,14 +7,25 @@ import {GTAOPass} from './addons.min.js'
 export function lighting(renderer,scene,camera,sun){
  const target=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType,samples:2})
  const pipeline=new EffectComposer(renderer,target)
+ // The colour pass already measures the depth of every surface. Reconstruct
+ // normals from it instead of drawing the entire town again for GTAO.
+ const depth=new T.DepthTexture(4,4)
+ pipeline.readBuffer.depthTexture=depth
+ pipeline.writeBuffer.samples=0
+ pipeline.writeBuffer.depthBuffer=false
  pipeline.addPass(new RenderPass(scene,camera))
  const ao=new GTAOPass(scene,camera,4,4)
+ ao.setGBuffer(depth)
  ao.updateGtaoMaterial({radius:.62,thickness:.38,samples:12,distanceFallOff:1,distanceExponent:1.2})
- ao.blendIntensity=sun.userData.town?1.25:.94
+ // Denoise at half resolution and composite in our final colour pass.
+ // Both passes leave the scene colour and its depth in the same buffer.
+ ao.output=GTAOPass.OUTPUT.Off
+ ao.needsSwap=false
  pipeline.addPass(ao)
  const shader=new T.ShaderMaterial({
   uniforms:{
-   tDiffuse:{value:null},depths:{value:ao.normalRenderTarget.depthTexture},sunDepth:{value:null},
+   tDiffuse:{value:null},depths:{value:depth},sunDepth:{value:null},
+   occlusion:{value:ao.pdRenderTarget.texture},
    invProj:{value:camera.projectionMatrixInverse},world:{value:camera.matrixWorld},light:{value:sun.shadow.matrix},
    px:{value:new T.Vector2()},focus:{value:4}
   },
@@ -22,7 +33,7 @@ export function lighting(renderer,scene,camera,sun){
   fragmentShader:`
    #include <packing>
    varying vec2 coord;
-   uniform sampler2D tDiffuse,depths,sunDepth;
+   uniform sampler2D tDiffuse,depths,sunDepth,occlusion;
    uniform mat4 invProj,world,light;
    uniform vec2 px;
    uniform float focus;
@@ -48,6 +59,7 @@ export function lighting(renderer,scene,camera,sun){
        }
        c=sum/total;
      }
+     c*=mix(vec3(1.),texture2D(occlusion,coord).rgb,${sun.userData.town?'1.25':'.94'});
      // Integrate lit air up to the first actual surface, using this frame's sun depth.
      vec3 start=(light*world*vec4(0,0,0,1)).xyz;
      vec3 stepPos=(light*world*vec4(cam,0)).xyz/20.;
@@ -82,11 +94,14 @@ export function lighting(renderer,scene,camera,sun){
  })
  if(sun.userData.town)shader.defines.BORGO=1
  const finalPass=new ShaderPass(shader)
+ finalPass.needsSwap=false
  const render=finalPass.render.bind(finalPass)
  finalPass.render=(...args)=>{shader.uniforms.sunDepth.value=sun.shadow.map.texture;render(...args)}
  pipeline.addPass(finalPass)
  return {
   resize(w,h){
+   // Avoid multisampling an already supersampled 4K image.
+   pipeline.readBuffer.samples=w*h>3200000?0:2
    pipeline.setSize(w,h)
    ao.setSize(Math.max(1,w>>1),Math.max(1,h>>1))
    shader.uniforms.px.value.set(1/w,1/h)

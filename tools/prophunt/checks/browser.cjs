@@ -109,3 +109,17 @@ test('guest enters from the lobby, changes map and returns',async t=>{
  await p.waitForFunction(()=>document.querySelector('#load').hidden)
  compare(await save(p),JSON.parse(readFileSync('checks/dock.json','utf8')))
 })
+
+test('switching render targets preserves the paused replay and WebGL state',async t=>{
+ const p=await page(t,url+'?paused&t=9.14&cam=2')
+ const before=await p.inputValue('#timebar')
+ assert.equal(await p.innerText('#quality'),'自动')
+ for(const [name,w] of [['流畅',1382],['精细',1920],['超清',3840],['自动',1920]]){
+  await p.click('#quality')
+  await ready(p)
+  assert.equal(await p.innerText('#quality'),name)
+  assert.equal(await p.evaluate(()=>document.querySelector('#world').width),w)
+  assert.equal(await p.inputValue('#timebar'),before)
+  assert.equal(await p.evaluate(()=>document.querySelector('#world').getContext('webgl2').getError()),0)
+ }
+})
