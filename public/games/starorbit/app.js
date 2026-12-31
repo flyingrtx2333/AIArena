@@ -13,6 +13,7 @@ import { battleSite, arrayRace, arraySites, arrayUnlocked, campaignAt, headline,
 import { metrics, historyMetrics, leaderboard, recap, seasons, settlement } from './reports.js'
 import { createUsageFilters } from '../../shared/usage-filters.js'
 import { fillHistoryCosts, historySummaries } from '../../shared/history-costs.js'
+import { researchViewer } from './research.js'
 import { modelPlanets } from './system.js'
 import { bindSound, soundDay } from './audio.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
@@ -1033,6 +1034,10 @@ function duration(){
 }
 $('broadcast-mode').onchange=e=>mode(e.target.value)
 
+const research = researchViewer()
+function researchRoster() {
+  return Object.fromEntries((fog ? [fog] : ids).map(c => [c, empireName(c)]))
+}
 function render(animate = true) {
   if (!frames.length) return
   const s = state()
@@ -1045,6 +1050,8 @@ function render(animate = true) {
   soundDay(mid, s, events, animate)
   if (panel === 'star' && arg < 0 && !events.some(e => e.at === arg && e.lane)) close()
   ids = Object.keys(n)
+  $('tech-tab').hidden = !s.age || !frame().shipyard
+  if (research.active) research.refresh(frame(), researchRoster(), colors)
   document.body.classList.toggle('crowded', ids.length >= 6)
   const identities = Object.fromEntries(
     ids.map((c) => {
@@ -1503,6 +1510,7 @@ function civilizationPanel(s, c) {
   return '<div class="civilization" style="--side:' + color(c) + '">' +
     section(n.civil.origin + ' · ' + n.civil.kind + ' / ' + n.civil.ideal) +
     info(n.civil.trait) +
+    (frame().shipyard ? action('research', '科技树 · ' + r.count + ' / 60　查看舰船', c, 'decision-link') : '') +
     industryReport(s, c) +
     (a.vision ? row('立国使命', resolveNames(a.vision), c) : '') +
     (s.ruleset >= 24 ? reliefReport(s, c) : crisis ? row(crisis.name, '救援 ' + Object.values(crisis.aid).reduce((x, y) => x + y, 0) + ' / ' + crisis.need + ' · 至第 ' + crisis.end + ' 日', c) : '') +
@@ -1529,6 +1537,7 @@ function civilizationRules() {
     '<p>十条科技路线各有五级研究和一次二选一。火控、舰工、防护、电子、工业、动力各达到二级可解锁基础科技。光束克装甲，动能克力场，鱼雷克重舰。敌对舰队沿同一航道相向行进时会在途中交火。</p>' +
     '<p>殖民地的粮食、宜居度与民心影响人口和迁徙，动乱可能导致分离。机械文明消耗能源维生。环日天梯建成后每天增产能源与稀有元素。</p>' +
     (state().ruleset >= 27 ?
+      (state().ruleset >= 29 ? '<p>无畏舰、天启和焚天神兵需要跨路线专项研究。舰工六级可选泰坦或蜂巢母舰。实验舰与终极兵器每型限役一艘。点击顶部科技树查看前置条件与造价。</p>' : '') +
       section('产业与合作') +
       '<p>特产每天多产 8 矿、8 能或 3 晶。第 7 天起，短缺资源的基础产量降至四分之一。库存低于两批时暂停特产增产，转产保供。</p>' +
       '<p>商约连续交割三天。进口所缺的对方特产，每天可加工一批，得 3 合金和 3 繁荣。异业联邦每天各得 2 科研，盟友可供应的短缺资源恢复至一半产量。</p>' +
@@ -3553,6 +3562,10 @@ document.addEventListener('click', async (e) => {
     return
   }
   const { act, key } = el.dataset
+  if (act === 'research') {
+    research.open(frame(), researchRoster(), colors, fog || key || '')
+    return
+  }
   if (act === 'pmVendor') {
     openProvidersModal(key)
     return
@@ -3817,6 +3830,7 @@ document.addEventListener('click', async (e) => {
   }
 })
 window.addEventListener('keydown', (e) => {
+  if (research.active) return
   const target = e.target instanceof Element ? e.target : document.body
   const pmOpen = $('providers-modal') && !$('providers-modal').hidden
   const pickerOpen = $('model-modal') && !$('model-modal').hidden

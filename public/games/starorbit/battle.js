@@ -54,6 +54,7 @@ function formation(data, x, battle, units) {
       tracks.push({
         id: tracks.length + 1,
         vessel: battle ? null : own[i]?.id,
+        ship: battle ? null : own[i]?.name,
         of,
         stats: own[i]?.stats || own[0]?.stats || [3, 3, 2, 1, 1],
         path,
@@ -156,6 +157,13 @@ function explosion(stage, halo, camera, position, id) {
 
 // A shot is [launch tick, impact tick, firing unit, target unit, applied HP loss].
 // Endpoints are fixed in space, so a missile can land after the shooter dies.
+const ordnance = {
+  天启脉冲炮: [0xb099ff, 2.5],
+  裂界重炮: [0xffbd7c, 2],
+  蜂群机翼: [0x5affe4, 1.25],
+  焚天光矛: [0xff9235, 4],
+}
+
 function weapons(stage, halo, ships, shots, colors, camera) {
   const up = V(0, 1, 0)
   const bolts = []
@@ -175,7 +183,8 @@ function weapons(stage, halo, ships, shots, colors, camera) {
     const incoming = delta.negate()
     b.hits.push({ end, damage, incoming })
     a.fire.push(start)
-    return { start, end, src, dst, rotation, length, color: colors[a.of], damage, incoming, fatal: end === b.death }
+    const [color, width] = ordnance[a.weapon] || [colors[a.of], 1]
+    return { start, end, src, dst, rotation, length, color, width, damage, incoming, fatal: end === b.death }
   })
   function bolt() {
     // A camera-facing ribbon with a hot core and a feathered wake. Project
@@ -184,8 +193,9 @@ function weapons(stage, halo, ships, shots, colors, camera) {
       ...glow,
       side: T.DoubleSide,
       forceSinglePass: true,
-      uniforms: { tint: { value: new T.Color() } },
+      uniforms: { tint: { value: new T.Color() }, spread: { value: 1 } },
       vertexShader: `
+        uniform float spread;
         varying vec2 trace;
         void main(){
           trace=uv;
@@ -193,7 +203,7 @@ function weapons(stage, halo, ships, shots, colors, camera) {
           vec2 axis=modelViewMatrix[1].xy;
           vec2 lateral=vec2(-axis.y,axis.x)/max(.0001,length(axis));
           float width=clamp(-view.z*.022,.082,.36);
-          view.xy+=lateral*position.x*width;
+          view.xy+=lateral*position.x*width*spread;
           gl_Position=projectionMatrix*view;
         }`,
       fragmentShader: `
@@ -220,10 +230,11 @@ function weapons(stage, halo, ships, shots, colors, camera) {
       const { line, impact, pulse } = (bolts[used] ||= bolt())
       used++
       const t = clamp((tick - start) / (end - start), 0, 1)
-      const tail = clamp(t - 0.36, 0, 1)
+      const tail = clamp(t - (shot.width > 2 ? 1 : .36), 0, 1)
       pulse.visible = line.visible = t < 1
       if (line.visible) {
         line.material.uniforms.tint.value.set(color)
+        line.material.uniforms.spread.value = shot.width
         line.position.lerpVectors(src, dst, (t + tail) / 2)
         line.quaternion.copy(rotation)
         line.scale.y = length * (t - tail)
@@ -234,6 +245,7 @@ function weapons(stage, halo, ships, shots, colors, camera) {
       impact.visible = !!damage && tick >= end
       impact.position.copy(dst)
       if (impact.visible) {
+        impact.material.color.set(shot.width > 1 ? color : 0xffb86c)
         const energy = Math.exp(-2 * (tick - end))
         impact.material.opacity = 2.1 * energy
         const power = (shot.fatal ? 13 : 4) * energy
@@ -356,7 +368,7 @@ function liveReport(ships, shots, teams, identities, colors, steps, cues, effect
     history.push({
       time: end,
       of: actor.of,
-      text: identities[actor.of].nick + ' ' + name(src) + ' → ' + name(dst) + '  −' + damage,
+      text: identities[actor.of].nick + ' ' + name(src) + (ordnance[actor.weapon] ? ' ' + actor.weapon : '') + ' → ' + name(dst) + '  −' + damage,
     })
   }
   for (const a of ships.values()) {
@@ -429,16 +441,16 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
       return temp.lerpVectors(points[i], points[Math.min(i + 1, points.length - 1)], clamp(t - i, 0, 1))
     }
     const tint = colors[a.of]
-    const key = [a.of, ...a.stats].join('/')
+    const key = [a.of, a.ship, ...a.stats].join('/')
     const compact = a.id && tracks.length > 16
-    if (!models.has(key)) models.set(key, a.id ? warship(tint, a.stats, !compact) : shipyard(tint))
+    if (!models.has(key)) models.set(key, a.id ? warship(tint, a.stats, !compact, a.ship) : shipyard(tint))
     const obj = models.get(key).clone()
     obj.scale.multiplyScalar(!a.id ? 0.38 : (tracks.length > 28 ? 0.176 : 0.233) + 0.011 * a.stats[1])
     if (compact) {
       // A large battle uses light meshes except for the ship the spectator pins.
       const parts = obj.children.slice()
       obj.userData.inspect = () => {
-        const full = warship(tint, a.stats, true)
+        const full = warship(tint, a.stats, true, a.ship)
         const scale = obj.scale.clone()
         full.scale.setScalar(1)
         obj.scale.set(scale.x / 1.03, scale.y / .8, scale.z / .76)
@@ -551,7 +563,7 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
       const w = Math.round(size * 0.84 + 6)
       const h = y + Math.round(size * (a.id ? 0.84 : 1.45))
       if (authentic && a.id && (a.cue || (W > 800 && ships.size <= 18))) {
-        const label = String(a.id).padStart(2, '0') + (a.cue ? ' · ' + a.cue : '')
+        const label = (ordnance[a.weapon] ? a.ship + ' ' : '') + String(a.id).padStart(2, '0') + (a.cue ? ' · ' + a.cue : '')
         ctx.font = '600 11px system-ui'
         ctx.textAlign = 'center'
         const width = Math.ceil(ctx.measureText(label).width) + 8

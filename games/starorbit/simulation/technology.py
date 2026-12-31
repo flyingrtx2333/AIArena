@@ -33,7 +33,30 @@ HULLS = {
     "巡洋舰": ([5, 4, 3, 3, 2], 6, 1),
     "战列舰": ([7, 6, 1, 3, 1], 11, 2),
     "航母": ([5, 5, 2, 5, 3], 13, 3),
+    "无畏舰": ([8, 8, 2, 2, 2], 16, 3),
+    "天启": ([8, 5, 2, 5, 4], 20, 5),
+    "蜂巢母舰": ([6, 7, 2, 5, 4], 24, 6),
     "泰坦": ([9, 9, 1, 4, 2], 24, 6),
+    "焚天神兵": ([13, 10, 1, 6, 4], 42, 12),
+}
+
+# Projects use the regular laboratory queue. The council's six foundations and
+# the mutually exclusive engineering doctrines remain separate from these.
+PROJECTS = {
+    "无畏舰": dict(needs={"舰工": 4, "防护": 3, "工业": 2}, points=24, crystals=6),
+    "天启": dict(needs={"舰工": 4, "火控": 4, "电子": 3}, points=36, crystals=9),
+    "焚天神兵": dict(
+        needs={"舰工": 6, "动力": 4, "遗产": 3}, prior="天启", points=72, crystals=18
+    ),
+}
+DOCTRINES = {"泰坦": "泰坦工程", "蜂巢母舰": "蜂群船坞"}
+STANDARD = ("护卫舰", "驱逐舰", "巡洋舰", "战列舰", "航母")
+UNIQUE = {*DOCTRINES, "天启", "焚天神兵"}
+ARMAMENT = {
+    "天启": "天启脉冲炮",
+    "泰坦": "裂界重炮",
+    "蜂巢母舰": "蜂群机翼",
+    "焚天神兵": "焚天光矛",
 }
 
 
@@ -45,14 +68,29 @@ def knows(n, doctrine):
     return doctrine in n["research"]["perks"]
 
 
-def advance(s, c, points):
-    n = s["nations"][c]
+def pending_requirements(n, hull):
+    """Resolve shared research prerequisites without bypassing a locked doctrine."""
+    spec = PROJECTS[hull]
+    prior = spec.get("prior")
+    if prior and prior not in n["research"]["projects"]:
+        return pending_requirements(n, prior)
+    missing = [p for p, rank in spec["needs"].items() if level(n, p) < rank]
+    return min(missing, key=lambda p: level(n, p), default=hull)
+
+
+def next_research(n):
     r, a = n["research"], n["agent"]
-    r["points"] += points
-    # A strategic research priority buys two levels, then the labs fill gaps.
     paths = [p for p in TREE if level(n, p) < 6]
+    if "projects" in r:
+        remaining = [k for k in PROJECTS if k not in r["projects"]]
+        goal = a.get("project")
+        if goal in remaining:
+            return pending_requirements(n, goal)
+        for hull in remaining:
+            if pending_requirements(n, hull) == hull:
+                return hull
     if not paths:
-        return
+        return None
     priority = a["school"]
     rotation = list(TREE)
     rotation = rotation[r["count"] % len(TREE) :] + rotation[: r["count"] % len(TREE)]
@@ -66,17 +104,53 @@ def advance(s, c, points):
             rotation.index(p),
         )
 
-    path = min(paths, key=rank)
-    depth = level(n, path)
-    price = 10 + 4 * depth + r["count"] // 4
-    r.update(next=path, price=price)
-    if r["points"] < price or n["bank"][2] < 2 + depth:
+    return min(paths, key=rank)
+
+
+def level_price(depth, discoveries):
+    return 10 + 4 * depth + discoveries // 4, 2 + depth
+
+
+def price(n, path):
+    if path in PROJECTS:
+        spec = PROJECTS[path]
+        return spec["points"], spec["crystals"]
+    return level_price(level(n, path), n["research"]["count"])
+
+
+def doctrine_choice(n):
+    agent = n["agent"]
+    return agent.get(
+        "fork", "甲" if agent["policy"] in ("远征", "开拓", "科研") else "乙"
+    )
+
+
+def advance(s, c, points):
+    n = s["nations"][c]
+    r, a = n["research"], n["agent"]
+    r["points"] += points
+    path = next_research(n)
+    if not path:
         return
-    n["bank"][2] -= 2 + depth
-    r["points"] -= price
+    required, crystals = price(n, path)
+    r.update(next=path, price=required)
+    if r["points"] < required or n["bank"][2] < crystals:
+        return
+    n["bank"][2] -= crystals
+    r["points"] -= required
+    if path in PROJECTS:
+        r["projects"].append(path)
+        if a.get("project") == path:
+            a.pop("project")
+            if path in UNIQUE:
+                a["commission"] = dict(hull=path, until=s["turn"] + 24)
+        r["last"] = path
+        r.pop("next", None)
+        emit(s, "tech", f"{c} · 专项研究完成「{path}」", c, private=c, discovery=path)
+        return
+    depth = level(n, path)
     # An explicit preference takes precedence over the national posture.
-    fork = a.get("fork", "甲" if a["policy"] in ("远征", "开拓", "科研") else "乙")
-    name = TREE[path][depth + int(depth == 5 and fork == "乙")]
+    name = TREE[path][depth + int(depth == 5 and doctrine_choice(n) == "乙")]
     if depth == 5:
         r["perks"].append(name)
     r["tree"][path].append(name)
@@ -105,8 +179,72 @@ def design(n, hull):
 
 
 def available(n):
-    limit = min(5, max(1, level(n, "舰工"))) + int(knows(n, "泰坦工程"))
-    return list(HULLS)[:limit]
+    ordinary = STANDARD[: max(1, level(n, "舰工"))]
+    if "projects" not in n["research"]:
+        return list(ordinary) + (["泰坦"] if knows(n, "泰坦工程") else [])
+    unlocked = set(ordinary) | set(n["research"]["projects"])
+    unlocked.update(hull for hull, perk in DOCTRINES.items() if knows(n, perk))
+    return [hull for hull in HULLS if hull in unlocked]
+
+
+def route_cost(n, hull, catalog):
+    """Minimum bill for the outstanding work, including shared prerequisites once."""
+    spec = catalog[hull]
+    if spec.get("doctrine") and level(n, "舰工") == 6:
+        return None
+    needs = dict(spec["needs"])
+    points = crystals = projects = 0
+    while hull in PROJECTS and hull not in n["research"].get("projects", ()):
+        item = catalog[hull]
+        projects += 1
+        points += item["points"]
+        crystals += item["crystals"]
+        for path, rank in item["needs"].items():
+            needs[path] = max(rank, needs.get(path, 0))
+        hull = item.get("prior")
+    # The global surcharge depends on the number of basic discoveries, not
+    # their ordering. Completing a project does not raise that surcharge.
+    basics = 0
+    for path, rank in needs.items():
+        for depth in range(level(n, path), rank):
+            research, crystal = level_price(depth, n["research"]["count"] + basics)
+            basics += 1
+            points += research
+            crystals += crystal
+    return (projects + basics, points, crystals) if projects + basics else None
+
+
+def shipyard(s):
+    """Read-only projections for the viewer, never part of a save or AI prompt."""
+    catalog = {}
+    for hull in HULLS:
+        if hull in PROJECTS:
+            item = PROJECTS[hull]
+        elif hull in DOCTRINES:
+            item = {"doctrine": DOCTRINES[hull], "needs": {"舰工": 6}}
+        else:
+            rank = STANDARD.index(hull)
+            item = {"needs": {"舰工": rank + 1} if rank else {}}
+        catalog[hull] = dict(item, unique=hull in UNIQUE, weapon=ARMAMENT.get(hull))
+    yards = {}
+    for c, n in s["nations"].items():
+        path = next_research(n)
+        unlocked = available(n)
+        yards[c] = dict(
+            next=path,
+            fork=doctrine_choice(n),
+            cost=price(n, path) if path else None,
+            available=unlocked,
+            routes={
+                hull: bill
+                for hull in HULLS
+                if s["ruleset"] >= 29
+                and hull not in unlocked
+                and (bill := route_cost(n, hull, catalog))
+            },
+            designs={k: design(n, k) for k in HULLS},
+        )
+    return dict(catalog=catalog, yards=yards)
 
 
 def construct(s, c, i, hull):
@@ -116,7 +254,8 @@ def construct(s, c, i, hull):
     require(hull in available(n), "尚未掌握舰体技术")
     require(campaign.navy(s, c)["room"] > 0, "运力不足")
     require(
-        hull != "泰坦" or not any(f["name"] == hull for f in fleet(s, c)), "旗舰已服役"
+        hull not in UNIQUE or not any(f["name"] == hull for f in fleet(s, c)),
+        "旗舰已服役",
     )
     stats, ingot, rare = design(n, hull)
     stores = n["economy"]
@@ -128,6 +267,10 @@ def construct(s, c, i, hull):
     new_ship(s, c, i, hull, stats)
     ship = s["ships"][-1]
     ship["weapon"] = n["agent"]["weapon"]
+    if s["ruleset"] >= 29:
+        ship["weapon"] = ARMAMENT.get(hull, ship["weapon"])
+        if n["agent"].get("commission", {}).get("hull") == hull:
+            n["agent"].pop("commission")
     ship["plating"] = n["agent"]["plating"]
     ship["jam"] = level(n, "电子") // 2 + knows(n, "静默舰队")
     emit(
@@ -138,6 +281,31 @@ def construct(s, c, i, hull):
         i,
         hull=hull,
     )
+
+
+def salvo(shooter, target, distance, power, armour):
+    """V29 capital armaments trade sustained fire for specific firing windows."""
+    weapon = shooter.get("weapon")
+    cooldown = 8
+    if weapon == "天启脉冲炮":
+        power += 4 if target.get("plating") == "力场" else 1
+    elif weapon == "裂界重炮":
+        armour = max(0, armour - 2)
+        power += 3 if not target["id"] else 0
+    elif weapon == "蜂群机翼":
+        cooldown = 5
+        if target["stats"][2] >= 4:
+            power += 2
+    elif weapon == "焚天光矛":
+        cooldown = 12
+        if distance > 6:
+            power += 7
+            armour = 0
+        else:
+            power -= 4
+    if target.get("ship") == "无畏舰" and distance > 6:
+        power -= 2
+    return max(1, power - armour), cooldown
 
 
 def strike(shooter, target, nation, distance):

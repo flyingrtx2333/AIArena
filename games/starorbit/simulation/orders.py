@@ -258,6 +258,10 @@ def issue(s, c, line, moving):
     elif op in campaign.SPECIAL:
         campaign.policy(s, c, op, a, moving)
     elif op == "造":
+        if s.get("ruleset", 1) >= 29:
+            from games.starorbit.simulation.technology import HULLS
+
+            require(len(a) < 3 or a[2] not in HULLS, "文明舰体须由船厂交付")
         count(2, 3)
         i = site(s, a[0], c)
         num = numbers(a[1:2], 1, 12)[0]

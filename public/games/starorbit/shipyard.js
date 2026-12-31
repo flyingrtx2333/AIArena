@@ -221,7 +221,520 @@ function drives(width, color) {
   }))
 }
 
-export function warship(color, stats, detailed) {
+// +X is the bow in the hangar, in deep space and in the tactical theatre.
+// Parts are baked into the same two buffers as the original cruiser.
+const keels = {
+  护卫舰: [0.78, 0.76],
+  驱逐舰: [0.92, 0.88],
+  战列舰: [1.03, 1.03],
+  航母: [1.12, 1.01],
+  无畏舰: [1.19, 1.02],
+  天启: [1.03, 1.05],
+  泰坦: [1.23, 1.12],
+  蜂巢母舰: [1.26, 1.1],
+  焚天神兵: [1.32, 1.14],
+}
+const ring = new T.TorusGeometry(1, 0.064, 6, 40)
+const globe = new T.IcosahedronGeometry(1, 2)
+const sides = [-1, 1]
+
+// The reactor is lit from within. Surface filaments follow the core in object
+// space. Its soft corona still depth-tests against the accelerator rings.
+function addReactor(hull, sun) {
+  const x = sun ? 1.61 : 1.04
+  const radius = sun ? 1.18 : 0.66
+  const tint = new T.Color(sun ? 0xff822b : 0x9b5bff)
+  const core = new T.Mesh(
+    globe.clone(),
+    new T.ShaderMaterial({
+      uniforms: { tint: { value: tint } },
+      vertexShader: `
+      varying vec3 axis;
+      varying vec3 eye;
+      void main() {
+        axis = position;
+        vec4 view = modelViewMatrix * vec4(position,1.);
+        eye = normalize(-view.xyz) * normalMatrix;
+        gl_Position = projectionMatrix * view;
+      }`,
+      fragmentShader: `
+      varying vec3 axis;
+      varying vec3 eye;
+      uniform vec3 tint;
+      void main() {
+        vec3 p = normalize(axis);
+        float edge = 1. - clamp(dot(p,normalize(eye)),0.,1.);
+        vec3 field = 11.*p;
+        float heat = .35;
+        for (int i=0;i<4;i++) {
+          field += .76*cos(field.yzx+1.8*sin(field.zxy));
+          heat += .31/(float(i)+1.) * abs(sin(field.x+field.z)*cos(field.y));
+          field = 1.95*field.zxy + vec3(.41,.64,.93);
+        }
+        vec3 plasma = mix(tint*1.22,vec3(1.,.97,.82),smoothstep(.34,.91,heat));
+        gl_FragColor=vec4(plasma+vec3(.54,.39,.13)*pow(edge,3.),1.);
+        #include <colorspace_fragment>
+      }`,
+    }),
+  )
+  core.position.x = x
+  core.scale.setScalar(radius)
+  const flare = new T.Mesh(
+    new T.PlaneGeometry(2, 2),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      uniforms: { tint: { value: tint } },
+      vertexShader: `
+      varying vec2 point;
+      void main(){
+        point=position.xy;
+        vec4 center=modelViewMatrix[3];
+        center.xy+=position.xy*length(modelViewMatrix[0].xyz);
+        gl_Position=projectionMatrix*center;
+      }`,
+      fragmentShader: `
+      uniform vec3 tint;
+      varying vec2 point;
+      void main(){
+        float glow=max(0.,1.-length(point));
+        gl_FragColor=vec4(tint,glow*glow*.77);
+      }`,
+    }),
+  )
+  flare.position.x = x
+  flare.scale.setScalar(2.4 * radius)
+  hull.add(core, flare)
+}
+
+function classHull(name, color, detailed) {
+  const { part, block, shell, lamp, finish } = forge()
+  const [width, scale] = keels[name]
+  const team = new T.Color(color).lerp(new T.Color(0xdceef3), 0.12)
+  const dark = 0x2b3543,
+    porcelain = 0xcad5d9,
+    gold = 0xd79d4e
+  const glow = name === '焚天神兵' ? 0xff9e32 : name === '天启' ? 0xbb89ff : name === '蜂巢母舰' ? 0x46ffcd : blue
+  const rod = (tint, x, y, z, length, r, lit = false) =>
+    part(tube, tint, x, y, z, r, length, r, 0, 0, Math.PI / 2, lit)
+  function turret(x, y, z, r, barrels = 2) {
+    part(rim, carbon, x, y, z, r, 0.47 * r, r)
+    block(steel, x, y + 0.34 * r, z, 1.45 * r, 0.62 * r, 1.37 * r)
+    block(porcelain, x - 0.07 * r, y + 0.69 * r, z, 1.25 * r, 0.13 * r, 1.27 * r)
+    for (let j = 0; j < barrels; j++) {
+      const at = z + (j - (barrels - 1) / 2) * 0.46 * r
+      rod(carbon, x + 1.33 * r, y + 0.39 * r, at, 2.65 * r, 0.134 * r)
+      if (detailed) rod(plate, x + 1.95 * r, y + 0.39 * r, at, 1.55 * r, 0.083 * r)
+    }
+  }
+  function tower(x, y, z, r) {
+    for (let j = 0; j < 3; j++) {
+      const b = x - r * j * 0.17,
+        h = y + r * j * 0.34
+      block(j === 1 ? carbon : steel, b, h, z, (1.2 - j * 0.18) * r, 0.36 * r, r * 0.8)
+      block(j === 1 ? team : plate, b, h + 0.16 * r, z, (1.24 - j * 0.18) * r, 0.14 * r, r * (j === 2 ? 1.55 : 1))
+      if (detailed || j === 2)
+        lamp(blue, b + 0.04 * r, h + 0.065 * r, z, (1.23 - j * 0.18) * r, 0.067 * r, r * (j === 2 ? 1.48 : 0.81))
+    }
+    if (detailed)
+      for (let i = -1; i <= 1; i++) {
+        const h = (i === 0 ? 1.05 : 0.65) * r
+        block(steel, x - 0.44 * r, y + 0.81 * r + h / 2, z + 0.32 * i * r, 0.066, h, 0.05)
+        lamp(i === 0 ? 0xff6339 : ivory, x - 0.44 * r, y + 0.81 * r + h, z + 0.32 * i * r, 0.048, 0.052, 0.038)
+      }
+  }
+  // Engine block, radiator louvers, service decks, docking lights and banding.
+  shell(dark, [
+    [-3.7, 0.38, width + 0.17],
+    [-3.2, 0.52, width + 0.26],
+    [-2.18, 0.6, width],
+    [-1, 0.36, width * 0.72],
+  ])
+  for (const sign of sides) {
+    for (const f of [1, 0.38]) {
+      const z = width * sign * f,
+        r = f === 1 ? 0.36 : 0.254
+      rod(steel, -3.71, 0, z, 0.55, r)
+      rod(carbon, -3.9, 0, z, 0.26, r * 0.91)
+      rod(glow, -4.027, 0, z, 0.04, r * 0.8, true)
+      if (detailed) {
+        rod(ivory, -4.055, 0, z, 0.028, r * 0.47, true)
+        rod(brass, -3.82, 0, z, 0.08, r * 1.02)
+      }
+    }
+    shell(
+      team,
+      [
+        [-3.58, 0.19, 0.28],
+        [-2.84, 0.31, 0.39],
+        [-1.1, 0.1, 0.26],
+      ],
+      0.36,
+      width * sign * 0.93,
+    )
+    if (!detailed) continue
+    for (let j = 0; j < 10; j++) {
+      const x = -3.45 + j * 0.15
+      block(j === 6 ? brass : steel, x, 0.595, sign * 0.44 * width, 0.108, 0.095, width * 0.46, 0, 0, 0.2)
+      lamp(j % 3 ? glow : ivory, x, 0.07, sign * (width + 0.225), 0.085, 0.055, 0.085)
+    }
+  }
+
+  if (name === '护卫舰' || name === '驱逐舰') {
+    const scout = name === '护卫舰'
+    shell(porcelain, [
+      [-3.2, 0.28, 0.42],
+      [-1.93, 0.61, 0.82],
+      [0.22, 0.44, 0.67],
+      [2.57, 0.24, 0.29],
+      [scout ? 4.08 : 3, 0.065, 0.12],
+    ])
+    shell(
+      carbon,
+      [
+        [-1.4, 0.07, 0.22],
+        [-0.29, 0.22, 0.39],
+        [1.59, 0.045, 0.22],
+      ],
+      0.44,
+    )
+    shell(
+      team,
+      [
+        [-0.4, 0.045, 0.23],
+        [0.5, 0.095, 0.31],
+        [2, 0.022, 0.14],
+      ],
+      0.43,
+    )
+    for (const sign of sides) {
+      if (scout) {
+        // Delta wings swept back to the intake instead of a capital ship bow.
+        block(steel, -0.17, 0, 1.24 * sign, 3.64, 0.21, 0.69, 0, 0.64 * sign)
+        block(team, -0.48, 0.12, 1.59 * sign, 2.55, 0.1, 0.34, 0, 0.64 * sign)
+        shell(
+          plate,
+          [
+            [-2.1, 0.15, 0.095],
+            [-1.42, 0.22, 0.22],
+            [-0.52, 0.07, 0.13],
+          ],
+          0.08,
+          2.04 * sign,
+        )
+        lamp(glow, -2.09, 0.1, 2.04 * sign, 0.08, 0.13, 0.19)
+        rod(dark, 1.65, -0.04, 0.45 * sign, 3.23, 0.12)
+      } else {
+        shell(
+          dark,
+          [
+            [-2.7, 0.26, 0.25],
+            [-0.3, 0.42, 0.49],
+            [0.9, 0.41, 0.38],
+            [3.83, 0.16, 0.23],
+            [4.44, 0.13, 0.16],
+          ],
+          0,
+          0.98 * sign,
+        )
+        shell(
+          team,
+          [
+            [-0.6, 0.12, 0.33],
+            [0.62, 0.18, 0.32],
+            [3.23, 0.053, 0.19],
+          ],
+          0.28,
+          0.98 * sign,
+        )
+        lamp(glow, 2.53, 0.02, 0.755 * sign, 3.31, 0.103, 0.08)
+        turret(0.25, 0.51, 0.98 * sign, 0.24)
+        block(plate, -2.54, 0.92, 0.97 * sign, 0.5, 1.15, 0.112, 0, 0, 0.49)
+      }
+    }
+    if (!scout) tower(-1.28, 0.71, 0, 0.48)
+  } else if (name === '战列舰' || name === '无畏舰') {
+    const heavy = name === '无畏舰'
+    const beam = heavy ? 1.59 : 1.04
+    shell(dark, [
+      [-3.38, 0.54, 0.98],
+      [-1.65, 0.89, beam],
+      [0.89, 0.78, beam],
+      [3.4, 0.64, beam * 0.74],
+      [4.48, 0.43, heavy ? 0.99 : 0.32],
+    ])
+    shell(
+      plate,
+      [
+        [-3, 0.16, 0.8],
+        [-1.29, 0.41, 0.87],
+        [1, 0.25, 0.77],
+        [3.93, 0.06, 0.52],
+      ],
+      0.55,
+    )
+    tower(-1.09, 1.06, 0, 0.75)
+    for (const sign of sides) {
+      const w = beam * sign
+      shell(
+        team,
+        [
+          [-3, 0.22, 0.34],
+          [-2, 0.35, 0.42],
+          [0.13, 0.37, 0.45],
+          [3, 0.26, 0.33],
+          [4.13, 0.11, 0.28],
+        ],
+        0.05,
+        w * 0.92,
+      )
+      if (heavy) {
+        shell(
+          steel,
+          [
+            [-2.66, 0.31, 0.47],
+            [-1.22, 0.56, 0.64],
+            [2.71, 0.65, 0.51],
+            [3.87, 0.42, 0.34],
+          ],
+          -0.1,
+          w,
+        )
+        for (let i = 0; i < 6; i++) {
+          const x = -1.76 + i * 0.89
+          block(i === 3 ? team : plate, x, 0.02, w * 1.1, 0.73, 1.12, 0.67, 0, 0, 0.19)
+          block(carbon, x, 0.01, w * 1.31, 0.65, 0.12, 0.06)
+          lamp(ivory, x, 0.02, w * 1.34, 0.42, 0.034, 0.04)
+        }
+        turret(2.17, 0.83, 0.81 * sign, 0.42, 3)
+        turret(0.69, 0.9, 0.81 * sign, 0.42, 3)
+      } else {
+        for (let i = 0; i < 5; i++) {
+          const x = -2.07 + i * 0.83
+          block(plate, x, -0.04, w * 1.24, 0.67, 0.46, 0.31, 0, 0, -0.17)
+          if (detailed) turret(x, 0.36, w * 1.21, 0.19)
+        }
+        rod(steel, 3.21, -0.05, 0.39 * sign, 2.93, 0.139)
+      }
+    }
+    if (!heavy)
+      for (const [x, y] of [
+        [0.11, 1.08],
+        [1.47, 0.93],
+        [2.95, 0.8],
+      ])
+        turret(x, y, 0, 0.485, 3)
+    turret(-2.48, 0.85, 0, 0.4)
+  } else if (name === '航母' || name === '蜂巢母舰') {
+    const swarm = name === '蜂巢母舰'
+    shell(steel, [
+      [-3.43, 0.49, 0.68],
+      [-1.37, 0.75, 1.25],
+      [2.3, 0.52, 1.07],
+      [3.91, 0.28, 0.41],
+    ])
+    tower(-1.11, 0.88, swarm ? 0 : -0.63, 0.69)
+    for (const sign of sides) {
+      const z = sign * (swarm ? 1.52 : 1.29)
+      shell(
+        dark,
+        [
+          [-3.52, 0.37, 0.53],
+          [-2.66, 0.68, 0.75],
+          [3.67, 0.56, 0.65],
+          [4.08, 0.32, 0.54],
+        ],
+        0,
+        z,
+      )
+      if (swarm) {
+        for (let i = 0; i < 6; i++) {
+          const x = -2.64 + i * 1.16
+          part(rim, i % 3 === 1 ? team : plate, x, 0.13, z, 0.76, 1.38, 0.79)
+          part(tube, carbon, x, 0.87, z, 0.55, 0.13, 0.55)
+          part(tube, glow, x, 0.94, z, 0.43, 0.04, 0.43, 0, 0, 0, true)
+          part(rim, steel, x, 0.95, z, 0.34, 0.11, 0.34)
+          block(carbon, x, 0.08, z + sign * 0.67, 0.71, 0.68, 0.24)
+          for (let j = -1; j <= 1; j++) lamp(glow, x, 0.1 + 0.15 * j, z + sign * 0.8, 0.49, 0.043, 0.06)
+        }
+        if (sign > 0) turret(1.5, 0.62, 0, 0.34)
+      } else {
+        block(steel, 0.11, 0.63, z, 7.65, 0.23, 1.42)
+        block(carbon, 0.11, 0.75, z, 7.55, 0.09, 1.23)
+        for (const edge of sides) {
+          block(porcelain, 0.08, 0.805, z + edge * 0.54, 7.46, 0.031, 0.062)
+          lamp(glow, 0.09, 0.8, z + edge * 0.39, 7.32, 0.022, 0.033)
+        }
+        for (let j = 0; j < 15; j++) block(j % 3 ? plate : gold, -3.35 + j * 0.49, 0.805, z, 0.26, 0.04, 0.08)
+        if (detailed)
+          for (let j = 0; j < 4; j++) {
+            const x = -2.87 + j * 0.84
+            shell(
+              team,
+              [
+                [x, 0.06, 0.12],
+                [x + 0.17, 0.08, 0.15],
+                [x + 0.65, 0.018, 0.034],
+              ],
+              0.88,
+              z,
+            )
+            block(plate, x + 0.11, 0.874, z, 0.18, 0.056, 0.56)
+          }
+        for (let j = 0; j < 7; j++) {
+          block(j % 4 === 2 ? team : steel, -2.79 + j * 0.96, 0.03, z + 0.65 * sign, 0.87, 0.78, 0.22)
+          lamp(ivory, -2.79 + j * 0.96, 0.28, z + 0.775 * sign, 0.57, 0.078, 0.041)
+        }
+      }
+    }
+  } else {
+    // Experimental ships have an exposed axial device between their booms.
+    const sun = name === '焚天神兵',
+      titan = name === '泰坦'
+    const accent = sun ? gold : titan ? team : 0x8075cb
+    const cladding = sun ? 0x654134 : titan ? steel : plate
+    shell(carbon, [
+      [-3.34, 0.54, 1.04],
+      [-2.59, 0.9, 1.3],
+      [-0.91, 0.97, 1.22],
+      [0.55, 0.49, 0.61],
+    ])
+    tower(-2.13, 0.96, 0, titan ? 0.97 : 0.68)
+    for (const sign of sides) {
+      const z = sign * (sun ? 1.63 : 1.17)
+      shell(
+        cladding,
+        [
+          [-3.21, 0.21, 0.26],
+          [-2.04, 0.73, 0.59],
+          [0.22, 0.62, 0.53],
+          [3, 0.42, 0.29],
+          [4.53, 0.13, 0.11],
+        ],
+        0,
+        z,
+      )
+      shell(
+        accent,
+        [
+          [-2.88, 0.09, 0.19],
+          [-1.57, 0.18, 0.45],
+          [1.72, 0.14, 0.32],
+          [3.99, 0.032, 0.12],
+        ],
+        0.46,
+        z,
+      )
+      lamp(glow, 1.98, 0.04, z - sign * 0.29, 4.91, 0.103, 0.081)
+      for (let i = 0; i < 9; i++) {
+        const x = -2.39 + i * 0.469
+        block(i % 4 === 0 ? accent : dark, x, -0.025, z + 0.397 * sign, 0.34, 0.57, 0.21, 0, 0, 0.34)
+        if (detailed) lamp(i % 3 ? glow : ivory, x, 0.07, z + 0.51 * sign, 0.168, 0.078, 0.057)
+      }
+      if (titan) {
+        for (const x of [-1.73, -0.35, 1, 2.49]) turret(x, 0.67, z, 0.33, 3)
+        block(dark, -1.29, -0.08, z * 1.25, 2.96, 0.91, 0.64)
+        for (let i = 0; i < 4; i++) block(plate, -2.48 + i * 0.7, 0.05, z * 1.4, 0.56, 0.76, 0.43, 0, 0, 0.18)
+        block(accent, -2.29, 1.21, z, 0.64, 1.66, 0.18, 0, 0, 0.2)
+      } else {
+        // Swept capacitor blades, paired above and below the arms.
+        for (const y of sides)
+          for (let i = 0; i < (sun ? 4 : 2); i++) {
+            const h = (sun ? 1.72 : 1.45) - i * 0.235
+            const x = -1.63 + i * 0.71
+            block(carbon, x, y * (0.48 + h * 0.35), z, 0.45, h, 0.24, sign * y * 0.34, 0, y * 0.44)
+            block(accent, x + 0.095, y * (0.53 + h * 0.35), z, 0.29, h, 0.27, sign * y * 0.34, 0, y * 0.44)
+            lamp(glow, x - 0.21, y * (0.52 + h * 0.77), z + sign * h * 0.137, 0.11, 0.09, 0.26)
+          }
+      }
+    }
+    if (titan) {
+      rod(carbon, 1.62, 0.12, 0, 5.7, 0.69)
+      for (let i = 0; i < 12; i++)
+        rod(i % 3 === 0 ? gold : steel, -0.24 + i * 0.37, 0.12, 0, 0.23, 0.91 - 0.018 * i)
+      rod(plate, 4.15, 0.12, 0, 1.51, 0.51)
+      rod(glow, 4.91, 0.12, 0, 0.06, 0.39, true)
+      turret(0.28, 1.08, 0, 0.37)
+      turret(1.49, 1.01, 0, 0.31)
+    } else {
+      const x = sun ? 1.61 : 1.04
+      const radius = sun ? 1.18 : 0.66
+      if (!detailed) part(globe, glow, x, 0, 0, radius, radius, radius, 0, 0, 0, true)
+      const hoops = sun
+        ? [
+            [0, 1.66],
+            [0.81, 1.44],
+            [-0.81, 1.44],
+          ]
+        : [
+            [0, 1.08],
+            [1.16, 0.95],
+            [2.22, 0.74],
+          ]
+      for (const [dx, r] of hoops) {
+        part(ring, accent, x + dx, 0, 0, r, r, r, 0, Math.PI / 2)
+        part(ring, glow, x + dx + 0.053, 0, 0, r * 0.944, r * 0.944, r * 0.944, 0, Math.PI / 2, 0, true)
+        if (detailed)
+          for (let j = 0; j < 12; j++) {
+            const a = (j * tau) / 12
+            block(
+              j % 3 ? steel : porcelain,
+              x + dx,
+              0.995 * r * Math.cos(a),
+              0.995 * r * Math.sin(a),
+              0.29,
+              0.21,
+              0.32,
+              a,
+            )
+          }
+      }
+      if (sun) {
+        for (const y of sides)
+          shell(
+            gold,
+            [
+              [-1.55, 0.12, 0.43],
+              [-0.5, 0.25, 0.44],
+              [2.46, 0.15, 0.24],
+              [4.27, 0.024, 0.026],
+            ],
+            1.4 * y,
+          )
+        for (const a of [-0.5, 0.5]) part(ring, ivory, x, 0, 0, 1.216, 1.216, 1.216, a, 0, 0, true)
+      } else rod(glow, 2.67, 0, 0, 3.22, 0.124, true)
+    }
+  }
+  if (detailed)
+    for (const sign of sides) {
+      for (let i = 0; i < 18; i++) {
+        const x = -3.39 + i * 0.082
+        block(i % 4 ? plate : team, x, -0.34, 0.67 * width * sign, 0.058, 0.12, 0.36)
+        lamp(i % 5 ? ivory : blue, x, -0.2, width * sign, 0.034, 0.048, 0.056)
+      }
+      const spine = name === '泰坦' || name === '焚天神兵' || name === '天启'
+      if (spine) {
+        const z = sign * (name === '焚天神兵' ? 1.63 : 1.17)
+        for (let k = 0; k < 14; k++) {
+          const x = -2.27 + 0.33 * k
+          const level = 0.65 - 0.027 * (x + 1)
+          block(k % 4 === 0 ? brass : carbon, x, level, z, 0.27, 0.06, 0.33, 0, 0, -0.034)
+          lamp(k % 3 ? ivory : glow, x, level + 0.033, z, 0.16, 0.018, 0.145)
+          block(k % 6 === 1 ? team : plate, x, 0.31, z + sign * 0.39, 0.26, 0.046, 0.14)
+        }
+      }
+    }
+  const hull = finish()
+  if (detailed) hull.add(drives(width, color))
+  if (detailed && (name === '焚天神兵' || name === '天启')) addReactor(hull, name === '焚天神兵')
+  hull.scale.setScalar(scale)
+  if (!detailed) hull.scale.multiply(new T.Vector3(1.03, 0.8, 0.76))
+  return hull
+}
+
+export function warship(color, stats, detailed, name = '') {
+  if (Object.hasOwn(keels, name)) return classHull(name, color, detailed)
   const { block, lamp, shell, part, finish } = forge()
   const [attack, armour, speed, reach, scan] = stats
   const width = 0.77 + armour * 0.047

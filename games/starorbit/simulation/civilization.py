@@ -81,6 +81,8 @@ def initialize(s):
             factions={"实业": 55, "军部": 55, "民众": 55},
             legitimacy=55,
         )
+        if s["ruleset"] >= 29:
+            n["research"]["projects"] = []
         found(n, list(SPECIES)[(s["seed"] + i) % len(SPECIES)], IDEALS[i % len(IDEALS)])
     from games.starorbit.simulation.galaxy_age import seed_galaxy
 
