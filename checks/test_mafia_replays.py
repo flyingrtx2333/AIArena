@@ -46,6 +46,24 @@ class CouncilReplays(unittest.TestCase):
     def history(self, actor, *frame):
         return self.api.room_history("mafia", self.req, actor, *frame)
 
+    def test_block_applies_to_private_replay_without_rewriting_other_views(self):
+        for st in self.states[1:]:
+            replays.checkpoint(self.room, st)
+        self.api._save(self.room)
+        mid = self.room["replay_id"]
+        viewers = [s for s in "BCDE" if s != self.victim]
+        viewer = viewers[0]
+        member = dict(id=viewer, name="玩家" + viewer, avatar="yi")
+        payload = dict(action="read", id=self.room["id"])
+        data, _ = self.api.request(self.req, "spectator", payload, member)
+        target = data["safety"][self.victim]["key"]
+        self.api.request(self.req, "spectator", dict(payload, action="block", seat=self.victim,
+                         key=target, blocked=True), member)
+        text = "请解释刚才的投票"
+        self.assertNotIn(text, str(self.history(viewer, mid, 2)))
+        self.assertIn(text, str(self.history(viewers[1], mid, 2)))
+        self.assertIn(text, str(self.room["state"]["log"]))
+
     def test_private_projection_and_reset(self):
         for st in self.states[1:]:
             replays.checkpoint(self.room, st)

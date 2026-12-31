@@ -2,19 +2,17 @@
 
 在项目根目录使用 macOS、Chrome、Playwright 和系统自带的 zip 生成。原生截图和导出文件放在构建目录，避免将玩家信息或大图提交进仓库。
 
-准备 1320 × 2868 的 iPhone 竖屏 PNG，分别以 `zh-Hans--` 和 `en--` 开头，每种语言各 6 张。只截取公开对局或本地练习，检查画面中是否包含账号、私聊或未公开的对局信息。
+准备 1320 × 2868 的 iPhone 竖屏 PNG，分别以 `zh-Hans--` 和 `en--` 开头，每种语言各 4 张。使用普通玩家身份，只截取对外开放的游戏、公开对局或本地练习，检查画面中是否包含账号、私聊或未公开的对局信息。
 
 | 文件名后缀 | 页面 |
 | --- | --- |
-| `directory.png` | 全部游戏 |
+| `lobby.png` | 普通玩家大厅 |
 | `council7.png` | 狼人杀发言 |
 | `army8.png` | 四国军棋对局 |
-| `bubble.png` | 泡岛突围操作 |
-| `starorbit.png` | 星海博弈回放 |
 | `ranks.png` | 战绩榜 |
 
 ```sh
-node ios/Tools/store_gallery.cjs build/AppStore-1.0-21/screens .worktrees/store-preview/posters
+node ios/Tools/store_gallery.cjs .worktrees/store-preview/screens .worktrees/store-preview/posters
 node ios/Tools/store_index.cjs .worktrees/store-preview
 open .worktrees/store-preview/index.html
 ```

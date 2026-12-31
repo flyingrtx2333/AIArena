@@ -239,6 +239,10 @@ struct RoomCommunity<Content: View>: View {
                 }
               }
               RoomSeatControls(room: room, seat: seat, busy: busy, send: send).padding(.leading, 40)
+              if let target = RoomSafetyTarget(room: room, seat: seat) {
+                RoomSafetyControls(target: target, request: request) { send("read", [:]) }
+                  .id(target.id).padding(.leading, 40)
+              }
             }
           }
         }

@@ -4,6 +4,7 @@ import logging
 import time
 from functools import partial
 
+from aiarena import moderation
 from aiarena.cast import expressions
 from aiarena.models import prompt_guard
 from aiarena.rooms.state import _desk, _hash, _models
@@ -74,6 +75,7 @@ def send(room, seat, body):
         line.update(expression=face, intensity=1)
     words = prompt_guard.without_joined_emoji(text)
     if text:
+        moderation.check(text)
         # Check the normalized wording too, so a joined emoji cannot hide a coordinate or instruction.
         checked = social.public_quip(
             words, str, (), guesses=("39", "40")

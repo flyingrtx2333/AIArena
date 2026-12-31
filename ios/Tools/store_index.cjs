@@ -15,7 +15,7 @@ const labels = {'zh-Hans':'简体中文','zh-Hant':'繁体中文'}
 const editions = {}
 for (const code of new Set([...preferred, ...Object.keys(translations)])) {
   const key = Object.hasOwn(copy, code) ? code : code.split('-')[0]
-  assert.ok(copy[key] && manifest[key]?.length === 6, 'Missing posters for ' + code)
+  assert.ok(copy[key] && manifest[key]?.length === 4 && copy[key].length === 4, 'Missing posters for ' + code)
   labels[code] ??= display.of(code)
   regions[code] = key
   editions[key] ??= manifest[key].map(({file,title},i) => {

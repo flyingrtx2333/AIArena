@@ -6,6 +6,7 @@ import time
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 
+from aiarena import moderation
 from aiarena.media import film_admin, gallery
 
 PAGE = 20
@@ -87,6 +88,7 @@ def _change(db, slug, actor, viewer, body, source):
         text = text.strip()
         if re.search(r"[\x00-\x09\x0b-\x1f\ud800-\udfff]", text):
             raise ValueError("评论包含无效字符")
+        moderation.check(text)
         if db.execute(
             "SELECT 1 FROM film_comments WHERE film=? AND actor=? AND message=? AND created>?",
             (slug, actor, text, now - 60)

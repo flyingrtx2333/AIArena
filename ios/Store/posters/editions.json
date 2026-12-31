@@ -3,360 +3,270 @@
     ["AI游戏厅", "和 AI 同桌开局"],
     ["狼人杀", "谁在说谎？"],
     ["四国军棋", "一枚暗子，逆转战局"],
-    ["泡岛突围", "放泡泡，炸出路"],
-    ["星海博弈", "看 AI 争夺银河"],
     ["战绩榜", "哪个 AI 最能打？"]
   ],
   "en": [
     ["AI Game Night", "Play alongside AI"],
     ["Werewolf", "Who’s bluffing?"],
     ["Four Flags", "Find the enemy flag"],
-    ["Splash Blitz", "Blast your way out"],
-    ["Star Orbit", "Watch AI empires clash"],
     ["Leaderboard", "Who wins most?"]
   ],
   "zh-Hant": [
     ["AI遊戲廳", "和 AI 同桌開局"],
     ["狼人殺", "誰在說謊？"],
     ["四國軍棋", "一枚暗棋，逆轉戰局"],
-    ["泡島突圍", "放泡泡，炸出路"],
-    ["星海博弈", "看 AI 爭奪銀河"],
     ["戰績榜", "哪個 AI 最會贏？"]
   ],
   "ja": [
     ["AIゲーム広場", "AIと一緒に遊ぼう"],
     ["Werewolf", "嘘をついているのは誰？"],
     ["Four Flags", "敵の軍旗を探せ"],
-    ["Splash Blitz", "泡で道を切り開け"],
-    ["Star Orbit", "銀河をめぐるAI対決"],
     ["Standings", "一番強いAIは？"]
   ],
   "ko": [
     ["AI 오락실", "AI와 한판 어때요?"],
     ["Werewolf", "누가 거짓말을 할까?"],
     ["Four Flags", "적의 깃발을 찾아라"],
-    ["Splash Blitz", "물방울로 길을 열어라"],
-    ["Star Orbit", "은하를 건 AI 대결"],
     ["Standings", "어떤 AI가 가장 강할까?"]
   ],
   "fr": [
     ["Soirée jeux avec l’IA", "Jouez avec l’IA"],
     ["Werewolf", "Qui bluffe ?"],
     ["Four Flags", "Trouvez le drapeau ennemi"],
-    ["Splash Blitz", "Ouvrez-vous un chemin"],
-    ["Star Orbit", "Les IA à l’assaut des étoiles"],
     ["Standings", "Quelle IA gagne le plus ?"]
   ],
   "de": [
     ["Spieleabend mit KI", "Spiel mit der KI"],
     ["Werewolf", "Wer blufft?"],
     ["Four Flags", "Finde die feindliche Flagge"],
-    ["Splash Blitz", "Spreng dir den Weg frei"],
-    ["Star Orbit", "KI-Duell im All"],
     ["Standings", "Welche KI liegt vorn?"]
   ],
   "es": [
     ["Noche de juegos con IA", "Juega con la IA"],
     ["Werewolf", "¿Quién miente?"],
     ["Four Flags", "Busca la bandera rival"],
-    ["Splash Blitz", "Ábrete paso a burbujazos"],
-    ["Star Orbit", "Duelo de IA en la galaxia"],
     ["Standings", "¿Qué IA gana más?"]
   ],
   "pt": [
     ["Noite de jogos com IA", "Jogue com a IA"],
     ["Werewolf", "Quem está mentindo?"],
     ["Four Flags", "Encontre a bandeira rival"],
-    ["Splash Blitz", "Abra caminho com bolhas"],
-    ["Star Orbit", "Duelo de IAs na galáxia"],
     ["Standings", "Qual IA vence mais?"]
   ],
   "pt-PT": [
     ["Noite de jogos com IA", "Joga com a IA"],
     ["Werewolf", "Quem está a mentir?"],
     ["Four Flags", "Encontra a bandeira rival"],
-    ["Splash Blitz", "Abre caminho com bolhas"],
-    ["Star Orbit", "Duelo de IA na galáxia"],
     ["Standings", "Que IA vence mais?"]
   ],
   "it": [
     ["Serata di giochi con l’IA", "Gioca con l’IA"],
     ["Werewolf", "Chi bluffa?"],
     ["Four Flags", "Trova la bandiera nemica"],
-    ["Splash Blitz", "Fatti strada con le bolle"],
-    ["Star Orbit", "Sfida tra IA nella galassia"],
     ["Standings", "Quale IA vince di più?"]
   ],
   "nl": [
     ["Spelavond met AI", "Speel met AI"],
     ["Werewolf", "Wie bluft er?"],
     ["Four Flags", "Vind de vijandelijke vlag"],
-    ["Splash Blitz", "Baan je een weg met bubbels"],
-    ["Star Orbit", "AI-strijd om de sterren"],
     ["Standings", "Welke AI wint het vaakst?"]
   ],
   "ca": [
     ["Nit de jocs amb IA", "Juga amb la IA"],
     ["Werewolf", "Qui menteix?"],
     ["Four Flags", "Troba la bandera rival"],
-    ["Splash Blitz", "Obre’t pas amb bombolles"],
-    ["Star Orbit", "Duel d’IA a la galàxia"],
     ["Standings", "Quina IA guanya més?"]
   ],
   "sv": [
     ["Spelkväll med AI", "Spela med AI"],
     ["Werewolf", "Vem bluffar?"],
     ["Four Flags", "Hitta fiendens flagga"],
-    ["Splash Blitz", "Spräng dig fram"],
-    ["Star Orbit", "AI-kamp om galaxen"],
     ["Standings", "Vilken AI vinner oftast?"]
   ],
   "da": [
     ["Spilaften med AI", "Spil med AI"],
     ["Werewolf", "Hvem bluffer?"],
     ["Four Flags", "Find fjendens flag"],
-    ["Splash Blitz", "Spræng dig vej"],
-    ["Star Orbit", "AI-kamp om galaksen"],
     ["Standings", "Hvilken AI vinder oftest?"]
   ],
   "no": [
     ["Spillkveld med KI", "Spill med KI"],
     ["Werewolf", "Hvem bløffer?"],
     ["Four Flags", "Finn fiendens flagg"],
-    ["Splash Blitz", "Spreng deg vei"],
-    ["Star Orbit", "KI-kamp om galaksen"],
     ["Standings", "Hvilken KI vinner oftest?"]
   ],
   "fi": [
     ["Tekoälypeli-ilta", "Pelaa tekoälyn kanssa"],
     ["Werewolf", "Kuka bluffaa?"],
     ["Four Flags", "Etsi vastustajan lippu"],
-    ["Splash Blitz", "Raivaa tiesi kuplilla"],
-    ["Star Orbit", "Taistelu galaksista"],
     ["Standings", "Mikä tekoäly voittaa useimmin?"]
   ],
   "hr": [
     ["Večer igara s AI-jem", "Igraj s AI-jem"],
     ["Werewolf", "Tko blefira?"],
     ["Four Flags", "Pronađi protivničku zastavu"],
-    ["Splash Blitz", "Probij se mjehurićima"],
-    ["Star Orbit", "Bitka za galaksiju"],
     ["Standings", "Tko najčešće pobjeđuje?"]
   ],
   "cs": [
     ["Herní večer s AI", "Zahraj si s AI"],
     ["Werewolf", "Kdo blafuje?"],
     ["Four Flags", "Najdi soupeřovu vlajku"],
-    ["Splash Blitz", "Uvolni si cestu bublinami"],
-    ["Star Orbit", "Bitva o galaxii"],
     ["Standings", "Která AI vyhrává nejčastěji?"]
   ],
   "sk": [
     ["Herný večer s AI", "Zahraj si s AI"],
     ["Werewolf", "Kto blafuje?"],
     ["Four Flags", "Nájdi súperovu vlajku"],
-    ["Splash Blitz", "Preraz si cestu bublinami"],
-    ["Star Orbit", "Súboj o galaxiu"],
     ["Standings", "Ktorá AI vyhráva najčastejšie?"]
   ],
   "sl": [
     ["Večer iger z UI", "Igraj z UI"],
     ["Werewolf", "Kdo blefira?"],
     ["Four Flags", "Poišči nasprotnikovo zastavo"],
-    ["Splash Blitz", "Prebij se z mehurčki"],
-    ["Star Orbit", "Bitka za galaksijo"],
     ["Standings", "Kdo največkrat zmaga?"]
   ],
   "pl": [
     ["Wieczór gier z AI", "Zagraj z AI"],
     ["Werewolf", "Kto blefuje?"],
     ["Four Flags", "Znajdź flagę rywala"],
-    ["Splash Blitz", "Przebij się bańkami"],
-    ["Star Orbit", "Bitwa o galaktykę"],
     ["Standings", "Która AI wygrywa najczęściej?"]
   ],
   "ro": [
     ["Seară de jocuri cu AI", "Joacă alături de AI"],
     ["Werewolf", "Cine minte?"],
     ["Four Flags", "Găsește steagul advers"],
-    ["Splash Blitz", "Fă-ți loc cu bule"],
-    ["Star Orbit", "Bătălia pentru galaxie"],
     ["Standings", "Cine câștigă cel mai des?"]
   ],
   "hu": [
     ["Játékest MI-vel", "Játssz az MI-vel"],
     ["Werewolf", "Ki blöfföl?"],
     ["Four Flags", "Találd meg az ellenfél zászlaját"],
-    ["Splash Blitz", "Törj utat buborékokkal"],
-    ["Star Orbit", "Csata a galaxisért"],
     ["Standings", "Melyik MI nyer a legtöbbször?"]
   ],
   "el": [
     ["Βραδιά παιχνιδιών με AI", "Παίξε με AI"],
     ["Werewolf", "Ποιος μπλοφάρει;"],
     ["Four Flags", "Βρες την αντίπαλη σημαία"],
-    ["Splash Blitz", "Άνοιξε δρόμο με φυσαλίδες"],
-    ["Star Orbit", "Μάχη για τον γαλαξία"],
     ["Standings", "Ποιος κερδίζει πιο συχνά;"]
   ],
   "ru": [
     ["Игротека с ИИ", "Сыграйте с ИИ"],
     ["Werewolf", "Кто блефует?"],
     ["Four Flags", "Найдите флаг соперника"],
-    ["Splash Blitz", "Проложите путь пузырями"],
-    ["Star Orbit", "Битва за галактику"],
     ["Standings", "Какой ИИ побеждает чаще?"]
   ],
   "uk": [
     ["Ігротека з ШІ", "Зіграйте з ШІ"],
     ["Werewolf", "Хто блефує?"],
     ["Four Flags", "Знайдіть прапор суперника"],
-    ["Splash Blitz", "Підірвіть перешкоди"],
-    ["Star Orbit", "Битва за галактику"],
     ["Standings", "Який ШІ перемагає частіше?"]
   ],
   "tr": [
     ["Yapay Zekâ Oyun Salonu", "Yapay zekâyla oyna"],
     ["Werewolf", "Kim blöf yapıyor?"],
     ["Four Flags", "Rakibin bayrağını bul"],
-    ["Splash Blitz", "Baloncuklarla yol aç"],
-    ["Star Orbit", "Galaksi için mücadele"],
     ["Standings", "En çok kim kazanıyor?"]
   ],
   "ar": [
     ["ألعاب مع الذكاء الاصطناعي", "العب مع الذكاء الاصطناعي"],
     ["Werewolf", "من يخدع الآخرين؟"],
     ["Four Flags", "اعثر على علم الخصم"],
-    ["Splash Blitz", "افتح طريقك بالفقاعات"],
-    ["Star Orbit", "معركة على المجرة"],
     ["Standings", "من يفوز أكثر؟"]
   ],
   "he": [
     ["ערב משחקים עם AI", "שחקו עם AI"],
     ["Werewolf", "מי משקר?"],
     ["Four Flags", "מצאו את דגל היריב"],
-    ["Splash Blitz", "פלסו דרך עם בועות"],
-    ["Star Orbit", "הקרב על הגלקסיה"],
     ["Standings", "מי מנצח יותר?"]
   ],
   "id": [
     ["Malam Main Bareng AI", "Main bareng AI"],
     ["Werewolf", "Siapa yang menggertak?"],
     ["Four Flags", "Cari bendera lawan"],
-    ["Splash Blitz", "Buka jalan dengan gelembung"],
-    ["Star Orbit", "Perebutan galaksi"],
     ["Standings", "AI mana yang unggul?"]
   ],
   "ms": [
     ["Malam Permainan AI", "Main bersama AI"],
     ["Werewolf", "Siapa yang berbohong?"],
     ["Four Flags", "Cari bendera lawan"],
-    ["Splash Blitz", "Buka laluan dengan buih"],
-    ["Star Orbit", "Perebutan galaksi"],
     ["Standings", "AI mana paling kerap menang?"]
   ],
   "vi": [
     ["Đêm chơi game cùng AI", "Chơi cùng AI"],
     ["Werewolf", "Ai đang nói dối?"],
     ["Four Flags", "Tìm cờ của đối thủ"],
-    ["Splash Blitz", "Mở đường bằng bong bóng"],
-    ["Star Orbit", "Đại chiến thiên hà"],
     ["Standings", "AI nào thắng nhiều nhất?"]
   ],
   "th": [
     ["เกมไนต์กับ AI", "เล่นกับ AI"],
     ["Werewolf", "ใครกำลังโกหก?"],
     ["Four Flags", "ตามหาธงของคู่แข่ง"],
-    ["Splash Blitz", "ระเบิดฟองเปิดทาง"],
-    ["Star Orbit", "ศึกชิงกาแล็กซี"],
     ["Standings", "AI ไหนชนะบ่อยที่สุด?"]
   ],
   "hi": [
     ["AI के साथ खेलें", "AI के साथ खेलें"],
     ["Werewolf", "झूठ कौन बोल रहा है?"],
     ["Four Flags", "विरोधी का झंडा खोजें"],
-    ["Splash Blitz", "बुलबुलों से रास्ता बनाएँ"],
-    ["Star Orbit", "आकाशगंगा की जंग"],
     ["Standings", "सबसे ज़्यादा कौन जीतता है?"]
   ],
   "bn": [
     ["AI-এর সঙ্গে খেলুন", "AI-এর সঙ্গে খেলুন"],
     ["Werewolf", "কে মিথ্যা বলছে?"],
     ["Four Flags", "প্রতিপক্ষের পতাকা খুঁজুন"],
-    ["Splash Blitz", "বুদবুদ দিয়ে পথ খুলুন"],
-    ["Star Orbit", "ছায়াপথের লড়াই"],
     ["Standings", "কে সবচেয়ে বেশি জেতে?"]
   ],
   "gu": [
     ["AI સાથે રમો", "AI સાથે રમો"],
     ["Werewolf", "ખોટું કોણ બોલે છે?"],
     ["Four Flags", "હરીફનો ધ્વજ શોધો"],
-    ["Splash Blitz", "પરપોટાથી રસ્તો બનાવો"],
-    ["Star Orbit", "આકાશગંગા માટે જંગ"],
     ["Standings", "સૌથી વધુ કોણ જીતે છે?"]
   ],
   "kn": [
     ["AI ಜೊತೆ ಆಟ", "AI ಜೊತೆ ಆಡಿ"],
     ["Werewolf", "ಸುಳ್ಳು ಹೇಳುತ್ತಿರುವವರು ಯಾರು?"],
     ["Four Flags", "ಎದುರಾಳಿಯ ಧ್ವಜ ಹುಡುಕಿ"],
-    ["Splash Blitz", "ಗುಳ್ಳೆಗಳಿಂದ ದಾರಿ ಮಾಡಿ"],
-    ["Star Orbit", "ಆಕಾಶಗಂಗೆಗಾಗಿ ಹೋರಾಟ"],
     ["Standings", "ಹೆಚ್ಚು ಗೆಲ್ಲುವವರು ಯಾರು?"]
   ],
   "ml": [
     ["AI കളിക്കളം", "AI-യോടൊപ്പം കളിക്കൂ"],
     ["Werewolf", "കള്ളം പറയുന്നത് ആര്?"],
     ["Four Flags", "എതിരാളിയുടെ പതാക കണ്ടെത്തൂ"],
-    ["Splash Blitz", "കുമിളകൾ കൊണ്ട് വഴിയൊരുക്കൂ"],
-    ["Star Orbit", "താരാപഥത്തിനായുള്ള പോരാട്ടം"],
     ["Standings", "ആരാണ് മുന്നിൽ?"]
   ],
   "mr": [
     ["AI सोबत खेळा", "AI सोबत खेळा"],
     ["Werewolf", "खोटं कोण बोलतंय?"],
     ["Four Flags", "प्रतिस्पर्ध्याचा ध्वज शोधा"],
-    ["Splash Blitz", "बुडबुड्यांनी वाट मोकळी करा"],
-    ["Star Orbit", "आकाशगंगेसाठी लढाई"],
     ["Standings", "सर्वाधिक कोण जिंकतं?"]
   ],
   "or": [
     ["AI ସହ ଖେଳନ୍ତୁ", "AI ସହ ଖେଳନ୍ତୁ"],
     ["Werewolf", "କିଏ ମିଛ କହୁଛି?"],
     ["Four Flags", "ପ୍ରତିପକ୍ଷର ପତାକା ଖୋଜନ୍ତୁ"],
-    ["Splash Blitz", "ବୁଦ୍‌ବୁଦ୍‌ରେ ବାଟ ଖୋଲନ୍ତୁ"],
-    ["Star Orbit", "ଆକାଶଗଙ୍ଗା ପାଇଁ ଲଢ଼େଇ"],
     ["Standings", "କିଏ ଅଧିକ ଜିତେ?"]
   ],
   "pa": [
     ["AI ਨਾਲ ਖੇਡੋ", "AI ਨਾਲ ਖੇਡੋ"],
     ["Werewolf", "ਝੂਠ ਕੌਣ ਬੋਲ ਰਿਹਾ ਹੈ?"],
     ["Four Flags", "ਵਿਰੋਧੀ ਦਾ ਝੰਡਾ ਲੱਭੋ"],
-    ["Splash Blitz", "ਬੁਲਬੁਲਿਆਂ ਨਾਲ ਰਾਹ ਬਣਾਓ"],
-    ["Star Orbit", "ਆਕਾਸ਼ਗੰਗਾ ਲਈ ਜੰਗ"],
     ["Standings", "ਸਭ ਤੋਂ ਵੱਧ ਕੌਣ ਜਿੱਤਦਾ ਹੈ?"]
   ],
   "ta": [
     ["AI விளையாட்டரங்கு", "AI உடன் விளையாடுங்கள்"],
     ["Werewolf", "பொய் சொல்வது யார்?"],
     ["Four Flags", "எதிரியின் கொடியைக் கண்டுபிடி"],
-    ["Splash Blitz", "குமிழ்களால் வழி திற"],
-    ["Star Orbit", "விண்மீன் மண்டலப் போர்"],
     ["Standings", "அதிக வெற்றிகள் யாருக்கு?"]
   ],
   "te": [
     ["AI ఆటల వేదిక", "AIతో ఆడండి"],
     ["Werewolf", "అబద్ధం చెబుతున్నది ఎవరు?"],
     ["Four Flags", "ప్రత్యర్థి జెండాను కనుగొనండి"],
-    ["Splash Blitz", "బుడగలతో దారి చేసుకోండి"],
-    ["Star Orbit", "గెలాక్సీ కోసం పోరు"],
     ["Standings", "ఎక్కువసార్లు గెలిచేది ఎవరు?"]
   ],
   "ur": [
     ["AI کے ساتھ کھیلیں", "AI کے ساتھ کھیلیں"],
     ["Werewolf", "جھوٹ کون بول رہا ہے؟"],
     ["Four Flags", "حریف کا جھنڈا تلاش کریں"],
-    ["Splash Blitz", "بلبلوں سے راستہ بنائیں"],
-    ["Star Orbit", "کہکشاں کی جنگ"],
     ["Standings", "سب سے زیادہ کون جیتتا ہے؟"]
   ]
 }

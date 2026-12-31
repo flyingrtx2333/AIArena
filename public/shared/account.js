@@ -15,6 +15,7 @@ const titles = {
   reset: '找回密码',
   home: '个人中心',
   credits: english ? 'Credits' : '我的积分',
+  blocks: english ? 'Blocked players' : '已屏蔽玩家',
   profile: '编辑资料',
   security: '登录与安全',
   password: '修改密码',
@@ -302,10 +303,12 @@ export function account(summary, loadNavigation) {
       return `<form>${input('login-name', '站主账号名', 'required autocomplete="username" maxlength="32"', profile?.username || 'arena')}
       ${initial ? '' : current()}${pair()}${primary('保存并进入大厅')}</form>`
     if (page === 'credits') return '<div class="member-credits" aria-live="polite"></div>'
+    if (page === 'blocks') return '<div class="account-menu" id="member-blocks" aria-live="polite"></div>'
     if (page === 'home') return memberHome(profile, !!summary.roomGames?.length)
     if (page === 'security')
       return `<div class="account-menu">
         ${go('password', icon('lock') + passwordTitle + icon('next'))}
+        ${go('blocks', icon('shield') + titles.blocks + icon('next'))}
         ${firstPassword ? '' : go('email', icon('mail') + titles.email + icon('next'))}
         <button type="button" id="logout-all">${icon('exit')}退出所有设备<small>${profile.devices} 个登录会话</small></button>
       </div>`
@@ -361,11 +364,24 @@ export function account(summary, loadNavigation) {
     if (profile?.member) {
       dialog.classList.toggle('member-home', page === 'home')
       if (page !== 'home') {
-        const parent = page === 'password' || page === 'email' ? 'security' : 'home'
+        const parent = ['password','email','blocks'].includes(page) ? 'security' : 'home'
         back = `<button type="button" data-page="${parent}" aria-label="返回">${icon('back')}</button>`
       }
     } else if (page === 'reset') back = go('password-login', '‹ 返回登录')
     content.innerHTML = back + forms()
+    if (page === 'blocks') {
+      const list = $('member-blocks')
+      const paint = ({blocks}) => {
+        list.innerHTML = blocks.length ? blocks.map((row,i) =>
+          `<button type="button" data-unblock="${i}"><span translate="no">${esc(row.name)}</span><small>${english?'Unblock':'取消屏蔽'}</small></button>`
+        ).join('') : (english ? 'No blocked players' : '没有已屏蔽的玩家')
+        list.onclick = e => {
+          const item = e.target.closest('[data-unblock]')
+          if (item) run(item, async () => paint(await api('rooms', {action:'unblock', token:blocks[item.dataset.unblock].token})))
+        }
+      }
+      return run(null, async () => paint(await api('rooms', {action:'blocks'})))
+    }
     const credits = content.querySelector('.member-credits')
     if (credits) memberCredits(credits, api, button, page === 'credits')
     mountCloud({ page, content, api, reload, run }).catch(e => {

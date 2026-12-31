@@ -468,8 +468,14 @@ struct MemberPanel: View {
         NavigationLink { CreditAdmin(account: account) } label: {
           Label(tr("积分与 Pro 试用管理", "Credits and Pro trials"), systemImage: "person.2")
         }
+        NavigationLink { RoomSafetyList(account: account, reports: true) } label: {
+          Label(tr("玩家举报", "Player reports"), systemImage: "flag")
+        }
       } else {
         CreditWallet(account: account)
+      }
+      NavigationLink { RoomSafetyList(account: account, reports: false) } label: {
+        Label(tr("已屏蔽玩家", "Blocked players"), systemImage: "person.crop.circle.badge.minus")
       }
       VStack(spacing: 14) {
         TextField(tr("昵称", "Nickname"), text: $edits.name).textInputAutocapitalization(.never)

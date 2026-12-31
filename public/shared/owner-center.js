@@ -8,6 +8,7 @@ import { games as gameIcons } from './game-icons.js'
 import { roomCode, roomPath } from './room-links.js'
 
 const pages = {
+  reports: [english ? 'Player reports' : '玩家举报', 'M5 21V4m0 1c5-5 9 4 15-1v10c-6 5-10-4-15 1'],
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
   costs: [english ? 'Business dashboard' : '经营看板', 'M3 20h18M5 16v-4m6 4V5m6 11V9'],
@@ -26,13 +27,40 @@ const format = n => n.toLocaleString('zh-CN')
 const stat = (name, value) => `<div><small>${name}</small><strong>${format(value)}</strong></div>`
 const groups = [
   ['', ['home']],
-  [english ? 'Operations' : '运营管理', ['users', 'costs', 'usage']],
+  [english ? 'Operations' : '运营管理', ['users', 'reports', 'costs', 'usage']],
   [english ? 'AI models' : '模型管理', ['models', 'gameOptions', 'cast', 'slang']],
   [english ? 'Content' : '内容管理', ['films', 'rooms']],
   [english ? 'System' : '系统设置', ['smtp', 'owner']],
 ]
 const tr = (zh, en) => english ? en : zh
 const actions = { grant: '赠送 Pro', cancelTrial: '取消试用', suspend: '停用', enable: '恢复', revoke: '退出所有会话' }
+
+async function reportQueue(panel, api) {
+  const { reportReasons } = await import('./room-social.js')
+  const paint = ({reports}) => {
+    panel.innerHTML = '<div role="alert" class="oc-red"></div>' + (reports.length ? reports.map(r => `
+      <article class="oc-report" data-report="${r.id}">
+        <div><strong translate="no">${esc(r.name)}</strong><span>${esc(reportReasons[r.reason] || r.reason)}</span>
+          <small>${esc(r.game)} · ${esc(r.seat)} · ${new Date(r.created * 1000).toLocaleString()}</small></div>
+        ${r.note ? `<span translate="no">${esc(r.note)}</span>` : ''}
+        <div><button data-verdict="dismiss">${tr('驳回','Dismiss')}</button>
+          <button class="oc-red" data-verdict="mute">${tr('禁言 24 小时','Mute for 24 hours')}</button></div>
+      </article>`).join('') : tr('暂无待处理举报','No pending reports'))
+  }
+  paint(await api('rooms', {action:'reports'}))
+  panel.onclick = async event => {
+    const button = event.target.closest('[data-verdict]')
+    if (!button || panel.inert) return
+    const row = button.closest('[data-report]'), decision = button.dataset.verdict
+    if (!await confirmAction({title:button.textContent, message:row.querySelector('strong').textContent,
+      action:button.textContent, danger:decision === 'mute'}) || !row.isConnected) return
+    panel.inert = true
+    try {
+      paint(await api('rooms', {action:'review_report', report:Number(row.dataset.report), decision}))
+    } catch (error) { panel.querySelector('[role=alert]').textContent = error.message }
+    finally { panel.inert = false }
+  }
+}
 
 function userManager(panel, api, face, { rows, stats }, initialState, view) {
   panel.innerHTML = `<div class="oc-stats">${stats}</div>
@@ -291,7 +319,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     clear()
     const view = views[page] ??= {}
     const [title] = pages[page]
-    const refresh = ['home','rooms','users','costs','films','gameOptions'].includes(page)
+    const refresh = ['home','rooms','users','reports','costs','films','gameOptions'].includes(page)
     content.innerHTML = `<aside class="oc-side">
       <div class="oc-identity">${face(summary.account.avatar)}
         <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
@@ -389,6 +417,8 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     } else if (page === 'costs') {
       await loading.stylesheet('credit-report')
       if (panel.isConnected) await creditReport(panel, api, view, state)
+    } else if (page === 'reports') {
+      await reportQueue(panel, api)
     } else if (page === 'users') {
       dispose = userManager(panel, api, face, loading, state, view)
     } else if (page === 'owner') {

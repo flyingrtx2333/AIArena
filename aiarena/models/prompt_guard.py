@@ -7,6 +7,8 @@ import logging
 import re
 import unicodedata
 
+from aiarena import moderation
+
 log = logging.getLogger(__name__)
 
 BLOCKED = "〔已隔离与对局无关的指令〕"
@@ -62,12 +64,14 @@ def printable_speech(text):
 
 
 def require_text(text):
+    moderation.check(text)
     if suspicious(text):
         log.warning("Prompt guard blocked game input")
         raise ValueError("发言含与对局无关的模型控制指令，请修改后重试")
 
 
 def require_name(name):
+    moderation.check(name)
     if suspicious(name, nickname=True):
         log.warning("Prompt guard blocked nickname")
         raise ValueError("昵称不得包含模型控制指令或冒充系统身份")

@@ -182,7 +182,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         throw MemberError(tr("登录尝试过于频繁，请稍后再试", "Too many attempts. Try again later."))
       }
       throw MemberError(
-        result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : result["error"].text,
+        result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : roomSafetyMessage(result["error"].text),
         retryAfter: result["retry"].double, statusCode: http.statusCode, code: result["code"].text)
     }
     if login {

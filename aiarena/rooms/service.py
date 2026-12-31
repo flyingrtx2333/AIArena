@@ -11,13 +11,14 @@ import threading
 import time
 from http.cookies import CookieError, SimpleCookie
 
+from aiarena import moderation
 from aiarena.billing import budget, metering, pricing, usage, wallet
 from aiarena.matches.replay_cache import revision
 from aiarena.models import model_names, prompt_guard, usage_audit
 from aiarena.models.catalog import MODELS as MODELS
 from aiarena.paths import database_path
 from aiarena.registry import PLAYER_GAMES, REGISTRY
-from aiarena.rooms import social as room_social, value as room_value
+from aiarena.rooms import safety, social as room_social, value as room_value
 from aiarena.rooms.directory import RoomDirectory, accounts as _accounts, close_version as _close_version
 from aiarena.rooms.state import (
     GAMES,
@@ -294,6 +295,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
             # The signed-off roster is fixed, even during provider recovery.
             for field in ("options", "models", "canManageModels"):
                 data.pop(field, None)
+    if db is not None:
+        safety.project(db, room, seat, data, live=True)
     # Public phase transitions can wake a poll. Individual sealed choices
     # within a phase must not change another seat's identifier.
     stamp = _hash(json.dumps(data, ensure_ascii=False))
@@ -354,6 +357,8 @@ class Rooms:
             "CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, updated INTEGER, data TEXT)"
         )
         wallet.initialize(self.db)
+        safety.initialize(self.db)
+        self._next_cleanup = 0
         with self.db:
             self.db.execute("""CREATE TABLE IF NOT EXISTS room_preferences (
                 account TEXT, game TEXT, setup TEXT, PRIMARY KEY(account, game))""")
@@ -403,6 +408,9 @@ class Rooms:
             )
 
     def expire(self, now):
+        if now >= self._next_cleanup:
+            safety.clean(self.db, int(now))
+            self._next_cleanup = now + 3600
         for (raw,) in self.db.execute(
             "SELECT data FROM rooms WHERE updated < ? AND json_extract(data,'$.charge') IS NOT NULL",
             (now - TTL,),
@@ -698,8 +706,13 @@ class Rooms:
             return []
         archive = ARCHIVES[game]
 
+        participants = viewer = None
+
         def participant(audience):
-            return _seat(audience, self._identity(request, audience, actor))
+            nonlocal participants, viewer
+            participants = audience
+            viewer = _seat(audience, self._identity(request, audience, actor))
+            return viewer
 
         with self.lock:
             if mid is None:
@@ -713,6 +726,8 @@ class Rooms:
                                                    for s, p in item["roomSeats"].items()}
                 return items
             frame = archive.frame(self.db, participant, mid, turn, review=review, owner=actor == "owner")
+            if participants and viewer:
+                safety.project(self.db, participants, viewer, frame)
             return frame if actor == "owner" else public_records(frame)
 
     def _usage(self, game, request, actor, body):
@@ -801,6 +816,7 @@ class Rooms:
         if room:
             if _seat(room, self._identity(request, room, actor)):
                 return room, None
+            safety.check_join(self.db, actor, room)
             if watch and room["phase"] != "finished":
                 return room, {}
             if room["phase"] == "lobby":
@@ -828,6 +844,10 @@ class Rooms:
         if action == "index" and not actor and body.get("game"):
             return {"owner": False, "joined": self.joined(request, body["game"])}, None
         with self.lock:
+            if action in ("reports", "review_report"):
+                return safety.review(self.db, role, body), None
+            if action in ("blocks", "unblock"):
+                return safety.manage_blocks(self.db, actor, body), None
             if isinstance(action, str) and action in USAGE_ACTIONS:
                 require_game(USAGE_ACTIONS[action])
                 return self._usage(USAGE_ACTIONS[action], request, actor, body), None
@@ -928,6 +948,8 @@ class Rooms:
             key = access.cookie + "_room_" + rid
             identity = self._identity(request, room, actor)
             if identity != _host(room) and action not in (
+                "report",
+                "block",
                 "social",
                 "again",
                 "raise",
@@ -954,6 +976,10 @@ class Rooms:
                 return status, None
             if not seat and action not in ("read", "join"):
                 raise RoomAccessError("seat_required" if actor or identity else "session_required")
+            if action in ("report", "block"):
+                return safety.act(self.db, room, seat, body), None
+            if action in ("discuss", "junqi_chat", "rename"):
+                safety.check_speech(self.db, room, seat)
             match_actions = ("again", "raise", "explode", "withdraw", "discuss", "discussion",
                              *getattr(hooks(room), "match_actions", ()))
             if action in match_actions and (
@@ -963,7 +989,8 @@ class Rooms:
             if action in ("discussion", "discuss"):
                 if not hasattr(hooks(room), "discussion") or room["phase"] != "finished" or not room.get("replay_id"):
                     raise ValueError("本局尚未结束")
-                return hooks(room).discussion(self, room, seat, body), None
+                result = hooks(room).discussion(self, room, seat, body)
+                return safety.project(self.db, room, seat, result), None
             cookie = None
             # Older tables were created before the host had a game profile.
             # Upgrade the placeholder once, without changing a chosen room name,
@@ -973,6 +1000,7 @@ class Rooms:
                 host = room["members"][seat]
                 if (host["name"] == "房主" and not host.get("alias") and member["name"] != "房主"
                         and not prompt_guard.suspicious(member["name"], nickname=True)
+                        and not moderation.inappropriate(member["name"])
                         and not any(m["name"].casefold() == member["name"].casefold()
                                     for m in room["members"].values())):
                     host.update(name=member["name"], avatar=member["avatar"])
@@ -1008,6 +1036,7 @@ class Rooms:
                     or body.get("seat", seat) != seat
                 ):
                     raise RoomAccessError("invite_invalid")
+                safety.check_join(self.db, actor, room)
                 if action == "read":
                     view = _view(room, seat, avatars_for=avatars_for)
                     return {
@@ -1273,6 +1302,8 @@ class Rooms:
                     or (prompt.get("required") and not text.strip())
                 ):
                     raise ValueError("发言为空、过长或含特殊字符")
+                if text and not (room["game"] == "junqi" and task[1] == "deploy"):
+                    safety.check_speech(self.db, room, seat)
                 prompt_guard.require_text(text)
                 room["answers"][slot] = game.human(
                     room["state"], task, choice, text.strip()

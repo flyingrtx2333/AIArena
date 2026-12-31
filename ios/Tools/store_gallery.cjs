@@ -7,7 +7,7 @@ const template=path.resolve(__dirname,'../Store/posters')
 const copy=require(path.join(template,'editions.json'))
 const base=pathToFileURL(path.resolve(__dirname,'../Arena/Resources')).href+'/'
 const scenes = [
-  {scene:'hero', shot:'directory', backdrop:'hall',actors:[
+  {scene:'hero', shot:'lobby', backdrop:'hall',actors:[
     ['gemini',1,4,360,346,-12], ['kimi',0,955,356,350,9],
     ['claude',2,657,338,408,8], ['openai',1,216,344,402,-6],['deepseek',0,432,312,456,0]
   ]},
@@ -15,8 +15,6 @@ const scenes = [
     ['doubao',1,103,368,383,-8], ['grok',0,837,369,369,7]
   ]},
   {scene:'flags',shot:'army8',backdrop:'river',keyArt:'stage-junqi'},
-  {scene:'pop',shot:'bubble',backdrop:'harbor',keyArt:'stage-bubble'},
-  {scene:'stars',shot:'starorbit',keyArt:'spiral'},
   {scene:'ranks',shot:'ranks',backdrop:'river',actors:[
     ['qwen',0,92,385,354,-10],['zhipu',3,865,375,360,9],['gemini',2,448,315,436,0]
   ]}

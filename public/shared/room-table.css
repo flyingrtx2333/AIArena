@@ -183,3 +183,13 @@ dialog.room-members > header {
 #live-credits strong, #live-credits button { margin-left:auto; font-weight:600 }
 #live-credits.low :is(span:first-child,strong) { color:#ffbd78 }
 #live-credits button { padding:2px 8px; border:0; border-radius:5px; background:#77e0cb1a }
+
+.member-safety { display:flex; gap:8px; padding:0 0 12px 52px }
+.member-safety + .member-row { border-top:var(--divider) }
+.members-feedback:not(:empty) { padding:6px var(--gutter) 12px; color:#ffe199 }
+.room-complaint { display:grid; gap:12px; padding:var(--gutter); overflow:auto }
+.room-complaint :is(select,textarea) { width:100%; box-sizing:border-box; background:#0f182b; color:inherit; padding:10px; border:1px solid #ffffff32; border-radius:9px; font:inherit }
+.room-complaint small { color:var(--quiet) }
+.room-complaint [role=alert] { color:#ffb6b6 }
+.room-complaint > div { display:flex; justify-content:flex-end; gap:8px }
+.room-complaint button[type=submit] { background:#ffe199; color:#18213a }
