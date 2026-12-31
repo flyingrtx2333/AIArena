@@ -53,7 +53,8 @@ def _messages(prompt):
     if prompt.get("dispatch"):
         from games.starorbit.ai import agent
 
-        messages.insert(0, {"role": "system", "content": agent.DISPATCH_SYSTEM})
+        system = agent.PLAN_SYSTEM if "recipients" in prompt else agent.DISPATCH_SYSTEM
+        messages.insert(0, {"role": "system", "content": system})
     return messages
 
 
@@ -315,6 +316,7 @@ class Inference:
         self.retry_wait = lambda attempt, delay: time.sleep(delay)
         self.publish = None
         self.style = "custom"
+        self.budgeted_campaign = False
         self.resume_truncated = set()
         self.phase = "talk"
         self.structured = True
@@ -358,6 +360,10 @@ class Inference:
             return cap
         if isinstance(prompt, dict) and prompt.get("dispatch"):
             return connections.capped(cap, 1024)
+        if self.budgeted_campaign and not cap:
+            # Never reserve an uncapped provider response and then send
+            # a different limit. Explicit model limits stay intact.
+            return {"command": 2048, "replan": 2048, "confirm": 1024, "retry": 1024}.get(self.phase, cap)
         return cap
 
     def batch(self, requests, models, limit, spec):
@@ -477,6 +483,38 @@ class Inference:
             return opts
         return phase_options(opts, self.style, self.phase)
 
+    def _observe_resends(self, c, key, meta):
+        """Account a rejected transport only if chat retries it internally.
+
+        The normal success/error path already records the last attempt.
+        A 503 resend or a tool compatibility fallback needs its own receipt.
+        """
+        outer = connections.request_observer.get()
+        rejected = None
+
+        def observe(send, payload):
+            nonlocal rejected
+            if rejected is not None:
+                self.log(c, key, rejected, "平台拒绝请求 · 自动重发")
+                rejected = None
+            started = time.monotonic()
+            try:
+                return outer(send, payload) if outer else send(payload)
+            except connections.PlatformError as exc:
+                usage = exc.usage
+                rejected = {
+                    "seconds": round(time.monotonic() - started, 2),
+                    "diagnostics": dict(meta, category=exc.category, status=exc.status),
+                    "input": usage.get("prompt_tokens"),
+                    "output": usage.get("completion_tokens"),
+                    "cached": _cached_tokens(usage),
+                    "reasoning_tokens": _reasoning_tokens(usage),
+                    **metering(usage),
+                }
+                raise
+
+        return connections.request_observer.set(observe)
+
     def run_remote(self, c, key, prompt, limit, failed, spec=None, attempt=1):
         from games.starorbit.ai import brain
         from games.starorbit.ai.grammar import lan_orders, lan_talk
@@ -518,13 +556,18 @@ class Inference:
                         else lan_orders(spec, self.style == "quality")
                     )
                     meta["grammar"] = True
-                reply = remote(
-                    key,
-                    prompt,
-                    budget,
-                    preference,
-                    lambda thought: self.publish(c, thought),
-                )
+                observer = self._observe_resends(c, key, meta) if self.budgeted_campaign else None
+                try:
+                    reply = remote(
+                        key,
+                        prompt,
+                        budget,
+                        preference,
+                        lambda thought: self.publish(c, thought),
+                    )
+                finally:
+                    if observer is not None:
+                        connections.request_observer.reset(observer)
             else:
                 reply = remote(key, prompt, budget)
             finish = reply.get("finish")

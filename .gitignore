@@ -106,6 +106,7 @@
 !/checks/mafia-players.mjs
 !/checks/rooms.cjs
 !/checks/director.cjs
+!/checks/galaxy.cjs
 !/README.md
 !/AGENTS.md
 !/LICENSE

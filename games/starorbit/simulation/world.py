@@ -6,7 +6,7 @@ from games.starorbit.simulation.founding import prepare, roster
 from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
-RULESET = 20
+RULESET = 21
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -275,10 +275,26 @@ def research_levels(s):
     return {g: max(len(s["nations"][c].get("branches", [])) for c in g) for g in countries(s)}
 
 
-VICTORY = (
+LEGACY_VICTORY = (
     "仅两种胜法：消灭所有外敌，或点满6项科技并连续3日领先最强对手至少2项。"
     "盟约须双方同意，联邦限两国，共享视野、分头指挥、共同获胜，科技取较高者。仅剩两国不能合并。到期未胜则平局。"
 )
+VICTORY = (
+    "消灭所有外敌或科技胜。科技满6且连续3日领先最强对手≥2项，若对手达5项则改为连续3日维持银心阵列（连通0号星且运转≥2处晶脉）。"
+    "换途径或成员重计。联邦须双方同意，限两国，共享视野同胜，科技取高，阵列合计。最后两国禁合并，到期未胜平局。"
+)
+
+
+def victory_rule(s):
+    return VICTORY if s.get("ruleset", 1) >= 21 else LEGACY_VICTORY
+
+
+def array_unlocked(s, levels=None):
+    if s.get("ruleset", 1) < 21:
+        return False
+    if levels is None:
+        levels = research_levels(s)
+    return sum(v >= 5 for v in levels.values()) >= 2
 
 
 def alliance_brief(s, c):
@@ -287,11 +303,16 @@ def alliance_brief(s, c):
         scores = research_levels(s)
         levels = " ".join(f"{group}{v}" for group, v in scores.items())
         race = s.get("science", {})
-        status = f"科技进度（联邦合列）{levels}。"
+        status = f"科技{levels}。" if s.get("ruleset", 1) >= 21 else f"科技进度（联邦合列）{levels}。"
+        if race.get("mode") == "array":
+            reply = "保持连通和供晶" if c in race["bloc"] else "可夺银心、断供或破坏晶脉"
+            return status + f"{race['bloc']}银心阵列{race['days']}/3，{reply}。"
+        if array_unlocked(s, scores):
+            return status + "银心阵列已开放，满6项可争夺。"
         if race.get("days"):
             reply = "守住领地" if c in race["bloc"] else "速追至5项或消灭领先方"
             status += f"{race['bloc']}科技领先{race['days']}/3，{reply}。"
-        elif any(v >= 5 and c not in group for group, v in scores.items()):
+        elif s.get("ruleset", 1) < 21 and any(v >= 5 and c not in group for group, v in scores.items()):
             status += "对手已达5项，其存续时无法拉开两项差距，优先军事统一。"
         return status
     rule = s.get("joint")
@@ -337,7 +358,8 @@ def withdraw(s, c, d, breach=False):
     if kind == "盟":
         block = next(g for g in s["allies"] if c in g and d in g)
         s["allies"].remove(block)
-        if s.get("science", {}).get("bloc") == block:
+        # New campaigns keep yesterday's bloc until settlement to announce an interrupted array.
+        if s.get("ruleset", 1) < 21 and s.get("science", {}).get("bloc") == block:
             s.pop("science")
         s["streak"].pop(block, None)
         if rule := s.get("joint"):

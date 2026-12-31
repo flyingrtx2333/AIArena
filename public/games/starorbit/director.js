@@ -11,6 +11,21 @@ export function countryTitle(bloc, name) {
   return (stems[0] === stems[1] ? members.join('·') : stems.join('')) + '联邦'
 }
 
+export function arrayRace(s) {
+  return s.ruleset >= 21 && s.science?.mode === 'array'
+}
+
+export function arrayUnlocked(s) {
+  return s.ruleset >= 21 && Object.values(s.science?.levels || {}).filter(v => v >= 5).length >= 2
+}
+
+// A federation counts both members' production, but it does not expose the
+// other commander's supply network in a national view.
+export function arraySites(s, bloc, fog) {
+  return s.stars.filter(x => x.owner && bloc.includes(x.owner) && (!fog || x.owner === fog) &&
+    x.linked && (x.id === 0 || (x.vein && (x.offline ?? -1) < s.turn)))
+}
+
 // Only the displayed frame can declare a winner. The archive's match summary
 // already knows the outcome while a spectator is still replaying earlier days.
 export function finalOutcome(s, name, english = false) {
@@ -19,9 +34,9 @@ export function finalOutcome(s, name, english = false) {
   const winner = s.ruleset >= 17 ? countryTitle(winners, name) : [...winners].map(c => name(c)).join(' × ')
   const title = winner ? winner + (english ? ' wins' : ' 获胜') : (english ? 'Draw' : '平局')
   const day = english ? 'Day ' + s.turn : '第 ' + s.turn + ' 日'
-  const why = reason === '平局'
-    ? (english ? 'No victory condition met' : '无人达成胜利条件')
-    : reason
+  let why = reason
+  if (reason === '平局') why = english ? 'No victory condition met' : '无人达成胜利条件'
+  if (reason === '科技胜利' && arrayRace(s)) why = english ? 'Technology victory · Galactic Core Array' : '科技胜利 · 银心阵列'
   return { title, detail: day + ' · ' + why }
 }
 
@@ -118,22 +133,29 @@ export function campaignAt(frames, day, visible, fog) {
   const supply = new Set(),
     critical = []
   const current = (x) => !fog || fog === x.owner
+  const arrayNotice = today.find(e => e.kind === 'race' && e.mode === 'array' && ['broken', 'unlocked'].includes(e.phase))
+  const contested = arrayUnlocked(s)
+  const array = arrayRace(s) && (!s.result || s.result.reason === '科技胜利')
+  const targets = array && arraySites(s, s.science.bloc, fog)
+  const legacySupply = !(s.ruleset >= 17) && leader && ['科技胜利', '经济胜利'].includes(goal)
+  const suppliers = array ? s.science.bloc : legacySupply ? leader : ''
   // The shortest paths below are visual aids, not claims of exclusive supply.
-  if (!(s.ruleset >= 17) && leader && (!fog || leader === fog) && ['科技胜利', '经济胜利'].includes(goal)) {
-    const home = s.nations[leader].home
+  for (const seat of suppliers) {
+    if (fog && seat !== fog) continue
+    const home = s.nations[seat].home
     const queue = [home],
       parent = new Map([[home, null]])
     for (const i of queue) {
       const x = s.stars[i]
-      if (!x || x.owner !== leader || !x.linked) continue
-      if (
-        goal === '科技胜利' ? x.vein && (x.offline ?? -1) < s.turn : x.focus === '贸易' && x.population >= 3
-      ) {
+      if (!x || x.owner !== seat || !x.linked) continue
+      const target = array ? targets.includes(x) : goal === '科技胜利'
+        ? x.vein && (x.offline ?? -1) < s.turn : x.focus === '贸易' && x.population >= 3
+      if (target) {
         critical.push(i)
         for (let b = i; parent.get(b) != null; b = parent.get(b)) supply.add(parent.get(b) + '>' + b)
       }
       for (const j of x.links)
-        if (!parent.has(j) && s.stars[j].owner === leader && s.stars[j].linked) {
+        if (!parent.has(j) && s.stars[j].owner === seat && s.stars[j].linked) {
           queue.push(j)
           parent.set(j, i)
         }
@@ -168,6 +190,7 @@ export function campaignAt(frames, day, visible, fog) {
       if (fight?.action?.field?.hits.length) weight += 14
       if (claim) weight += (claim.old ? 25 : 6) + (claim.old && capital ? 86 : 0) + (star.vein ? 65 : 0)
       if (claim && critical.includes(i) && leader === claim.c) weight += 200
+      if (contested && (fight || claim) && (i === 0 || star.vein)) weight += i === 0 ? 100 : 40
       if (incident) weight += incident.phase === 'closed' ? 0 : incident.start === day || incident.phase ? 24 : 5
       return { at: i, star, fight, claim, inbound, capital, weight, incident, record: actions.get(i) }
     })
@@ -195,6 +218,8 @@ export function campaignAt(frames, day, visible, fog) {
   )
   return {
     main,
+    arrayNotice,
+    contested,
     incidents,
     rulers,
     second,
@@ -213,6 +238,16 @@ export function campaignAt(frames, day, visible, fog) {
 
 export function headline(shot, s, name) {
   const { main: m, goal, count, leader, critical } = shot
+  if (!s.result && !count && shot.arrayNotice) {
+    const event = shot.arrayNotice
+    const broken = event.phase === 'broken'
+    return {
+      tag: broken ? '胜局逆转' : '科技竞赛',
+      title: broken ? countryTitle(event.bloc, name) + ' · 银心阵列中断' : '银心阵列解锁',
+      detail: broken ? '连续运转天数归零' : '满科技后连续 3 天连通银心、维持至少 2 处晶脉运转',
+      of: event.c,
+    }
+  }
   const ready = s.joint?.ready?.[0]
   if (!s.result && !count && ready) {
     return {
@@ -260,7 +295,10 @@ export function headline(shot, s, name) {
       const bloc = s.result?.winners ?? s.science?.bloc ?? ''
       const nation = countryTitle(bloc, name)
       if (s.result) title = (nation ? nation + ' · ' : '') + s.result.reason
-      else if (s.science?.days) {
+      else if (arrayRace(s)) {
+        title = nation + ' · 银心阵列 ' + count + '/3'
+        detail = '银心连通 · 晶脉 ≥ 2 · 还需 ' + (3 - count) + ' 天'
+      } else if (s.science?.days) {
         const rival = Math.max(0, ...Object.entries(s.science.levels).filter(([k]) => k !== bloc).map(([, v]) => v))
         title = nation + ' · 科技领先 ' + count + '/3'
         detail = '科技 6 比 ' + rival + ' · 还需保持 ' + (3 - count) + ' 天'
@@ -270,8 +308,8 @@ export function headline(shot, s, name) {
     else if (shot.rulers) {
       detail = `守住至少 ${territoryTarget(s, shot.rulers)} 个星系，还需 ${3 - count} 天`
     }
-  } else if (m.claim && (m.claim.old || m.star.vein)) {
-    tag = m.capital && m.claim.old ? '首都易主' : m.star.vein ? '晶脉争夺' : '领土易主'
+  } else if (m.claim && (m.claim.old || m.star.vein || (shot.contested && m.at === 0))) {
+    tag = shot.contested && m.at === 0 ? '银心争夺' : m.capital && m.claim.old ? '首都易主' : m.star.vein ? '晶脉争夺' : '领土易主'
     title = name(m.claim.c) + (m.claim.old ? '攻占' : '控制') + x
     detail = [
       m.claim.old ? name(m.claim.old) + ' → ' + name(m.claim.c) : '新领地',

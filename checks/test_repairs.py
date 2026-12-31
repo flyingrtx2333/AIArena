@@ -123,6 +123,7 @@ class Repairs(unittest.TestCase):
         )
         with (
             patch("aiarena.models.connections.token_for", return_value="private-example"),
+            patch.object(connections, "game_settings", return_value=connections.options({"budget": 4096})),
             patch("urllib.request.build_opener") as opener,
         ):
             opener.return_value.open.side_effect = err
