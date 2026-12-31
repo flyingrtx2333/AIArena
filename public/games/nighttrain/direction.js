@@ -112,7 +112,7 @@ export function company(scene, gun, pane) {
   const rival = createArm(scene,false)
   const left = createArm(scene,false,true)
   const playerShoulder = v(.718,.376,2.185)
-  return function pose(seconds, event, t, holder, bell, ring, look, camera) {
+  function pose(seconds, event, t, holder, bell, ring, look, camera) {
     const shot = handleGun(gun,player.grip,event,t,holder)
     const byRival = event?.actor === 1
     const moving = shot?.raise || 0
@@ -148,6 +148,7 @@ export function company(scene, gun, pane) {
     if (ring && byRival) tap(left,shoulders[1],1)
     else left.place(shoulders[1],spare,spareAngle,0)
   }
+  return {pose, hands:[player.hand,rival.hand,left.hand]}
 }
 
 // Dolly, focus point, vertical field of view. All views use the same world camera.
@@ -165,8 +166,8 @@ const shots = {
   reload:  [[-.052,1.197,1.014], [-.428,.079,0], 38]
 }
 export function direct(camera, seconds, event, t, pointer, compact) {
-  const [origin, focus, fov] = shots.seat
-  const eye = v(...origin), at = v(...focus)
+  const [origin, target, fov] = shots.seat
+  const eye = v(...origin), at = v(...target)
   let lens = fov, roll = 0
   function push(name, amount) {
     const [pos,target,zoom] = shots[name]
@@ -222,6 +223,14 @@ export function direct(camera, seconds, event, t, pointer, compact) {
   camera.updateProjectionMatrix()
   camera.updateMatrixWorld()
   const close = event ? pulse(t,.01,.21,.72,.97) : 0
-  const distance = camera.position.distanceTo(at)
-  return {focus:distance, aperture:.00165 + (event?.round ? .0019 : .0046)*close}
+  // Briefly pick up the front sight as the conductor raises the pistol.
+  // The lens settles back on the mask as the shot resolves.
+  const rack = event?.round && event.actor === 1 && event.target === 0
+    ? pulse(t,.315,.445,.493,.62) : 0
+  const focus = lerp(camera.position.distanceTo(at),.97,rack)
+  // The glass has no depth write so that the apparition can be seen through it.
+  // Stop down for the frost at the edge of the inspection frame.
+  const glass = event?.action === 'peek' && !event.actor
+  const aperture = glass ? .0008 : event?.round ? .0033 : .00625
+  return {focus, aperture:lerp(.00165,aperture,close)-.0011*rack}
 }

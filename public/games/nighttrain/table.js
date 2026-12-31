@@ -1,5 +1,5 @@
 import * as T from '/three.module.min.js'
-import { createPistol } from './pistol.js'
+import { createPistol, MUZZLE_X } from './pistol.js'
 import { createCarriage } from './carriage.js'
 import { company, direct, FIRE, SHOT_MS } from './direction.js'
 import { createLens } from './lens.js'
@@ -27,6 +27,11 @@ function carriageLight(renderer) {
     [0, 1, 3, 8, .35, 3, 2.7, 2.4],
     [0, 1, -4, 1, 5, 3, 1.8, 1.1],
     [0, 2.1, -3, 8, .13, 6, 4.2, 2.5],
+    // Window mullions and lamp filament reflected as narrow ribbons.
+    [-2.27, 1.85, -.92, .19, 2.12, 4, 8, 15],
+    [-2.25, 1.85, -.52, .08, 2.12, 3, 5, 9],
+    [1.96, 1.24, -.42, .22, .86, 17, 8, 2.4],
+    [.26, 2.8, 1.94, 5.1, .095, 6, 5.4, 4.8],
   ]
   for (const [x, y, z, w, h, r, g, b] of panels) {
     const material = new T.MeshBasicMaterial({ color: new T.Color(r, g, b), side: T.DoubleSide })
@@ -99,8 +104,10 @@ function lighting(scene, gl) {
   scene.environmentIntensity = .36
   const lamp = new T.PointLight(0xffc384,1.4)
   lamp.position.set(.95,.59,-.55)
-  const moon = new T.PointLight(0x86baff,1.12)
-  moon.position.set(-1,.99,-.81)
+  const moon = new T.PointLight(0x93c0ff,1.12)
+  moon.position.set(-1.06,1.05,-.68)
+  const rim = new T.DirectionalLight(0x83bdff,.62)
+  rim.position.set(-2.05,.82,-2.18)
   const key = new T.DirectionalLight(0xffdfb9,1.08)
   key.position.set(1.82,2.6,.46)
   key.target.position.set(0,.49,-.45)
@@ -114,7 +121,7 @@ function lighting(scene, gl) {
   gl.shadowMap.enabled = true
   gl.shadowMap.type = T.PCFShadowMap
   const flash = new T.PointLight(0xffbf78,0,2.7)
-  scene.add(lamp,moon,key,key.target,flash,new T.HemisphereLight(0xc9ddff,0x905040,.23))
+  scene.add(lamp,moon,rim,key,key.target,flash,new T.HemisphereLight(0xc9ddff,0x905040,.24))
   return {lamp,moon,flash}
 }
 
@@ -175,15 +182,44 @@ function powder(scene) {
     cloud.visible = warmup || (event?.round === 'live' && dt >= 0 && dt < .7)
     if (!cloud.visible) return
     if (warmup || dt === 0) {
-      gun.localToWorld(cloud.position.set(-.643,0,0))
+      gun.localToWorld(cloud.position.set(MUZZLE_X,0,0))
       jet.value.set(-1,0,0).applyQuaternion(gun.quaternion)
     }
     age.value = Math.max(0,dt)
   }
 }
 
-function details(scene,gun,flash,bell,tray) {
+function lamplight(scene,map) {
+  // Lint drifts through a small volume around the reading lamp. It catches
+  // the light as it rises through the shade, then disappears into shadow.
+  const count = 88
+  const points = new T.BufferGeometry()
+  const pos = new T.BufferAttribute(new Float32Array(count*3),3)
+  const color = new T.BufferAttribute(new Float32Array(count*3),3)
+  points.setAttribute('position',pos)
+  points.setAttribute('color',color)
+  const dust = new T.Points(points,new T.PointsMaterial({
+    map, size:.009, vertexColors:true, transparent:true, depthWrite:false,
+    blending:T.AdditiveBlending
+  }))
+  dust.frustumCulled = false
+  scene.add(dust)
+  return seconds => {
+    for (let i=0;i<count;i++) {
+      const a = 2.4*i+seconds*.18
+      const radius = .21+.36*(i*.3247%1)
+      const h = (i*.75488+seconds*(.045+.024*Math.cos(i)))%1
+      const power = .46*Math.sin(h*Math.PI)**2*(1.2-radius)*(.58+.42*Math.sin(3*a+i))
+      pos.setXYZ(i,.97+radius*Math.cos(a),.22+1.02*h,-.55+radius*Math.sin(a))
+      color.setXYZ(i,power,power*.62,power*.25)
+    }
+    pos.needsUpdate = color.needsUpdate = true
+  }
+}
+
+function details(scene,gun,flash,bell,tray,hands) {
   const map = halo()
+  const dust = lamplight(scene,map)
   function shade(size, depth, opacity, parent) {
     const mat = new T.MeshBasicMaterial({map,transparent:true,depthWrite:false,opacity,color:0x110308})
     const shadow = new T.Mesh(new T.PlaneGeometry(size,depth),mat)
@@ -195,6 +231,8 @@ function details(scene,gun,flash,bell,tray) {
   shade(.47,.45,.94,bell)
   shade(.685,.275,.94,tray)
   const gunShade = shade(1.48,.334,.81,scene)
+  const shadows = hands.map(()=>shade(.62,.36,.7,scene))
+  const pivot = vector(0,0,0), center = vector(0,0,0)
   const smoke = powder(scene)
   const sprite = new T.Sprite(new T.SpriteMaterial({
     map, color:0xffc46f, transparent:true, blending:T.AdditiveBlending, depthWrite:false,
@@ -202,13 +240,22 @@ function details(scene,gun,flash,bell,tray) {
   scene.add(sprite)
   // Prime both transparent shaders on the first frame at zero opacity.
   let warmup = true
-  return (ev,t) => {
+  return (ev,t,seconds) => {
+    dust(seconds)
+    hands.forEach((hand,i)=>{
+      const shadow = shadows[i]
+      hand.getWorldPosition(pivot)
+      hand.localToWorld(center.set(-.202,.02,-.01))
+      shadow.position.set(center.x,.007,center.z)
+      shadow.rotation.set(-Math.PI/2, Math.atan2(pivot.z-center.z,center.x-pivot.x),0,'YXZ')
+      shadow.material.opacity = .78*(1-smoothstep(center.y,.088,.27))
+    })
     smoke(ev,t,gun,warmup)
     const hot = ev?.round === 'live' && t >= FIRE ? Math.max(0,1-(t-FIRE)*19)**2 : 0
     sprite.visible = warmup || hot > 0
     flash.intensity = 4.4*hot
     if (sprite.visible) {
-      flash.position.set(-.643,0,0)
+      flash.position.set(MUZZLE_X-.025,0,0)
       gun.localToWorld(flash.position)
       sprite.position.copy(flash.position)
       sprite.scale.setScalar(.22 + .42*hot)
@@ -237,14 +284,14 @@ export function createTable(canvas) {
   const cabin = createCarriage(scene)
   const gun = createPistol()
   scene.add(gun)
-  const pose = company(scene,gun,cabin.windowPane)
+  const {pose,hands} = company(scene,gun,cabin.windowPane)
   const brass = metal(0xd59346,.23)
   const {bell,cap} = deskBell(scene,brass)
   const {tray,load} = counter(scene,brass)
   bell.position.set(.834,.002,.034)
   tray.position.set(-.876,.002,.022)
   tray.rotation.y = .14
-  const accents = details(scene,gun,flash,bell,tray)
+  const accents = details(scene,gun,flash,bell,tray,hands)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const pointer = new T.Vector2()
   const offset = new T.Vector2()
@@ -269,9 +316,12 @@ export function createTable(canvas) {
     const optics = direct(camera,seconds,ev,t,look,compact)
     pose(seconds,ev,t,holder,button,ring,look.x,camera)
     lamp.intensity = 1.38 + .029*Math.sin(4.9*seconds)
-    moon.intensity = 1.08 + .14*Math.cos(1.4*seconds)
+    // A signal passes the window, sweeping a reflection along the barrel.
+    const pass = (seconds+1.5)%8.6-4.3
+    moon.position.z = -.68+.59*Math.tanh(2.6*pass)*Math.exp(-pass*pass)
+    moon.intensity = 1.28+.12*Math.cos(1.4*seconds)+1.12*Math.exp(-7*pass*pass)
     cabin.update(seconds)
-    accents(ev,t)
+    accents(ev,t,seconds)
     if (lens) lens.draw(scene,seconds,optics.focus,optics.aperture)
     else gl.render(scene,camera)
   }
@@ -311,7 +361,8 @@ export function createTable(canvas) {
     if (!width || !height || lost) return
     camera.aspect = width/height
     compact = height < 570 && width > height
-    const ratio = Math.min(devicePixelRatio,2,2000/width,1450/height)
+    const pixelBudget = matchMedia('(pointer: coarse)').matches ? 1320000 : 2350000
+    const ratio = Math.min(devicePixelRatio,2,2000/width,1450/height,Math.sqrt(pixelBudget/(width*height)))
     gl.setSize(Math.round(width*ratio),Math.round(height*ratio),false)
     lens?.resize(canvas.width,canvas.height)
     draw(performance.now())

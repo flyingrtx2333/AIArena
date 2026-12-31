@@ -17,15 +17,19 @@ function cloth(pattern) {
     const i=(y*n+x)*4, u=(x/n)*tau, w=(y/n)*tau
     seed=(1664525*seed+1013904223)>>>0
     let shade=.86+.18*(seed/4294967296-.5)+.055*cos((x+y)*PI*.5)*cos((x-y)*PI)
+    data[i+3]=255
     if (pattern==='velvet') {
-      shade += .12*sin(4*u+3*sin(2*w))*cos(3*w)+.26*sin(14*u+5*sin(9*w))*cos(24*w)
+      // Brushed areas reflect a narrower band of light across the pile.
+      // Store the sheen roughness in alpha alongside the diffused cloth color.
+      const nap=sin(3*u+2*sin(2*w))*cos(3*w+.6*cos(u))
+      shade += .094*nap+.135*sin(14*u+5*sin(9*w))*cos(24*w)
+      data[i+3]=218-33*nap
     } else {
       const a = u+.54*sin(2*w), b = w+.28*sin(2*u)
       const petal = sin(a+b)*cos(a-b)+.4*cos(3*w)*cos(3*u)
       shade += .09*cos(11*petal)+.05*sin(27*petal)
     }
     data[i]=data[i+1]=data[i+2]=Math.min(255,Math.round(255*shade))
-    data[i+3]=255
   }
   const tex = new T.DataTexture(data,n,n)
   tex.wrapS = tex.wrapT = T.RepeatWrapping
@@ -41,8 +45,8 @@ function cloth(pattern) {
 export function velvetMaterial() {
   const pile=cloth('velvet')
   return new T.MeshPhysicalMaterial({
-    color:0x4c0615, map:pile, roughness:.77, sheen:.72, sheenColor:0x9c334a,
-    sheenRoughness:.48, bumpMap:pile, bumpScale:.0034, side:T.DoubleSide,
+    color:0x56091a, map:pile, roughness:.79, sheen:.78, sheenColor:0xac4052,
+    sheenRoughness:.61, sheenRoughnessMap:pile, bumpMap:pile, bumpScale:.0021, side:T.DoubleSide,
   })
 }
 
@@ -96,6 +100,7 @@ function sculpt(parent) {
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
     g.computeVertexNormals()
     add(mat,g)
+    return g
   }
   function piping(mat,r,points,n=points.length*2,edges=5) {
     const path = new T.CatmullRomCurve3(points)
@@ -124,6 +129,11 @@ function profile(rows,y) {
 
 function tailor({grid,oval,piping,add}, palette) {
   const {gold,black,velvet,ruby,damask}=palette
+  const satin=velvet.clone()
+  satin.color.setHex(0x430919)
+  satin.roughness=.52
+  satin.sheenRoughness=.48
+  satin.bumpScale=.00085
   const cord=standard(0x802433,.65)
   const seam=standard(0x310b17,.8)
   const braid=standard(0xe1a84c,.43,.55)
@@ -184,7 +194,7 @@ function tailor({grid,oval,piping,add}, palette) {
       const notch=.032*fold(y-.622,.046)*r*r
       return v(x,y+notch,jacket(x,y)+.045+.024*sin(PI*r)-.024*r)
     }
-    grid(velvet,18,58,(u,w)=>panel(w,u),.23,.95)
+    grid(satin,18,58,(u,w)=>panel(w,u),.23,.95)
     for (const r of [0,.98]) {
       const p=sample(63,t=>panel(t,r))
       piping(cord,.0038,p,65)
@@ -195,7 +205,7 @@ function tailor({grid,oval,piping,add}, palette) {
       const x=s*lerp(.132-.025*w,.317-.194*w,u),y=.644+.155*w+.061*(1-u)*(1-w)
       return v(x,y,jacket(x,y)+.064+.018*sin(u*PI)-.042*w)
     }
-    grid(velvet,14,26,collar,.34,.29)
+    grid(satin,14,26,collar,.34,.29)
     piping(cord,.003,sample(22,t=>collar(1,t)))
     piping(cord,.003,sample(20,t=>collar(t,0)))
     function facing(t,r) {
@@ -209,7 +219,7 @@ function tailor({grid,oval,piping,add}, palette) {
     // Embroidered acanthus. Sample on the rolled lapel to keep the stems attached.
     const stem=pts=>{
       const path=new T.CatmullRomCurve3(pts.map(([u,w])=>v(u,w,0)))
-      piping(braid,.0018,sample(18,t=>{
+      piping(braid,.0021,sample(18,t=>{
         const q=path.getPoint(t)
         return panel(q.y,q.x).add(v(0,0,.0018))
       }),22,4)

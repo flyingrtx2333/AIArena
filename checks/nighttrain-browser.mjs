@@ -64,7 +64,7 @@ async function checkDirection(page) {
     const T = await import('/three.module.min.js')
     const { direct, handleGun, FIRE } = await import('/games/nighttrain/direction.js')
     const { createGlove } = await import('/games/nighttrain/glove.js')
-    const { createPistol } = await import('/games/nighttrain/pistol.js')
+    const { createPistol, MUZZLE_X } = await import('/games/nighttrain/pistol.js')
     const gun = createPistol(), {wrist} = createGlove()
     const pointer = new T.Vector2()
     for (const actor of [0,1]) for (const target of [0,1]) {
@@ -79,8 +79,13 @@ async function checkDirection(page) {
           const camera = new T.PerspectiveCamera(51,aspect,.045,14)
           direct(camera,0,null,0,pointer,false)
           const origin = camera.position.clone()
-          direct(camera,0,ev,t,pointer,false)
-          const muzzle = gun.localToWorld(new T.Vector3(-.643,0,0)).project(camera)
+          const lens = direct(camera,0,ev,t,pointer,false)
+          if (actor === 1 && target === 0) {
+            const after = direct(camera,0,ev,.64,pointer,false)
+            if (!(lens.focus < 1.2 && after.focus > 1.8)) throw Error('focus did not return to mask')
+            direct(camera,0,ev,t,pointer,false)
+          }
+          const muzzle = gun.localToWorld(new T.Vector3(MUZZLE_X,0,0)).project(camera)
           if (!(origin.distanceTo(camera.position)>.2 && Math.max(...muzzle.toArray().map(Math.abs))<1)) {
             throw Error('framing '+[actor,target,aspect,...muzzle.toArray()].join(' '))
           }

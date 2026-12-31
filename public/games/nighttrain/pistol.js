@@ -1,22 +1,78 @@
 import * as T from '/three.module.min.js'
 
+export const MUZZLE_X = -.55
+
 const tau = Math.PI * 2
 const V = (x,y,z=0) => new T.Vector3(x,y,z)
-const steel = 0x464251, blue = 0x292735, gold = 0xffcc75, bronze = 0xb96f2d
+const steel = 0x48536b, blue = 0x2b344b, gold = 0xffcd77, bronze = 0xb96f2d
 const ebony = 0x180d14, enamel = 0x761a20, ivory = 0xffe8c5
 
+// Bake fine striations into mipmapped textures: the grain follows the metal
+// through a roll of the wrist and filters out on the far side of the table.
+const surfaces = new Map()
+function surface(handle) {
+  if (surfaces.has(handle)) return surfaces.get(handle)
+  const n = 256, albedo = new Uint8ClampedArray(n*n*4), relief = new Uint8ClampedArray(n*n*4)
+  let seed = 9497
+  const noise = () => ((seed = (1664525*seed+1013904223)>>>0)/4294967296)-.5
+  const {sin,cos,pow} = Math
+  for (let y=0;y<n;y++) {
+    const stripe = noise(), phase = noise()*tau, v = y*tau/n
+    for (let x=0;x<n;x++) {
+      const i = (y*n+x)*4, u = x*tau/n
+      const speck = noise()
+      if (handle) {
+        const flow = v+.29*sin(2*u+sin(v))+.09*sin(6*u+3*v)
+        const veins = pow(.5+.5*cos(18*flow+1.6*sin(4*flow)),9)
+        const tooth = cos(44*flow+sin(7*u))*cos(23*u-41*v)
+        const stain = .26+.12*sin(4*flow)+.42*veins+.09*tooth+.08*speck
+        albedo.set([255-17*stain,255-54*stain,255-88*stain,255],i)
+        relief.set([125+29*veins+14*tooth+18*speck,183+54*stain+19*speck,0,255],i)
+      } else {
+        const brush = stripe*(.68+.32*cos(3*u+phase))+.19*speck
+        const scuff = pow(.5+.5*sin(9*u+75*v+sin(2*v)),30)*pow(.5+.5*cos(3*u-4*v),5)
+        const polish = cos(2*u+sin(4*v))*sin(6*v+sin(3*u))
+        const tone = 219+40*brush+14*polish+38*scuff
+        albedo.set([tone,tone,tone,255],i)
+        relief.set([128+77*brush-64*scuff,195+63*brush-26*polish+58*scuff,0,255],i)
+      }
+    }
+  }
+  function texture(data) {
+    const map = new T.DataTexture(new Uint8Array(data.buffer),n,n)
+    map.wrapS = map.wrapT = T.RepeatWrapping
+    map.generateMipmaps = true
+    map.minFilter = T.LinearMipmapLinearFilter
+    map.magFilter = T.LinearFilter
+    map.anisotropy = 4
+    map.needsUpdate = true
+    return map
+  }
+  // Three samples bump from R and roughness from G.
+  const map = texture(albedo), bumpMap = texture(relief)
+  const maps = {map,bumpMap,roughnessMap:bumpMap}
+  surfaces.set(handle,maps)
+  return maps
+}
+
 // Batch the relief, inlays and plates by finish, including their individual patinas.
-function finish(parent, metalness, roughness) {
-  const position = [], normal = [], color = [], index = []
+function finish(parent, material, handle=false) {
+  const position = [], normal = [], color = [], uv = [], index = []
   function add(g, tint, variation) {
     const a = g.attributes, base = position.length / 3
     const c = new T.Color(tint)
     for (let i = 0; i < a.position.count; i++) {
       const x = a.position.getX(i), y = a.position.getY(i), z = a.position.getZ(i)
+      const nx = a.normal.getX(i), ny = a.normal.getY(i), nz = a.normal.getZ(i)
       const v = variation ? variation(x,y,z,i) : 1
       position.push(x * .001, y * .001, z * .001)
-      normal.push(a.normal.getX(i), a.normal.getY(i), a.normal.getZ(i))
-      color.push(c.r * v,c.g * v,c.b * v)
+      normal.push(nx,ny,nz)
+      if (handle) uv.push((x-.48*y-.12*z)/284,(.56*x+y+.55*z)/126)
+      else uv.push((x-.07*z)/184,(y+.44*z)/86)
+      // Worn bluing exposes a thin silver edge on bevels and the muzzle lip.
+      const wear = (tint===steel || tint===blue) ?
+        .13*(Math.abs(nx)+Math.abs(ny)+Math.abs(nz)-1)+.105*Math.max(0,-nx) : 0
+      color.push((c.r+wear)*v,(c.g+wear)*v,(c.b+wear)*v)
     }
     for (let i = 0; i < (g.index?.count ?? a.position.count); i++) index.push(base + (g.index ? g.index.getX(i) : i))
     g.dispose()
@@ -26,11 +82,25 @@ function finish(parent, metalness, roughness) {
     g.setAttribute('position',new T.Float32BufferAttribute(position,3))
     g.setAttribute('normal',new T.Float32BufferAttribute(normal,3))
     g.setAttribute('color',new T.Float32BufferAttribute(color,3))
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
     g.setIndex(index)
-    const mesh = new T.Mesh(g,new T.MeshStandardMaterial({vertexColors:true,metalness,roughness}))
+    const mesh = new T.Mesh(g,material)
     mesh.castShadow = mesh.receiveShadow = true
     parent.add(mesh)
   }
+  return add
+}
+
+function metalwork(parent) {
+  const base = finish(parent,new T.MeshPhysicalMaterial({
+    ...surface(false), vertexColors:true, metalness:.87, roughness:.34,
+    anisotropy:.42, bumpScale:.00027,
+  }))
+  const gilt = finish(parent,new T.MeshStandardMaterial({
+    ...surface(false), vertexColors:true, metalness:.91, roughness:.255, bumpScale:.00011,
+  }))
+  const add = (g,tint,variation) => (tint===gold || tint===bronze ? gilt : base)(g,tint,variation)
+  add.build = () => { base.build(); gilt.build() }
   return add
 }
 
@@ -194,10 +264,7 @@ function grip(metal,wood) {
     const h = (width+pad)*Math.sin(a)
     return center.add(V(-d.y*h,d.x*h,(depth+pad)*Math.cos(a)))
   }
-  skin(wood,ivory,at,60,56,(x,y,z)=>{
-    const v = x*.57+y*.79+Math.sin(.11*x+.018*z)*2
-    return .94+.045*Math.sin(v)+.024*Math.sin(v*.42)+.02*Math.sin(3.2*v)
-  })
+  skin(wood,ivory,at,60,56)
   for (const [t,h,tint] of [[0,2,bronze],[.017,2,gold],[.04,1,bronze],[.915,1.7,bronze],[.935,2,gold],[.964,1,ebony],[.977,2,gold]]) {
     skin(metal,tint,(u,a)=>at(t+u*.024,a,h*Math.sin(Math.PI*u)+.15),4,44)
   }
@@ -232,7 +299,11 @@ function grip(metal,wood) {
 
 export function createPistol() {
   const pistol = new T.Group()
-  const metal = finish(pistol,.79,.24), wood = finish(pistol,.08,.32)
+  const metal = metalwork(pistol)
+  const wood = finish(pistol,new T.MeshPhysicalMaterial({
+    ...surface(true), vertexColors:true, metalness:.035, roughness:.415,
+    clearcoat:.37, clearcoatRoughness:.235, bumpScale:.00016,
+  }),true)
   barrel(metal)
   body(metal,wood)
   grip(metal,wood)
@@ -240,7 +311,7 @@ export function createPistol() {
   wood.build()
   const hammer = new T.Group()
   hammer.position.set(.094,.033,0)
-  const detail = finish(hammer,.75,.22)
+  const detail = metalwork(hammer)
   plate(detail,steel,outline([
     [-18,-8],[-23,17,-2,25,19,26],[34,28,41,40,46,51],
     [54,58,62,49,57,41],[53,29,29,17,12,11],[5,5,4,0,2,-8]

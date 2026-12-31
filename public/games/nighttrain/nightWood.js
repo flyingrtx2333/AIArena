@@ -128,22 +128,87 @@ function landscape() {
   return map
 }
 
+// Pack the frost, bead silhouettes and menisci into a single mipmapped pane.
+// Thin ice needles stay anchored to the sash even as the train moves.
+function condensation() {
+  const canvas = document.createElement('canvas')
+  const size = canvas.width = canvas.height = 1024
+  const c = canvas.getContext('2d')
+  c.fillStyle = '#000'
+  c.fillRect(0,0,size,size)
+  c.globalCompositeOperation = 'lighter'
+  const random = randomStream(3812)
+  function fern(x,y,a,length,depth) {
+    const steps = depth ? 7 : 1
+    const bend = (random()-.5)*.85 / steps
+    for (let k=0; k<steps; k++) {
+      const dx = Math.cos(a)*length/steps, dy = Math.sin(a)*length/steps
+      c.moveTo(x,y)
+      x += dx
+      y += dy
+      c.lineTo(x,y)
+      if (depth && k<steps-1) {
+        for (const side of [-1,1]) {
+          const branch = length * (1-k/steps) * (.21+.33*random())
+          if (branch>1) fern(x,y,a+side*(.56+random()*.29),branch,depth-1)
+        }
+      }
+      a += bend
+    }
+  }
+  for (let i=0;i<138;i++) {
+    const u = random(), side = i%4
+    // The upper rail is below the small transom. Give the bottom corners
+    // longer, overlapping branches where meltwater collects.
+    const x = side<2 ? (side ? .935 : .067) : u
+    const y = side<2 ? u : (side===2 ? .187 : .986)
+    const length = (20+85*random()**2) * (.62+Math.abs(x-.5)+.25*y)
+    c.beginPath()
+    fern(x*size,y*size,[0,Math.PI,Math.PI/2,-Math.PI/2][side]+random()-0.5,length,2)
+    c.lineWidth = .7+random()*.65
+    c.strokeStyle = 'rgba(255,0,0,'+(.22+random()*.6)+')'
+    c.stroke()
+  }
+  for (let i=0;i<700;i++) {
+    const x=random(), y=random()
+    if (Math.abs(x-.49)<.30 && y>.13 && y<.80) continue
+    const radius = .65+3*random()**5
+    c.beginPath()
+    c.ellipse(x*size,y*size,radius,radius*(1+.47*random()),0,0,Math.PI*2)
+    c.fillStyle = '#00bd00'
+    c.fill()
+    c.beginPath()
+    c.arc(x*size,y*size,radius*.76,3.55,4.86)
+    c.lineWidth = .64+radius*.21
+    c.strokeStyle = '#0000f0'
+    c.stroke()
+  }
+  const map = new T.CanvasTexture(canvas)
+  map.anisotropy = 2
+  return map
+}
+
 export function winterWindow(width, height) {
   const material = new T.ShaderMaterial({
-    uniforms: { seconds: { value: 0 }, forest: { value: landscape() } },
+    uniforms: { seconds: { value: 0 }, forest: { value: landscape() }, glass: { value: condensation() } },
     vertexShader: `
-      varying vec2 pane, eye;
+      varying vec2 pane, eye, lamp;
       void main() {
         pane = uv;
-        vec3 d = cameraPosition - modelMatrix[3].xyz;
-        eye = vec2(dot(d, modelMatrix[0].xyz), d.y) / max(.3, dot(d, modelMatrix[2].xyz));
+        // Intersect the viewing ray with the reflected lamp in pane space.
+        mat3 worldToPane = transpose(mat3(modelMatrix));
+        vec3 d = worldToPane * (cameraPosition - modelMatrix[3].xyz);
+        vec3 shade = worldToPane * (vec3(.986,.552,-.57) - modelMatrix[3].xyz);
+        float travel = shade.z / max(.3,d.z);
+        lamp = position.xy + (position.xy - d.xy)*travel - shade.xy;
+        eye = d.xy / max(.3,d.z);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
       }
     `,
     fragmentShader: `
       uniform float seconds;
-      uniform sampler2D forest;
-      varying vec2 pane, eye;
+      uniform sampler2D forest, glass;
+      varying vec2 pane, eye, lamp;
       float hash(vec2 p) {
         vec3 q = fract(vec3(p.xyx) * vec3(.1031,.1030,.0973));
         q += dot(q, q.yzx + 33.33);
@@ -167,7 +232,7 @@ export function winterWindow(width, height) {
       void main() {
         vec2 parallax = clamp(eye - vec2(-.376,.063),vec2(-.63),vec2(.63));
         vec2 p = pane - parallax*.29;
-        float grain = hash(floor(pane*1100.));
+        vec3 surface = texture2D(glass,pane).rgb;
         float mist = cloud(p*vec2(5.,9.))*.65 + cloud(p*vec2(18.,41.))*.35;
         vec2 moon = (p-vec2(.497,.752))*vec2(.94,1.);
         float d = length(moon), halo = exp(-10.*d);
@@ -189,11 +254,18 @@ export function winterWindow(width, height) {
         c += blue*.023*mist + vec3(.032,.019,.012)*smoothstep(.68,.98,pane.x);
         float flakes = snow(p,93.,7.)*.5 + snow(pane,44.,10.)*.68 + snow(pane,21.,11.)*.24;
         c += vec3(.48,.71,1.) * flakes*(.6+halo);
-        vec2 edge = min(pane,1.-pane);
-        float border = min(edge.x,edge.y*.68);
-        float ice = 1.-smoothstep(.006,.045,(border-.005)*(.35+cloud(pane*49.)+grain));
-        c += blue*ice*(.07 + grain*grain*.44);
-        c += (grain-.5)*.014;
+        float veil = cloud(pane*36.);
+        float edge = min(min(pane.x-.062,.935-pane.x),min(abs(.836-pane.y),1.-pane.y));
+        float frost = 1.-smoothstep(.003,.095,edge*(.53+veil));
+        c += blue*(.22*surface.r+frost*(.016+veil*.039));
+        vec2 q = lamp + .012*(veil-.5);
+        vec3 amber = vec3(1.,.43,.14);
+        float dome = length(vec2(q.x,max(q.y,0.)*1.35));
+        float glow = (1.-smoothstep(.195,.282,dome))*smoothstep(-.167,-.09,q.y);
+        float reflection = glow*(.031+.009*cos(q.x*47.))+.023*exp(-12.*dot(q,q));
+        c += amber * reflection;
+        c *= 1.-.48*surface.g;
+        c += surface.b*(blue*.25+amber*reflection*8.);
         gl_FragColor=vec4(c,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

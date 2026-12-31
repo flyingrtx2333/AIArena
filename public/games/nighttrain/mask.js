@@ -5,12 +5,54 @@ const { lerp,smoothstep }=T.MathUtils
 const v=(x,y,z)=>new T.Vector3(x,y,z)
 const sample=(n,f)=>Array.from({length:n+1},(_,i)=>f(i/n))
 
+// Fired porcelain crazes below a smooth coat. Bake the hairlines once so a
+// distant face resolves to ivory instead of sparkling as the train sways.
+function underglaze() {
+  const n=512, cells=15, stride=cells+4
+  const pixels=new Uint8Array(n*n*4)
+  let seed=7103
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
+  const sites=Float32Array.from({length:stride*stride*2},()=>.07+.86*random())
+  for (let y=0;y<n;y++) for (let x=0;x<n;x++) {
+    const u=x*cells/n, w=y*cells/n
+    const a=u+.097*sin(3*w+u)+.024*cos(12*w-7*u)
+    const b=w+.113*cos(2*u-w)+.02*sin(11*u+8*w)
+    const ix=Math.floor(a), iy=Math.floor(b)
+    let first=9, second=9
+    for (let j=iy-1;j<=iy+1;j++) for (let i=ix-1;i<=ix+1;i++) {
+      const k=((j+2)*stride+i+2)*2
+      const dx=i+sites[k]-a, dy=j+sites[k+1]-b
+      const d=dx*dx+dy*dy
+      if (d<first) { second=first; first=d }
+      else if (d<second) second=d
+    }
+    const line=1-smoothstep(sqrt(second)-sqrt(first),.005,.065)
+    const stain=line*(.6+.26*sin(u+2*w)+.14*cos(5*u-3*w))
+    const tone=249+3*cos(2*a+b)*sin(3*b-a)+3*(random()-.5)
+    const p=(y*n+x)*4
+    pixels[p]=tone-49*stain
+    pixels[p+1]=tone-74*stain
+    pixels[p+2]=tone-89*stain
+    pixels[p+3]=255
+  }
+  const map=new T.DataTexture(pixels,n,n)
+  map.generateMipmaps=true
+  map.minFilter=T.LinearMipmapLinearFilter
+  map.magFilter=T.LinearFilter
+  map.needsUpdate=true
+  return map
+}
+
 // Separate upper and lower surfaces end at the sweeping cut edges of each eye.
 // q runs from the centreline to the temple. Relief and gold seams are laid out
 // in the same coordinates so that they follow the changing porcelain contour.
-export function porcelainMask({ grid,oval,piping },{ gold,black,standard,profile }) {
-  const glaze=standard(0xf3e5d0,.245)
-  const relief=standard(0xe9d1ab,.32)
+export function porcelainMask({ grid,oval,piping },{ black,standard,profile }) {
+  const glaze=new T.MeshPhysicalMaterial({
+    color:0xf8ecdc, map:underglaze(), roughness:.31, clearcoat:.48,
+    clearcoatRoughness:.155, side:T.DoubleSide,
+  })
+  const gold=standard(0xffbf57,.27,.76)
+  const relief=standard(0xead4ae,.29)
   const inlay=standard(0x151315,.62)
   const dark=new T.MeshBasicMaterial({color:0x070404,side:T.DoubleSide})
   oval(black,v(0,1.095,-.01),.19,.241,.186,32,24)
@@ -40,10 +82,13 @@ export function porcelainMask({ grid,oval,piping },{ gold,black,standard,profile
     return v(x,y,surface+sculpt+bump)
   }
   for (const lip of [1,-1]) {
-    grid(glaze,96,34,(u,w)=>{
+    const face=grid(glaze,96,34,(u,w)=>{
       const q=sin((u-.5)*PI)
       return mask(q,lip<0?lerp(.805,eye(q,lip),w):lerp(eye(q,lip),1.349,w))
     })
+    // Use the same vertical ceramic coordinates above and below the eye cuts.
+    const {uv,position}=face.attributes
+    for (let i=0;i<uv.count;i++) uv.setY(i,(position.getY(i)-.805)/.544)
   }
   for (const s of [-1,1]) {
     // Return the eye edges inwards to make a visible recess at oblique angles.
@@ -93,7 +138,7 @@ export function porcelainMask({ grid,oval,piping },{ gold,black,standard,profile
       }
     }
     line.push(mask(...coords.at(-1),.00095))
-    piping(gold,r,line,line.length)
+    piping(gold,1.1*r,line,line.length,7)
   }
   repair([[-.22,1.341],[-.09,1.308],[-.126,1.276],[-.048,1.245],[-.061,1.226],
     [.043,1.174],[.023,1.135],[.045,1.104],[.008,1.054],[0,.826]],.0033)
@@ -114,7 +159,7 @@ export function porcelainMask({ grid,oval,piping },{ gold,black,standard,profile
       const bend=.042*q*q-.019+back*-.051*(1-q*q)
       return v(s*x,y,z+bend*sin(PI*t))
     }
-    for (const side of [0,1]) grid(glaze,20,28,(u,w)=>shell(w,2*u-1,side))
+    for (const side of [0,1]) grid(glaze,20,28,(u,w)=>shell(w,2*u-1,side),.3,.82)
     function lining(t,q) {
       const u=.104+.889*t
       const p=shell(u,q*.91*pow(Math.max(0,sin(PI*t)),.39))

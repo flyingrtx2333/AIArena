@@ -140,5 +140,5 @@ export function createArm(scene, player, left = false) {
     cuff.quaternion.setFromUnitVectors(up,forearm)
     fit(shoulder,elbow,wrist)
   }
-  return {place, grip:glove.wrist}
+  return {place, grip:glove.wrist, hand}
 }
