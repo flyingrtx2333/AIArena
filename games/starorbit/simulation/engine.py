@@ -468,6 +468,11 @@ def resolve(snapshot, orders, offers=None, messages=None):
     diplomacy(s, orders, offers or {})
     if s.get("ruleset", 1) >= 25 and "age" in s:
         galaxy_age.ratify(s)
+        if s["ruleset"] >= 34:
+            from . import joint, statecraft
+
+            statecraft.attach_terms(s)
+            joint.resolve(s)
     moving = {}
     for c, seq in orders.items():
         for line in seq:

@@ -9,7 +9,7 @@ export function conversations(events, seat = '') {
       if (seat === e.c) groups.clear()
       continue
     }
-    if (!['mail', 'pact', 'offer', 'war'].includes(e.kind)) continue
+    if (!['mail', 'pact', 'offer', 'war', 'support'].includes(e.kind)) continue
     const d = e.to || e.other
     if (!e.c || d?.length !== 1 || d === e.c || (seat && seat !== d && seat !== e.c)) continue
     const pair = [e.c, d].sort()

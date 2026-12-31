@@ -13,6 +13,7 @@ from games.starorbit.simulation import (
     civilization,
     galaxy_age,
     incidents,
+    joint,
     technology,
 )
 from games.starorbit.simulation.engine import resolve, visible
@@ -360,6 +361,8 @@ def _send(s, c, d, body, events):
             return "" if words.startswith(value, m.end()) else value
 
         words = re.sub(r"(?<![A-Za-z])[A-ZΓΔΘΛΣΩ](?![A-Za-z])", reference, words)
+        if s["ruleset"] >= 34:
+            words = envoys.wording(s, c, d, words, names)
     if s["ruleset"] < 33:
         return letter(s, c, "信 " + d + " " + words[:70], events)
     a = s["nations"][c]["agent"]
@@ -548,6 +551,9 @@ def apply(s, c, text, cause, events):
         _send(s, c, a["mandate"][1], attached, events)
     if discussion:
         envoys.read(a, discussion[0])
+        if s["ruleset"] >= 34 and discussion[1].startswith("共防"):
+            rel = a["relations"].setdefault(discussion[0], {"trust": 0, "history": []})
+            rel["defenseTalk"] = s["turn"] + 1
     a.setdefault("vision", a["goal"])
     n["plan"] = a["goal"]
     a["diary"] = (
@@ -629,8 +635,11 @@ def execute(s, c, seq):
         seq.append(vote)
     ships = fleet(s, c)
     modern_fleet=s["ruleset"]>=30
-    if modern_fleet:admiralty.organize(s,c,ships)
-    groups = Counter(f["at"] for f in ships)
+    detached, gate = joint.duty(s, c) if s["ruleset"] >= 34 else (set(), 0)
+    fuel -= gate
+    mobile = [f for f in ships if f["id"] not in detached] if detached else ships
+    if modern_fleet:admiralty.organize(s,c,mobile)
+    groups = Counter(f["at"] for f in mobile)
     home = n["home"]
     story = incidents.pending(s, c)
     if (
@@ -766,7 +775,7 @@ def execute(s, c, seq):
             dest = target
             if i == target:
                 if s["ruleset"] >= 33 and any(
-                    f.get("tactic") != "防御" for f in ships if f["at"] == i
+                    f.get("tactic") != "防御" for f in mobile if f["at"] == i
                 ):
                     seq.append(f"守 {i} 防御")
                 continue
@@ -830,8 +839,8 @@ def execute(s, c, seq):
         if amount < 1:
             continue
         tactic = "侦察" if j in neutral else "集火" if amount >= 2 else "撤退"
-        if modern_fleet and a.get("fleet"):
-            order,amount=admiralty.dispatch(s,c,ships,i,j,amount,tactic)
+        if modern_fleet and (a.get("fleet") or detached):
+            order,amount=admiralty.dispatch(s,c,mobile,i,j,amount,tactic)
             if not order:continue
             seq.append(order)
         else:seq.append(f"进 {i} {j} {amount} {tactic}")
@@ -928,6 +937,8 @@ def prepare(before, replies, reasons):
             n["research"]["count"],
         ]
     galaxy_age.diplomacy(s, orders)
+    if s["ruleset"] >= 34:
+        joint.plan(s)
     events, s["events"] = s["events"], []
     for c, seq in orders.items():
         execute(s, c, seq)

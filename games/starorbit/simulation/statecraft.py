@@ -20,6 +20,26 @@ def queue_contract(age, goods, op):
         age.setdefault("longDeals", []).append(pair(*goods))
 
 
+def attach_terms(s):
+    """Bind display prices to the effective ledger, even for same-day acceptance."""
+    offers = s["age"]["treaties"]
+    for i, event in enumerate(s["events"]):
+        if event["kind"] != "mail" or len(event["to"]) != 1:
+            continue
+        c, d = event["c"], event["to"]
+        deal = s.get("contracts", {}).get(pair(c, d))
+        if deal:
+            label, term = "合约", deal.get("term", 3)
+        else:
+            deal = offers.get(c, {})
+            if deal.get("to") != d or not deal.get("goods"):
+                continue
+            label, term = "提案", 12 if deal["op"] == "长贸" else 3
+        goods = deal["goods"]
+        terms = f"{term}日{label} · 每日我付{goods[c]}，收{goods[d]}"
+        s["events"][i] = dict(event, terms=terms, text=event["text"] + " · " + terms)
+
+
 def replies(s, orders):
     """One reply alongside a different initiative. Only yesterday's exact offer can bind."""
     age = s["age"]

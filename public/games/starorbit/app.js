@@ -126,6 +126,7 @@ const names = {
   mail: '私信',
   broadcast: '公告',
   offer: '提案',
+  support: '联防',
   trade: '交割',
   cede: '割让',
   pact: '条约',
@@ -151,7 +152,7 @@ const names = {
   extra: '加时',
   end: '终局',
 }
-const diplomatic = ['relief', 'tribute', 'mail', 'broadcast', 'offer', 'trade', 'cede', 'pact', 'war', 'council']
+const diplomatic = ['relief', 'tribute', 'mail', 'broadcast', 'offer', 'trade', 'cede', 'pact', 'war', 'council', 'support']
 let status,
   mid,
   frames = [],
@@ -552,7 +553,13 @@ function displayEvent(e) {
   const t = e.text
   if (e.kind === 'mail' && e.body && e.to?.length === 1 && state().ruleset >= 33) {
     const roster = frames[e.turn ?? at]?.state.nations
-    return empireName(e.c, roster) + ' → ' + empireName(e.to, roster) + '　' + e.body
+    return empireName(e.c, roster) + ' → ' + empireName(e.to, roster) + '　' + e.body + (e.terms ? ' · ' + e.terms : '')
+  }
+  if (e.kind === 'support') {
+    const s = frames[e.turn ?? at].state
+    const who = empireName(e.c, s.nations) + (e.relation === '增援' ? ' 增援 ' + empireName(e.other, s.nations) : ' 撤回')
+    const fuel = e.energy ? ' · 消耗 ' + e.energy + ' 能' : ''
+    return who + ' · ' + e.units.length + ' 艘抵达 ' + s.stars[e.at].name + fuel
   }
   if (e.kind === 'invalid' && t.includes(' · ')) {
     const [command,...issues]=t.split(' · ')
@@ -1422,7 +1429,8 @@ function openProposals(s) {
   })
   if (!list.length) return ''
   return section('待回复') + list.map(([c, offer]) => {
-    const terms = offer.goods ? ' · 每日' + offer.goods[c] + '换' + offer.goods[offer.to] : ''
+    const terms = offer.goods ? ' · 每日' + offer.goods[c] + '换' + offer.goods[offer.to]
+      : offer.op === '盟' && s.ruleset >= 34 ? ' · 自动联防，每舰 5 能' : ''
     return row(empireName(c) + ' → ' + empireName(offer.to), (offerNames[offer.op] || offer.op) + terms + ' · 至第 ' + offer.until + ' 日', c)
   }).join('')
 }
@@ -1465,7 +1473,10 @@ function diplomaticChat(threads, overview) {
     <span>${country(pair[0], last)} · ${country(pair[1], last)}</span></div>`
   const right = fog || pair[1]
   const rows = messages.map(e => {
-    const link = `data-act="event" data-key="${e.turn}::${e.kind}"`
+    const link = `data-act="event" data-key="${e.turn}:${e.at ?? ''}:${e.kind}"`
+    if (e.kind === 'support') {
+      return `<button class="talk-outcome" ${link}>第 ${e.turn} 天 · ${esc(displayEvent(e))} ↗</button>`
+    }
     if (e.kind !== 'mail') {
       const offer = e.text.match(/ · (提议|拒绝)(互|通|密|和|盟|保护|附庸)$/)
       const text = offer ? offer[1] + offerNames[offer[2]] : e.text.split(' · ').slice(1).join(' · ')
@@ -1477,7 +1488,7 @@ function diplomaticChat(threads, overview) {
     const reply = e.replyTo ? ' · 回复第 ' + e.replyTo + ' 天' : ''
     return `<button class="talk-line ${e.c === right ? 'reply' : ''}" style="--c:${color(e.c)}" ${link}>
       <span>${country(e.c, e)}<time>第 ${e.turn} 天${reply}</time></span>
-      <span>${esc(e.body)}</span></button>`
+      <span>${esc(e.body)}${e.terms ? '<small class="talk-terms">' + esc(e.terms) + '</small>' : ''}</span></button>`
   })
   return title + '<div class="talk-log">' + rows.join('') + '</div>'
 }
@@ -1490,6 +1501,7 @@ function eventPanel(mail) {
   const filters = mail
     ? { '': '全部', mail: threads ? '会谈 ' + threads.length : '密谈', offer: '提案', trade: '交割', pact: '条约' }
     : { '': '全部', story: '战史', fronts: '战役', moments: '转折', battle: '战斗', move: '调动', claim: '领土', build: '建设', anomaly: '事件', invalid: '未执行' }
+  if (mail && events.some(e => e.kind === 'support')) filters.support = '联防'
   const tabs =
     '<div class="tabs">' +
     Object.entries(filters)
@@ -1502,6 +1514,13 @@ function eventPanel(mail) {
     if (!filter) html += diplomaticChat(threads, true)
   }
   if (mail) {
+    for (const [c, duty] of Object.entries(state().age?.wings || {})) {
+      const pair = [c, duty.ally]
+      if ((fog && !pair.includes(fog)) || (correspondents && !pair.every(k => correspondents.includes(k)))) continue
+      const count = state().ships.filter(f => f.of === c && duty.ids.includes(f.id) && f.at === duty.at).length
+      if (count) html += row(empireName(c) + ' 增援 ' + empireName(duty.ally),
+        state().stars[duty.at].name + ' · ' + count + ' 艘 · 至第 ' + (duty.until - 1) + ' 天', c)
+    }
     if (state().ruleset >= 24) html += reliefReport(state()) + openProposals(state())
     if (state().ruleset >= 32) html += warReport(state())
     if (state().ruleset >= 27) html += industryList(state())
@@ -1639,6 +1658,7 @@ function civilizationPanel(s, c) {
     (a.review ? row('任内变化', a.review, c) : '') +
     (a.rally ? row(a.rally.phase+' · '+s.stars[a.rally.at].name, '出发前 '+a.rally.ready+' / '+a.rally.need+' 艘',c) : '') +
     (a.relieve != null ? row('紧急增援',s.stars[a.relieve].name,c) : '') +
+    (a.front?.ally ? row('与' + empireName(a.front.ally) + '夹击', s.stars[a.front.star].name, c) : '') +
     (a.operation != null ? row('行动目标', s.stars[a.operation].name, c) : '') +
     row('新舰配装', [a.ship || '自动选型', a.weapon, a.plating].join(' · ')) +
     fold('决策履历 · ' + a.reviews + ' 次', diary + (relations ? section('外交记忆') + relations : '')) +
