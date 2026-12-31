@@ -9,6 +9,8 @@ export function dayKey(date) {
 
 export function normalizeCall(row) {
   const model = row.model || ''
+  const category = row.category ?? (row.debug ? 'debug' : row.match != null ? 'arena' : 'other')
+  const matchNumber = category === 'room' && row.match < 0 ? -row.match : row.match
   const pipe = model.indexOf('|')
   const provider = pipe < 0 ? model || '—' : model.slice(0, pipe)
   const created = row.created ? new Date(row.created * 1000) : null
@@ -41,15 +43,18 @@ export function normalizeCall(row) {
     noRate: row.failed ? 0 : cost.unpriced,
     day: created ? dayKey(created) : '',
     clock: created ? [created.getHours(), created.getMinutes(), created.getSeconds()].map(pad).join(':') : '',
-    matchKey: row.game + (row.match == null ? '' : ' #' + row.match),
+    category,
+    matchNumber,
+    matchKey: JSON.stringify([category, row.game, row.match]),
   }
 }
 
 export function filterCalls(calls, filters) {
-  const { game, provider, status, start, end, query, excludeDebug } = filters
+  const { category, game, provider, status, start, end, query = '', excludeDebug } = filters
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (!excludeDebug && !game && !provider && !status && !start && !end && !words.length) return calls.slice()
+  if (!category && !excludeDebug && !game && !provider && !status && !start && !end && !words.length) return calls.slice()
   return calls.filter((r) => {
+    if (category && category !== r.category) return false
     if (excludeDebug && r.debug) return false
     if ((game && game !== r.game) || (provider && provider !== r.provider)) return false
     if ((start && r.day < start) || (end && (!r.day || r.day > end))) return false
@@ -63,7 +68,7 @@ export function filterCalls(calls, filters) {
     )
       return false
     return words.every((w) =>
-      w.startsWith('#') ? r.match != null && '#' + r.match === w : r.model.toLowerCase().includes(w),
+      w.startsWith('#') ? r.match != null && ('#' + r.matchNumber).toLowerCase() === w : r.model.toLowerCase().includes(w),
     )
   })
 }
@@ -206,6 +211,8 @@ export function auditCsv(rows) {
     'reasoning',
     'total',
     'missing',
+    'category',
+    'matchNumber',
   ]
   const lines = [
     [

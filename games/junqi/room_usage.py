@@ -16,7 +16,8 @@ def scope(service, room, seat, phase, turn):
     key = room.get("matchTag")
     binding = _target.set((service, key, seat, phase, turn, room["id"]) if key else None)
     try:
-        yield
+        with usage_audit.room_scope(key):
+            yield
     finally:
         _target.reset(binding)
 

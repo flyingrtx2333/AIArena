@@ -1,6 +1,7 @@
 """Owner-only usage projection. Never load prompts, replies, credentials or error text."""
 
 import gzip
+import hashlib
 import io
 import json
 import logging
@@ -8,6 +9,9 @@ import secrets
 import sqlite3
 import threading
 import time
+
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from aiarena.matches.replay_cache import revision
 from aiarena.models import router_pricing
@@ -34,6 +38,7 @@ FIELDS = (
     "deleted",
     "billing",
     "debug",
+    "category",
 )
 PAGE_SIZE = 2000
 SNAPSHOT_PAGES = 12
@@ -82,7 +87,7 @@ def _has_table(db, table):
     ).fetchone()
 
 
-def batch(sources, cursor=""):
+def batch(sources, cursor="", replays=None):
     """Read one bounded keyset page. Each source is locked only during its own query."""
     names = list(sources)
     if "extra" not in sources and "starorbit" in sources:
@@ -114,8 +119,12 @@ def batch(sources, cursor=""):
                     context = "turn,'',coalesce(phase,'')"
                     table += " LEFT JOIN usage_debug USING(seq)"
                     debug += " OR usage_debug.seq IS NOT NULL"
+                match_key = "NULL"
+                if _has_table(db, "usage_room"):
+                    table += " LEFT JOIN usage_room USING(seq)"
+                    match_key = "match_key"
                 fields = _EXTRA.format(context=context)
-                stmt = f"SELECT {fields},{debug} FROM {table}{bound}"
+                stmt = f"SELECT {fields},{debug},{match_key} FROM {table}{bound}"
             elif name == "starorbit":
                 columns = {r[1] for r in db.execute("PRAGMA table_info(calls)")}
                 fields = _ORBIT.format(reasoning="reasoning_tokens" if "reasoning_tokens" in columns else "NULL")
@@ -135,17 +144,27 @@ def batch(sources, cursor=""):
             before = last[1]
         for row in records:
             # Only the extra ledger has debug markers. Append after billing to keep existing indexes stable.
-            debug = 0
+            debug, category = 0, "arena"
             if extra:
-                row, debug = row[:-1], row[-1]
+                row, debug, key = row[:-2], row[-2], row[-1]
+                # Before match keys were stored, these games only used the extra ledger for rooms.
+                if debug:
+                    category = "debug"
+                elif key or row[0] in ("junqi", "mafia", "tycoon", "sanguo", "mystery"):
+                    category = "room"
+                    if key:
+                        match = (replays or {}).get((row[0], key), "R" + key[:10].upper())
+                        row = (*row[:2], match, *row[3:])
+                else:
+                    category = "other"
             billing = router_pricing.project(row[6], row[12], amounts.get(row[1]))
-            rows.append((*row, billing, debug))
+            rows.append((*row, billing, debug, category))
         if before is not None:
             return {"fields": FIELDS, "rows": rows, "next": f"{name}:{before}"}
     return {"fields": FIELDS, "rows": rows, "next": None}
 
 
-def snapshot(sources, cursor=""):
+def snapshot(sources, cursor="", replays=None):
     """Compress one bounded response without holding all rows or raw JSON in memory."""
     def encode(value):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
@@ -155,7 +174,7 @@ def snapshot(sources, cursor=""):
         stream.write(b'{"fields":' + encode(FIELDS) + b',"rows":[')
         has_rows = False
         for _ in range(SNAPSHOT_PAGES):
-            page = batch(sources, cursor)
+            page = batch(sources, cursor, replays)
             if page["rows"]:
                 if has_rows:
                     stream.write(b",")
@@ -192,11 +211,13 @@ class SnapshotCache:
                 versions.append(revision(db))
         return tuple(versions), router_pricing.revision()
 
-    def read(self, cursor, validator=None):
+    def read(self, cursor, validator=None, replays=None):
         # The first page validates the whole report, including subsequent cursors.
         # Never publish a cache entry if a commit or repricing crossed the read.
         with self.lock:
             version = self._version()
+            if version is not None:
+                version = (version, replays)
             if version is None or version != self.version:
                 self.pages.clear()
                 self.size = 0
@@ -207,8 +228,8 @@ class SnapshotCache:
             if cursor in self.pages:
                 return self.pages[cursor], None if cursor else self.tag
 
-            body = snapshot(self.sources, cursor)
-            if version is None or version != self._version():
+            body = snapshot(self.sources, cursor, replays)
+            if version is None or version[0] != self._version():
                 return body, None
             if not cursor and not self.tag:
                 self.tag = f'W/"{secrets.token_hex(16)}"'
@@ -250,11 +271,32 @@ def token_counts(usage):
     }
 
 
-def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None):
+room_match = ContextVar("audit_room_match", default=None)
+
+
+@contextmanager
+def room_scope(tag):
+    """Bind a single game, never the reusable room code or a player's identity."""
+    token = room_match.set(hashlib.sha256(tag.encode()).hexdigest() if tag else None)
+    try:
+        yield
+    finally:
+        room_match.reset(token)
+
+
+def initialize_room(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS usage_room (
+        seq INTEGER PRIMARY KEY, match_key TEXT NOT NULL)""")
+
+
+def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None, match_key=None):
     """Store metering only for operations without a match ledger."""
     with lock, db:
         initialize_usage_extra(db)
-        insert_extra(db, kind, model, usage, seconds, failed, int(time.time()), billing=billing)
+        seq = insert_extra(db, kind, model, usage, seconds, failed, int(time.time()), billing=billing)
+        if match_key:
+            initialize_room(db)
+            db.execute("INSERT INTO usage_room VALUES (?,?)", (seq, match_key))
 
 
 def insert_extra(db, kind, model, usage, seconds, failed, created, *, billing=None):

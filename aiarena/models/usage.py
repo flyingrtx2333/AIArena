@@ -34,8 +34,11 @@ def copy_usage(source, target):
             router_pricing.initialize_router_billing(target)
             if "usage_debug" in tables:
                 usage_audit.initialize_debug(target)
+            if "usage_room" in tables:
+                usage_audit.initialize_room(target)
             for table, fields, where in (
                 ("usage_extra", _FIELDS, ""),
+                ("usage_room", "seq,match_key", ""),
                 ("usage_debug", "seq,event,phase,turn", ""),
                 ("router_billing", "extra,seq,data", " WHERE extra=1"),
             ):

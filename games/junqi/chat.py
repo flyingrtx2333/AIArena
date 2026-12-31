@@ -194,8 +194,8 @@ def _reply(target, model, message_id, when, service, room):
 
         with room_usage.scope(service, live, target, "回复", st["turn"]):
             line, cost = _answer(st, models, target, question)
-        if service.meter:
-            service.meter("junqi", model, cost)
+            if service.meter:
+                service.meter("junqi", model, cost)
         if line:
             with service.lock:
                 live = current()
