@@ -16,6 +16,32 @@ def store(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
+def _restore_names(db, mid, state, names):
+    """Repair the presentation of early V23 placeholder names only in decoded copies."""
+    if state.get("ruleset") != 23 or not state["turn"] or state["age"].get("charters"):
+        return
+    nations = state["nations"]
+    missing = [c for c,n in nations.items() if n.get("nick") == "国度" + c]
+    if not missing:
+        return
+    if not names:
+        from games.starorbit.ai.sovereign import charter, unique_name
+
+        source = db.execute("SELECT trace FROM frames WHERE id=? AND turn=1", (mid,)).fetchone()
+        if not source:
+            return
+        founding = json.loads(source[0]) or {}
+        used = {n.get("nick") for n in nations.values()}
+        for c in missing:
+            text = founding.get(c, {}).get("command", {}).get("text", "")
+            names[c] = unique_name(c, charter(text)[0], used)
+            used.add(names[c])
+    for c in missing:
+        if c in names:
+            n = nations[c]
+            n.update(nick=names[c], name=n["prefix"] + "-" + names[c])
+
+
 class Archive:
     """One writable connection per game instance. Readers can supply a WAL snapshot."""
 
@@ -219,7 +245,9 @@ class Archive:
         )
         if not row:
             raise ValueError("没有该日期的存档")
-        return {"state": json.loads(row[0]), "trace": json.loads(row[1]), "seconds": row[2]}
+        state = json.loads(row[0])
+        _restore_names(reader or self.db, mid, state, {})
+        return {"state": state, "trace": json.loads(row[1]), "seconds": row[2]}
 
     def token_totals(self):
         rows = self.db.execute(
@@ -245,10 +273,12 @@ class Archive:
 
         rows = self.db.execute("SELECT turn,state,trace FROM frames WHERE id=? ORDER BY turn", (mid,))
         days = []
+        names = {}
         for turn, raw, decisions in rows:
             state = json.loads(raw)
             if turn != len(days) or state["turn"] != turn:
                 raise ValueError("存档不完整")
+            _restore_names(self.db, mid, state, names)
             day = pick(
                 state,
                 (

@@ -54,6 +54,64 @@ def contact(s):
 
 
 class Cabinets(unittest.TestCase):
+    def test_explicit_field_labels_and_level_suffix_are_not_retries(self):
+        for text in (
+            "国策：方针 科研，科技方向：舰工3级 自动 光束 力场 乙",
+            "科研 舰工 自动 光束 力场 乙",
+        ):
+            self.assertEqual(
+                sovereign.decision(text), "科研 舰工 自动 光束 力场 乙".split()
+            )
+        for text in (
+            "计划 科研 工业 自动 光束 力场 甲",
+            "信 A 科研 工业",
+            "国策 科研 不存在",
+            "国策",
+        ):
+            self.assertIsNone(sovereign.decision(text))
+
+    def test_charters_accept_titles_and_recover_only_the_name_in_old_frames(self):
+        replies = dict(
+            zip(
+                "ABCD",
+                (
+                    "星海自治领 逐日 虚空 自治",
+                    "国号 归云 意识 秩序",
+                    "微光 机械 共生",
+                    "国名 天舟 机械 自由",
+                ),
+            )
+        )
+        s = fresh()
+        t, trace = sovereign.settle(
+            s,
+            {c: dict(text=v + "\n国策 开拓 工业 自动") for c, v in replies.items()},
+            dict.fromkeys("ABCD", "建国"),
+            CONFIG["models"],
+        )
+        names = ["逐日", "归云", "微光", "天舟"]
+        self.assertEqual([n["nick"] for n in t["nations"].values()], names)
+        self.assertEqual(t["nations"]["D"]["civil"]["kind"], "机械")
+        self.assertFalse(sovereign.charter("计划 攻打 机械 共生")[0])
+        self.assertNotEqual(sovereign.unique_name("B", "归云", set(names)), "归云")
+        t["age"].pop("charters")
+        for c, n in t["nations"].items():
+            n["nick"] = "国度" + c
+        civilization.found(t["nations"]["D"], "蜂群", "集体")
+        with patch.dict(os.environ, ORBIT_DB=":memory:"):
+            a = Archive()
+        self.addCleanup(a.db.close)
+        mid = a.create(s["seed"], CONFIG, s)
+        a.save(mid, t, trace, 1)
+        recovered = a.frame(mid, 1)["state"]
+        self.assertEqual([n["nick"] for n in recovered["nations"].values()], names)
+        self.assertEqual(recovered["nations"]["D"]["civil"]["kind"], "蜂群")
+        self.assertEqual(a.timeline(mid)[1]["state"]["nations"]["B"]["nick"], "归云")
+        raw = a.db.execute(
+            "SELECT state FROM frames WHERE id=? AND turn=1", (mid,)
+        ).fetchone()[0]
+        self.assertEqual(json.loads(raw)["nations"]["B"]["nick"], "国度B")
+
     def test_cloud_transport_and_audit_path_with_fake_chat(self):
         from aiarena.models import connections
         from games.starorbit.runner import StarOrbitManager
