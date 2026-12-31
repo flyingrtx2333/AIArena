@@ -39,15 +39,15 @@ function afterburners(lean) {
   })
 }
 
-export function motorcycle(scene, index) {
+export function motorcycle(scene, index, paint = index) {
   const root = new T.Group(),
     lean = new T.Group(),
     pilot = new T.Group()
   root.add(lean, pilot)
   scene.add(root)
   const number = String(index + 1).padStart(2, '0')
-  const { wheels, damage, reset } = chassis(lean, paints[index], number, scene)
-  const rider = racer(pilot, paints[index], number)
+  const { wheels, damage, reset } = chassis(lean, paints[paint], number, scene)
+  const rider = racer(pilot, paints[paint], number)
   const soft = halo()
 
   // Ambient occlusion under the frame and a smaller dense core at each tyre.

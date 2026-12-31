@@ -3,6 +3,7 @@
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n))
 const unit = (n) => clamp(n, 0, 1)
 export function carLane(car, t) {
+  if (car.change != null) return car.x - 3.2 * Math.sin(Math.PI * unit((t - car.change) / 9)) ** 2
   if (!car.swerve) return car.x
   const u = clamp((t - car.brake) / 1.6, 0, 1)
   return car.x + car.swerve * Math.sin(Math.PI * u) ** 2
@@ -19,8 +20,8 @@ export function carDistance(car, t) {
     if (t < stop) s = parked - (0.5 * v * (stop - t) ** 2) / (stop - at)
     else {
       const age = Math.max(0, t - leave)
-      const ramp = Math.min(age, -car.v / 6)
-      s = parked - 6 * ramp * (age - 0.5 * ramp)
+      const ramp = Math.min(age, Math.abs(car.v) / 6)
+      s = parked + Math.sign(car.v) * 6 * ramp * (age - 0.5 * ramp)
     }
   }
   if (car.brake != null && car.brake > since) {

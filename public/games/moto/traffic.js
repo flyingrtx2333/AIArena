@@ -2,6 +2,7 @@ import * as T from '/three.module.min.js'
 export { carDistance, carLane } from './damage.js'
 import { carDistance, carLane, damageUpdates, dentCar, fragment } from './damage.js'
 import { attachment, flexMesh, shellAt } from './flex.js'
+import { freight } from './freight.js'
 import { coachwork, hardware, lacquer, plates } from './coachwork.js'
 import { halo } from './textures.js'
 
@@ -193,6 +194,8 @@ function vehicle(shape, model, probe) {
       }
       root.position.copy(p.pos)
       root.rotation.set(p.slope, -p.yaw, 0, 'YXZ')
+      if (car.v > 0)
+        root.rotateY(PI - Math.atan2((carLane(car, t + 0.03) - carLane(car, t - 0.03)) / 0.06, car.v))
       if (car.angle) root.rotateY(car.angle)
       for (const [start, dv] of car.impulses || []) {
         const age = t - start
@@ -221,7 +224,7 @@ function vehicle(shape, model, probe) {
 
 export function traffic(scene, light, probe) {
   const shapes = []
-  const pool = [[], [], []]
+  const pool = Array.from({ length: 6 }, () => [])
   const loose = []
   return (vehicles, length, path, t, follow, mode, eye, damage) => {
     let count = 0
@@ -242,17 +245,22 @@ export function traffic(scene, light, probe) {
       mesh.rotation.set(p.slope + piece.spin * 8, hit.side * piece.spin * 2.9, 0, 'YXZ')
     }
     for (let i = count; i < loose.length; i++) loose[i].visible = false
-    const used = [0, 0, 0]
+    const used = pool.map(() => 0)
     for (const [id, car] of vehicles.entries()) {
       const s = carDistance(car, t)
       const ahead = s - follow[0]
       if (s < -72 || s > length + 235 || ahead < (mode === 2 ? -245 : -35) || ahead > 260) continue
       const lane = carLane(car, t)
       const p = path(s, lane, car.v === 0 ? -0.048 : 0)
-      const type = pool[car.model],
-        index = used[car.model]++
+      const bucket =
+        car.vehicle === 'bus' ? 3 : car.vehicle === 'truck' ? 4 : car.vehicle === 'tanker' ? 5 : car.model
+      const type = pool[bucket],
+        index = used[bucket]++
       if (!type[index]) {
-        const v = vehicle((shapes[car.model] ??= coachwork(car.model)), car.model, probe)
+        const v =
+          bucket > 2
+            ? freight(car.vehicle, probe)
+            : vehicle((shapes[car.model] ??= coachwork(car.model)), car.model, probe)
         scene.add(v.root)
         light.prepare(v.root)
         type.push(v)
@@ -262,7 +270,7 @@ export function traffic(scene, light, probe) {
       v.root.visible =
         eye.distanceToSquared(p.pos) > 7 &&
         !(mode === 0 && ahead < 0 && ahead > -7 && Math.abs(follow[1] - lane) < 1.27)
-      if (v.root.visible) v.update(car, p, t, facing, s, damage[id])
+      if (v.root.visible) v.update(car, p, t, car.v > 0 ? !facing : facing, s, damage[id])
     }
     pool.forEach((type, m) => {
       for (let i = used[m]; i < type.length; i++) type[i].root.visible = false

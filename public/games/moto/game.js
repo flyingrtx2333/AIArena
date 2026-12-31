@@ -5,6 +5,7 @@ import { venue } from './scene.js'
 import { suitLogos } from './leathers.js'
 import { $, tr, api, panels } from './panels.js'
 import { hud, motor } from './hud.js'
+import { challenge } from './ghost.js'
 import { direct } from './director.js'
 
 const app = {
@@ -18,10 +19,12 @@ const app = {
   restart,
   followRider,
   highlight,
+  drive,
 }
 const speeds = [0.5, 1, 2, 4]
 const cameras = tr(['追车', '车阵', '迎面', '航拍'], ['Chase', 'Pack', 'Front', 'Aerial'])
-let stage,
+let driver,
+  stage,
   menu,
   display,
   updateAudio,
@@ -46,11 +49,16 @@ function followRider(i) {
   render()
 }
 
-function highlight(index) {
+function highlight(index, queue = []) {
+  if (index === 'reel') {
+    const [first, ...rest] = app.director.clips.map((_, i) => i)
+    if (first != null) highlight(first, rest)
+    return
+  }
   const cut =
     index === 'phone' ? app.life.phone : index === 'after' ? app.director.after : app.director.clips[index]
   if (!cut) return
-  clip = { ...cut, returnTo: clip?.returnTo ?? t, follow: clip?.follow ?? app.follow }
+  clip = { ...cut, queue, returnTo: clip?.returnTo ?? t, follow: clip?.follow ?? app.follow }
   t = clip.start
   stamp = performance.now()
   playing = true
@@ -84,8 +92,29 @@ function controls() {
   $('btn-new').disabled = app.status.busy || app.status.running
 }
 
+function drive() {
+  if (driver || !display || changing) return
+  pause()
+  const previous = clip
+  clip = null
+  driver = challenge(app.frame, $('shell'), tr, () => {
+    driver.dispose()
+    driver = null
+    clip = previous
+    pause()
+  })
+  stamp = performance.now()
+  render()
+}
 function render() {
   if (!display) return
+  if (driver) {
+    const sample = driver.sample()
+    const ghosts = stage.draw(driver.time, 0, 0, -1, null, null, sample)
+    driver.show(ghosts)
+    updateAudio(sample[2], sample[5], !driver.done && !document.hidden, driver.time, 0, sample, [], 0, null)
+    return
+  }
   const cut = (automatic || clip) && app.director.at(t, clip)
   const phone = clip?.kind === 'phone' ? clip : null
   const after = cut && !phone && app.life.after(t)
@@ -214,12 +243,12 @@ async function active() {
 }
 
 async function poll() {
-  if (polling || changing || document.hidden || !app.match) return
+  if (driver || polling || changing || document.hidden || !app.match) return
   polling = true
   const token = version
   try {
     const status = await api('status')
-    if (token !== version) return
+    if (driver || token !== version) return
     if (!pinned && status.id !== app.match.id) return await select(status, status.id)
     app.status = status
     app.match = status.matches.find((m) => m.id === app.match.id) || app.match
@@ -240,6 +269,13 @@ function animate(now) {
   requestAnimationFrame(animate)
   const elapsed = Math.min(0.16, Math.max(0, now - stamp) / 1000)
   stamp = now
+  if (driver) {
+    if (!driver.done && !document.hidden) {
+      driver.advance(elapsed)
+      render()
+    }
+    return
+  }
   if (!display || !playing || document.hidden) return
   if (document.querySelector('.ar-modal:not([hidden])')) {
     updateAudio(0, 0, false, t)
@@ -249,6 +285,7 @@ function animate(now) {
   t = Math.min(clip?.end ?? app.duration, t + elapsed * (slow ? 0.4 : speeds[rate]))
   render()
   if (clip && t >= clip.end) {
+    if (clip.queue.length) return highlight(clip.queue[0], clip.queue.slice(1))
     t = clip.returnTo
     app.follow = clip.follow
     clip = null
@@ -327,6 +364,7 @@ async function start() {
   })
   window.addEventListener('keydown', (e) => {
     if (
+      driver ||
       !display ||
       e.target.closest('input,select,button,.ar-modal') ||
       document.querySelector('.ar-modal:not([hidden])')

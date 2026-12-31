@@ -1,4 +1,5 @@
 import { $, tr, rider, raceName } from './panels.js'
+import { channel, moveLabel, routeName, teamOf, modes } from './series.js'
 import { paints, bikeIndex } from './bike.js'
 import { carDistance, carLane } from './traffic.js'
 
@@ -133,16 +134,19 @@ dial()
 export function hud(app, events, path) {
   const { match, frame } = app
   const { course, seats } = frame
-  const colors = seats.map((k) => paints[bikeIndex(k)])
-  const names = seats.map((k) => rider(match, k))
+  const colors = seats.map((k) => paints[bikeIndex(teamOf(match, k))])
+  const names = seats.map((k) => (frame.series?.teams ? k + ' ' : '') + rider(match, k))
+  const relay = channel(frame, events, names)
+  const reported = events.filter((e) => e.kind !== 'radio' && e.kind !== 'attack')
   const routes = tr(['赤岩峡谷', '风蚀山脊', '落日山口'], ['Red Canyon', 'Wind Ridge', 'Sunset Pass'])
-  $('track').textContent = routes[course.kind]
+  $('track').textContent = course.world ? routeName(course.world) : routes[course.kind]
   $('score').title = tr('积分榜', 'Standings')
   $('stage').textContent = tr(
     `第 ${frame.turn} / ${frame.max_turns} 站`,
     `STAGE ${frame.turn} / ${frame.max_turns}`,
   )
-  $('category').textContent = raceName(match) + (match.config.demo ? '' : '  #' + match.id)
+  $('category').textContent =
+    (modes[course.mode] || raceName(match)) + (match.config.demo ? '' : '  #' + match.id)
   const rows = seats.map((k, i) => {
     const b = document.createElement('button')
     b.className = 'rank'
@@ -164,18 +168,25 @@ export function hud(app, events, path) {
   let lastEvents = ''
   const scores = frame.scores.at(-1)
   const finish = seats.map((k) => scores.find((r) => r.seat === k)?.time)
-  const faults = seats.map((k) => events.find((e) => e.kind === 'fault' && e.seat === k)?.t)
+  const cuts = seats.map((k) => frame.scores.at(-1).find((r) => r.seat === k)?.out)
+  const faults = seats.map(
+    (k) => events.find((e) => (e.kind === 'fault' || e.kind === 'out') && e.seat === k)?.t,
+  )
   const message = (e) => {
     const el = document.createElement('div')
     const i = seats.indexOf(e.seat)
     el.style.setProperty('--bike', colors[i])
     const b = document.createElement('b')
-    b.textContent = e.kind === 'fall' && e.frames ? tr('甩出车外', 'thrown off') : labels[e.kind]
+    b.textContent =
+      e.kind === 'fall' && e.frames
+        ? tr('甩出车外', 'thrown off')
+        : moveLabel[e.move || e.kind] || labels[e.kind]
     el.append(names[i], b, e.other ? names[seats.indexOf(e.other)] : '')
     return el
   }
   return (riders, t) => {
     const f = app.follow
+    relay(t, f, riders[f])
     const [s, , v, hp, charge] = riders[f]
     $('clock').textContent = clock(Math.min(t, app.raceTime))
     $('velocity').textContent = Math.round(v * 3.6)
@@ -191,6 +202,7 @@ export function hud(app, events, path) {
     const retired = (i) => faults[i] != null && faults[i] <= t
     order.sort((a, b) => {
       if (retired(a) !== retired(b)) return retired(a) ? 1 : -1
+      if (retired(a) && retired(b)) return (cuts[b] || 0) - (cuts[a] || 0)
       if (finished(a) || finished(b))
         return (finished(a) ? finish[a] : Infinity) - (finished(b) ? finish[b] : Infinity)
       return riders[b][0] - riders[a][0]
@@ -204,7 +216,9 @@ export function hud(app, events, path) {
       b.children[0].textContent = rank + 1
       const gap = Math.round(Math.min(course.length, riders[order[0]][0]) - r[0])
       b.children[2].textContent = retired(i)
-        ? 'DNF'
+        ? cuts[i]
+          ? tr('淘汰', 'Out')
+          : 'DNF'
         : finished(i)
           ? finish[i].toFixed(2) + 's'
           : r.wreck
@@ -237,7 +251,7 @@ export function hud(app, events, path) {
         tag.style.top = y * 100 + '%'
       }
     }
-    const recent = events.filter((e) => (e.contact ?? e.t) <= t && t - (e.contact ?? e.t) < 1.85).slice(-2)
+    const recent = reported.filter((e) => (e.contact ?? e.t) <= t && t - (e.contact ?? e.t) < 1.85).slice(-2)
     const key = recent.map((e) => e.t + e.seat + e.kind).join()
     if (key !== lastEvents) {
       $('events').replaceChildren(...recent.map(message))

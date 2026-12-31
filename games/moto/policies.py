@@ -7,6 +7,7 @@ from pathlib import Path
 
 from aiarena.matches import strategy
 from aiarena.matches.strategy_sandbox import MAX_CODE, DuelSeat, ScriptError, evaluate_json
+from games.moto import series
 
 HERE = Path(__file__).resolve().parent
 TASK = """请为一名公路摩托车手编写能赢得积分赛的策略。只输出完整的 function decide(g) {...}，
@@ -53,6 +54,33 @@ def rules(view):
         if view.get("reactions"):
             task = task.replace("v 为负的纵向速度", "v 为纵向速度，来车为负、停车为0")
             traffic += "倒地车手起身和扶车时，来车可停车让行，后车可能排队。"
+    if "mode" in view:
+        task = (task.replace("只输出完整的 function decide(g) {...}，", "仅输出一份包含 decide(g)、interview(r)、comment(e) 的代码。")
+                .replace("对向车数组", "社会车辆数组")
+                .replace("横移最多1.1米/步。速度{minimum}至78", "均衡车干地横移最多1.1米/步。速度{minimum}至78")
+                .replace("v 为纵向速度，来车为负、停车为0", "v<0对向、v=0停车、v>0同向，同向车half为半车长，nextX为1秒后横坐标"))
+        traffic += "同向车碰撞范围为纵距half+0.81，横距1.39米。"
+        task += f"\n本次玩法 g.mode={view['mode']}。"
+        task += """
+g.world场景，g.road.grip为抓地系数，wind为向右侧风。me.bike为sport均衡、light轻量或power重型。
+三种车速度上限分别78、74、82米/秒，干地横移上限1.1、1.23、0.97米/步。耐久下降会降低抓地力。
+kick仍为攻击方向，另可返回move字符串选择动作。命中距离为横/纵米，耗体力，冷却秒数分别为
+kick侧踢2.25/2.8 15 1.2，jab拳击1.55/1.8 10 0.6，ram撞击1.76/2.1 26 1.8，
+grab抓扯1.45/1.5 24 1.6，feint假动作2.45/3 7 0.6能骗出格挡。格挡成功后me.counter>0期间可用counter反击2.55/3 12 1.2。
+me.stamina上限100，每秒回8.4，每步格挡耗3。攻击可能误伤队友。"""
+        task += {
+            "team": """两名队友共用此函数，各自独立执行。g.me.team队号，role为1或2，g.teammate为队友席位，
+g.teamPoints为站前车队总分。两车积分相加，同分比合计胜场再比总用时。可返回radio为draft跟车、pass超越、cover掩护、
+attack进攻、danger危险、pit进站、hold守位之一，每2秒一次。下一步队友的g.radio收到最近一条{signal,t}，未收到为null。""",
+            "wild": "还可用bat棍击2.65/2.8 25 1.8和chain甩链3.2/3 32 2.4。",
+            "bounty": "连续领跑5秒成为g.target，命中目标可获2分赏金，完赛才计入。",
+            "knockout": "领跑者每过g.cuts一个里程点淘汰末位，剩两人后不淘汰。",
+            "endurance": "me.wear轮胎磨损0至1、heat发动机温度0至100。g.pits为维修区起点，各长100米，x>=3.5返回pit:true可停车4秒整备。",
+        }.get(view["mode"], "")
+        task += """
+在同一份代码中另写两个短函数，赛后在沙盒执行，不影响计分。interview(r)返回一句中文赛后感言，
+r含stage、seat、place、time(未完赛null)、hits、points、falls、blocks。comment(e)根据真实事件
+{kind,seat,other,move,t,voice}写一句简短中文转播，voice为play主讲或分析analyst。只说有依据的事实，保留席位字母。"""
     return (task.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
             .replace("{traffic}", traffic if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
             .replace("{minimum}", "0" if physics else "10")
@@ -61,7 +89,7 @@ def rules(view):
 
 @lru_cache(maxsize=8)
 def local_code(seat):
-    return (HERE / "rider.js").read_text().replace("/*profile*/0", str(ord(seat) - 65))
+    return (HERE / "rider.js").read_text().replace("/*profile*/ 0", str(ord(seat) - 65))
 
 
 def execute(worker, code, view):
@@ -72,17 +100,77 @@ def execute(worker, code, view):
     source = ('"use strict";\nconst Date = undefined; Math.random = undefined;\n'
               + code + '\nJSON.stringify(decide(' + data + '));')
     a = evaluate_json(source, 2, worker)
-    if not isinstance(a, dict) or set(a) - {"x", "gas", "guard", "kick", "boost"}:
+    fields = {"x", "gas", "guard", "kick", "boost"}
+    if "mode" in view:
+        fields.update(("move", "radio", "pit"))
+    if not isinstance(a, dict) or set(a) - fields:
         raise ScriptError("应返回赛车指令对象")
     for field, limit in (("x", 6), ("gas", 1)):
         n = a.get(field)
+        # A gust or a pit exit can put the bike beyond the legal target.
+        # Holding that exact lane should steer back to the edge, never disqualify it.
+        if ("mode" in view and field == "x" and type(n) in (int, float)
+                and n == view["me"]["x"] and abs(n) > limit):
+            a[field] = math.copysign(limit, n)
+            continue
         if type(n) not in (int, float) or not -limit <= n <= limit or not math.isfinite(n):
             raise ScriptError(f"{field} 必须是 ±{limit} 范围内的数字")
     if type(a.get("kick", 0)) is not int or a.get("kick", 0) not in (-1, 0, 1):
         raise ScriptError("kick 应为 -1、0 或 1")
     if any(type(a.get(key, False)) is not bool for key in ("boost", "guard")):
         raise ScriptError("boost 和 guard 必须是布尔值")
+    if "mode" in view:
+        move = a.get("move", "kick")
+        if (type(move) is not str or move not in series.MOVES
+                or move in ("chain", "bat") and view["mode"] != "wild"):
+            raise ScriptError("当前比赛不支持该动作")
+        if a.get("radio") not in (*series.SIGNALS, None) or type(a.get("pit", False)) is not bool:
+            raise ScriptError("无线电或维修指令无效")
     return {"kick": 0, "guard": False, "boost": False, **a}
+
+
+def press(state, events, workers, codes):
+    """Optional race-day scripts only see a whitelisted public summary. No model calls."""
+    unavailable = set()
+
+    def line(k, func, data):
+        if k in unavailable or func not in codes[k]:
+            return ""
+        source = ('"use strict";\nconst Date = undefined; Math.random = undefined;\n' + codes[k]
+                  + f'\nJSON.stringify(typeof {func}==="function"?{func}({json.dumps(data)}):null);')
+        try:
+            text = evaluate_json(source, 2, workers[k])
+            if isinstance(text, str):
+                return " ".join(text.split())[:72].encode("utf-8", "ignore").decode()
+        except (BadStrategy, ScriptError):
+            unavailable.add(k)
+        return ""
+
+    board = state["scores"][-1]
+    interviews = {}
+    for row in board:
+        k = row["seat"]
+        if row["fault"]:
+            continue
+        data = {f: row[f] for f in ("seat", "place", "time", "hits", "points")}
+        data.update(stage=state["turn"], falls=sum(e["seat"] == k and e["kind"] == "fall" for e in events),
+                    blocks=sum(e["seat"] == k and e["kind"] == "block" for e in events))
+        text = line(k, "interview", data)
+        if text:
+            interviews[k] = text
+    state["interviews"] = interviews
+    calls = []
+    last = -4
+    for e in events:
+        if e["kind"] not in ("kick", "block", "fall", "out", "claim", "finish", "pit") or e["t"] < last + 4:
+            continue
+        last = e["t"]
+        i = len(calls) % 2
+        k = board[i]["seat"]
+        item = {key: e.get(key) for key in ("kind", "seat", "other", "move", "t")}
+        item["voice"] = ("play", "analyst")[i]
+        calls.append(dict(**item, author=k, text=line(k, "comment", item) if len(calls) < 24 else ""))
+    state["commentary"] = calls
 
 
 def generate(model, view, stages, save, budget, *, draft=None, trial=None, review=None):
@@ -99,7 +187,8 @@ def generate(model, view, stages, save, budget, *, draft=None, trial=None, revie
 
     context = [{"role": "user", "content": task}]
     if draft:
+        functions = "decide、interview、comment" if "mode" in view else "decide"
         feedback = ("这是另一条赛道上的本地试跑成绩，time 为秒，null 表示未完赛。"
-                    "根据结果修改你的策略，只输出完整的 decide 函数。\n" + json.dumps(trial, ensure_ascii=False))
+                    f"根据结果修改你的策略，只输出完整的 {functions} 函数。\n" + json.dumps(trial, ensure_ascii=False))
         context += [{"role": "assistant", "content": draft}, {"role": "user", "content": feedback}]
     strategy.generate("moto", model, 1, context, check, save, review, budget)

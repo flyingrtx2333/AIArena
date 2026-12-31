@@ -7,7 +7,7 @@ from aiarena.matches import strategy
 from aiarena.matches.arcade import TurnPaused
 from aiarena.matches.strategy_sandbox import BadStrategy
 from aiarena.models.model_names import route_key
-from games.moto import engine, policies
+from games.moto import engine, policies, series
 
 
 class Championships:
@@ -45,12 +45,17 @@ class Championships:
         models = {k: v for k, v in config["models"].items() if k not in missing}
         if len(models) < 2:
             raise ValueError("至少需要 2 名已就绪车手才能开赛")
+        rules = series.subset(config.get("series"), models)
+        if rules:
+            if rules.get("teams") and len(models) < 4:
+                raise ValueError("至少需要两支完整车队才能开赛")
+            config["series"] = rules
         skipped = {k: config["models"][k] for k in missing}
         config = dict(config, seats=list(models), models=models)
         start = m.new_state(info["seed"], config["seats"], config["max_turns"],
                             duels=config.get("duels"), collisions=config.get("collisions"),
                             ragdoll=config.get("ragdoll"), reactions=config.get("reactions"),
-                            soft=config.get("soft"), extended=config.get("extended"))
+                            soft=config.get("soft"), extended=config.get("extended"), series=rules)
         with m.db:
             m.db.execute("UPDATE moto_cups SET skipped=?, started=1 WHERE match_id=?", (json.dumps(skipped), mid))
             m.db.execute("UPDATE matches SET config=? WHERE id=?", (json.dumps(config), mid))
@@ -109,6 +114,8 @@ class Championships:
             self.pending = None
             return dict(body, action="new", cup_name=name.strip())
         info = m.match_info(mid)
+        if action == "cup_rematch":
+            return self._rematch(info)
         if info["result"] or info["config"]["max_turns"] < 2:
             raise ValueError("该赛事不可操作")
         entry = self._entry(mid)
@@ -137,11 +144,42 @@ class Championships:
             raise ValueError("请检查赛事状态")
         return {"action": "resume", "target": mid}
 
+    def _rematch(self, info):
+        """Copy signed-off scripts and rivalry counters, never scores or usage receipts."""
+        m, old, config = self.manager, info["id"], info["config"]
+        if not info["result"] or config["max_turns"] < 2:
+            raise ValueError("请在锦标赛结束后发起复仇赛")
+        last = m.frame(old, info["latest"])["state"]
+        codes = m.strategies(old)
+        if not last.get("rivals") or not all(codes.values()):
+            raise ValueError("原赛事缺少交手记录或策略")
+        seats = config["seats"]
+        keys = dict(zip(seats, engine.SEATS))
+        models = {keys[k]: config["models"][k] for k in seats}
+        rules = config.get("series", {})
+        tour = dict(mode=rules.get("mode", "race"), world=rules.get("world", "tour"),
+                    bikes={keys[k]: v for k, v in rules.get("bikes", {}).items()})
+        mid = m.create(info["seed"] ^ 0x3D5, models, stages=config["max_turns"],
+                       cup_name=f"复仇赛 · #{old}", tour=tour)
+        state = m.frame(mid, 0)["state"]
+        state["rivals"] = {keys[k]: {keys[o]: row for o, row in last["rivals"][k].items()
+                                     if o in keys} for k in seats}
+        with m.db:
+            m.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0", (json.dumps(state), mid))
+            m.db.executemany("INSERT INTO moto_scripts VALUES(?,?,?)",
+                             [(mid, keys[k], codes[k]) for k in seats if models[k] == "local" or
+                              not any(route_key(models[keys[i]]) == route_key(models[keys[k]]) for i in seats if i < k)])
+            m.db.execute("UPDATE matches SET config=json_set(config,'$.rematch',?) WHERE id=?", (old, mid))
+        self.job, self.pending = "prepare", None
+        return {"action": "resume", "target": mid}
+
     def _practice(self, state, codes):
         practice = engine.initial(state["seed"] ^ 0x51E77A, state["seats"], 1, duels="rivals" in state,
                                   collisions=bool(state.get("collisions")), ragdoll=bool(state.get("ragdoll")),
                                   reactions=bool(state.get("reactions")), soft=bool(state.get("soft")),
-                                  extended=bool(state.get("extended")))
+                                  extended=bool(state.get("extended")), rules=state.get("series"))
+        if state.get("series") and state.get("rivals"):
+            practice["rivals"] = state["rivals"]
         result, _ = self.manager.simulate(practice, codes)
         return result["scores"][0]
 
@@ -280,5 +318,6 @@ class Championships:
                 error = ""  # The rows already contain the failure details.
             return dict(info, name=name, phase=phase, players=players, skipped=skipped, scores=frame["scores"],
                         standings=frame["standings"], riders=frame["riders"],
+                        teams=frame.get("teamStandings", []),
                         trial=json.loads(trial) if trial else None,
                         error=error, busy=busy)

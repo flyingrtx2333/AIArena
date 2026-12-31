@@ -3,6 +3,7 @@ import { replayLink } from '/shared/replay.js'
 import { $, api, panels, rider, tr } from './panels.js'
 import { setupCup } from './cup-form.js'
 import { paints, bikeIndex } from './bike.js'
+import { modes, routeName, teamBoard, teamOf } from './series.js'
 
 const tracks = tr(['赤岩峡谷', '风蚀山脊', '落日山口'], ['Red Canyon', 'Wind Ridge', 'Sunset Pass'])
 const lengths = ['3,200', '3,600', '4,000']
@@ -29,12 +30,13 @@ const title = (m) => esc(m.name || tr('摩托锦标赛', 'Sierra Cup') + ' #' + 
 const stamp = (m) => new Date(m.created * 1000).toLocaleDateString()
 const badge = (p) => `<span class="mc-phase" data-state="${p}">${phases[p]}</span>`
 const field = (m) =>
+  (m.config.series ? modes[m.config.series.mode] + ' · ' : '') +
   tr(
     `${m.config.seats.length} 名车手 · ${m.config.max_turns} 站`,
     `${m.config.seats.length} riders · ${m.config.max_turns} stages`,
   )
 function player(m, k) {
-  return `<span class="mc-player"><b style="--paint:${paints[bikeIndex(k)]}">${k}</b>${esc(rider(m, k))}</span>`
+  return `<span class="mc-player"><b style="--paint:${paints[bikeIndex(teamOf(m, k))]}">${k}</b>${esc(rider(m, k))}</span>`
 }
 function progress(n, total, label) {
   return `<div class="mc-progress"><small>${label} <strong>${n} / ${total}</strong></small><progress value="${n}" max="${total}"></progress></div>`
@@ -55,7 +57,7 @@ function events({ cups, busy }) {
         <div class="mc-result">${
           c.result
             ? c.winner
-              ? `<small>${tr('总冠军', 'Winner')}</small>${player(c, c.winner)}`
+              ? `<small>${c.config.series?.teams ? tr('冠军车队', 'Winning team') : tr('总冠军', 'Winner')}</small>${player(c, c.winner)}`
               : tr('并列冠军', 'Joint winners')
             : progress(c.latest, c.config.max_turns, tr('分站', 'Stages'))
         }</div>
@@ -67,8 +69,13 @@ function events({ cups, busy }) {
     </div>`
 }
 
-function schedule(n, c) {
-  const distances = c && !c.config.extended ? sprints : lengths
+function schedule(n, c, series = c?.config.series) {
+  const distances =
+    series?.mode === 'endurance'
+      ? ['10,000', '11,200', '12,400']
+      : c && !c.config.extended
+        ? sprints
+        : lengths
   return Array.from({ length: n }, (_, i) => {
     const stage = i + 1
     const result = c?.scores[i]
@@ -76,7 +83,7 @@ function schedule(n, c) {
       ?.filter((row) => row.place === 1 && row.time)
       .map((row) => esc(rider(c, row.seat)))
       .join(' · ')
-    const name = `<b>${String(stage).padStart(2, '0')}</b><span>${tracks[i % 3]}<small>${distances[i % 3]} m</small></span>`
+    const name = `<b>${String(stage).padStart(2, '0')}</b><span>${series ? routeName(series.world, i) : tracks[i % 3]}<small>${distances[i % 3]} m</small></span>`
     if (!c) return `<div class="mc-leg">${name}</div>`
     if (!result)
       return `<div class="mc-leg">${name}<small>${c.latest === i && ['racing', 'pausing'].includes(c.phase) ? tr('比赛中', 'Racing') : tr('待发车', 'Upcoming')}</small></div>`
@@ -98,7 +105,7 @@ function controls(c, ready) {
     case 'writing':
     case 'failed': {
       const count = c.players.filter((p) => p.can_retry).length
-      const skip = !c.busy && c.phase === 'failed' && ready >= 2
+      const skip = !c.busy && c.phase === 'failed' && ready >= (c.config.series?.teams ? 4 : 2)
       return (
         (count
           ? button('retry', tr(`重写全部失败项（${count}）`, `Rewrite all failed (${count})`), !skip)
@@ -111,7 +118,7 @@ function controls(c, ready) {
       return button('resume', tr('继续比赛', 'Resume'))
     case 'finished':
       return (
-        (c.busy ? '' : newCup) +
+        (c.busy ? '' : button('rematch', tr('复仇赛 · 复用策略', 'Rematch · Reuse code'), false) + newCup) +
         `<a class="mc-go" href="${replayLink('moto', c.id)}&turn=1">▶ ${tr('从首站观看', 'Watch from start')}</a>`
       )
     default:
@@ -199,11 +206,12 @@ function detail(c) {
     <div class="mc-meter">${badge(c.phase)}
       ${preparation ? progress(ready, c.players.length, tr('车手就绪', 'Riders ready')) : progress(c.latest, c.config.max_turns, tr('分站', 'Stages'))}
     </div>
-    ${c.phase === 'failed' && ready < 2 ? `<p class="mc-error">${tr('至少 2 名车手就绪后可跳过失败项开赛。', 'At least 2 ready riders are needed to start.')}</p>` : ''}
+    ${c.phase === 'failed' && ready < (c.config.series?.teams ? 4 : 2) ? `<p class="mc-error">${c.config.series?.teams ? tr('至少两支车队就绪后可开赛。', 'At least two teams must be ready.') : tr('至少 2 名车手就绪后可跳过失败项开赛。', 'At least 2 ready riders are needed to start.')}</p>` : ''}
     ${c.error ? `<p class="mc-error" role="alert">${esc(c.error)}</p>` : ''}
     ${c.busy && !running(c.phase) && !c.result ? `<p>${tr('其他赛事正在进行', 'Another event is running')}</p>` : ''}
     <div class="mc-grid">
       <div>
+        ${c.latest ? teamBoard(c.teams, (k) => player(c, k)) : ''}
         ${!c.latest ? report : `<h2>${tr('总积分榜', 'Standings')}</h2>${board(c, false)}${report}`}
         ${c.trial ? `<h2>${tr('本地试跑', 'Local trial')}<small>${tr('不计入总分', 'Unranked')}</small></h2>${board(c, true)}` : ''}
       </div>
@@ -383,7 +391,8 @@ export async function openCups(app, route) {
     sending = true
     b.disabled = true
     try {
-      await api('control', { action: 'cup_' + b.dataset.do, target: id, seat, ...selection })
+      const answer = await api('control', { action: 'cup_' + b.dataset.do, target: id, seat, ...selection })
+      if (b.dataset.do === 'rematch') return location.assign('?cup=' + answer.cup)
       sending = false
       await refresh()
     } catch (error) {

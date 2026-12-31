@@ -51,12 +51,15 @@ def prepare_traffic(track):
     cars = []
     for i, car in enumerate(track.get("traffic", ())):
         cars.append(car)
-        if i % 4 == 2:
+        if i % 4 == 2 and car["v"] < 0:
             cars.append(dict(car, s=car["s"] + 32, paint=(car["paint"] + 3) % 8))
     track["traffic"] = cars
 
 
 def lane_at(car, t):
+    if "change" in car:
+        u = clamp((t - car["change"]) / 9, 0, 1)
+        return car["x"] - 3.2 * math.sin(math.pi * u) ** 2
     if not car.get("swerve"):
         return car["x"]
     u = clamp((t - car["brake"]) / 1.6, 0, 1)
@@ -97,6 +100,8 @@ def give_way(car, lead, zones, t):
     if not zones and not leader:
         return False
     s, v = traffic_at(car, t)
+    sign = -1 if car["v"] > 0 else 1
+    s, v = s * sign, v * sign
     speed = -v
     target = -math.inf
     release = t
@@ -112,6 +117,7 @@ def give_way(car, lead, zones, t):
         release = max(release, end)
     if leader:
         _, _, _, parked, leave = leader[-1]
+        parked *= sign
         # Both cars accelerate at the same rate in a lane. If a following
         # car would catch its leader after launch, give it a later departure.
         gap = s - parked - speed * (leave + speed / 12 - t)
@@ -129,7 +135,7 @@ def give_way(car, lead, zones, t):
     # distance away. Spend the buffer before shortening the brake ramp.
     distance = max(s - target, min(5., speed * speed / 20, s - target + 5))
     stop = t + 2 * distance / speed
-    car.setdefault("waits", []).append([t, v, stop, s - distance, max(stop, release)])
+    car.setdefault("waits", []).append([t, v * sign, stop, (s - distance) * sign, max(stop, release)])
     return True
 
 
@@ -137,8 +143,26 @@ def avoid(track, riders, t):
     """One emergency manoeuvre per driver. React only to the public pre-tick snapshot."""
     leaders = {}
     zones = [recovery_zone(b.crash) for b in riders.values() if b.crash and "rise" in b.crash]
+    if track.get("mode"):
+        # In the outbound lanes read the road in reverse. Leave extra space
+        # for coach overhang and reserve both lanes during an overtake.
+        forward = [(-b, -a + 7, lo-3.2, hi+3.2, at, end) for a,b,lo,hi,at,end in zones]
+        lead = None
+        for car in reversed(track["traffic"]):
+            if car["v"] <= 0:
+                break
+            s, v = traffic_at(car, t)
+            blocked = blocked_intervals(forward, car["x"])
+            for rider in riders.values():
+                if (not rider.crash and rider.v < v and abs(rider.x - lane_at(car, t)) < 1.65
+                        and s <= rider.s <= s + 44):
+                    blocked.append((-rider.s - 4, -rider.s + 8, t, t + 2))
+            give_way(car, lead, blocked, t)
+            lead = car
     blocked = {}
     for car in track["traffic"]:
+        if car["v"] > 0:
+            continue
         x = car["x"]
         lead = leaders.get(x)
         leaders[x] = car
@@ -174,8 +198,8 @@ def traffic_at(car, t):
             s = parked - .5 * v * (stop - t)
         else:
             age = max(0., t - leave)
-            ramp = min(age, -car["v"] / 6)
-            v = -6 * ramp
+            ramp = min(age, abs(car["v"]) / 6)
+            v = math.copysign(6 * ramp, car["v"])
             s = parked + v * (age - .5 * ramp)
     if "brake" in car and car["brake"] > since:
         u = clamp(t - car["brake"], 0, 2.2)
@@ -455,6 +479,27 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                         choices.append((hit[0], "pileup", k, other, *hit[1:]))
             for i, car in enumerate(track.get("traffic", ())):
                 position, velocity = traffic_at(car, start + elapsed)
+                if car["v"] > 0:
+                    if (k, "car", i) in touched or abs(position-b.s) > 28:
+                        continue
+                    # Sweep the expanded footprint. Include lateral entries
+                    # beside long vehicles, not just bumper contact.
+                    lane = lane_at(car, start+elapsed)
+                    end_lane = lane_at(car, now)
+                    end_s = traffic_at(car, now)[0]
+                    lo, hi = 0., 1.
+                    for offset, change, radius in (
+                            (position-b.s, end_s-position-left*m.vs, car["half"]+.81),
+                            (lane-b.x, end_lane-lane-left*m.vx, 1.39)):
+                        if abs(change) < EPS:
+                            if abs(offset) > radius:
+                                lo = 2
+                            continue
+                        a, z = sorted(((-radius-offset)/change, (radius-offset)/change))
+                        lo, hi = max(lo, a), min(hi, z)
+                    if lo <= hi:
+                        choices.append((lo * left, "traffic", k, i))
+                    continue
                 gap = position - b.s - 3.15
                 crushed = deformable and i in solver.noses
                 if crushed and -.65 <= gap <= left * (m.vs - car["v"]) + .08:
@@ -559,6 +604,18 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             offset = b.x - lane_at(car, when)
             side = 1 if offset >= 0 else -1
             _, velocity = traffic_at(car, when)
+            if car["v"] > 0:
+                force = max(3., abs(m.vs-velocity) * clamp((1.65-abs(offset))/.8, .25, 1), abs(m.vx))
+                event(kind, k, **point, side=side, strength=round(force, 3), car=index)
+                b.hp -= round(4 + force * .8)
+                b.flags |= HIT
+                b.v = m.vs = max(0, velocity*.78)
+                m.vx = b.recoil = side * min(5., 1.8 + .12*force)
+                if force >= 31 or b.hp <= 0:
+                    fall(m, kind, side, force, car)
+                else:
+                    b.x = clamp(lane_at(car, when) + 1.42 * side, -EDGE, EDGE)
+                continue
             closing = m.vs - velocity
             force = closing * clamp((1.42 - abs(offset)) / .74, .14, 1)
             # 285 kg loaded motorcycle, 1.6–2 t car. Bound repeated impulses
@@ -585,7 +642,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             closing = (m.vs - n.vs) * ns + (m.vx - n.vx) * nx
             if closing <= 0:
                 continue
-            # Equal mass, coefficient of restitution .24 along the contact normal.
+            # Coefficient of restitution .24 along the contact normal.
             impulse = .62 * closing
             side = 1 if nx >= 0 else -1
             if closing > 5:
@@ -594,6 +651,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                 event(kind, k, **point, other=other, side=side, strength=round(closing, 3))
             for obj, direction in ((m, -1), (n, 1)):
                 bike = obj.bike
+                if m.bike.mass != n.bike.mass:
+                    impulse = 1.24 * closing / (1 + bike.mass / (n.bike if obj is m else m.bike).mass)
                 obj.vs = max(0, obj.vs + direction * impulse * ns)
                 bike.v = clamp(bike.v + direction * impulse * ns, 0, 78)
                 obj.vx += direction * impulse * nx

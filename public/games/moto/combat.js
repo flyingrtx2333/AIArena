@@ -20,6 +20,7 @@ export function combat({ samples, dt, seats, course }, events, path) {
     contactsOnRoad = []
   const at = (k, i) => samples[clamp(k, 0, samples.length - 1)][i]
   const contacts = new Map()
+  const moves = new Map()
   const gridKick = samples[1]?.some((row) => row[6])
   // Give the first attacks a visible wind-up. As the pack separates, the
   // lateral motion catches up over the following two samples.
@@ -34,6 +35,7 @@ export function combat({ samples, dt, seats, course }, events, path) {
     const { seat, other, kind, t } = event
     const to = seats.indexOf(seat)
     const step = Math.round(t / dt)
+    if (kind === 'attack') moves.set(step * seats.length + to, event.move)
     if (event.strength && kind !== 'fall') contactsOnRoad.push({ ...event, i: to, step })
     if (kind === 'kick' || kind === 'block') {
       // A block is logged against the defender. A hit is logged against the kicker.
@@ -106,7 +108,16 @@ export function combat({ samples, dt, seats, course }, events, path) {
       // Reach is resolved BEFORE the simulation applies lateral knockback.
       // Keep a short opening windup when both bikes attack from the start grid.
       const t = startTime(k - 1)
-      const strike = { i, side, t, reach: 1.34, y: 0.84, z: 0, blocked: false }
+      const strike = {
+        i,
+        side,
+        t,
+        move: moves.get(k * seats.length + i) || 'kick',
+        reach: 1.34,
+        y: 0.84,
+        z: 0,
+        blocked: false,
+      }
       strikes.push(strike)
       const contact = contacts.get(k * seats.length + i)
       if (!contact) continue

@@ -53,7 +53,7 @@ export async function venue(canvas) {
   const garage = new Map(),
     puff = tyreSmoke(scene),
     chips = debris(scene)
-  let path, road, frame, signature, fight, bikes, life, crowd, damage
+  let human, path, road, frame, signature, fight, bikes, life, crowd, damage
   const pin = new T.Vector3()
   function load(data, events, logos) {
     frame = data
@@ -64,7 +64,7 @@ export async function venue(canvas) {
       signature = key
       path = buildPath(data.course)
       road = buildRoad(scene, data.course, path, atlas.clone(), asphalt.clone(), normal.clone(), scans)
-      light.set(data.course.kind)
+      light.set(data.course.kind, data.course.world)
       light.prepare(road)
       if (probe) {
         const point = path(174, -2.58, 1.25).pos
@@ -83,19 +83,21 @@ export async function venue(canvas) {
       bike.root.visible = false
     }
     bikes = frame.seats.map((seat) => {
-      if (!garage.has(seat)) {
-        const bike = motorcycle(scene, bikeIndex(seat))
+      const paint = data.series?.teams?.[seat] || seat
+      const entry = seat + paint
+      if (!garage.has(entry)) {
+        const bike = motorcycle(scene, bikeIndex(seat), bikeIndex(paint))
         light.prepare(bike.root)
-        garage.set(seat, bike)
+        garage.set(entry, bike)
       }
-      const bike = garage.get(seat)
+      const bike = garage.get(entry)
       bike.setLogo(logos[seat])
       return bike
     })
     return { path, life }
   }
 
-  function draw(t, follow, mode, partner = -1, phone, after) {
+  function draw(t, follow, mode, partner = -1, phone, after, driver) {
     const { samples, dt, course } = frame
     const tick = clamp(t / dt, 0, samples.length - 1)
     const step = Math.floor(tick),
@@ -147,17 +149,41 @@ export async function venue(canvas) {
       }
       return r
     })
-    const primary = riders[follow]
+    if (human) human.root.visible = !!driver
+    if (driver) {
+      if (!human) {
+        human = motorcycle(scene, 8, 2)
+        human.setLogo(null)
+        light.prepare(human.root)
+      }
+      driver.visualS = driver[0]
+      driver.visualX = driver[1]
+      driver.point = path(driver[0], driver[1])
+      const motion = {
+        life: life.pose(0, 0, driver),
+        accel: driver[5] & 8 ? -1 : 0.2,
+        spill: 0,
+        roll: 0,
+        yaw: 0,
+        pitch: 0,
+        jolt: driver.hit,
+        shock: driver.hit,
+        guard: 0,
+        boost: driver[5] & 2 ? 1 : 0,
+      }
+      human.pose(driver, driver.point, t, driver.steer, motion, path, [])
+    }
+    const primary = driver || riders[follow]
     const [s, x, speed] = primary
     const phoneEye = crowd.draw(t, riders, primary, phone)
-    const hit = recoil(impacts, follow)
+    const hit = recoil(driver ? [] : impacts, follow)
     primary.sound = hit.sound
     const close = !phone && !after && (mode === 0 || mode === 2)
     const punch = close && !gentle
     const narrow = camera.aspect < 0.93
     let eye, aim
     const input = at(Math.max(0, step - 1), follow)
-    const lag = clamp(lerp(input[1], at(step, follow)[1], mix) - x, -0.6, 0.6)
+    const lag = driver ? -driver.steer * 0.42 : clamp(lerp(input[1], at(step, follow)[1], mix) - x, -0.6, 0.6)
     const race = primary.point
     let fov = narrow ? 67 : 52
     const other = riders[partner]
@@ -268,6 +294,7 @@ export async function venue(canvas) {
     camera.updateMatrixWorld()
     road.userData.cullPlants(eye)
     light.move(eye, race.pos)
+    road.userData.weather?.(t, eye, scene, light)
     cars(road.userData.vehicles, course.length, path, t, primary, mode, eye, damage.cars)
     for (const [i, r] of riders.entries()) {
       // Avoid driving the lens through a trailing rider or hiding the selected bike.
@@ -285,8 +312,12 @@ export async function venue(canvas) {
         offset > 1.24 &&
         offset < 6 &&
         Math.abs(r.visualX - crossing) < 0.75
-      bikes[i].root.visible = !hidden
-      if (hidden) continue
+      const out = frame.scores.at(-1).find((v) => v.seat === frame.seats[i])?.out
+      bikes[i].root.visible =
+        !(driver && Math.abs(offset) < 2.25 && Math.abs(r.visualX - x) < 1) &&
+        !hidden &&
+        !(out && t >= out + 0.4)
+      if (!bikes[i].root.visible) continue
       if (r.wreck) pin.copy(path(r.wreck.rs, r.wreck.rx, 1.98 + r.wreck.height).pos)
       else {
         pin.copy(r.point.pos)

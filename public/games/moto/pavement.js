@@ -114,7 +114,7 @@ function wearMask(seed) {
 
 // Asphalt 04 by Sergej Majboroda & Jenelle van Heerden, Poly Haven, CC0.
 // https://polyhaven.com/a/asphalt_04 (1K diffuse + OpenGL normal, WebP)
-function pavement(seed, map, normalMap) {
+function pavement(seed, map, normalMap, world) {
   const wear = wearMask(seed)
   map.colorSpace = T.SRGBColorSpace
   normalMap.colorSpace = T.NoColorSpace
@@ -130,8 +130,15 @@ function pavement(seed, map, normalMap) {
   })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.wear = { value: wear }
+    shader.uniforms.surface = {
+      value: new T.Vector3(
+        ['city', 'pass'].includes(world) ? 1 : 0,
+        world === 'snow' ? 1 : 0,
+        world === 'city' ? 1 : 0,
+      ),
+    }
     shader.fragmentShader =
-      'uniform sampler2D wear;\n' +
+      'uniform sampler2D wear; uniform vec3 surface;\n' +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -150,12 +157,19 @@ function pavement(seed, map, normalMap) {
         tar = mix(tar,pigment*(.76+grain*.21),stripe);
         tar *= 1.-.72*min(1.,rubber);
         diffuseColor.rgb = mix(tar,grit*vec3(1.1,.69,.315),dust);
+        float puddle=surface.x*smoothstep(.17,.40,cloud+.41*mottle);
+        float frost=surface.y*smoothstep(.16,.32,mottle+.43*cloud)*max(0.,1.-rubber-.6*stripe);
+        diffuseColor.rgb *= 1.-puddle*.48;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.75,.83),frost*.73);
+        float pool=pow(max(0.,cos(vMapUv.y*6.2831853*3.+mottle)),6.)*pow(abs(vMapUv.x-.5)*2.,1.65);
+        diffuseColor.rgb+=surface.z*pool*(.6+puddle)*mix(vec3(.04,.62,1.),vec3(1.,.04,.2),step(.5,vMapUv.x));
       `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `
         float roughnessFactor=clamp(.78+.20*(grain-1.)-.44*rubber-.12*stripe+.21*dust,.44,.95);
+        roughnessFactor=mix(roughnessFactor,.165,puddle);
       `,
         )
         .replace(
@@ -181,7 +195,7 @@ export function layRoad(group, path, end, track, strip, albedo, normals) {
       [-7, 0],
       [7, 0],
     ],
-    pavement(track.sun, albedo, normals),
+    pavement(track.sun, albedo, normals, track.world),
     length,
   )
   const margin = new T.MeshStandardMaterial({ map: albedo, color: '#8f8072', roughness: 0.97 })

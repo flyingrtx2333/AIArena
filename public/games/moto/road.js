@@ -3,6 +3,7 @@ import { paint, seeded } from './textures.js'
 import { layRoad } from './pavement.js'
 import { highway, frontage } from './highway.js'
 import { canyon } from './canyon.js'
+import { scenery } from './world.js'
 
 const { PI, sin, cos } = Math
 const vec = (...v) => new T.Vector3(...v)
@@ -23,7 +24,8 @@ export function buildPath(course) {
         break
       }
     }
-    const y = sin(s / 68 + course.sun) * 2.8 + sin(s / 146) * 5 + sin(s / 37) * 0.65
+    const grade = course.world === 'coast' ? 0.13 : course.world === 'city' ? 0.25 : 1
+    const y = grade * (sin(s / 68 + course.sun) * 2.8 + sin(s / 146) * 5 + sin(s / 37) * 0.65)
     points.push({ x, y, z, angle, curvature })
     angle += curvature
     x += sin(angle)
@@ -398,7 +400,10 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
     new T.MeshStandardMaterial({ color: '#ffa217', emissive: '#d37706', roughness: 0.34 }),
     studs,
   )
-  canyon(group, path, track, rand, atlas, strip, batch, scans)
+  if (!track.world || track.world === 'dunes') canyon(group, path, track, rand, atlas, strip, batch, scans)
+  else atlas.dispose()
+  if (track.world) scenery(group, track, path, strip, batch, scans)
+  if (track.world && track.world !== 'dunes') return group
   const palette = [
     ['#f12451', '#fc7d05', '#fff7c4', '#f42762'],
     ['#05bad5', '#111252', '#fff4bb'],
