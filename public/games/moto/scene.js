@@ -41,15 +41,23 @@ export async function venue(canvas) {
   resize()
   window.addEventListener('resize', resize)
   const loader = new T.TextureLoader()
-  const [plate, atlas, asphalt, normal, scans] = await Promise.all([
+  const [plate, atlas, asphalt, normal, scans, hide] = await Promise.all([
     ...['sierra', 'baja', 'asphalt', 'asphalt-normal'].map((id) => loader.loadAsync(folder + id + '.webp')),
     loadCanyon(loader),
+    // A failed optional micro-normal must never block an existing replay.
+    loader.loadAsync(folder + 'leather_red_02_nor_gl.webp').catch(() => {
+      const flat = new T.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1)
+      flat.needsUpdate = true
+      return flat
+    }),
   ])
   plate.colorSpace = atlas.colorSpace = T.SRGBColorSpace
   plate.wrapS = T.MirroredRepeatWrapping
   atlas.anisotropy = 4
+  hide.wrapS = hide.wrapT = T.RepeatWrapping
+  hide.anisotropy = 4
   const light = daylight(scene, renderer, plate, lightweight, hdr)
-  const probe = hdr && !lightweight ? roadProbe(renderer, scene, light) : null
+  const probe = hdr && !lightweight ? roadProbe(renderer, scene) : null
   const mirror = roadMirror(renderer, lightweight, hdr)
   // Cache decodes across legs, but only upload the current landscape.
   const assets = new Map()
@@ -115,11 +123,6 @@ export async function venue(canvas) {
       mirror.uniforms.mirrorStrength.value = 0
       light.set(data.course.kind, data.course.world, art.ridge)
       light.prepare(road)
-      if (probe) {
-        const point = path(174, -2.58, 1.25).pos
-        road.userData.cullPlants(point)
-        probe.capture(road, point)
-      }
     }
     fight = combat(data, events, path)
     damage = damageLog(data, events)
@@ -135,8 +138,8 @@ export async function venue(canvas) {
       const paint = data.series?.teams?.[seat] || seat
       const entry = seat + paint
       if (!garage.has(entry)) {
-        const bike = motorcycle(scene, bikeIndex(seat), bikeIndex(paint))
-        light.prepare(bike.root)
+        const bike = motorcycle(scene, bikeIndex(seat), bikeIndex(paint), hide)
+        light.prepare(bike.root, probe)
         garage.set(entry, bike)
       }
       const bike = garage.get(entry)
@@ -148,6 +151,7 @@ export async function venue(canvas) {
 
   function draw(t, follow, mode, partner = -1, phone, after, driver) {
     const { samples, dt, course } = frame
+    const rain = road.userData.asphalt.userData.rain
     const tick = clamp(t / dt, 0, samples.length - 1)
     const step = Math.floor(tick),
       mix = tick - step
@@ -179,7 +183,7 @@ export async function venue(canvas) {
       r.visualX = x + (contact ? 0 : poses[i].lunge)
       r.visualS = r[0] + (contact ? 0 : poses[i].surge)
       r.point = path(r.visualS, r.visualX)
-      bikes[i].pose(r, r.point, t, direction, poses[i], path, damage.bikes[frame.seats[i]])
+      bikes[i].pose(r, r.point, t, direction, poses[i], path, damage.bikes[frame.seats[i]], rain)
       if (p.scrape) {
         r.scraping = true
         for (let j = 0; j < 3; j++) {
@@ -201,9 +205,9 @@ export async function venue(canvas) {
     if (human) human.root.visible = !!driver
     if (driver) {
       if (!human) {
-        human = motorcycle(scene, 8, 2)
+        human = motorcycle(scene, 8, 2, hide)
         human.setLogo(null)
-        light.prepare(human.root)
+        light.prepare(human.root, probe)
       }
       driver.visualS = driver[0]
       driver.visualX = driver[1]
@@ -220,7 +224,7 @@ export async function venue(canvas) {
         guard: 0,
         boost: driver[5] & 2 ? 1 : 0,
       }
-      human.pose(driver, driver.point, t, driver.steer, motion, path, [])
+      human.pose(driver, driver.point, t, driver.steer, motion, path, [], rain)
     }
     const primary = driver || riders[follow]
     const [s, x, speed] = primary
@@ -377,6 +381,8 @@ export async function venue(canvas) {
     }
     puff(frame, path, t)
     chips(impacts, riders)
+    mirror.uniforms.mirrorStrength.value = 0
+    probe?.capture(road, race.pos, t)
     mirror.capture(scene, camera, race, road.userData.asphalt)
     shoot(scene, camera, mode === 3 || gentle || phone ? 0 : speed, light.sun, light.direction)
     return riders

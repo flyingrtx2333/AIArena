@@ -308,6 +308,35 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   assert.match(await p.innerText('#rules'), /Slipstream/)
 })
 
+test('rider materials survive probe updates, rewinding and a missing grain map on mobile', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  const grain = '**/games/moto/leather_red_02_nor_gl.webp'
+  assert.ok(
+    await p.evaluate(() =>
+      performance
+        .getEntriesByType('resource')
+        .some((r) => r.name.endsWith('/leather_red_02_nor_gl.webp') && r.decodedBodySize > 0),
+    ),
+  )
+  // Exercise the moving probe, then jump back over a crash to a different view.
+  for (const time of [52.8, 52.86, 52.92, 52.98, 53.04, 53.1, 53.16, 3.14]) {
+    await seek(p, time)
+    await checkTrack(p)
+  }
+  let missing = 0
+  await p.route(grain, (route) => {
+    missing++
+    return route.abort()
+  })
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.reload()
+  await p.waitForSelector('#order .rank')
+  await seek(p, 52.8)
+  assert.equal(missing, 1)
+  assert.equal(await p.locator('.rank').count(), 4)
+  await checkTrack(p)
+})
+
 test('asphalt stays lit and textured across dry, wet and snowy courses', async (t) => {
   const p = await game(t, base + '?match=1&replay&paused=1')
   const replay = await (await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')).json()

@@ -117,7 +117,9 @@ PY
 
 ## 回放与美术素材
 
-三种公路车辆由 `coachwork.js` 生成。车漆、玻璃、金属饰件和轮胎分别设置反射与粗糙度。支持 HDR 的桌面端在切换赛道时从实际道路拍摄一张立方体环境贴图，与天空环境光叠加。近景高光随视角变化。移动端省略额外的立方体采集。
+骑行服沿人体截面生成。在腰侧、肘弯、膝弯和肩甲处加入几何褶皱，胸背和四肢的裁片共用缝线、打孔和粗糙度贴图。皮革纹理、织物反光和护具高光分开计算。落雨和水花改变表面的粗糙度与明度。车号和模型标志印在背部护脊下方。皮纹加载失败时使用平面法线，保留裁片与缝线。
+
+摩托采用分区清漆，轮胎、排气管、座垫和尾灯单独处理。头盔漆面与烟色镜片共享赛道反射。三种公路车辆由 `coachwork.js` 生成。支持 HDR 的桌面端从跟拍车位采集 128 像素的立方体环境贴图，行驶中分帧更新各面，大幅跳转或倒放时刷新六面。车漆和镜片按表面粗糙度混合局部反光与天空环境光。移动端省略额外的立方体采集。
 
 比赛每 0.2 秒采样一次。引擎先判定踢击，再更新车位。浏览器依据接触时刻和方向计算抬膝、出腿、格挡和回弹，开局和极限距离对抗会短暂微调画面中的位置。排名、积分、伤害和时间仍读取比赛记录。运行 `node --test checks/moto-combat.mjs` 可离线检查动作时序和拖动回放的一致性。
 
@@ -125,8 +127,9 @@ PY
 
 沥青、轮迹、裂缝、标线和积水共用赛道坐标。雨夜街区和雷雨山路根据主车处的坡度渲染一次低分辨率镜像，混合强度由积水深浅、法线和视角决定。高空机位省略此渲染，移动端将镜像宽度限制在 336 像素。路灯沿街分布，只有附近的四盏参与动态照明。森林按 112 米分段裁剪，近处分别构建枝叶、树干和林下植被，远山用成组树冠补全林线。新贴图按赛道加载，在当前页面内复用。
 
-路面、林地和峡谷使用 [Poly Haven 的 CC0 扫描材质](https://polyhaven.com/license)，已转为 WebP 随游戏分发。
+骑行服、路面、林地和峡谷使用 [Poly Haven 的 CC0 扫描材质](https://polyhaven.com/license)，已转为 WebP 随游戏分发。
 
+- [Leather Red 02](https://polyhaven.com/a/leather_red_02) 用于骑行服[皮革微表面法线](../public/games/moto/leather_red_02_nor_gl.webp)。
 - [Asphalt 04](https://polyhaven.com/a/asphalt_04) 用于沥青颜色、法线、[环境遮蔽与粗糙度](../public/games/moto/asphalt_04_arm.webp)。
 - [Forest Ground 04](https://polyhaven.com/a/forest_ground_04) 用于林地[颜色](../public/games/moto/forest_ground_04_diff.webp)和[法线](../public/games/moto/forest_ground_04_nor_gl.webp)。
 - [Cliff Side](https://polyhaven.com/a/cliff_side) 用于砂岩颜色和法线。
