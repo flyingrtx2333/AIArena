@@ -2,6 +2,7 @@
 
 from collections import deque
 
+from games.starorbit.simulation import joint
 from games.starorbit.simulation.world import alliance, owned, pact, pair
 
 
@@ -66,13 +67,16 @@ def objective(s, c, default, seq):
         if screens:
             a["relieve"] = -max(screens)[2]
             return a["relieve"]
+    if s["ruleset"] >= 34 and (point := joint.rendezvous(s, c)) is not None:
+        a["relieve"] = point
+        return point
     if a["policy"] == "固守":
         return (
             home
             if danger(home) or intel.get(default, {}).get("owner") not in (None, "", c)
             else default
         )
-    if ally:
+    if ally and s["ruleset"] < 34:
         for i, v in intel.items():
             if (
                 v.get("capital")
@@ -117,6 +121,34 @@ def objective(s, c, default, seq):
         and not intel[default]["owner"]
     ):
         return default
+    # Both admiralties can derive the same reachable objective from shared
+    # observations. Each still must muster locally and travel real lanes.
+    if s["ruleset"] >= 34 and ally and not target_owner and f"解 {ally}" not in seq:
+        joint_targets = []
+        for enemy, border in candidates.items():
+            if pair(ally, enemy) not in s["wars"]:
+                continue
+            for j in border:
+                adjacent = [intel[i] for i in s["stars"][j]["links"] if i in intel]
+                if any(x["owner"] == ally for x in adjacent):
+                    strength = sum(
+                        x["ships"].get(x["owner"], 0)
+                        for x in adjacent
+                        if x["owner"] in (c, ally)
+                    )
+                    joint_targets.append(
+                        (bool(intel[j].get("capital")), strength - threat(j), -j, enemy)
+                    )
+        if joint_targets:
+            _, _, neg, foe = max(joint_targets)
+            a["front"] = {
+                "enemy": foe,
+                "star": -neg,
+                "ally": ally,
+                "until": day + 12,
+                "hold": day + 4,
+            }
+            return -neg
     capitals = {k["owner"]: i for i, k in intel.items() if k.get("capital")}
 
     def rank(d):

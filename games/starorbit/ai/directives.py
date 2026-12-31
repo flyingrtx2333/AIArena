@@ -286,7 +286,13 @@ def _diplomacy(s, c, view):
     n, age = s["nations"][c], s["age"]
     a = n["agent"]
     yield "接触 " + " ".join(view["contacts"])
-    if s["ruleset"] >= 33:
+    if s["ruleset"] >= 34:
+        yield "交=动作+国字母。盟共享视野自动派舰联防(每舰5能)，和停8日，贸/长贸换特产3/12日兼停战，长贸+18研。互/通/战/解/援。"
+        for donor, wing in age.get("wings", {}).items():
+            if c in (donor, wing["ally"]):
+                yield f"{donor}援{wing['ally']}守{wing['at']}星至{wing['until']-1}日"
+        yield from envoys.brief(s, c, view.get("conversation"))
+    elif s["ruleset"] >= 33:
         yield "交=动作+国字母。盟共享视野共敌日+2合，和停8天清疲，贸/长贸换特产3/12天兼停战，长贸共+18研。互/通/战/解/援。"
         yield from envoys.brief(s, c, view.get("conversation"))
     elif s["ruleset"] >= 32:
@@ -396,7 +402,8 @@ def brief(s, c, reason, view):
             )
             lines[3] = "星/属/舰 " + " ".join(view["targets"][:4])
             lines[4] = "研 " + "".join(k + str(len(v)) for k, v in tree.items())
-            view = dict(view, contacts=view["contacts"][:4])
+            count = 3 if s["ruleset"] >= 34 else 4
+            view = dict(view, contacts=view["contacts"][:count])
         elif len(view["contacts"]) > 5:
             needed={d for d,v in s['age']['treaties'].items() if v['to']==c}
             view=dict(view,contacts=sorted(view['contacts'],key=lambda item:(item[0] not in needed,'战' not in item and '盟' not in item,(ord(item[0])+day)%31))[:max(5,len(needed))])
@@ -464,5 +471,8 @@ def brief(s, c, reason, view):
                 + "。另可填研(路线或专项)、星、装、舰、议及上述字段。"
             )
     if discussion := view.get("conversation"):
-        lines[-1] += f'必填私信"信":"{discussion[0]} 正文"，可同时签交或复，光说不生效。'
+        if s["ruleset"] >= 34:
+            lines[-1] += f'必填私信"信":"{discussion[0]} 正文"，限24字，承诺须签交/复。'
+        else:
+            lines[-1] += f'必填私信"信":"{discussion[0]} 正文"，可同时签交或复，光说不生效。'
     return "\n".join(lines)

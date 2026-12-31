@@ -2640,5 +2640,6 @@ body.open:has(#drawer:is([data-panel="settlement"],[data-panel="rank"])) { --dra
   border-right: 2px solid var(--c);
   border-radius: 10px 2px 10px 10px;
 }
+.talk-terms { display: block; margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); color: var(--gold) }
 #body .talk-outcome { color: var(--gold); font-size: 11px; text-align: center; padding: 5px }
 #body :is(.talk-line,.talk-outcome,.talk-preview):hover { background: var(--surface) }

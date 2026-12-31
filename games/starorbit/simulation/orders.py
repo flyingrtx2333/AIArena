@@ -223,6 +223,8 @@ def diplomacy(s, orders, offers):
             s.get("pacts", {}).pop(k, None)
             s["allies"].append(k)
             label = "组建联邦" if federation_rules(s) else "缔结正式联盟"
+            if s.get("ruleset", 1) >= 34 and "age" in s:
+                label += " · 共同防御生效"
             emit(s, "pact", f"{c} 与 {d} {label}", c, other=d, relation="结盟")
 
     for c, d, give, take, oid in contracts:

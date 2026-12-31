@@ -25,6 +25,8 @@ class DiplomaticTalks(TestCase):
         return [e for e in self.s["events"] if e["kind"] == "mail"]
 
     def test_propose_reply_and_joint_defense(self):
+        # V33 reopens the exchange after ratification. V34 closes it (test_joint_defense).
+        self.s["ruleset"] = 33
         self.s["wars"] = ["AC", "BC"]
         brief = sovereign.brief(self.s, "A", "复盘")
         self.assertIn("共防翡翠", brief)
