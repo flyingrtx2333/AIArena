@@ -7,6 +7,7 @@ import select
 import shutil
 import subprocess
 import time
+from copy import deepcopy
 from pathlib import Path
 
 from games.moto import physics
@@ -113,6 +114,17 @@ class Solver:
                  for seat, hits in by_seat.items()}
         return dict(cars=self.cars, bikes=bikes)
 
+    @staticmethod
+    def _queue(request, traffic, when, distance, step):
+        # A following rider can knock a parked bike into cars that arrived
+        # after the original crash. Add their bodies only at the new impulse.
+        for i, car in enumerate(traffic):
+            if not car.get("waits") or i == request.get("primary"):
+                continue
+            if abs(physics.traffic_at(car, when)[0] - distance) > 60:
+                continue
+            request.setdefault("queue", {}).setdefault(i, dict(step=step, car=deepcopy(car)))
+
     def launch(self, track, m, cause, side, strength, contact, car=None, fallen=()):
         b = m.bike
         motion = physics.launch(m, cause, side, strength)
@@ -127,19 +139,23 @@ class Solver:
                                    pose=[row[5:7] + row[13:20] + row[24:36] + row[40:52]
                                          for row in c["frames"][:round(c["rise"] * physics.FPS) + 1]]))
         request = dict(s=b.s, x=b.x, rails=rails, side=side, contact=round(contact, 5), hits=[], bodies=bodies,
-                       car=dict(car, impulses=list(car["impulses"])) if car else None, **motion)
+                       car=deepcopy(car), **motion)
         if track.get("reactions"):
             request["length"] = track["length"]
+        if car and "traffic" in track:
+            request["primary"] = track["traffic"].index(car)
         if self.soft:
             request["soft"] = True
             if car:
-                index = track["traffic"].index(car)
+                index = request["primary"]
                 request["nose"] = self.noses[index]
                 request["gap"] = 3.15 + self.front_delta(index, contact, b.x - physics.lane_at(car, contact))
+        if "timeLimit" in track:
+            self._queue(request, track["traffic"], contact, b.s, 0)
         self.launches[b.seat] = request
         return self._schedule(request, cause, strength)
 
-    def hit(self, bike, when, impulse, ns, nx):
+    def hit(self, bike, when, impulse, ns, nx, traffic=()):
         c = bike.crash
         request = self.launches[bike.seat]
         # Reintegrate the same initial-value problem, adding the new impulse
@@ -147,6 +163,7 @@ class Solver:
         request["hits"].append(dict(step=math.ceil((when - c["contact"]) * 120),
                                     x=impulse * nx, s=impulse * ns, up=min(510, .18 * impulse),
                                     dx=-nx * .36, ds=ns * .56))
+        self._queue(request, traffic, when, bike.s, request["hits"][-1]["step"])
         age = when - c["contact"]
         if age >= c["rise"]:
             # Preserve the preceding run up to the impact, then redirect

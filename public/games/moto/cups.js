@@ -5,7 +5,8 @@ import { setupCup } from './cup-form.js'
 import { paints, bikeIndex } from './bike.js'
 
 const tracks = tr(['赤岩峡谷', '风蚀山脊', '落日山口'], ['Red Canyon', 'Wind Ridge', 'Sunset Pass'])
-const lengths = ['1,850', '2,110', '2,360']
+const lengths = ['3,200', '3,600', '4,000']
+const sprints = ['1,850', '2,110', '2,360']
 const phases = {
   writing: tr('编写策略中', 'Writing strategies'),
   revising: tr('修改策略中', 'Revising'),
@@ -67,6 +68,7 @@ function events({ cups, busy }) {
 }
 
 function schedule(n, c) {
+  const distances = c && !c.config.extended ? sprints : lengths
   return Array.from({ length: n }, (_, i) => {
     const stage = i + 1
     const result = c?.scores[i]
@@ -74,7 +76,7 @@ function schedule(n, c) {
       ?.filter((row) => row.place === 1 && row.time)
       .map((row) => esc(rider(c, row.seat)))
       .join(' · ')
-    const name = `<b>${String(stage).padStart(2, '0')}</b><span>${tracks[i % 3]}<small>${lengths[i % 3]} m</small></span>`
+    const name = `<b>${String(stage).padStart(2, '0')}</b><span>${tracks[i % 3]}<small>${distances[i % 3]} m</small></span>`
     if (!c) return `<div class="mc-leg">${name}</div>`
     if (!result)
       return `<div class="mc-leg">${name}<small>${c.latest === i && ['racing', 'pausing'].includes(c.phase) ? tr('比赛中', 'Racing') : tr('待发车', 'Upcoming')}</small></div>`

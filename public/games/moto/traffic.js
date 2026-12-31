@@ -1,6 +1,6 @@
 import * as T from '/three.module.min.js'
-export { carLane } from './damage.js'
-import { carLane, damageUpdates, dentCar, fragment } from './damage.js'
+export { carDistance, carLane } from './damage.js'
+import { carDistance, carLane, damageUpdates, dentCar, fragment } from './damage.js'
 import { attachment, flexMesh, shellAt } from './flex.js'
 import { coachwork, hardware, lacquer, plates } from './coachwork.js'
 import { halo } from './textures.js'
@@ -200,7 +200,11 @@ function vehicle(shape, model, probe) {
       }
       shellMesh.material.color.set(paint[car.paint])
       const age = t - car.brake
-      const braking = age >= 0 && age < 0.65
+      const wait = car.waits?.findLast((row) => row[0] <= t && t < row[4])
+      const braking = (age >= 0 && age < 0.65) || !!wait
+      if (wait && t < wait[2]) {
+        root.rotateX(0.041 * sin((PI * (t - wait[0])) / (wait[2] - wait[0])))
+      }
       const flash = braking && car.horn && age % 0.32 < 0.165
       intensity.set(flash ? 13 : 4.3, braking ? 7.5 : 1.25)
       driver.visible = !!car.v
@@ -264,19 +268,4 @@ export function traffic(scene, light, probe) {
       for (let i = used[m]; i < type.length; i++) type[i].root.visible = false
     })
   }
-}
-
-export function carDistance(car, t) {
-  let s = car.s + car.v * t
-  if (car.brake != null) {
-    const u = T.MathUtils.clamp(t - car.brake, 0, 2.2),
-      a = Math.min(u, 0.6),
-      r = Math.max(0, u - 0.6)
-    s += 4 * a * a + 4.8 * r - 1.5 * r * r
-  }
-  for (const [start, delta] of car.impulses || []) {
-    const age = T.MathUtils.clamp(t - start, 0, 2)
-    s += delta * age * (1 - age * 0.25)
-  }
-  return s
 }

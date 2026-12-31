@@ -67,6 +67,7 @@ export function motorcycle(scene, index) {
   const inverse = new T.Matrix4()
   const road = new T.Quaternion()
   const attitude = new T.Quaternion()
+  const up = new T.Vector3()
   const street = new T.Euler(0, 0, 0, 'YXZ')
   function glow(color, x, y, z, w, h) {
     const sprite = new T.Sprite(
@@ -125,15 +126,34 @@ export function motorcycle(scene, index) {
         0.28 * flat - 0.282 * upright,
       )
       lean.position.y = w.h + support + 0.84 * Math.abs(Math.sin(w.pitch))
-      if (w.rig && w.pull < 1) {
+      if (w.rig) {
         const { row } = w.rig
-        // Apply the recorded orientation in the local tangent plane.
-        road.setFromEuler(street.set(Math.atan(frame.slope), -frame.yaw, 0))
-        attitude.copy(root.quaternion).invert().multiply(road)
-        road.fromArray(row, 9).normalize()
-        attitude.multiply(road)
-        lean.quaternion.slerp(attitude, 1 - w.pull)
-        lean.position.y = T.MathUtils.lerp(row[8], lean.position.y, w.pull)
+        // Heading is already applied at the root. Raise the remaining
+        // tilt along one arc, even if the bike came to rest upside down.
+        const half = row[3] / 2
+        attitude.set(0, -Math.sin(half), 0, Math.cos(half))
+        lean.quaternion
+          .copy(attitude)
+          .multiply(road.fromArray(row, 9))
+          .normalize()
+          .slerp(road.identity(), w.pull)
+        lean.position.y = row[8]
+        if (w.pull > 0) {
+          // Project the same tyre, engine, tank, bar and peg shapes as rig.cjs
+          // onto the road normal. The lowest contact changes during the lift.
+          up.set(0, 1, 0).applyQuaternion(attitude.copy(lean.quaternion).invert())
+          const x = Math.abs(up.x),
+            y = Math.abs(up.y),
+            z = Math.abs(up.z)
+          const ground = Math.max(
+            0.09 * x + 0.328 * (Math.hypot(y, z) - up.y) + 0.75 * z,
+            0.212 * x + 0.193 * y + 0.55 * z + 0.052 - 0.54 * up.y - 0.01 * up.z,
+            0.16 * x + 0.113 * y + 0.31 * z + 0.05 - 0.837 * up.y + 0.105 * up.z,
+            0.344 * x + 0.054 * y + 0.076 * z - 0.998 * up.y + 0.37 * up.z,
+            0.318 * x + 0.05 * y + 0.15 * z - 0.38 * up.y - 0.32 * up.z,
+          )
+          lean.position.y = T.MathUtils.lerp(row[8], ground, T.MathUtils.smoothstep(w.pull, 0, 0.18))
+        }
       }
       root.updateMatrix()
       lean.updateMatrix()

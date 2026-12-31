@@ -87,7 +87,18 @@ export function direct(frame, events) {
   for (const m of ranked) {
     if (!cuts.some((c) => m.start < c.end + 0.3 && m.end + 0.3 > c.start)) cuts.push(m)
   }
-  const clips = cuts.slice(0, 3).sort((a, b) => a.t - b.t)
+  // Keep incidents from the race for first place ahead of late clean-up
+  // laps. Show one of each kind before filling spare slots with repeats.
+  const finish = first?.time ?? duration
+  const priority = [...cuts].sort((a, b) => Number(a.t > finish) - Number(b.t > finish))
+  const picks = []
+  for (const cut of priority) {
+    if (!picks.some((p) => p.kind === cut.kind)) picks.push(cut)
+    if (picks.length === 3) break
+  }
+  const clips = [...picks, ...priority.filter((c) => !picks.includes(c))]
+    .slice(0, 3)
+    .sort((a, b) => a.t - b.t)
   const rivals = [...pairs.values()].filter((p) => p.weight).sort((a, b) => b.weight - a.weight)
   const shots = cuts
     .filter((c) => c.score >= 4)

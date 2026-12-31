@@ -1,4 +1,5 @@
 import * as T from '/three.module.min.js'
+import { gait, armSwing } from './gait.js'
 import { leathers } from './leathers.js'
 import { racingHelmet } from './helmet.js'
 
@@ -166,6 +167,14 @@ function arm(lean, material, d) {
   return (body, guard, force, free) => {
     const shoulder = v(0.204 * d, 0.494, -0.002).applyMatrix4(body.matrix)
     const hand = free ? free.hand(d) : grip
+    let target,
+      wrist = free?.wrist
+    if (free?.swing) {
+      const motion = armSwing(d, free.cycle)
+      target = shoulder.clone().add(v(...motion.upper))
+      hand.lerp(target.clone().add(v(...motion.fore)), free.swing)
+      wrist = lerp(wrist, motion.wrist, free.swing)
+    }
     const axis = v().subVectors(hand, shoulder)
     if (free && !free.physical) {
       axis.clampLength(0.08, 0.615)
@@ -178,11 +187,12 @@ function arm(lean, material, d) {
       index.rotation.z = -d * 1.52
     }
     glove.position.copy(hand)
-    glove.rotation.x = free ? lerp(free.wrist, -0.64, free.sit) : -0.64
+    glove.rotation.x = free ? lerp(wrist, -0.64, free.sit) : -0.64
     const span = axis.length()
     axis.normalize()
     const reach = clamp((span * span + 0.3 ** 2 - 0.32 ** 2) / (2 * span), 0, 0.3)
     const bend = free ? free.elbow(d) : v(d * (0.44 + guard * 0.69) - 0.31 * force, -1 + guard * 0.85, 1.1)
+    if (target) bend.normalize().lerp(target.sub(shoulder).normalize(), free.swing)
     bend.addScaledVector(axis, -bend.dot(axis)).normalize()
     const elbow = shoulder
       .clone()
@@ -272,6 +282,10 @@ function leg(lean, material, d) {
     const chamber = kick?.chamber || 0
     const drive = kick?.drive || 0
     const hip = v(d * 0.135, 0.004, 0.002).applyMatrix4(body.matrix)
+    if (free?.stride) {
+      const p = free.stride.feet[d]
+      hip.lerp(v(0.11 * d, 0, p.hipZ).add(body.position), free.stride.weight)
+    }
     const ankle = free ? free.foot(d) : v(d * 0.282, 0.452, 0.18)
     const foot = kick ? 0 : Math.max(0, (life?.foot || 0) * d)
     const kneeOut = kick || free || foot ? 0 : smoothstep(-bank * d, 0.43, 0.62)
@@ -327,6 +341,7 @@ function leg(lean, material, d) {
     boot.position.copy(ankle)
     boot.rotation.set(0.11 - 0.29 * chamber, -0.38 * d * chamber, d * (0.38 * chamber + 1.04 * drive), 'ZXY')
     if (free) boot.rotation.set(free.toe(d), 0, 0)
+    if (free?.plant) boot.rotation.y = free.plant(d)
     if (free?.shoe) boot.quaternion.slerp(free.shoe(d), free.weight)
     if (foot || park) boot.rotation.set(0.04, 0, -lean.rotation.z * Math.max(foot, park))
   }
@@ -519,27 +534,33 @@ function recovery(body, head, w, grip) {
   const release = smoothstep(age, 0, 0.16)
   const landing = smoothstep(air, 0.64, 1)
   const flight = sin(PI * air)
-  const swing = sin(stride) * running
+  const legs = gait(stride, running, !!w.walking)
+  const swing = legs.cycle
   const squat = reach * (1 - pull)
   const vault = sin(PI * step)
   const turns = w.frontal ? 2 * PI : 0
   // Tuck in flight, roll across the shoulder on touchdown, then plant
   // the palms before bringing a knee underneath the centre of mass.
-  const roll = side * 2 * PI * smoothstep(age, land, Math.min(w.stop, land + 0.83))
+  const roll = w.rig ? 0 : side * 2 * PI * smoothstep(age, land, Math.min(w.stop, land + 0.83))
   const airPitch = lerp(-0.82, -PI / 2, air) - turns * (0.38 * air + 0.62 * smoothstep(air, 0, 1))
-  const crouch = -0.21 - 0.13 * running - 0.66 * squat - 0.23 * pull
+  const crouch = -0.11 - 0.14 * running - 0.83 * squat - 0.31 * pull
   const pitch = lerp(lerp(airPitch + turns, -1.14, brace), lerp(crouch, -0.82, sit), stand)
   const hip = lerp(
     0.216 + w.height + 0.23 * brace + 0.091 * Math.abs(sin(roll)),
-    0.875 + 0.044 * running * cos(2 * stride) - 0.33 * squat + 0.145 * vault,
+    legs.hip - 0.33 * squat + 0.145 * vault,
     stand,
   )
-  body.position.set(0.03 * swing, lerp(hip, 0.926, sit), 0.192 * sit)
-  body.rotation.set(pitch, roll + 0.15 * swing, 0.22 * side * flight + 0.06 * swing, 'XYZ')
+  body.position.set(0.018 * swing, lerp(hip, 0.926, sit), 0.192 * sit)
+  body.rotation.set(
+    pitch,
+    roll - (w.walking ? 0.073 : 0.198) * swing,
+    0.22 * side * flight - 0.038 * swing,
+    'YXZ',
+  )
   head.rotation.set(
     lerp(0.62 * (1 - release) + 0.24 * brace - 0.18 * flight, -pitch - 0.074, stand),
-    -0.21 * side * flight - 0.11 * swing,
-    -0.12 * swing,
+    -0.21 * side * flight + 0.129 * swing,
+    0.028 * swing,
   )
 
   body.rotation.z += w.stagger * 0.31 * sin(age * 13)
@@ -551,41 +572,62 @@ function recovery(body, head, w, grip) {
   const tuck = smoothstep(air, 0.07, 0.34) * (1 - landing)
   return {
     sit,
+    stride: legs,
+    swing: running * (1 - reach) * (1 - w.walking),
+    cycle: swing,
     wrist: lerp(-0.2, -1.38, brace * (1 - stand)) - 0.46 * w.starter,
     hand(d) {
-      const forward = d * swing
       const hand = transform(v(d * (0.34 + 0.19 * flight), 0.38 + 0.27 * tuck, -0.46 + 0.1 * d * flight))
       hand.lerp(v(0.326 * d, 1.01, -0.18), 1 - release)
       hand.lerp(v(d * (0.43 - 0.12 * brace), 0.066, -0.65 + 0.21 * brace + d * 0.07), landing)
-      hand.lerp(v(0.29 * d, 0.94 - 0.12 * forward + 0.135 * running, -0.23 + 0.36 * forward), stand)
+      hand.lerp(v(0.276 * d, 0.891, -0.182), stand)
       // Grip the near bar and rear subframe until the bike stands up.
       const support = d === side ? v(0.326 * side, 1.01, -0.37) : v(0.18 * side, 0.835, 0.4)
+      if (w.walking && d !== side) support.lerp(v(0.08 * side, 1.01, -0.37), w.walking)
       support.lerp(v(d * 0.326, 1.01, -0.37), step)
-      if (w.walking) support.lerp(v(side * 0.325, 1.01, -0.37 + d * 0.09), w.walking)
       if (reach) hand.lerp(grip(support), reach)
       hand.y = Math.max(0.058, hand.y)
       return hand
     },
-    elbow: (d) => v(d * (0.5 + 0.51 * (1 - stand)), lerp(0.22, -1, stand), 0.93),
+    elbow: (d) => v(d * (0.33 + 0.68 * (1 - stand)), lerp(0.22, -0.85, stand), 1),
     foot(d) {
       const foot = transform(v(d * (0.23 + 0.08 * flight), -0.66 + 0.34 * tuck, 0.18 + 0.15 * d * flight))
       foot.lerp(v(d * 0.282, 0.452, 0.37), 1 - release)
       const front = side === d
-      foot.lerp(v(d * 0.24, 0.112, lerp(0.766, front ? -0.08 : 0.54, brace)), landing)
-      const push = Math.max(0, d * cos(stride)) * running
-      foot.lerp(v(d * (0.15 + 0.11 * squat), 0.101 + 0.39 * push, -0.39 * d * swing + d * 0.1 * squat), stand)
-      const across = front ? 0 : sin(PI * step) ** 0.67
-      foot.lerp(v(d * 0.282, 0.452, 0.18), step)
-      foot.y = Math.max(0.101, foot.y + 0.88 * across)
-      foot.z += 0.5 * across
+      // Plant the lead sole under the shoulder. The trailing knee bears
+      // weight with the heel raised until the pelvis is over the front foot.
+      foot.lerp(v(d * 0.205, front ? 0.103 : 0.252, lerp(0.766, front ? -0.213 : 0.642, brace)), landing)
+      const f = legs.feet[d]
+      foot.lerp(v(d * (0.15 - 0.041 * running + 0.085 * squat), f.y, f.z + d * 0.1 * squat), stand)
+      if (step) {
+        // The pilot turns through 90 degrees, but the weight-bearing boot
+        // stays on the near peg while the other passes over the pillion.
+        const peg = v(d * 0.282, 0.452, 0.18)
+        if (!front) {
+          const arc = sin(PI * step) ** 0.8
+          peg.set(
+            side * lerp(0.54, -0.282, smoothstep(step, 0.24, 0.76)),
+            0.101 + 0.351 * step + 0.865 * arc,
+            0.16 + 0.02 * step + 0.46 * arc,
+          )
+        }
+        foot.lerp(grip(peg), front ? smoothstep(step, 0, 0.38) : smoothstep(step, 0, 0.15))
+      }
+      foot.y = Math.max(0.101, foot.y)
       return foot
     },
     knee: (d) =>
       v(
-        d * (0.23 + 0.47 * (1 - stand) + (d === side ? 0 : vault * 1.12)),
+        d * (0.23 - 0.186 * running + 0.47 * (1 - brace) + (d === side ? 0 : vault * 1.12)),
         -0.11 - 0.48 * sit + (d === side ? 0 : vault * 0.68),
         -1,
       ).applyAxisAngle(v(1, 0, 0), (pitch + 0.6) * (1 - landing)),
-    toe: (d) => lerp(-0.096 - 0.65 * flight - 0.52 * Math.max(0, d * cos(stride)) * running, 0.11, sit),
+    toe: (d) =>
+      lerp(
+        lerp(lerp(-0.096 - 0.65 * flight, d === side ? 0 : -1.11, landing), legs.feet[d].pitch, stand),
+        0.11,
+        sit,
+      ),
+    plant: (d) => ((-side * PI) / 2) * (1 - step) * smoothstep(step, 0, d === side ? 0.38 : 0.75),
   }
 }

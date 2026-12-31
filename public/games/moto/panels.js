@@ -46,12 +46,12 @@ function guard(fn) {
   }
 }
 
-const rules = (duels, collisions, reactions) =>
+const rules = (duels, collisions, reactions, limit) =>
   english
     ? [
         [
           'Championship',
-          'Two to eight riders. Finish within 75 seconds for 25, 18, 15, 12, 10, 8, 6 or 4 points. Equal times share a place. Ties go to stage wins, then lower cumulative time. Non-finishers receive zero points and 75 seconds.',
+          `Two to eight riders. Finish within ${limit} seconds for 25, 18, 15, 12, 10, 8, 6 or 4 points. Equal times share a place. Ties go to stage wins, then lower cumulative time. Non-finishers receive zero points and ${limit} seconds.`,
         ],
         [
           'Craft',
@@ -93,7 +93,7 @@ const rules = (duels, collisions, reactions) =>
     : [
         [
           '赛制',
-          '2 至 8 名车手同时发车。75 秒内冲线，按名次得 25、18、15、12、10、8、6、4 分，同秒数并列。未完赛得 0 分，用时按 75 秒计。总分相同先比夺冠次数，再比累计用时。',
+          `2 至 8 名车手同时发车。${limit} 秒内冲线，按名次得 25、18、15、12、10、8、6、4 分，同秒数并列。未完赛得 0 分，用时按 ${limit} 秒计。总分相同先比夺冠次数，再比累计用时。`,
         ],
         [
           '走线',
@@ -149,17 +149,20 @@ export function bindModals(app) {
     const duels = !app?.match || !!app.match.config.duels
     const collisions = !app?.match || !!app.match.config.collisions
     const reactions = !app?.match || !!app.match.config.reactions
-    const rows = rules(duels, collisions, reactions)
+    const extended = !app?.match || app.match.config.extended
+    const rows = rules(duels, collisions, reactions, extended ? 120 : 75)
     if (collisions)
       rows.push([
         tr('护栏与来车', 'Rails and traffic'),
         tr(
           'g.rails 给出前方 320 米的护栏区间 start、end 和方向 side（左 −1、右 1）。车心横向到达 ±6.86 米时触栏或驶上路肩。来车受撞后减速，2 秒内恢复。' +
-            (reactions ? '来车可能鸣笛、刹车并横移避让最多 0.54 米，后车也会跟刹。' : ''),
+            (reactions ? '来车可能鸣笛、刹车并横移避让最多 0.54 米，后车也会跟刹。' : '') +
+            (extended ? '车手回追和扶车时，来车可停车让行。' : ''),
           'g.rails lists rail segments within 320 m by start, end and side (−1 left, 1 right). The bike reaches the rail or shoulder at ±6.86 m. Oncoming cars regain speed within 2 s of a hit.' +
             (reactions
               ? ' Drivers may honk, brake and swerve by up to 0.54 m. Following traffic can brake too.'
-              : ''),
+              : '') +
+            (extended ? ' Drivers can stop for riders returning to their bikes.' : ''),
         ),
       ])
     if (!app?.match || app.match.config.ragdoll)

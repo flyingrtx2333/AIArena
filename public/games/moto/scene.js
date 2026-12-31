@@ -210,14 +210,14 @@ export async function venue(canvas) {
               2.08 + 0.55 * flight,
             ).pos
           : path(
-              w.rs + 2.29 + 1.28 * wide,
-              clamp(w.rx * 0.76 - w.side * 1.17, -6.5, 6.5),
+              w.rs + 3.12 + 0.45 * wide,
+              clamp(w.rx * 0.86 - w.side * 1.32, -6.5, 6.5),
               1.47 + w.stand * 0.5 + 0.56 * flight,
             ).pos
         aim = path(
           w.rs - 0.94,
           narrow ? lerp(w.rx, x, 0.27) : w.rx * 0.93,
-          0.42 + 0.43 * w.stand + flight * 0.97,
+          0.42 + 0.35 * w.stand + flight * 0.97,
         ).pos
       }
       const out = w.walking ? 0 : T.MathUtils.smoothstep(w.age, w.end - 0.42, w.end)

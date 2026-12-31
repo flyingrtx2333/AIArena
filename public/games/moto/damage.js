@@ -8,6 +8,36 @@ export function carLane(car, t) {
   return car.x + car.swerve * Math.sin(Math.PI * u) ** 2
 }
 
+// Match the stage solver through braking, waiting and acceleration.
+// An impact before a stop is already included in that stop's initial state.
+export function carDistance(car, t) {
+  const wait = car.waits?.findLast((row) => row[0] <= t)
+  let s = car.s + car.v * t
+  const since = wait?.[0] ?? -Infinity
+  if (wait) {
+    const [at, v, stop, parked, leave] = wait
+    if (t < stop) s = parked - (0.5 * v * (stop - t) ** 2) / (stop - at)
+    else {
+      const age = Math.max(0, t - leave)
+      const ramp = Math.min(age, -car.v / 6)
+      s = parked - 6 * ramp * (age - 0.5 * ramp)
+    }
+  }
+  if (car.brake != null && car.brake > since) {
+    const u = clamp(t - car.brake, 0, 2.2),
+      a = Math.min(u, 0.6),
+      r = Math.max(0, u - 0.6)
+    s += 4 * a * a + 4.8 * r - 1.5 * r * r
+  }
+  for (const [start, delta] of car.impulses || []) {
+    if (start < since) continue
+    const duration = wait && start < wait[2] ? Math.min(2, wait[2] - start) : 2
+    const age = clamp(t - start, 0, duration)
+    s += delta * age * (1 - age / (2 * duration))
+  }
+  return s
+}
+
 export function damageLog(frame, events) {
   const bikes = Object.fromEntries(frame.seats.map((k) => [k, []]))
   const cars = frame.course.traffic?.map(() => []) || []
