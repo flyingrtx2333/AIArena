@@ -48,7 +48,7 @@ export function wreck(c, t) {
   const end = c.end - contact
   const stop = (frames.length - 1) / fps
   const row = trajectory(c, age)
-  const [s, x, h, spin, roll, bodyS, bodyX, height] = row
+  let [s, x, h, spin, roll, bodyS, bodyX, height] = row
   const rise = c.rise ?? stop
   const blend = ease(age, rise, run - 0.38)
   const rig = c.rest ? { row, rest: c.rest, blend } : null
@@ -62,8 +62,21 @@ export function wreck(c, t) {
   const stand = ease(age, run - 0.54, run + 0.03)
   const reach = ease(age, lift - 0.23, lift + 0.26)
   const pull = ease(age, lift + 0.23, mount - 0.04)
-  const step = ease(age, mount, end - 0.12)
-  const sit = ease(age, mount + 0.28, end)
+  const seated = (c.ignition?.[0] ?? c.end) - contact
+  const step = c.push ? 0 : ease(age, mount, seated - 0.12)
+  const sit = c.push ? 0 : ease(age, mount + 0.28, seated)
+  const walking = c.push ? ease(t, c.push - 0.29, c.push) : 0
+  const pastLine = c.push ? Math.max(0, t - c.cross) : 0
+  const pushDistance = c.push
+    ? 2.25 * (Math.max(0, Math.min(c.cross, t) - c.push) + pastLine / (1 + 0.32 * pastLine))
+    : 0
+  s += pushDistance
+  const starter = (c.ignition || []).reduce((a, at) => {
+    const u = unit((t - at) / 0.36)
+    return a + sin(PI * u) * sin(PI * u * 5)
+  }, 0)
+  const stagger =
+    (c.severity || 0) ** 2 * ease(age, run - 0.74, run - 0.27) * (1 - ease(age, run, run + 0.52))
   const yaw = (rig ? atan2(sin(spin), cos(spin)) : spin) * (1 - ease(age, lift + 0.43, mount + 0.39))
   const bank = -side * roll * (1 - pull)
   // Run along the actual separation vector. Keep a planted foot near
@@ -85,8 +98,9 @@ export function wreck(c, t) {
     covered += prev.metres * prev.travel
     begin = leg.at
   }
-  const { ds, dx, metres, travel, running } = approach(target, begin, age, fromS, fromX)
-  const stride = ((covered + travel * metres) * PI) / 1.36
+  const { ds, dx, metres, travel, running: runSpeed } = approach(target, begin, age, fromS, fromX)
+  const stride = ((covered + travel * metres) * PI) / 1.36 + (pushDistance * PI) / 0.88
+  const running = runSpeed + (walking * 0.63) / (1 + pastLine * 0.32) ** 2
   const lateral = side * (mix(1.24, 0.54, pull) + 0.24 * sin(PI * pull)) * (1 - step)
   const rs = age < run ? bodyS : age < lift ? fromS + ds * travel : s + sin(yaw) * lateral
   const rx = age < run ? bodyX : age < lift ? fromX + dx * travel : x + cos(yaw) * lateral
@@ -102,7 +116,7 @@ export function wreck(c, t) {
       atan2(-dx, ds),
       rig ? ease(age, run - 0.55, run + 0.16) : ease(age, land + 0.05, run - 0.42),
     ),
-    yaw + side * (PI / 2) * (1 - step),
+    yaw + side * (PI / 2) * (1 - step) * (1 - walking),
     ease(age, lift - 0.34, lift + 0.09),
   )
   const pitch = rig ? 0 : frontal ? -0.34 * sin(PI * unit(age / c.strikes[0])) : -0.09 * sin(PI * air)
@@ -125,6 +139,12 @@ export function wreck(c, t) {
     age < lift - 0.49 &&
     (!rig || ds < 0)
   return {
+    walking,
+    pastLine,
+    starter,
+    stagger,
+    spinDistance: frames[0][0],
+    ignition: c.ignition,
     age,
     rig,
     end,
@@ -132,7 +152,7 @@ export function wreck(c, t) {
     stop,
     frontal,
     followRun,
-    phase,
+    phase: walking ? 'push' : age >= seated ? 'start' : phase,
     s,
     x,
     side,

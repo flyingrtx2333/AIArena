@@ -46,7 +46,7 @@ function guard(fn) {
   }
 }
 
-const rules = (duels, collisions) =>
+const rules = (duels, collisions, reactions) =>
   english
     ? [
         [
@@ -71,7 +71,10 @@ const rules = (duels, collisions) =>
               : 'A hit costs 34 durability and speed.') +
             ' Guarding slows you down.' +
             (collisions
-              ? ' Zero durability or two simultaneous kicks from the same side also cause a fall. You must get up, reach the bike and remount before racing or finishing.'
+              ? ' Zero durability or two simultaneous kicks from the same side also cause a fall. Get back to the bike and remount.' +
+                (reactions
+                  ? ' Riders can catch a slide with a boot. Repeated hits can cause a tank slapper. Hard crashes require a second start, or a push at 2.25 m/s if the bike stops within 12 m of the line.'
+                  : '')
               : ' At zero durability you fall for 1.6 s and recover.'),
         ],
         [
@@ -110,7 +113,10 @@ const rules = (duels, collisions) =>
               : '命中扣 34 点耐久，推开对手并减速。') +
             '格挡免踢但会减速。' +
             (collisions
-              ? '耐久归零或同时被两人从同侧踢中也会摔车。起身后要跑回落点扶车，重新上车才能继续比赛和冲线。'
+              ? '耐久归零或同时被两人从同侧踢中也会摔车。起身后跑回落点扶车。' +
+                (reactions
+                  ? '急滑时会下脚救车，连撞可能令车把失控。重摔需二次点火，若停在终点前 12 米内则以 2.25 米/秒推车冲线。'
+                  : '重新上车才能继续比赛和冲线。')
               : '耐久归零倒地 1.6 秒后恢复。'),
         ],
         [
@@ -142,13 +148,18 @@ export function bindModals(app) {
   $('btn-rules').onclick = () => {
     const duels = !app?.match || !!app.match.config.duels
     const collisions = !app?.match || !!app.match.config.collisions
-    const rows = rules(duels, collisions)
+    const reactions = !app?.match || !!app.match.config.reactions
+    const rows = rules(duels, collisions, reactions)
     if (collisions)
       rows.push([
         tr('护栏与来车', 'Rails and traffic'),
         tr(
-          'g.rails 给出前方 320 米的护栏区间 start、end 和方向 side（左 −1、右 1）。车心横向到达 ±6.86 米时触栏或驶上路肩。来车受撞后减速，2 秒内恢复。',
-          'g.rails lists rail segments within 320 m by start, end and side (−1 left, 1 right). The bike reaches the rail or shoulder at ±6.86 m. Oncoming cars regain speed within 2 s of a hit.',
+          'g.rails 给出前方 320 米的护栏区间 start、end 和方向 side（左 −1、右 1）。车心横向到达 ±6.86 米时触栏或驶上路肩。来车受撞后减速，2 秒内恢复。' +
+            (reactions ? '来车可能鸣笛、刹车并横移避让最多 0.54 米，后车也会跟刹。' : ''),
+          'g.rails lists rail segments within 320 m by start, end and side (−1 left, 1 right). The bike reaches the rail or shoulder at ±6.86 m. Oncoming cars regain speed within 2 s of a hit.' +
+            (reactions
+              ? ' Drivers may honk, brake and swerve by up to 0.54 m. Following traffic can brake too.'
+              : ''),
         ),
       ])
     if (!app?.match || app.match.config.ragdoll)
@@ -181,7 +192,7 @@ export function bindModals(app) {
   }
 }
 
-function recap({ clips, rivals }, label) {
+function recap({ clips, rivals, phone, after }, label) {
   const titles = tr(
     {
       photo: '冲线决胜',
@@ -215,12 +226,16 @@ function recap({ clips, rivals }, label) {
     },
   )
   const pair = (a, b) => `${label(a)}${b ? ' / ' + label(b) : ''}`
-  const moments = clips
+  let moments = clips
     .map(
       ({ kind, t, a, b }, i) =>
         `<button data-clip="${i}"><strong>▶ ${titles[kind]}</strong><span>${pair(a, b)}</span><time>${t.toFixed(1)} s</time></button>`,
     )
     .join('')
+  if (phone)
+    moments += `<button data-phone><strong>▶ ${tr('观众手机视角', 'Fan camera')}</strong><span>${pair(phone.a, phone.b)}</span><time>${phone.t.toFixed(1)} s</time></button>`
+  if (after)
+    moments += `<button data-after><strong>▶ ${tr('冲线之后', 'After the flag')}</strong><span>${label(after.a)}</span><time>${after.t.toFixed(1)} s</time></button>`
   const rows = rivals
     .map((p) => {
       const [a, b] = p.keys
@@ -417,6 +432,8 @@ export function panels(app) {
       return app.active()
     }
     history.hidden = true
+    if ('phone' in d) return app.highlight('phone')
+    if ('after' in d) return app.highlight('after')
     if ('clip' in d) return app.highlight(+d.clip)
     if ('replay' in d) return app.restart()
     await app.load(app.frame.turn + 1, true)

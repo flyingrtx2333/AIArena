@@ -2,6 +2,12 @@
 // separate from the mesh pool so a reverse seek can restore pristine paint.
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n))
 const unit = (n) => clamp(n, 0, 1)
+export function carLane(car, t) {
+  if (!car.swerve) return car.x
+  const u = clamp((t - car.brake) / 1.6, 0, 1)
+  return car.x + car.swerve * Math.sin(Math.PI * u) ** 2
+}
+
 export function damageLog(frame, events) {
   const bikes = Object.fromEntries(frame.seats.map((k) => [k, []]))
   const cars = frame.course.traffic?.map(() => []) || []
@@ -10,9 +16,10 @@ export function damageLog(frame, events) {
     const { kind, seat, other, contact: t, side, s, x, strength } = e
     if (kind === 'traffic') {
       const car = frame.course.traffic[e.car]
-      const offset = clamp(x - car.x, -0.88, 0.88)
+      const lane = carLane(car, t)
+      const offset = clamp(x - lane, -0.88, 0.88)
       const power = unit(strength / 68)
-      cars[e.car].push({ t, power, offset, s: s + 0.87, x: car.x, side })
+      cars[e.car].push({ t, power, offset, s: s + 0.87, x: lane, side })
       bikes[seat].push({ t, power, side: -side, s, x, nose: true })
     } else if (kind === 'pileup' || kind === 'bump') {
       const power = unit(strength / 29)

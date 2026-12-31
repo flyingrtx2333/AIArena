@@ -1,6 +1,6 @@
 import { $, tr, rider, raceName } from './panels.js'
 import { paints, bikeIndex } from './bike.js'
-import { carDistance } from './traffic.js'
+import { carDistance, carLane } from './traffic.js'
 
 const pad = (n) => String(n).padStart(2, '0')
 function clock(t) {
@@ -15,6 +15,7 @@ function clock(t) {
 }
 
 const labels = {
+  brace: tr('下脚救车', 'saved a slide'),
   kick: tr('踢中', 'kicked'),
   block: tr('格挡', 'blocked'),
   fall: tr('倒地', 'fell'),
@@ -29,6 +30,8 @@ const labels = {
 }
 
 const recovery = {
+  push: tr('推车', 'Pushing'),
+  start: tr('点火', 'Restart'),
   air: tr('腾空', 'Air'),
   slide: tr('滑行', 'Slide'),
   rise: tr('起身', 'Rise'),
@@ -78,7 +81,7 @@ function mapTrace(path, riders, follow, course, t, colors) {
   for (const car of course.traffic || []) {
     const s = carDistance(car, t)
     if (s < p[0] - 55 || s > p[0] + 168 || s > course.length) continue
-    const [x, y] = coords(path(s, car.x - 2).pos)
+    const [x, y] = coords(path(s, carLane(car, t) - 2).pos)
     c.fillStyle = '#b2270e'
     c.fillRect(x - 4, y - 7, 8, 14)
     c.fillStyle = '#fff8df'
@@ -174,7 +177,7 @@ export function hud(app, events, path) {
   return (riders, t) => {
     const f = app.follow
     const [s, , v, hp, charge] = riders[f]
-    $('clock').textContent = clock(t)
+    $('clock').textContent = clock(Math.min(t, app.raceTime))
     $('velocity').textContent = Math.round(v * 3.6)
     $('gear').textContent = Math.max(1, Math.min(6, Math.floor(v / 11) + 1))
     $('distance').textContent = Math.min(course.length, Math.round(s)) + ' / ' + course.length + ' m'
@@ -245,10 +248,12 @@ export function hud(app, events, path) {
 }
 
 // Local Web Audio. The engine follows RPM and gear changes, even during a seek.
-export function motor() {
+export function motor(render) {
   let ctx,
     volume,
     engine,
+    throttle,
+    rasp,
     filter,
     wind,
     buf,
@@ -263,7 +268,8 @@ export function motor() {
       engine.type = 'sawtooth'
       filter = ctx.createBiquadFilter()
       filter.type = 'lowpass'
-      engine.connect(filter).connect(volume).connect(ctx.destination)
+      throttle = ctx.createGain()
+      engine.connect(throttle).connect(filter).connect(volume).connect(ctx.destination)
       engine.start()
       buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
       const samples = buf.getChannelData(0)
@@ -274,6 +280,12 @@ export function motor() {
       wind = ctx.createGain()
       wind.gain.value = 0.05
       noise.connect(wind).connect(filter)
+      const metal = ctx.createBiquadFilter()
+      metal.type = 'bandpass'
+      metal.frequency.value = 4200
+      rasp = ctx.createGain()
+      rasp.gain.value = 0
+      noise.connect(metal).connect(rasp).connect(volume)
       noise.start()
     }
     enabled = !enabled
@@ -284,7 +296,7 @@ export function motor() {
   }
   $('sound').onclick = () => {
     toggle()
-    $('seek').dispatchEvent(new Event('input'))
+    render()
   }
   // Mix a short low-frequency hit with a filtered crack. The motor and
   // impacts share the mute control, but have different frequency envelopes.
@@ -311,9 +323,63 @@ export function motor() {
     low.stop(end)
     snap.start(now, 0, end - now)
   }
-  return (v, flags, playing, t, hit) => {
+  // All one-shots share the existing mute gate. A silent seek resets
+  // the cursor, so dragging past an accident cannot retrigger its audio.
+  function cue(kind, now) {
+    function note(type, hz, to, start, seconds, level, formant) {
+      const end = start + seconds
+      const source = type === 'noise' ? ctx.createBufferSource() : ctx.createOscillator()
+      if (type === 'noise') source.buffer = buf
+      else {
+        source.type = type
+        source.frequency.setValueAtTime(hz, start)
+        source.frequency.exponentialRampToValueAtTime(to, end)
+      }
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.linearRampToValueAtTime(level, start + Math.min(0.055, seconds * 0.14))
+      gain.gain.exponentialRampToValueAtTime(0.0001, end)
+      if (formant) {
+        const band = ctx.createBiquadFilter()
+        band.type = 'bandpass'
+        band.frequency.value = formant
+        band.Q.value = 3
+        source.connect(band).connect(gain)
+      } else source.connect(gain)
+      gain.connect(volume)
+      source.start(start)
+      source.stop(end)
+    }
+    if (kind === 'horn') for (const hz of [392, 493]) note('triangle', hz, hz * 0.9, now, 0.62, 1.1)
+    if (kind === 'spray') note('noise', 0, 0, now, 0.57, 1.78, 1750)
+    if (kind === 'gasp') {
+      for (const hz of [171, 226, 315]) {
+        const at = now + (hz % 5) * 0.039
+        note('sawtooth', hz, hz * 1.64, at, 0.55, 0.95, 730)
+        note('sawtooth', hz, hz * 1.64, at, 0.61, 0.62, 1210)
+      }
+      note('noise', 0, 0, now, 0.77, 0.91, 1340)
+    }
+    if (kind === 'start' || kind === 'cough') {
+      for (let j = 0; j < 3; j++) {
+        note('noise', 0, 0, now + 0.089 * j, 0.133, 1.86, 610)
+        note('sawtooth', 57, kind === 'start' ? 128 : 31, now + 0.089 * j, 0.166, 0.81)
+      }
+    }
+  }
+  let cursor
+  return (v, flags, playing, t, hit, rider, sounds, seat, phone) => {
     if (!enabled) return
     const now = ctx.currentTime
+    const audible = playing && !document.hidden
+    if (audible && cursor < t && t - cursor < 0.52) {
+      for (const e of sounds || []) if (e.i === seat && cursor < e.t && e.t <= t) cue(e.kind, now)
+      if (phone && cursor < phone.t + 0.13 && t >= phone.t + 0.13) cue('gasp', now)
+    }
+    cursor = t
+    const stopped = !!(flags & 16) || !!rider?.wreck
+    throttle.gain.setTargetAtTime(stopped ? 0 : phone ? 0.28 : 1, now, 0.047)
+    rasp.gain.setTargetAtTime(rider?.scraping ? 0.93 : 0, now, 0.022)
     volume.gain.setTargetAtTime(playing && !document.hidden ? 0.095 : 0, now, 0.03)
     engine.frequency.setTargetAtTime(54 + v * 1.3 + (v % 11) * 4.6, now, 0.08)
     filter.frequency.setTargetAtTime(230 + v * 8 + (flags & 2 ? 500 : 0), now, 0.06)
@@ -322,6 +388,6 @@ export function motor() {
       if (playing && !document.hidden) impact(hit, now)
       lastHit = hit.t
     }
-    wind.gain.setTargetAtTime(0.17 + v * 0.004, now, 0.06)
+    wind.gain.setTargetAtTime(stopped ? 0.03 : 0.17 + v * 0.004, now, 0.06)
   }
 }

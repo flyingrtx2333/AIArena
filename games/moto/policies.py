@@ -41,8 +41,14 @@ def rules(view):
     fall = FALL if physics else "耐久归零倒地1.6秒后恢复。"
     if "wrecks" in view:
         fall += "倒地摩托在扶起前仍可撞击并引发连环摔车。g.wrecks为附近倒地摩托{seat,s,x,remaining}，remaining为距离扶车的秒数。"
+    traffic = TRAFFIC
+    if view.get("reactions"):
+        traffic = "司机遇险可能刹车并横向避让最多0.54米，跟车也可能减速。" + traffic
+        fall = (fall.replace("期间不能操作或完赛", "期间不能操作") +
+                "急滑时自动下脚救车，连续冲击可令车把失控摔车。重摔起身慢且需二次点火，"
+                "重摔停在终点前12米内则以2.25米/秒推车冲线。")
     return (TASK.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
-            .replace("{traffic}", TRAFFIC if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
+            .replace("{traffic}", traffic if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
             .replace("{minimum}", "0" if physics else "10")
             .replace("{fall}", fall))
 

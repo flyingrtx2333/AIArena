@@ -69,6 +69,8 @@ class Solver:
                                          for row in c["frames"][:round(c["rise"] * physics.FPS) + 1]]))
         request = dict(s=b.s, x=b.x, rails=rails, side=side, contact=round(contact, 5), hits=[], bodies=bodies,
                        car=dict(car, impulses=list(car["impulses"])) if car else None, **motion)
+        if track.get("reactions"):
+            request["length"] = track["length"]
         self.launches[b.seat] = request
         return self._schedule(request, cause, strength)
 
@@ -89,6 +91,8 @@ class Solver:
                 s, x, _, yaw = c["frames"][-1][:4]
                 c.setdefault("redirects", []).append(dict(at=round(age, 5), lift=c["lift"],
                                                            s=s, x=x, yaw=yaw, side=c["side"]))
+        for key in ("push", "cross", "ignition"):
+            c.pop(key, None)
         c.update(self._schedule(request, c["cause"], c["strength"], c if "leave" in request else None))
 
     def _schedule(self, request, cause, strength, previous=None):
@@ -102,6 +106,9 @@ class Solver:
         distance = math.hypot(rs - s - math.sin(yaw) * side * 1.24, rx - x - math.cos(yaw) * side * 1.24)
         stop = (len(frames) - 1) / physics.FPS
         run = stop + {"front": .96, "back": 1.48}.get(result["rest"], 1.19) + .16 * request["energy"]
+        if "length" in request:
+            result["severity"] = round(request["energy"], 3)
+            run += .59 * request["energy"] ** 2 - .22
         rise = stop
         if previous:
             rise, run, result["rest"] = previous["rise"], previous["run"], previous["rest"]
@@ -113,7 +120,8 @@ class Solver:
             lift = max(stop + .26, last["lift"] + detour / 5.5)
 
         mount = lift + 1.08
-        end = math.ceil((request["contact"] + mount + .84) / physics.DT) * physics.DT
+        result.update(physics.restart(request.get("length"), s, request["contact"], mount,
+                                      request["frontal"], request["energy"]))
         return dict(**result, cause=cause, strength=round(strength, 3), contact=request["contact"],
                     fps=physics.FPS, side=side, rise=round(rise, 4), run=round(run, 4),
-                    lift=round(lift, 4), mount=round(mount, 4), end=round(end, 1))
+                    lift=round(lift, 4), mount=round(mount, 4))

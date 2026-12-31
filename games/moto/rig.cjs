@@ -54,7 +54,11 @@ function highway(world, req) {
   }
   if (!req.car) return
   const { x, model = 0, v, impulses } = req.car
-  const car = world.createRigidBody(D.kinematicPositionBased().setTranslation(x, 0, -3.15))
+  const lane = (t) =>
+    req.car.swerve
+      ? x + req.car.swerve * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - req.car.brake) / 1.6))) ** 2
+      : x
+  const car = world.createRigidBody(D.kinematicPositionBased().setTranslation(lane(req.contact), 0, -3.15))
   const box = (y, z, h, l) =>
     world.createCollider(
       C.cuboid(0.89, h, l)
@@ -68,6 +72,12 @@ function highway(world, req) {
   box(1.14 + model * 0.046, -0.25, 0.25 + model * 0.046, 1.27)
   function travel(t) {
     let s = v * t
+    if (req.car.brake != null) {
+      const u = Math.min(2.2, Math.max(0, t - req.car.brake)),
+        a = Math.min(u, 0.6),
+        r = Math.max(0, u - 0.6)
+      s += 4 * a * a + 4.8 * r - 1.5 * r * r
+    }
     for (const [when, delta] of impulses) {
       const age = Math.min(2, Math.max(0, t - when))
       s += delta * age * (1 - age * 0.25)
@@ -75,7 +85,9 @@ function highway(world, req) {
     return s
   }
   return (t) =>
-    car.setNextKinematicTranslation(V(x, 0, -3.15 - travel(req.contact + t) + travel(req.contact)))
+    car.setNextKinematicTranslation(
+      V(lane(req.contact + t), 0, -3.15 - travel(req.contact + t) + travel(req.contact)),
+    )
 }
 
 function motorcycle(world, req) {

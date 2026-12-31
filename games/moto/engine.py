@@ -42,7 +42,7 @@ def course(seed, stage):
     return dict(kind=kind, length=length, bends=bends, traffic=traffic, sun=rng.randrange(10000))
 
 
-def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True):
+def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True):
     riders = {k: dict(points=0, wins=0, time=0, hits=0, alive=True) for k in seats}
     state = dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
                  course=course(seed, 1), standings=list(seats), scores=[])
@@ -52,6 +52,9 @@ def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True):
             if ragdoll:
                 state["ragdoll"] = True
             physics.add_rails(state["course"])
+            if reactions:
+                state["reactions"] = True
+                physics.prepare_traffic(state["course"])
         state["rivals"] = {
             k: {o: dict(hits=0, taken=0, blocks=0, blocked=0) for o in seats if o != k}
             for k in seats
@@ -78,6 +81,8 @@ class Bike:
     slip_until: int = -1
     crash: dict | None = None
     recoil: float = 0.
+    shake: float = 0.
+    brace_until: int = 0
 
     def sample(self):
         return [round(self.s, 3), round(self.x, 3), round(self.v, 2),
@@ -114,11 +119,13 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
     for car in track.get("traffic", ()):
         s, v = physics.traffic_at(car, tick * DT)
         if me["s"] <= s <= me["s"] + 320:
-            traffic.append(dict(s=round(s, 3), x=car["x"], v=round(v, 3)))
+            traffic.append(dict(s=round(s, 3), x=round(physics.lane_at(car, tick * DT), 4), v=round(v, 3)))
     view = dict(me=me, others=[v for k, v in views.items() if k != seat], stage=stage,
                 t=round(tick * DT, 1), length=track["length"],
                 bends=[p for p in track["bends"] if me["s"] <= p["end"] and p["start"] <= me["s"] + 320],
                 traffic=sorted(traffic, key=lambda car: car["s"]), barriers=[])
+    if track.get("reactions"):
+        view["reactions"] = True
     if "rails" in track:
         view["rails"] = [r for r in track["rails"] if me["s"] <= r["end"] and r["start"] <= me["s"] + 320]
     if wrecks is not None:
@@ -188,6 +195,9 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
         if b.fall:
             if collisions:
                 physics.recover(b, now)
+                if b.finish is not None:
+                    b.s = track["length"]
+                    event("finish", k, time=b.finish)
                 continue
             b.fall -= 1
             if not b.fall:
@@ -235,6 +245,15 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
                 break
         if collisions:
             vx = (b.x - old_x) / DT + b.recoil
+            if track.get("reactions"):
+                slip = vx - movement / DT
+                b.shake = max(0, b.shake - .2) + max(0, abs(slip) - 3.15) * .108
+                if (abs(slip) > 3.8 and (b.flags & SKID or b.shake > .51)
+                        and tick >= b.brace_until and b.hp > 0 and b.shake < 1.16):
+                    b.brace_until = tick + 6
+                    b.shake *= .36
+                    vx -= .24 * slip
+                    event("brace", k, side=1 if slip > 0 else -1)
             b.x, b.recoil = old_x, b.recoil * .24
             b.v = max(0, b.v)
             moving[k] = physics.Motion(b, b.v * (1 + .009 * inside), vx, shove)
@@ -307,6 +326,8 @@ def _run(state, decide, solver):
     collisions = bool(state.get("collisions"))
     if collisions:
         physics.add_rails(track)
+        if state.get("reactions"):
+            physics.prepare_traffic(track)
     rivals = {k: {o: dict(v) for o, v in row.items()} for k, row in state.get("rivals", {}).items()}
     points = {k: row["points"] for k, row in state["riders"].items()}
     recent = []
@@ -314,6 +335,8 @@ def _run(state, decide, solver):
         active = {k: b for k, b in bikes.items() if b.finish is None and not b.fault}
         if not active:
             break
+        if track.get("reactions"):
+            physics.avoid(track, active, tick * DT)
         views = grid_views(active, tick, duels)
         wrecks = None
         if solver:

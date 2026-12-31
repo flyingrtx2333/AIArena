@@ -295,6 +295,55 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   assert.match(await p.innerText('#rules'), /Slipstream/)
 })
 
+test('roadside camera, restart, cooldown gestures and rewind keep the recorded stage intact', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  const { state, events } = await (await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')).json()
+  const fall = events.find((e) => e.cause === 'traffic' && e.ignition?.length === 2)
+  assert.ok(fall && state.reactions)
+  const end = (state.samples.length - 1) * state.dt
+  const seat = p.locator('.rank').nth(state.seats.indexOf(fall.seat))
+  await seek(p, fall.ignition[0] + 0.06)
+  assert.equal(await seat.locator('small').textContent(), '点火')
+  await snap(p, 'ignition')
+  await p.click('#sound')
+  await p.click('#score')
+  await p.click('[data-phone]')
+  await p.waitForSelector('.phone #recording')
+  await p.waitForFunction((t) => Number(document.querySelector('#seek').value) > t, fall.contact + 0.35)
+  await p.click('#play')
+  assert.match(await p.innerText('#recording'), /^REC/)
+  await checkTrack(p)
+  await seek(p, fall.contact + 0.49)
+  assert.equal(await p.locator('#shell.phone').count(), 1)
+  await snap(p, 'phone')
+  await p.click('#play')
+  await p.waitForSelector('#matches-modal:visible', { timeout: 30000 })
+  assert.equal(await p.inputValue('#seek'), (fall.ignition[0] + 0.06).toFixed(2))
+  await p.click('[data-after]')
+  await p.waitForSelector('#shell.podium')
+  await p.click('#play')
+  await p.click('#sound')
+  let time
+  for (const [offset, name] of [
+    [0.85, 'arrival'],
+    [3.3, 'champion'],
+    [5.9, 'tank'],
+    [8.2, 'rivals'],
+  ]) {
+    await seek(p, end + offset)
+    const clock = await p.innerText('#clock')
+    if (time) assert.equal(clock, time)
+    time = clock
+    await checkTrack(p)
+    await snap(p, name)
+  }
+  await seek(p, 0.7)
+  assert.equal(await p.locator('#shell.phone,#shell.podium').count(), 0)
+  assert.equal(await p.innerText('#clock'), '00:00.700')
+  await p.click('#btn-rules')
+  assert.match(await p.innerText('#rules'), /推车冲线/)
+})
+
 test('championship roster filters, caps at eight and reindexes riders', async (t) => {
   const p = await browser.newPage({ storageState: session, viewport: { width: 1440, height: 900 } })
   t.after(() => p.close())

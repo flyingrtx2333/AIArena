@@ -13,6 +13,7 @@ import {
   fragment,
 } from '../public/games/moto/damage.js'
 import { trajectory, wreck } from '../public/games/moto/wreck.js'
+import { raceLife } from '../public/games/moto/story.js'
 
 const path = (s, x, y) => ({ pos: { s, x, y } })
 const exhibition = new URL('../games/moto/exhibition.json.gz', import.meta.url)
@@ -256,6 +257,7 @@ test('a secondary impact redirects a running rider without teleporting or antici
     frames: [...c.frames, [s - 4, ...c.frames.at(-1).slice(1)]],
     lift: c.lift + 1,
     mount: c.mount + 1,
+    ignition: c.ignition.map((t) => t + 1),
     end: c.end + 1,
   }
   const pos = (crash, age) => {
@@ -269,4 +271,109 @@ test('a secondary impact redirects a running rider without teleporting or antici
   const [newS, newX] = pos(redirected, redirected.lift)
   const [oldS, oldX] = pos(c, c.lift)
   assert.ok(Math.hypot(newS - oldS + 4, newX - oldX) < 1e-6)
+})
+
+test('race cues follow contacts and retain per-side damage across an arbitrary seek', () => {
+  const before = JSON.stringify([frame, events])
+  const life = raceLife(frame, events)
+  const end = (frame.samples.length - 1) * frame.dt
+  const at = (i, t) => life.pose(i, t, [frame.course.length, 0, 35, 100, 25, 0, 0])
+  const saw = new Set()
+  for (let n = 0; n < (end + 10) * 20; n++) {
+    for (let i = 0; i < frame.seats.length; i++) {
+      const p = at(i, n / 20)
+      for (const [key, value] of Object.entries(p)) {
+        if (typeof value !== 'number') continue
+        assert.ok(Number.isFinite(value), key)
+        if (Math.abs(value) > 0.16) saw.add(key)
+      }
+    }
+  }
+  for (const key of [
+    'look',
+    'tuck',
+    'wave',
+    'flick',
+    'parry',
+    'wobble',
+    'pitch',
+    'foot',
+    'wet',
+    'wipe',
+    'fist',
+    'slap',
+    'point',
+  ]) {
+    assert.ok(saw.has(key), 'missing cue ' + key)
+  }
+  const crash = events.find((e) => e.cause === 'traffic')
+  const seat = frame.seats.indexOf(crash.seat)
+  const damaged = at(seat, crash.end)
+  assert.ok(damaged.damage.includes(1))
+  assert.deepEqual(at(seat, 0).damage, [0, 0])
+  assert.deepEqual(at(seat, crash.end), damaged)
+  assert.equal(life.phone.t, crash.contact)
+  assert.equal(life.phone.a, crash.seat)
+  assert.equal(life.after(end - 0.01), undefined)
+  assert.equal(life.after(end + 3).focus, frame.seats.indexOf(frame.scores[0][0].seat))
+  assert.notEqual(life.after(end + 8).other, -1)
+  for (const kind of ['horn', 'start', 'cough', 'spray'])
+    assert.ok(
+      life.sounds.some((s) => s.kind === kind),
+      kind,
+    )
+  assert.ok(life.water.some((p) => p.passes.length >= 2) && life.mud.length)
+  assert.equal(JSON.stringify([frame, events]), before)
+})
+
+test('a disabled bike stays beside the runner, crosses once and rolls to a stop', () => {
+  const c = events.find((e) => e.cause === 'traffic')
+  const push = c.contact + c.mount + 0.46
+  const disabled = { ...c, ignition: undefined, push, cross: push + 3, end: push + 3.1 }
+  const start = wreck(disabled, push),
+    line = wreck(disabled, disabled.cross)
+  assert.equal(start.phase, 'push')
+  assert.equal(start.sit, 0)
+  assert.equal(Math.abs(line.bank), 0)
+  assert.ok(Math.abs(line.s - start.s - 6.75) < 1e-6)
+  assert.ok(Math.abs(line.rx - line.x) > 0.47)
+  assert.equal(line.s, line.rs)
+  const beyond = wreck(disabled, disabled.cross + 1)
+  assert.ok(beyond.s > line.s && beyond.s - line.s < 2.25)
+  assert.deepEqual(wreck(disabled, push), start)
+  assert.equal(wreck(c, c.ignition[0] + 0.06).phase, 'start')
+})
+
+test('a missed attack cannot taunt, a return kick interrupts the wave, and a solo crossing leaves the visor dry', () => {
+  const f = {
+    seats: ['B', 'H'],
+    dt: 0.2,
+    course: { sun: 0, length: 200 },
+    samples: Array.from({ length: 53 }, (_, i) => [
+      [4 * i, 2, 20, 100, 50, 0, 0],
+      [4 * i, -3, 20, 100, 50, 0, 0],
+    ]),
+    scores: [
+      [
+        { seat: 'B', place: 1, time: 10 },
+        { seat: 'H', place: 2, time: null },
+      ],
+    ],
+  }
+  const kick = { kind: 'kick', seat: 'B', other: 'H', t: 1 }
+  const again = { ...kick, t: 2.4 }
+  const reply = { ...kick, seat: 'H', other: 'B', t: 2.95 }
+  const life = raceLife(f, [kick, again, reply])
+  assert.equal(life.pose(0, 1.54, []).wave, 0)
+  assert.ok(life.pose(0, 2.89, []).wave < -0.9)
+  assert.equal(life.pose(0, 3.03, []).wave, 0)
+  assert.equal(life.pose(0, 7.16, []).wet, 0)
+  assert.equal(life.after(18).other, -1)
+  assert.equal(raceLife(f, []).phone, null)
+})
+
+test('old single-seat rail events without a normal retain finite steering through rewind', () => {
+  const life = raceLife(frame, [{ seat: 'A', kind: 'rail', t: 1 }])
+  assert.ok(Number.isFinite(life.pose(0, 1.07, []).wobble))
+  assert.deepEqual(life.pose(0, 0.93, []).damage, [0, 0])
 })

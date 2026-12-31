@@ -276,9 +276,10 @@ export function combat({ samples, dt, seats, course }, events, path) {
       poses[c.i].contact = { s: pos(0, c.s), x: pos(1, c.x), speed: before ? a[2] : b[2] }
     }
     for (const c of crashes) {
-      if (t < c.contact || t >= c.end) continue
+      if (t < c.contact || (t >= c.end && !c.push)) continue
       const p = poses[c.i]
       p.wreck = wreck(c, t)
+      p.wreck.spinSpeed = at(Math.floor(c.contact / dt), c.i)[2]
       p.surge = p.lunge = 0
       const age = t - c.contact
       if (age > p.wreck.stop) continue

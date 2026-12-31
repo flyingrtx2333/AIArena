@@ -86,25 +86,34 @@ export function motorcycle(scene, index) {
   const brake = glow('#ff2713', 0, 0.94, 0.98, 0.59, 0.28)
   const jets = afterburners(lean)
   function pose(sample, frame, t, steer, motion, path, damageList) {
-    damage(damageList, t, path)
+    damage(damageList, t, path, motion.life)
     const [distance, , speed, , , flags] = sample
     const { accel, spill, roll, yaw, jolt, pitch, wreck: w } = motion
+    const life = motion.life
     root.position.copy(frame.pos)
     root.rotation.set(Math.atan(frame.slope), -frame.yaw + (w ? w.yaw : -steer * 0.05 + yaw), 0, 'YXZ')
     const bank = T.MathUtils.clamp(-frame.turn * speed * 1.12 - steer * 0.15, -0.66, 0.66)
-    const angle = T.MathUtils.clamp(bank + roll, -0.85, 0.85)
+    const angle = T.MathUtils.clamp(bank + roll + life.wobble * 0.135, -0.85, 0.85)
     lean.rotation.y = 0
     lean.rotation.z = T.MathUtils.lerp(angle, -1.22 * Math.sign(spill), Math.abs(spill))
     // Pivot around the tyre patch, keeping the tyres planted during compression.
     lean.position.y = 0.069 * (1 - Math.cos(lean.rotation.z)) + Math.abs(spill) * 0.13
     lean.rotation.x = 0.01 * accel - pitch * 0.021
     lean.position.y -= T.MathUtils.clamp(jolt, -1, 1) * 0.015
+    const pitchLoad = w ? 0 : life.pitch
+    const compression = 0.058 * Math.max(0, -pitchLoad)
+    lean.rotation.x += 0.159 * pitchLoad
+    lean.position.y += 0.73 * Math.abs(Math.sin(lean.rotation.x)) - compression
+    wheels[1].position.y = 0.328 + compression
+    wheels[1].rotation.order = 'YXZ'
+    wheels[1].rotation.y = (wheels[1].userData.skew || 0) + (w ? 0 : life.wobble * 0.29)
     foot.visible = !!w
     const flat = Math.abs(Math.sin(w?.bank || 0))
     shadow.position.x = (w?.side || 0) * flat * 0.48
     shadow.scale.x = 1 + flat * 0.58
     shadow.material.opacity = 0.82 / (1 + 3 * (w?.h || 0))
-    for (const tyre of tyres) tyre.visible = !w || (flat < 0.14 && w.h < 0.04)
+    for (const [i, tyre] of tyres.entries())
+      tyre.visible = w ? flat < 0.14 && w.h < 0.04 : (i ? pitchLoad : -pitchLoad) < 0.25
     if (w) {
       lean.rotation.set(w.pitch, 0, w.bank, 'XZY')
       // As the rider lifts, support moves from the pegs and silencer
@@ -147,10 +156,17 @@ export function motorcycle(scene, index) {
       pilot.position.copy(lean.position)
       rider.pose(bank, steer, motion, distance, speed, t)
     }
-    for (const w of wheels) w.rotation.x = -distance / 0.328
+    for (const [i, wheel] of wheels.entries()) {
+      const spin =
+        w && !w.walking
+          ? w.spinDistance + (w.spinSpeed * (1 - Math.exp(-(i ? 5 : 1.74) * w.age))) / (i ? 5 : 1.74)
+          : distance
+      wheel.rotation.x = -spin / 0.328
+    }
+    brake.visible = life.damage.some((x) => x < 0.84) && !w
     brake.material.opacity = flags & 8 || accel < -0.45 ? 0.35 : 0.063
     for (const [i, jet] of jets.entries()) {
-      jet.visible = !w && !!(flags & 2)
+      jet.visible = !w && !!(flags & 2) && life.damage[i] < 0.5
       jet.scale.y = 0.29 + 0.065 * Math.sin(t * 56 + i * 2 + index) + 0.058 * Math.sin(t * 105 + i)
     }
   }

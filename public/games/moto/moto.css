@@ -932,3 +932,23 @@ footer {
     transition: none;
   }
 }
+
+/* The handset uses the same lens origin and clock as the wide shot. */
+#recording {display:none}
+#shell.phone {background:#090a0c;--crop:max(0px, (100vw - 56.25dvh) / 2)}
+.phone #race {clip-path:inset(0 var(--crop))}
+.phone.refocus #race {filter:blur(1.7px)}
+.phone #recording {
+  position:absolute;display:flex;align-items:center;gap:8px;pointer-events:none;
+  inset: max(14%,76px) auto auto calc(var(--crop) + 16px);
+  padding:5px 10px;
+  color:#fff;background:#150d0eaa;
+  border-radius:5px;font:600 13px/1.3 var(--numbers);font-variant-numeric:tabular-nums
+}
+.phone #recording::before {
+  content:"";width:9px;height:9px;border-radius:50%;background:#ff4836;
+}
+#shell:is(.phone,.podium) :is(#events,#map-wrap,#meters,#labels) {visibility:hidden}
+@media (max-width:900px) {
+  #shell:is(.phone,.podium) :is(#timing,#position) {visibility:hidden}
+}
