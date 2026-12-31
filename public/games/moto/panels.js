@@ -62,7 +62,7 @@ const rules = english
       ],
       [
         'Strategy',
-        'Each model writes one JavaScript function per event. It sees a simultaneous snapshot every 0.2 s in a fresh QuickJS context. A runtime error retires only that rider for the stage. A failed submission pauses the event. Resume retries missing submissions only.',
+        'Each model writes one JavaScript function. One optional revision is available after the trial. Starting the championship locks the code. It sees a simultaneous snapshot every 0.2 s in a fresh QuickJS context. A runtime error retires only that rider for the stage. A failed submission pauses the event. Resume retries missing submissions only.',
       ],
       [
         'AI view',
@@ -88,7 +88,7 @@ const rules = english
       ],
       [
         '策略编程',
-        '每个模型赛前写一次 JavaScript，整届复用。每 0.2 秒，各车在独立 QuickJS 环境读取同一时刻的局面。生成失败时暂停，继续只重试未交卷模型。运行中指令出错，该车本站退赛。',
+        '每个模型赛前写一份 JavaScript。锦标赛试跑后可主动修改一次，开赛后整届复用。每 0.2 秒，各车在独立 QuickJS 环境读取同一时刻的局面。生成失败时暂停，继续只重试未交卷模型。运行中指令出错，该车本站退赛。',
       ],
       [
         'AI 能看到什么',
@@ -106,7 +106,9 @@ export function panels(app) {
   const usage = createUsageModal({ game: 'moto', seatColors: colors })
   const setup = $('new-modal'),
     history = $('matches-modal')
-  for (const modal of document.querySelectorAll('#new-modal,#matches-modal,#rules-modal,#thought-modal')) {
+  for (const modal of document.querySelectorAll(
+    '#new-modal.ar-modal,#matches-modal,#rules-modal,#thought-modal',
+  )) {
     modal.querySelector('.ar-modal-close').onclick = () => {
       modal.hidden = true
     }
@@ -127,10 +129,13 @@ export function panels(app) {
   count.replaceChildren(...seats.slice(1).map((_, i) => new Option(i + 2, i + 2)))
 
   function create(n) {
+    const championship = n > 1
     const { match, status } = app
     clearLineupUndo()
     const draft = { ...match.config.models }
     count.value = String(match.config.seats.length)
+    stages.closest('label').hidden = !championship
+    for (const o of stages.options) o.disabled = +o.value > 1 !== championship
     stages.value = String(n)
     seed.value = String(Math.floor(Math.random() * 1000000))
     const keys = () => seats.slice(0, +count.value)
@@ -183,12 +188,14 @@ export function panels(app) {
       launch.disabled = true
       launch.setAttribute('aria-busy', 'true')
       try {
-        await api('control', {
-          action: 'new',
+        const result = await api('control', {
+          action: championship ? 'cup_new' : 'new',
+          name: championship ? $('cup-name').value.trim() : undefined,
           seed: seed.valueAsNumber,
           models: models(),
           stages: +stages.value,
         })
+        if (championship) return location.replace('?cup=' + result.cup)
         setup.hidden = true
         await app.active()
       } catch (e) {
@@ -204,8 +211,8 @@ export function panels(app) {
   }
 
   $('btn-new').onclick = () => create(1)
-  $('cup').onclick = () => create(3)
-  $('strategy').onclick = guard(async () => {
+  $('cup').onclick = () => location.assign('?cup')
+  async function strategy(index = app.follow) {
     const { match } = app
     const codes = await api('strategies?id=' + match.id)
     function select(k) {
@@ -221,9 +228,10 @@ export function panels(app) {
         return b
       }),
     )
-    select(match.config.seats[app.follow])
+    select(match.config.seats[index])
     $('thought-modal').hidden = false
-  })
+  }
+  $('strategy').onclick = guard(() => strategy())
 
   function view(tab) {
     const { status, match } = app
@@ -234,7 +242,8 @@ export function panels(app) {
       box.innerHTML = status.matches
         .map((m) => {
           const running = m.id === status.id && (status.running || status.busy)
-          const action = !m.result && !running && !status.spectator
+          const cup = m.config.max_turns > 1
+          const action = !cup && !m.result && !running && !status.spectator
           const label = running
             ? tr('进行中', 'Racing')
             : m.result
@@ -244,9 +253,10 @@ export function panels(app) {
           return `<div class="record">
           <div><strong>#${m.id}　${raceName(m)}　${m.latest}/${m.config.max_turns}</strong>
           <small>${entrants}</small><small>${new Date(m.created * 1000).toLocaleString()} · ${label} · ${tr('种子', 'Seed')} ${m.seed}</small></div>
+          ${cup ? `<button data-cup="${m.id}">${tr('赛事详情', 'Details')}</button>` : ''}
           ${m.latest ? `<button data-watch="${m.id}">${tr('回放', 'Replay')}</button>` : ''}
           ${action ? `<button data-resume="${m.id}">${tr('继续', 'Resume')}</button>` : ''}
-          ${running && !status.spectator ? `<button data-pause>${tr('本站后暂停', 'Pause after stage')}</button>` : ''}
+          ${running && !cup && !status.spectator ? `<button data-pause>${tr('本站后暂停', 'Pause after stage')}</button>` : ''}
         </div>`
         })
         .join('')
@@ -282,6 +292,7 @@ export function panels(app) {
     const b = e.target.closest('button')
     if (!b) return
     const d = b.dataset
+    if (d.cup) return location.assign('?cup=' + d.cup)
     if (d.watch) return location.assign(replayLink('moto', d.watch))
     if (d.turn) {
       await app.load(+d.turn, false)
@@ -303,10 +314,11 @@ export function panels(app) {
     view('list')
   })
   async function usageData() {
-    const { status, match } = app
+    const { match } = app
+    const status = $('mc') ? await api('status') : app.status
     const { rows } = await api('calls?id=' + match.id)
     return {
-      match,
+      match: status.matches.find((m) => m.id === match.id) || match,
       matches: status.matches,
       models: status.models,
       calls: rows,
@@ -326,5 +338,5 @@ export function panels(app) {
     for (const id of ['btn-new', 'cup', 'strategy']) $(id).hidden = true
   }
   if (location.search.includes('replay')) $('home').href = localPath('/games/moto')
-  return { results: () => view('scores') }
+  return { results: () => view('scores'), create, strategy: guard(strategy) }
 }

@@ -1,0 +1,208 @@
+"""Championship preparation runs on the arcade worker, without advancing race turns."""
+
+import json
+import time
+
+from aiarena.matches.arcade import TurnPaused
+from aiarena.matches.strategy_sandbox import BadStrategy
+from aiarena.models.model_names import route_key
+from games.moto import engine, policies
+
+
+class Championships:
+    def __init__(self, manager):
+        self.manager = manager
+        self.job = None
+        self.revising = None
+        self.writing = {}
+        with manager.db as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS moto_cups (
+                match_id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                started INTEGER NOT NULL DEFAULT 0, trial TEXT)""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS clear_moto_cups AFTER DELETE ON matches
+                BEGIN DELETE FROM moto_cups WHERE match_id=old.id; END""")
+
+    def _entry(self, mid):
+        return self.manager.db.execute(
+            "SELECT name, started, trial FROM moto_cups WHERE match_id=?", (mid,)
+        ).fetchone()
+
+    def command(self, body):
+        """Called under manager.lock. All writes go through the existing worker."""
+        m = self.manager
+        action = body["action"]
+        if action == "cup_pause":
+            if body.get("target") != m.active_id() or self.job != "race":
+                raise ValueError("赛事状态已变化，请刷新")
+            return {"action": "pause"}
+        if m.status["running"] or m.status["busy"]:
+            raise ValueError("已有赛事进行中，请等当前任务结束")
+        if action == "cup_new":
+            name = body.get("name", "")
+            if not isinstance(name, str) or len(name.strip()) > 60:
+                raise ValueError("赛事名称最多 60 个字符")
+            if body.get("stages") not in (3, 6):
+                raise ValueError("锦标赛请选择三站或六站")
+            self.job = "prepare"
+            self.writing.clear()
+            return dict(body, action="new", cup_name=name.strip())
+        mid = body.get("target")
+        if type(mid) is not int or not 0 < mid < 2**63:
+            raise ValueError("赛事编号无效")
+        info = m.match_info(mid)
+        if info["result"] or info["config"]["max_turns"] < 2:
+            raise ValueError("该赛事不可操作")
+        entry = self._entry(mid)
+        if entry and not entry[1]:
+            missing = not all(m.strategies(mid).values())
+            if action == "cup_retry" and missing:
+                self.job = "prepare"
+                self.writing.clear()
+            elif action == "cup_trial" and not missing and not entry[2]:
+                self.job = "trial"
+            elif action == "cup_revise" and not missing and entry[2]:
+                seat = body.get("seat")
+                if not any(p["seat"] == seat and p["can_revise"] for p in self.detail(mid)["players"]):
+                    raise ValueError("请选择尚未修改过策略的模型")
+                self.job = "revise"
+                self.revising = seat
+            elif action == "cup_start" and not missing:
+                with m.db:
+                    m.db.execute("UPDATE moto_cups SET started=1 WHERE match_id=?", (mid,))
+                self.job = "race"
+            else:
+                raise ValueError("请检查策略提交状态")
+        elif action == "cup_resume":
+            self.job = "race"
+        else:
+            raise ValueError("请检查赛事状态")
+        return {"action": "resume", "target": mid}
+
+    def _practice(self, state, codes):
+        practice = engine.initial(state["seed"] ^ 0x51E77A, state["seats"], 1)
+        result, _ = self.manager.simulate(practice, codes)
+        return result["scores"][0]
+
+    def _revise(self, mid, state, codes, config, trial):
+        seat = self.revising
+        models = config["models"]
+        group = [k for k, v in models.items() if v != "local" and route_key(v) == route_key(models[seat])]
+        bikes = engine.grid(state["seats"], 1)
+        view = engine.observation(state["course"], 1, 0, {k: b.view() for k, b in bikes.items()}, seat)
+        retest = None
+
+        def review(code):
+            nonlocal retest
+            result = self._practice(state, {**codes, **dict.fromkeys(group, code)})
+            if not any(r["fault"] for r in result if r["seat"] in group):
+                retest = result
+            return {"adopted": retest is not None}
+
+        def save(row, code, trace):
+            self.manager.save_submission(mid, seat, row, code, trace, retest)
+
+        try:
+            policies.generate(models[seat], view, config["max_turns"], save, config["budget"],
+                              draft=codes[seat], trial=trial, review=review)
+        except BadStrategy as exc:
+            raise TurnPaused(str(exc), public_error="修改失败，保留初稿") from exc
+
+    def before_grid(self, mid, state, codes, config):
+        """Only an explicit start may write official scores. Trials use a different course."""
+        m = self.manager
+        with m.lock:
+            entry = self._entry(mid)
+            if not entry or entry[1]:
+                return
+        if self.job == "trial":
+            scores = self._practice(state, codes)
+            with m.lock, m.db:
+                m.db.execute("UPDATE moto_cups SET trial=? WHERE match_id=?", (json.dumps(scores), mid))
+        elif self.job == "revise":
+            self._revise(mid, state, codes, config, json.loads(entry[2]))
+        # Stop at the operator checkpoint. A clean pause has no error message.
+        raise TurnPaused("")
+
+    def _phase(self, match, started, ready):
+        m = self.manager
+        if match["result"]:
+            return "finished"
+        if match["id"] == m.active_id() and (m.status["running"] or m.status["busy"]):
+            if started:
+                return "racing" if m.status["running"] else "pausing"
+            return {"trial": "testing", "revise": "revising"}.get(self.job, "writing")
+        if started:
+            return "paused"
+        return "ready" if ready else "failed"
+
+    def listing(self):
+        m = self.manager
+        with m.lock:
+            # Include championships from before the preparation desk was added.
+            rows = m.db.execute("""
+                SELECT m.id,m.created,m.latest,m.result,m.winner,m.config,c.name,c.started,
+                    (SELECT count(*) FROM moto_scripts s WHERE s.match_id=m.id)
+                FROM matches m LEFT JOIN moto_cups c ON c.match_id=m.id
+                WHERE json_extract(m.config,'$.max_turns')>1 ORDER BY m.id DESC""")
+            cups = []
+            for mid, created, latest, result, winner, raw, name, started, saved in rows:
+                config = json.loads(raw)
+                models = config["models"]
+                writers = {route_key(v) for v in models.values() if v != "local"}
+                needed = len(writers) + list(models.values()).count("local")
+                cup = dict(id=mid, name=name, created=created, latest=latest, result=result,
+                           winner=winner, config=config)
+                cup["phase"] = self._phase(cup, started is None or started, saved >= needed or not writers)
+                cups.append(cup)
+            return {"cups": cups, "busy": m.status["running"] or m.status["busy"]}
+
+    def detail(self, mid):
+        m = self.manager
+        with m.lock:
+            info = m.match_info(mid)
+            if info["config"]["max_turns"] < 2:
+                raise ValueError("不是锦标赛")
+            name, started, trial = self._entry(mid) or ("", True, None)
+            active = m.active_id() == mid
+            codes = m.strategies(mid)
+            phase = self._phase(info, started, all(codes.values()))
+            writers, players = {}, []
+            for seat, key in info["config"]["models"].items():
+                local = key == "local"
+                author = seat if local else writers.setdefault(route_key(key), seat)
+                attempts, seconds, tokens, error = 0, 0, None, ""
+                revision = ""
+                for duration, inp, out, failed, response in m.db.execute("""
+                        SELECT seconds,input_tokens,output_tokens,failed,response FROM calls
+                        WHERE match_id=? AND seat=? ORDER BY seq""", (mid, author)):
+                    attempts += 1
+                    seconds += duration or 0
+                    if inp is not None or out is not None:
+                        tokens = (tokens or 0) + (inp or 0) + (out or 0)
+                    error = failed
+                    receipt = json.loads(response)
+                    if receipt.get("revision"):
+                        revision = "adopted" if not failed and receipt.get("validation", {}).get("adopted") else "kept"
+                if phase == "revising" and author == self.revising:
+                    status = "revising"
+                elif codes[seat]:
+                    status = "local" if local else "ready"
+                elif phase == "writing" and author not in self.writing:
+                    status = "pending"
+                elif phase == "writing" and self.writing[author] is not None:
+                    status = "writing"
+                    attempts += 1
+                    seconds += time.monotonic() - self.writing[author]
+                else:
+                    status = "failed"
+                players.append(dict(seat=seat, author=author, phase=status, attempts=attempts,
+                                    seconds=round(seconds, 2), tokens=tokens,
+                                    revision=revision, can_revise=bool(trial and phase == "ready"
+                                        and not local and author == seat and not revision),
+                                    error=error if status == "failed" else ""))
+            frame = m.frame(mid, info["latest"])["state"]
+            return dict(info, name=name, phase=phase, players=players, scores=frame["scores"],
+                        standings=frame["standings"], riders=frame["riders"],
+                        trial=json.loads(trial) if trial else None,
+                        error=m.status["error"] if active else "",
+                        busy=bool(m.status["busy"] or m.status["running"]))

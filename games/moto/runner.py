@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
@@ -11,6 +12,7 @@ from aiarena.matches.strategy_sandbox import BadStrategy, DuelSeat
 from aiarena.models.model_names import route_key
 from aiarena.paths import database_path
 from games.moto import engine, policies
+from games.moto.cups import Championships
 
 
 class MotoManager(ArcadeManager):
@@ -22,6 +24,7 @@ class MotoManager(ArcadeManager):
 
     def __init__(self, path=None):
         super().__init__(path or database_path("moto"), game="moto")
+        self.cups = Championships(self)
         with self.db:
             if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
                 self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
@@ -54,9 +57,9 @@ class MotoManager(ArcadeManager):
                 raise ValueError("所选模型不可用")
 
     def new_options(self, body):
-        return {"stages": body.get("stages", 1)}
+        return {"stages": body.get("stages", 1), "cup_name": body.get("cup_name")}
 
-    def create(self, seed, models, max_turns=None, *, stages=1, demo=False):
+    def create(self, seed, models, max_turns=None, *, stages=1, demo=False, cup_name=None):
         # Arcade's turn limits are designed for step games. Here each turn is a full race.
         self.validate_models(models)
         if type(stages) is not int or stages not in (1, 3, 6):
@@ -66,8 +69,12 @@ class MotoManager(ArcadeManager):
                 strategy.check_runtime()
             except BadStrategy as exc:
                 raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
-        return super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
-                              rounds=stages, budget=strategy.common_budget("moto", models))
+        mid = super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
+                             rounds=stages, budget=strategy.common_budget("moto", models))
+        if cup_name is not None:
+            with self.db:
+                self.db.execute("INSERT INTO moto_cups(match_id,name) VALUES(?,?)", (mid, cup_name))
+        return mid
 
     @staticmethod
     def new_state(seed, seats, max_turns, **kwargs):
@@ -75,6 +82,17 @@ class MotoManager(ArcadeManager):
 
     def control(self, body):
         with self.lock:
+            action = body.get("action")
+            cup = isinstance(action, str) and action.startswith("cup_")
+            if cup:
+                body = self.cups.command(body)
+            elif action == "new":
+                body = dict(body, cup_name=None)
+            elif action in ("play", "step", "resume"):
+                mid = int(body["target"]) if action == "resume" else self.active_id()
+                entry = self.cups._entry(mid)
+                if entry and not entry[1]:
+                    raise ValueError("请从锦标赛大厅正式开赛")
             if body.get("action") == "seat_model":
                 raise ValueError("整届比赛使用固定阵容")
             if body.get("action") in ("new", "select", "resume") and self.status["running"]:
@@ -82,6 +100,11 @@ class MotoManager(ArcadeManager):
             if body.get("action") == "new" and "models" in body:
                 self.validate_models(body["models"])
             super().control(body)
+            if cup:
+                return self.active_id()
+            if body.get("action") in ("new", "play", "step", "resume"):
+                self.cups.job = "race"
+                self.cups.writing.clear()
 
     def strategies(self, mid):
         """Private owner view. Never include source in match headers, frames or audit rows."""
@@ -91,6 +114,17 @@ class MotoManager(ArcadeManager):
             routes = {route_key(models[k]): script for k, script in saved.items()}
             return {k: (saved.get(k) or policies.local_code(k)) if v == "local" else routes.get(route_key(v))
                     for k, v in models.items()}
+
+    def save_submission(self, mid, seat, row, code, trace, trial=None):
+        """Persist one metered receipt. A failed revision must leave its draft intact."""
+        with self.lock, self.db:
+            seq = self._record_call(mid, 1, seat, row)
+            if trace:
+                self.db.execute("UPDATE calls SET trace=? WHERE seq=?", (trace, seq))
+            if code:
+                self.db.execute("INSERT OR REPLACE INTO moto_scripts VALUES(?,?,?)", (mid, seat, code))
+                if trial is not None:
+                    self.db.execute("UPDATE moto_cups SET trial=? WHERE match_id=?", (json.dumps(trial), mid))
 
     def _collect_turn(self, mid, state, config):
         models = config["models"]
@@ -109,20 +143,20 @@ class MotoManager(ArcadeManager):
             views = {k: b.view() for k, b in bikes.items()}
 
             def submit(seat):
+                with self.lock:
+                    self.cups.writing[seat] = time.monotonic()
                 view = engine.observation(state["course"], 1, 0, views, seat)
 
                 def save(row, code, trace):
-                    with self.lock, self.db:
-                        seq = self._record_call(mid, 1, seat, row)
-                        if trace:
-                            self.db.execute("UPDATE calls SET trace=? WHERE seq=?", (trace, seq))
-                        if code:
-                            self.db.execute("INSERT INTO moto_scripts VALUES(?,?,?)", (mid, seat, code))
+                    self.save_submission(mid, seat, row, code, trace)
 
                 try:
                     policies.generate(models[seat], view, config["max_turns"], save, config.get("budget", 0))
                 except BadStrategy as exc:
                     return f"{seat} · {exc}"
+                finally:
+                    with self.lock:
+                        self.cups.writing[seat] = None
                 return None
 
             with ThreadPoolExecutor(max_workers=4) as pool:
@@ -130,6 +164,8 @@ class MotoManager(ArcadeManager):
             if errors:
                 raise TurnPaused(" / ".join(errors), public_error="有车手未交卷，等待重试")
             codes = self.strategies(mid)
+        if not state["turn"]:
+            self.cups.before_grid(mid, state, codes, config)
         return codes, {}
 
     @staticmethod
