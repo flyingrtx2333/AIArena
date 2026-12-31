@@ -36,8 +36,8 @@ PLATING = ("装甲", "力场")
 REVIEW = 8
 
 
-def rows(text):
-    structured = directives.unpack(text)
+def rows(text, *, ruleset=25):
+    structured = directives.unpack(text, ruleset=ruleset)
     if structured is not None:
         yield from structured
         return
@@ -91,9 +91,9 @@ def unique_name(c, name, used):
     return default
 
 
-def decision(text):
+def decision(text, *, ruleset=25):
     """Require an explicit policy and research line. Ignore decorative field labels."""
-    structured = directives.unpack(text)
+    structured = directives.unpack(text, ruleset=ruleset)
     if structured is not None:
         return structured[0][1:] if structured else None
     for parts in rows(text):
@@ -388,7 +388,7 @@ def repair_brief(prompt, feedback):
 def apply(s, c, text, cause, events):
     n = s["nations"][c]
     a = n["agent"]
-    choice = decision(text)
+    choice = decision(text, ruleset=s["ruleset"])
     if not choice:
         raise ValueError(f"{c} 国策格式无效")
     policy, school, *args = choice
@@ -439,7 +439,7 @@ def apply(s, c, text, cause, events):
             civilization.found(
                 n, kind or n["civil"]["kind"], ideal or n["civil"]["ideal"]
             )
-    for op, *values in rows(text):
+    for op, *values in rows(text, ruleset=s["ruleset"]):
         if not values:
             continue
         if op == "使命" and not s["turn"]:

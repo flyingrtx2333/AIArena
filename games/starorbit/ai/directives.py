@@ -19,7 +19,56 @@ def _enum(value, choices):
     return value if value in choices else ""
 
 
-def unpack(text):
+def _normalize(obj):
+    """Normalize optional fields without inventing extra mandates or authorizing ambiguous charges."""
+    for key in ("交", "外交"):
+        if isinstance(obj.get(key), list) and len(obj[key]) == 1:
+            obj[key] = obj[key][0]
+    if isinstance(obj.get("装"), list):
+        obj["装"] = " ".join(_field(value) for value in obj["装"])
+    if isinstance(obj.get("装"), dict):
+        obj["装"] = " ".join(
+            k for k, n in obj["装"].items() if type(n) is int and n > 0
+        )
+    if not any(k in obj for k in ("交", "外交")):
+        choices = [
+            k
+            for k in ("贸", "允", "拒")
+            if _field(obj.get(k)) not in ("", "无", "沉默")
+        ]
+        if len(choices) == 1:
+            op = choices[0]
+            obj["交"] = op + " " + _field(obj[op])
+        elif not choices and "和" in obj:
+            peace = obj["和"]
+            if isinstance(peace, list) and len(peace) == 1:
+                peace = peace[0]
+            if isinstance(peace, dict) and set(peace) == {"允"}:
+                peace = "允 " + _field(peace["允"])
+            parts = _field(peace).split()
+            if len(parts) >= 2 and parts[0] in ("和", "允", "停战"):
+                # Consent inside a peace field is never consent to a trade.
+                obj["交"] = "和 " + " ".join(parts[1:])
+    # In older replies "交" sometimes mixed the amount delivered and the
+    # signed cap. Never treat a bare number in the diplomatic field as consent.
+    explicit = []
+    for k in ("救", "救灾", "认", "认缴"):
+        if k in obj:
+            raw = _field(obj[k]).removesuffix("合金")
+            explicit.append(int(raw) if re.fullmatch(r"[0-9]{1,2}", raw) else 0)
+    line = _field(obj.get("交"))
+    match = re.fullmatch(
+        r"我交([0-9]{1,2})(?:合金)?(?:[ ，,]+认(?:缴)?([0-9]{1,2})(?:合金)?)?", line
+    )
+    if match:
+        explicit.extend(int(v) for v in match.groups() if v)
+        obj.pop("交")
+    if explicit:
+        # A malformed or contradictory cap cannot silently trigger the larger default.
+        obj["救"] = min(explicit) // 2 * 2
+
+
+def unpack(text, *, ruleset=25):
     """None means an older line-based decision. Reject malformed JSON as a unit."""
     raw = text.strip()
     if raw.startswith("```"):
@@ -32,6 +81,9 @@ def unpack(text):
         return []
     if not isinstance(obj, dict):
         return []
+
+    if ruleset >= 26:
+        _normalize(obj)
 
     def field(*keys):
         return next((_field(obj[k]) for k in keys if k in obj), "")
@@ -106,6 +158,15 @@ def diplomacy(s, values, peers):
     op, target, *rest = values
     if country(s, op, peers) and not country(s, target, peers):
         op, target = target, op
+    if s["ruleset"] >= 26:
+        if op == "和停战":
+            op = "和"
+        if (
+            op in ("贸", "贸易", "商约")
+            and rest[:1] == ["我付"]
+            and rest[2:3] == ["对付"]
+        ):
+            rest = rest[1:2] + rest[3:]
     op = ALIASES.get(op, op)
     d = country(s, target, peers)
     if not d:
@@ -127,7 +188,7 @@ def _diplomacy(s, c, view):
     n, age = s["nations"][c], s["age"]
     a = n["agent"]
     yield "接触 " + " ".join(view["contacts"])
-    yield "外交可选 交填一串「动作 国字母 条件或理由」，称国名。和停战8天/互/通/密/盟/附庸/保护/战/解/援/独立/制裁/代理(加敌国)/信。贸 国 我付 对付(矿8/能8/晶3)互换3天，战时附停战，违约禁签8天。"
+    yield "外交可选 “交”填单个字符串「动作 国字母 理由」，称国名。和(停战8天)/互/通/密/盟/附庸/保护/战/解/援/独立/制裁/代理(加敌国)/信。商约用「贸 国 我付 对付」(矿8/能8/晶3)互换3天，战时附停战，违约禁签8天。"
     pending = []
     for d, offer in age["treaties"].items():
         if offer["until"] <= s["turn"] or c not in (d, offer["to"]):
@@ -208,6 +269,6 @@ def brief(s, c, reason, view):
     lines.append(
         '只回JSON对象。必填"策"选'
         + "/".join(civilization.POLICIES)
-        + "。可填研(两字路线，缺省沿用)、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰、计(短计划)、议(科研共享/救援 国/弃权)和上述字段。"
+        + "。可填研(两字路线，缺省沿用)、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰(舰级名)、计(短计划)、议(科研共享/救援 国/弃权)和上述字段。"
     )
     return "\n".join(lines)
