@@ -3,7 +3,7 @@
 import json
 import re
 
-from games.starorbit.simulation import civilization, industries, technology, statecraft
+from games.starorbit.simulation import civilization, industries, joint, technology, statecraft
 from games.starorbit.simulation.world import alliance, pair, pact
 from . import envoys
 
@@ -240,7 +240,7 @@ def diplomacy(s, c, values, peers):
     return [op, d, *rest], None
 
 
-def contacts(s, c, peers):
+def contacts(s, c, peers, *, enemies=None):
     """Rank known partners only. Do not inspect foreign stocks, plans or private offers."""
     n = s["nations"][c]
     age = s["age"]
@@ -256,7 +256,7 @@ def contacts(s, c, peers):
             status += f"停至{s['truces'][key]['until']}"
         if fatigue:
             status += f"疲{fatigue}"
-        common = statecraft.common_enemies(s, c, d)
+        common = enemies[d] if enemies is not None else statecraft.common_enemies(s, c, d)
         if common and (alliance(s, c) == d or statecraft.can_federate(s, c, d)):
             status += "共敌" + common[0]
         role = other["industry"]
@@ -271,7 +271,8 @@ def contacts(s, c, peers):
             + fatigue * 2
         )
         if (
-            role["supply"] == n["industry"]["need"]
+            s["ruleset"] < 35
+            and role["supply"] == n["industry"]["need"]
             and role["need"] == n["industry"]["supply"]
         ):
             status += "互补"
@@ -282,11 +283,46 @@ def contacts(s, c, peers):
     return [entry[-1] for entry in sorted(picks)]
 
 
+def _compact(s, c, view, pending):
+    lines, actions = [], set()
+    for label in view["contacts"]:
+        options = view["actions"][label[0]]
+        actions.update(options)
+        lines.append(label + ("[" + "".join(options) + "]" if options else ""))
+    yield ("交=动作 国 " if actions else "接触 ") + " ".join(lines)
+    rules = []
+    if "盟" in actions or "盟" in pending:
+        rules.append("盟自动联防5能/舰")
+    if "和" in actions or "和" in pending:
+        rules.append("和停8日")
+    if "贸" in actions or "贸" in pending:
+        rules.append("贸3日")
+    if "长贸" in actions or "长贸" in pending:
+        rules.append("长贸12日+18研")
+    if "援" in actions:
+        rules.append("援8矿")
+    if actions or pending or view.get("conversation"):
+        rules.append("签约只认交/复")
+    if rules:
+        yield "，".join(rules)
+    for donor, wing in joint.active_wings(s, c):
+        yield f"{donor}援{wing['ally']}{len(wing['ids'])}舰守{wing['at']}星至{wing['until']-1}日"
+    yield from envoys.brief(s, c, view.get("conversation"))
+
+
 def _diplomacy(s, c, view):
     n, age = s["nations"][c], s["age"]
     a = n["agent"]
-    yield "接触 " + " ".join(view["contacts"])
-    if s["ruleset"] >= 34:
+    offers = {
+        d: offer for d, offer in age["treaties"].items()
+        if offer["until"] > s["turn"] and c in (d, offer["to"])
+        and (s["ruleset"] < 35 or (offer["to"] if d == c else d) in view["actions"])
+    }
+    if s["ruleset"] < 35:
+        yield "接触 " + " ".join(view["contacts"])
+    if s["ruleset"] >= 35:
+        yield from _compact(s, c, view, {o["op"] for d, o in offers.items() if c != d})
+    elif s["ruleset"] >= 34:
         yield "交=动作+国字母。盟共享视野自动派舰联防(每舰5能)，和停8日，贸/长贸换特产3/12日兼停战，长贸+18研。互/通/战/解/援。"
         for donor, wing in age.get("wings", {}).items():
             if c in (donor, wing["ally"]):
@@ -309,9 +345,7 @@ def _diplomacy(s, c, view):
     else:
         yield "外交可选 “交”填单个字符串「动作 国字母 理由」，称国名。和(停战8天)/互/通/密/盟/附庸/保护/战/解/援/独立/制裁/代理(加敌国)/信。商约用「贸 国 我付 对付」(矿8/能8/晶3)互换3天，战时附停战，违约禁签8天。"
     pending = []
-    for d, offer in age["treaties"].items():
-        if offer["until"] <= s["turn"] or c not in (d, offer["to"]):
-            continue
+    for d, offer in offers.items():
         goods = offer.get("goods", {})
         details = (
             f"付{goods[c]}收{goods[offer['to'] if c == d else d]}" if goods else ""
@@ -322,18 +356,26 @@ def _diplomacy(s, c, view):
             yield line
         elif s["ruleset"] >= 32 and offer["op"] in statecraft.REPLIES:
             pending.append(f"{line}(复=允{d}/拒{d})")
+        elif s["ruleset"] >= 35:
+            pending.append(f"{line}(交=允{d}/拒{d})")
         elif s["ruleset"] >= 28:
             pending.append(f"{line}(允{d}/拒{d})")
         else:
             pending.append(line)
     if pending:
         prefix = "待复 " if s["ruleset"] >= 28 else "待复(允或拒 国字母) "
-        if s["ruleset"] >= 32:
+        if 32 <= s["ruleset"] < 35:
             prefix = "待复(复可与交并用，各一国) "
         yield prefix + " ".join(pending)
     for key, deal in s.get("contracts", {}).items():
         if c in key:
             d = key.replace(c, "")
+            if s["ruleset"] >= 35:
+                if d not in view["actions"]:
+                    continue
+                left = deal["start"] + deal.get("term", 3) - 1 - s["turn"]
+                yield f"{d}约余{left}日付{deal['goods'][c]}收{deal['goods'][d]}"
+                continue
             yield f"和{d}商约余{deal['start'] + deal.get('term', 3) - 1 - s['turn']}天每日付{deal['goods'][c]}收{deal['goods'][d]}"
     for key, until in age.get("embargo", {}).items():
         if c in key and until > s["turn"]:
@@ -357,7 +399,8 @@ def brief(s, c, reason, view):
     day = s["turn"]
     lean=admiralty.long_game(s)
     if s["ruleset"] >= 33 and view["contacts"]:
-        if target := envoys.focus(s, c):
+        target = view.get("conversation") if s["ruleset"] >= 35 else envoys.focus(s, c)
+        if target:
             view = dict(view, conversation=target, contacts=sorted(
                 view["contacts"], key=lambda label: label[0] != target[0]
             ))
@@ -403,6 +446,8 @@ def brief(s, c, reason, view):
             lines[3] = "星/属/舰 " + " ".join(view["targets"][:4])
             lines[4] = "研 " + "".join(k + str(len(v)) for k, v in tree.items())
             count = 3 if s["ruleset"] >= 34 else 4
+            if s["ruleset"] >= 35:
+                count = 2
             view = dict(view, contacts=view["contacts"][:count])
         elif len(view["contacts"]) > 5:
             needed={d for d,v in s['age']['treaties'].items() if v['to']==c}
@@ -471,7 +516,10 @@ def brief(s, c, reason, view):
                 + "。另可填研(路线或专项)、星、装、舰、议及上述字段。"
             )
     if discussion := view.get("conversation"):
-        if s["ruleset"] >= 34:
+        if s["ruleset"] >= 35:
+            seat, topic = discussion
+            lines[-1] += f'必填私信"信":"{seat} 正文"({topic}，称贵国勿报价，≤24字)'
+        elif s["ruleset"] >= 34:
             lines[-1] += f'必填私信"信":"{discussion[0]} 正文"，限24字，承诺须签交/复。'
         else:
             lines[-1] += f'必填私信"信":"{discussion[0]} 正文"，可同时签交或复，光说不生效。'

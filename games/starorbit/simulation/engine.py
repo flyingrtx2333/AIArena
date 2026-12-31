@@ -523,6 +523,10 @@ def resolve(snapshot, orders, offers=None, messages=None):
         from .statecraft import war_report
 
         war_report(s)
+    if s.get("ruleset", 1) >= 35 and s.get("age", {}).get("wings"):
+        # Keep casualties, retreats, lost territory and post-battle peace in
+        # sync before publishing shared intel or handing over a dormant seat.
+        joint.resolve(s, after_battles=True)
     if s.get("ruleset",1)>=30:
         from .epochs import succession
         succession(s)

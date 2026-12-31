@@ -1,9 +1,19 @@
 """Bilateral consent, trade routes and the cost of prolonged frontier wars (v32)."""
 
+import re
+
 from .world import active, alliance, can_address, can_upgrade_truce, emit, pair
 
 TRADE = ("贸", "长贸")
 REPLIES = (*TRADE, "和", "盟", "互", "通", "密")
+
+# Display only. The ledger, never the letter, supplies authorization and amounts.
+_TRADE_NOTE = re.compile(
+    r"贸|通商|商约|互市|互换|交换|交易|互供|互补|互通有无|报价|改价|调价|交割|续签|签约"
+    r"|(?:供|付|收|换)[矿能晶]|[矿能晶](?:换|互|供)|(?:续|恢复|重开|开通)商路"
+    r"|(?:改为|改成|改签|试行)(?:三|十二|3|12)[天日]"
+    r"|^(?:我方|本国)?(?:同意|接受|照准|允|按约|成交|条件不变)(?:新?条件|贵方条件|[。！!，,]|$)"
+)
 
 
 def can_federate(s, c, d):
@@ -23,16 +33,31 @@ def queue_contract(age, goods, op):
 def attach_terms(s):
     """Bind display prices to the effective ledger, even for same-day acceptance."""
     offers = s["age"]["treaties"]
+    scoped = s.get("ruleset", 1) >= 35
+    if scoped:
+        # Identical outstanding proposals emit no new offer. Repricing or
+        # changing the duration emits a fresh one in the sender's direction.
+        quotes = {
+            (e["c"], e["to"]): e["goods"]
+            for e in s["events"]
+            if e["kind"] == "offer" and e.get("goods") and not e.get("declined")
+        }
     for i, event in enumerate(s["events"]):
         if event["kind"] != "mail" or len(event["to"]) != 1:
+            continue
+        if scoped and not _TRADE_NOTE.search(event.get("body", "")):
             continue
         c, d = event["c"], event["to"]
         deal = s.get("contracts", {}).get(pair(c, d))
         if deal:
+            if scoped and deal.get("start") != s["turn"]:
+                continue
             label, term = "合约", deal.get("term", 3)
         else:
             deal = offers.get(c, {})
             if deal.get("to") != d or not deal.get("goods"):
+                continue
+            if scoped and quotes.get((c, d)) != deal["goods"]:
                 continue
             label, term = "提案", 12 if deal["op"] == "长贸" else 3
         goods = deal["goods"]
