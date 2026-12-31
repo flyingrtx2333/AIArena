@@ -400,6 +400,15 @@ def apply(s, c, text, cause, events):
     if not choice:
         raise ValueError(f"{c} 国策格式无效")
     policy, school, *args = choice
+    if s["ruleset"] >= 29 and school != "沿用":
+        if school in technology.PROJECTS:
+            if school not in n["research"]["projects"]:
+                a["project"] = school
+            else:
+                a.pop("project", None)
+            school = a["school"]
+        else:
+            a.pop("project", None)
     if school == "沿用":
         school = a["school"]
     a.update(
@@ -618,6 +627,24 @@ def execute(s, c, seq):
     reserve_alloy = (a["policy"] in ("巨构", "救灾")) * 2
     if s["ruleset"] >= 24:
         reserve_alloy = max(2 * (a["policy"] == "巨构"), galaxy_age.relief_due(s, c))
+    designs = list(reversed(technology.available(n)))
+    serving = {f["name"] for f in ships}
+    designs = [k for k in designs if k not in technology.UNIQUE or k not in serving]
+    preferred = a.get("ship")
+    if s["ruleset"] >= 29:
+        order = a.get("commission")
+        if order and order["until"] > day and not preferred:
+            preferred = order["hull"]
+        # Keep the emergency patrol intact. Above its minimum, a named flagship
+        # can accumulate material rather than losing it to a cheap hull daily.
+        if preferred in designs and preferred in technology.UNIQUE:
+            designs = [preferred]
+            if len(ships) < 5:
+                designs.append("护卫舰")
+        if len(ships) >= goal:
+            designs = [k for k in designs if k in technology.UNIQUE and (not preferred or k == preferred)]
+            goal = cap["supported"]
+    designs.sort(key=lambda k: k != preferred)
     if ready and len(ships) < goal and fuel >= 6:
         build = min(
             ready,
@@ -627,12 +654,8 @@ def execute(s, c, seq):
                 i,
             ),
         )
-        designs = list(reversed(technology.available(n)))
-        designs.sort(key=lambda k: k != a.get("ship"))
         for hull in designs:
             stats, alloy, rare = technology.design(n, hull)
-            if hull == "泰坦" and any(f["name"] == hull for f in ships):
-                continue
             if (
                 e["alloy"] >= alloy + reserve_alloy
                 and e["rare"] >= rare

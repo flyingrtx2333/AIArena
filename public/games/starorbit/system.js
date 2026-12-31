@@ -330,9 +330,13 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       const squad = new T.Group()
       squad.position.set(...berths[j++])
       stage.add(squad)
-      const hull = warship(colors[c], list[0].stats, true)
+      const hulls = new Map()
+      list.sort((a, b) => b.stats[1] - a.stats[1] || b.stats[0] - a.stats[0])
       for (let n = 0; n < Math.min(7, list.length); n++) {
-        const craft = hull.clone()
+        const { name, stats } = list[n]
+        const key = [name, ...stats].join('/')
+        if (!hulls.has(key)) hulls.set(key, warship(colors[c], stats, true, name))
+        const craft = hulls.get(key).clone()
         craft.scale.multiplyScalar(n ? .155 : .265)
         const row = Math.ceil(n / 2)
         craft.position.set(row * 1.62, (n % 3) * .28, (n % 2 ? 1 : -1) * row * 1.03)

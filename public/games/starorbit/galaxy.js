@@ -222,7 +222,7 @@ function dispose(obj) {
   obj.removeFromParent()
 }
 // A contested route has two legs. Only surviving ships fly the second leg.
-function convoy(world, move, from, to, phase = '') {
+function convoy(world, move, from, to, hullFor, phase = '') {
   const color = colors[move.c]
   const axis = to.clone().sub(from)
   const normal = V(-axis.z, 0, axis.x).normalize()
@@ -235,11 +235,9 @@ function convoy(world, move, from, to, phase = '') {
   const arc = new T.QuadraticBezierCurve3(from, high, to)
   const root = group(world)
   const craft = []
-  const hull = warship(color, [3, 3, 2, 1, 1], false)
-  hull.scale.multiplyScalar(0.077)
   for (let i = 0; i < Math.min(move.num, 7); i++) {
     const wing = group(root)
-    wing.add(i ? hull.clone() : hull)
+    wing.add(hullFor(move.c, move.ship_ids?.[i]))
     const engine = halo(wing, color, 0.58, 1)
     engine.position.x = -0.32
     halo(wing, color, 0.74, 0.33)
@@ -693,14 +691,37 @@ export function createGalaxy(onSelect, onDrag) {
     battles = events.filter((e) => e.kind === 'battle')
     centers = new Map(battles.filter(e => e.lane).map(({at, lane: [a, b]}) =>
       [at, position(a).lerp(position(b), 0.5)]))
+    // Use only the visible movement and fight records. Casualties are no
+    // longer present in the final fleet, but their launch tracks survive.
+    const ships = new Map(s.ships.map(f => [f.id, f]))
+    for (const battle of battles) for (const track of battle.action?.tracks || []) {
+      if (track.id && !ships.has(track.id)) ships.set(track.id, track)
+    }
+    const hulls = new Map()
+    function hullFor(c, id) {
+      const f = !fog || c === fog ? ships.get(id) : null
+      const name = f?.name || f?.ship
+      const stats = f?.stats || [3, 3, 2, 1, 1]
+      const key = [c, name, ...stats].join('/')
+      if (!hulls.has(key)) {
+        const hull = warship(colors[c], stats, false, name)
+        hull.scale.multiplyScalar(.077)
+        hulls.set(key, hull)
+      }
+      return hulls.get(key).clone()
+    }
     convoys = moves.map(e => {
       const from = position(e.src), to = position(e.at), point = centers.get(e.encounter)
-      if (!point) return convoy(world, e, from, to)
-      const inbound = convoy(world, e, from, point, 'in')
-      const returned = battles.find(b => b.at === e.encounter).action.tracks
-        .filter(t => t.returned && e.ship_ids.includes(t.id)).length
-      const onward = e.arrived && convoy(world, { ...e, num: e.arrived }, point, to, 'out')
-      const back = returned && convoy(world, { ...e, num: returned }, point, from, 'out')
+      if (!point) return convoy(world, e, from, to, hullFor)
+      const inbound = convoy(world, e, from, point, hullFor, 'in')
+      const tracks = battles.find(b => b.at === e.encounter).action.tracks
+        .filter(t => e.ship_ids.includes(t.id) && !t.death)
+      function outgoing(returned, destination) {
+        const ids = tracks.filter(t => !!t.returned === returned).map(t => t.id)
+        return ids.length && convoy(world, { ...e, num: ids.length, ship_ids: ids }, point, destination, hullFor, 'out')
+      }
+      const onward = outgoing(false, to)
+      const back = outgoing(true, from)
       return (time, enabled) => {
         const head = inbound(time, enabled)
         if (onward) onward(time, enabled)
@@ -852,7 +873,7 @@ export function createGalaxy(onSelect, onDrag) {
   let last = 0
   function frame(now) {
     requestAnimationFrame(frame)
-    if (document.hidden || now - last < 22) return
+    if (document.hidden || document.body.classList.contains('research-open') || now - last < 22) return
     const dt = Math.min(0.15, (now - last) / 1000)
     last = now
     if (!stopped) elapsed += dt * rate

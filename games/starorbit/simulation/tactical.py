@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from math import atan2, ceil, cos, dist, hypot, pi, sin
 
 from games.starorbit.simulation.incidents import fields
+from games.starorbit.simulation.technology import salvo, strike
 from games.starorbit.simulation.world import emit, fleet, pact
 
 STEPS = 64
@@ -314,15 +315,17 @@ def engage(s, x, *, crossing=None):
             power += int(distance < 4.6 and ship["tactic"] == "突击")
             power += int(distance > 8.45 and "航母" in tech[k])
             if "age" in s and k and j:
-                from games.starorbit.simulation.technology import strike
                 power += strike(ship, tracks[j], s["nations"][c], distance)
-            penetration = max(1, power - armour[j])
+            if s.get("ruleset", 1) >= 29:
+                penetration, reload_ticks = salvo(ship, tracks[j], distance, power, armour[j])
+            else:
+                penetration, reload_ticks = max(1, power - armour[j]), 8
             if adaptive:
                 pending[c, j] += penetration
                 if original != j:
                     cues.append([tick, k, "转火", j])
             impacts[tick + travel].append((tick, k, j, penetration))
-            ready[k] = tick + 8
+            ready[k] = tick + reload_ticks
         # Resolve the entire impact batch before a damaged unit can escape.
         for launch, k, j, penetration in impacts.pop(tick, []):
             target = tracks[j]

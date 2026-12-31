@@ -6,7 +6,7 @@ from games.starorbit.simulation.founding import prepare, roster
 from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
-RULESET = 28
+RULESET = 29
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 

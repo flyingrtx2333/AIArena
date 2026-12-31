@@ -247,7 +247,12 @@ class Archive:
             raise ValueError("没有该日期的存档")
         state = json.loads(row[0])
         _restore_names(reader or self.db, mid, state, {})
-        return {"state": state, "trace": json.loads(row[1]), "seconds": row[2]}
+        frame = {"state": state, "trace": json.loads(row[1]), "seconds": row[2]}
+        if "age" in state:
+            from games.starorbit.simulation.technology import shipyard
+
+            frame["shipyard"] = shipyard(state)
+        return frame
 
     def token_totals(self):
         rows = self.db.execute(

@@ -92,7 +92,10 @@ def unpack(text, *, ruleset=25):
     policy = _enum(field("策", "国策", "方针"), civilization.POLICIES)
     if not policy:
         return []
-    path = _enum(field("研", "研究", "路线"), technology.TREE)
+    research = field("研", "研究", "路线")
+    path = _enum(research, technology.TREE)
+    if ruleset >= 29 and research in technology.PROJECTS:
+        path = research
     equipment = field("装", "配装").replace("/", " ").split()
     result = [["国策", policy, path or "沿用", field("星", "目标"), *equipment]]
     for key, action in (
@@ -272,6 +275,20 @@ def brief(s, c, reason, view):
     day = s["turn"]
     short = s["ruleset"] >= 27
     stocks = f"己星{view['land']}舰{view['fleets']} 矿能晶粮合金稀有{view['stores']}"
+    yard = "可造 " + " ".join(technology.available(n))
+    study = "两字路线，缺省沿用"
+    if s["ruleset"] >= 29:
+        study = "路线或专项，省略沿用"
+        project = a.get("project")
+        order = a.get("commission")
+        if project:
+            yard += " 专研" + project
+        elif order and order["until"] > day:
+            yard += " 备造" + order["hull"]
+        elif len(tree["舰工"]) >= 2:
+            choices = [k for k in technology.PROJECTS if k not in n["research"]["projects"]]
+            if choices:
+                yard += " 专项" + "/".join(choices)
     lines = [
         f"【星海内阁】独立执政{c}{n.get('nick', '')} {day + 1}/120日·{reason}。统一或96日起六基础+连通银心及2晶脉守3日胜，否则比文明分，联邦均分同胜。",
         f"国风{n['doctrine']} {n['civil']['kind']}·{n['civil']['ideal']} {n['civil']['trait']}",
@@ -280,7 +297,7 @@ def brief(s, c, reason, view):
         "研 "
         + " ".join(k + str(len(v)) for k, v in tree.items())
         + f" 基础{len(n.get('branches', []))}/6",
-        "可造 " + " ".join(technology.available(n)),
+        yard,
     ]
     if short:
         role = n["industry"]
@@ -324,6 +341,6 @@ def brief(s, c, reason, view):
     lines.append(
         '只回JSON对象。必填"策"选'
         + "/".join(civilization.POLICIES)
-        + "。可填研(两字路线，缺省沿用)、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰(舰级名)、计(短计划)、议(科研共享/救援 国/弃权)和上述字段。"
+        + f"。可填研({study})、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰(舰级名)、计(短计划)、议(科研共享/救援 国/弃权)和上述字段。"
     )
     return "\n".join(lines)

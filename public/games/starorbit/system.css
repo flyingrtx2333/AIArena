@@ -650,7 +650,7 @@ button.vessel[aria-pressed='true'] {
 }
 .squad .target-row {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr) 64px;
+  grid-template-columns: 104px minmax(0, 1fr) 64px;
   gap: 10px;
   align-items: center;
   width: 100%;

@@ -84,6 +84,7 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.equal(await p.locator('.realm svg.mark-qwen').count(), 6)
     assert.equal(new Set(await logos.evaluateAll(nodes => nodes.map(n => getComputedStyle(n).fill))).size, 6)
     assert.equal(await p.locator('.country img').count(), 0)
+    assert.ok(await p.locator('#tech-tab').isHidden())
     await shot('galaxy')
     await click('.country')
     await p.waitForSelector('#drawer .ruler')
@@ -181,6 +182,15 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
 
     Object.assign(data, opening(dir, true))
     const age = data.frame.state.age
+    const research = data.frame.state.nations.F.research
+    research.tree.舰工 = [...age.tree.舰工.slice(0, 5), '蜂群船坞']
+    research.count = 6
+    research.perks = ['蜂群船坞']
+    // A later shift in national policy must not redirect prerequisites to the rejected doctrine.
+    Object.assign(data.frame.shipyard.yards.F, {
+      available: ['护卫舰', '驱逐舰', '巡洋舰', '战列舰', '航母', '蜂巢母舰'],
+      fork: '甲', next: '火控',
+    })
     age.crisis = { name: '裂隙入侵', start: 27, end: 36, need: 36, aid: { A: 4, C: 6 }, pledges: { A: 12, C: 16 } }
     age.treaties = { A: { op: '通', to: 'B', until: 12 }, C: { op: '密', to: 'D', until: 10 } }
     age.crisis.sector = '矿'
@@ -191,6 +201,23 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     age.treaties.E = { op:'贸', to:'F', goods:{ E:'矿8', F:'晶3' }, until:9 }
     age.embargo = { CD:11 }
     await goto()
+    await click('#tech-tab')
+    await p.waitForSelector('.rd-hangar canvas')
+    assert.equal(await p.locator('.rd-node').count(), 10)
+    assert.equal(await p.locator('.rd-top select option').count(), 6)
+    assert.match(await p.locator('.rd-details').innerText(), /焚天光矛/)
+    assert.match(await p.locator('.rd-details').innerText(), /22 项/)
+    assert.equal(await p.locator('.rd-node.lit').count(), 1)
+    assert.ok(await p.locator('dialog.research-viewer').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await click('.rd-details [data-hull="天启"]')
+    assert.match(await p.locator('.rd-details').innerText(), /天启脉冲炮/)
+    await click('.rd-details [data-topic="火控-3"]')
+    assert.equal(await p.locator('.rd-track button').count(), 70)
+    assert.match(await p.locator('.rd-details').innerText(), /热沉网络/)
+    assert.ok(await p.locator('.rd-matrix').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await click('.rd-details [data-hull="天启"]')
+    await shot('mobile-tech')
+    await p.keyboard.press('Escape')
     await click('#fresh')
     assert.equal(await p.locator('#era').inputValue(), 'civil')
     assert.equal(await p.locator('#targetTokens').inputValue(), '100000')
@@ -204,6 +231,10 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     const economy = await p.locator('#drawer .civilization').innerText()
     for (const detail of ['产业分工', '进口加工', '2 批', '今日科研 +2', '重建回收']) assert.ok(economy.includes(detail), detail)
     assert.equal(await p.locator('.research-path span').count(), 70)
+    await click('.civilization [data-act="research"]')
+    assert.equal(await p.locator('.rd-top select option').count(), 1)
+    assert.equal(await p.locator('.rd-top select').inputValue(), 'A')
+    await click('.rd-top [data-dismiss]')
     assert.match(await p.locator('.relief-report').innerText(), /已交 4 . 认缴 12/)
     assert.equal(await p.locator('.relief-meter progress').getAttribute('value'), '10')
     assert.ok(await p.locator('.civilization').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
@@ -230,6 +261,27 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.match(all, /三日商约 · 每日矿8换晶3/)
     assert.match(all, /暂停商约至第 11 日/)
     assert.equal(all.match(/募捐/g)?.length, 2)
+    await click('#close')
+    await p.setViewportSize({ width: 1440, height: 900 })
+    await click('#tech-tab')
+    await p.selectOption('.rd-top select', 'D')
+    await click('.rd-node[data-hull="泰坦"]')
+    await click('[data-magnify="1"]')
+    await click('[data-reset]')
+    await p.locator('.rd-hangar canvas').press('ArrowRight')
+    assert.equal(await p.locator('[data-spin]').getAttribute('aria-pressed'), 'false')
+    await click('.rd-details [data-topic="舰工-5"]')
+    assert.match(await p.locator('.rd-details').innerText(), /泰坦工程/)
+    await click('.rd-matrix [data-topic="舰工-6"]')
+    await click('.rd-details [data-hull="蜂巢母舰"]')
+    assert.match(await p.locator('.rd-details').innerText(), /蜂群机翼/)
+    await shot('desktop-tech')
+    await p.selectOption('.rd-top select', 'F')
+    await click('.rd-node[data-hull="焚天神兵"]')
+    await click('.rd-details [data-topic="舰工-6"]')
+    assert.match(await p.locator('.rd-details').innerText(), /蜂群船坞[\s\S]*已掌握/)
+    await p.keyboard.press('Escape')
+    await p.waitForSelector('.research-viewer', {state: 'hidden'})
     assert.deepEqual(errors, [])
   } finally {
     await b.close()
