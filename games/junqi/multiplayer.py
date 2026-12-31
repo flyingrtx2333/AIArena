@@ -40,7 +40,16 @@ def bot(service, room, task, models, **options):
                           0 if deploying else room["state"]["turn"] + 1):
         if not deploying:
             options["allow_study"] = thinking.enabled(room)
-        return junqi.bot(room["state"], task, models, **options)
+        answer, row = junqi.bot(room["state"], task, models, **options)
+        # Meter local scoring once, never as a billable request to the character.
+        if row and row.get("decision_model"):
+            if service.meter:
+                service.meter("junqi", row["decision_model"], row)
+            if row["failed"]:
+                raise _RoomPause(junqi.pause_reason(room["state"], seat, "policy"))
+            answer["_caption"] = row["reason"]
+            return answer, None
+        return answer, row
 
 
 def pending_work(room):
@@ -78,7 +87,9 @@ def decide_turn(service, room, task, models):
 
 def _decide_turn(service, room, task, models):
     answer, row = service._bot(room, task, models)
-    if not row or models[task[0]] == "local":
+    if isinstance(answer, dict) and "_caption" in answer:
+        row = {"reason": answer.pop("_caption")}
+    elif not row or models[task[0]] == "local":
         return answer, None
     if not row.get("failed"):
         # Only a decision accepted under the original ticket reaches this hook.

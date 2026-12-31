@@ -14,7 +14,7 @@ _TTL = 2 * 60 * 60
 _BOTS = dict.fromkeys("BCD", "local")
 
 
-def play(body):
+def play(body, *, meter=None):
     action = body.get("action")
     token = body.get("token")
     with _lock:
@@ -55,7 +55,11 @@ def play(body):
                 if seat == "A":
                     st, _ = engine.step(st, {seat: body.get("move")})
                 else:
-                    answer, _ = room.bot(st, (seat, "move", {}), _BOTS)
+                    answer, row = room.bot(st, (seat, "move", {}), _BOTS)
+                    if row and row.get("decision_model") and meter:
+                        meter("junqi", row["decision_model"], row)
+                    if answer is None:
+                        raise ValueError("军长1.0 暂不可用，请稍后重试")
                     st = room.resolve(st, {seat: answer})
                 frames.append(room.view(st, "A"))
                 if st["result"] or st["active"] == "A":

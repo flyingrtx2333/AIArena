@@ -2,7 +2,7 @@
 
 import secrets
 
-from games.junqi import ai, deployment, marks, memory, social, table
+from games.junqi import ai, deployment, general, marks, memory, social, table
 from games.junqi import engine as g
 
 title = "四国军棋"
@@ -100,7 +100,7 @@ def bot(state, task, models, *, correction=False, allow_study=False):
     # The shared roster disambiguates multiple humans without account data.
     lineup = {s: models.get(s, "玩家") for s in g.SEATS}
     if kind == "deploy":
-        if models[seat] == "local":
+        if general.enabled() or models[seat] == "local":
             return _pieces(state, seat), None
         row = deployment.submit(seat, lineup, "A", correction=correction)
         return row["action"], row
@@ -113,6 +113,7 @@ def bot(state, task, models, *, correction=False, allow_study=False):
 def pause_reason(state, seat, failure):
     """Never substitute a local move for a failed model decision."""
     reason = {
+        "policy": "军长1.0 暂不可用，棋局已保留",
         "auth": "模型鉴权失败，请检查密钥或访问权限",
         "credit": "模型额度不足，请检查余额",
         "config": "模型配置无效，请检查模型和接口设置",

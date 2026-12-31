@@ -11,7 +11,7 @@ from aiarena.models import connections, usage_audit
 from aiarena.models.model_names import route_key
 from aiarena.models.router_pricing import metering
 from games.junqi import engine as g
-from games.junqi import facts, memory, orders, player, room_usage, table
+from games.junqi import facts, general, memory, orders, player, room_usage, table
 from games.junqi.tactics import Board, Position, home
 from games.junqi.variations import Variation
 
@@ -21,6 +21,11 @@ def menu_for(view):
 
 
 def best_move(state):
+    if general.enabled():
+        view = g.command_view(state, state["active"])
+        board = Board(view)
+        moves = list(board.menu().values())
+        return moves[general.choose(view, board.legal, moves) - 1][:2]
     return Position(memory.project(state, state["active"], "local")).best()
 
 
@@ -31,6 +36,8 @@ def settings_for(model):
 
 
 def idle_effort(model):
+    if general.enabled():
+        return general.LABEL
     route = route_key(model)
     if route == "local":
         return "local"
@@ -274,7 +281,8 @@ def decide_turn(
     seat = state["active"]
     assignment = config["models"][seat]
     model = route_key(assignment)
-    view = memory.project(state, seat, assignment)
+    neural = general.enabled()
+    view = g.command_view(state, seat) if neural else memory.project(state, seat, assignment)
     view["allow_study"] = allow_study
     position = Board(view)
     menu = position.menu()
@@ -293,6 +301,15 @@ def decide_turn(
     reason = ""
     if row["forced"]:
         chosen = 1
+    elif neural:
+        row["decision_model"] = general.MODEL
+        try:
+            chosen = general.choose(view, position.legal, moves)
+        except Exception as exc:
+            _log_error("general", state, exc)
+            row.update(failure_kind="policy", failed="军长1.0 暂不可用", seconds=_timing(row, start))
+            return {seat: row}
+        row["response"] = str(chosen)
     elif model == "local":
         src, dst = Position(view).best()
         chosen = next(i for i, move in enumerate(moves, 1) if move[:2] == (src, dst))
@@ -329,6 +346,8 @@ def decide_turn(
                 _log_error("mind", state, exc)
 
     effort = "forced" if row["forced"] else "local" if model == "local" else "auto"
+    if neural and not row["forced"]:
+        effort = general.LABEL
     if row["requests"]:
         effort = row["requests"][0]["effort"]
     src, dst, _ = moves[chosen - 1]
@@ -341,6 +360,8 @@ def decide_turn(
         "attempts": row["requests"],
     }
     summary = board_caption(src, dst, position)
+    if neural and not row["forced"]:
+        reason = f"{general.LABEL} · {summary}"
     row.update(
         action=[src, dst],
         reason=reason,

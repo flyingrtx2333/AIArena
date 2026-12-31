@@ -284,6 +284,8 @@ def post(request, control, body):
         return request.send(data, cache="private, no-store")
     if request.path in PRACTICE_POST:
         spec = PRACTICE_POST[request.path]
+        if spec.key == "junqi":
+            return request.send(spec.module("practice").play(body, meter=request.app.meter_room), compress=True)
         return request.send(spec.module("practice").play(body), compress=True)
     if request.path == "/api/games/strike/plan" and "strike" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")

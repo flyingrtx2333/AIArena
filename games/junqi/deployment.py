@@ -9,7 +9,7 @@ from unicodedata import normalize
 from aiarena.agents import Agent, Limits, Tool
 from aiarena.models import connections
 from aiarena.models.model_names import route_key
-from games.junqi import ai, memory, orders, player
+from games.junqi import ai, general, memory, orders, player
 from games.junqi import engine as g
 from games.junqi.formations import LEGACY as FORMATIONS
 from games.junqi.formations import OPENINGS, mirror
@@ -179,7 +179,7 @@ def submit(seat, lineup, first, local=None, publish=None, *, correction=False):
     pieces = None
     command = {}
 
-    if model == "local":
+    if general.enabled() or model == "local":
         pieces = local
         g.validate(pieces)
     else:
@@ -264,7 +264,7 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="junqi-deploy") as pool:
         jobs = {}
         for s in g.SEATS:
-            local = g.layout(rng) if "local" in models.values() else None
+            local = g.layout(rng) if general.enabled() or "local" in models.values() else None
             if s not in ready:
                 jobs[s] = pool.submit(prepare, s, local)
         return {s: job.result() for s, job in jobs.items()}

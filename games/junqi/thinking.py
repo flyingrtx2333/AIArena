@@ -5,7 +5,7 @@ import threading
 import time
 
 from aiarena.models import connections
-from games.junqi import ai, engine, memory, player, room_usage
+from games.junqi import ai, engine, general, memory, player, room_usage
 
 _slots = threading.BoundedSemaphore(2)
 
@@ -74,7 +74,8 @@ def consider(state, seat, models, trace, current, meter=None):
 
 def enabled(room):
     return (
-        player.reflection_enabled()
+        not general.enabled()
+        and player.reflection_enabled()
         and not room.get("charge")
         and bool(room.get("matchTag"))
     )
