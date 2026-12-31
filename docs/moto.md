@@ -1,0 +1,69 @@
+# 暴力摩托 · Sierra Run
+
+站长从大厅的动作分类进入 `/games/moto`。未开放给玩家时，访客只能看到预告卡片。服务端使用与坦克编程赛相同的 macOS QuickJS 隔离进程和模型配置，浏览器需要 WebGL 2。
+
+## 开赛和观战
+
+- 选择单站、三站或六站，设置种子以及 2–8 个席位。可混用模型和内置车手。初始表演赛由四名本地车手跑出，进入页面无需启动模型或沙盒。
+- 车手在每站重新排位。三个赛段分别长 1,850、2,110、2,360 米。种子和站次决定弯道、光照与路障。第四至六站会反转轮转后的发车顺序。
+- 点击排名切换跟车对象。空格控制播放，左右键换车，C 切换追车、车阵、迎面和航拍。进度条支持拖动，倍速从 0.5× 到 4×。点击站次查看分站结果和累计积分。
+- 引擎按站结算，网页对位置、速度、车身姿态做插值。播放暂停只影响当前浏览器。要暂停后台比赛，在赛事记录中选择“本站后暂停”。重播只读取已保存的帧。例子 `/games/moto?match=2&replay&turn=3&paused=1` 打开第 2 届第 3 站，停在起点。
+
+## 模型策略
+
+同一模型路由在同届比赛中交一次代码，所有使用该路由的车手共用这份代码。并发上限为 4 个模型。输出上限取参赛模型已配置的正数上限中的最小值。全部本地车手时请求数为 0。使用 4 个不同模型，正常完成单站和六站都各需 4 次生成。失败会暂停，继续时只重试缺交的模型。生成和重试逐次记入站长用量审计，实际 Token 与费用以回执为准。策略源码和可用的请求详情限站长查看，用量审计只读计量元数据。
+
+引擎每 0.2 秒向所有可行动的车手提供同一时刻的快照。每次执行使用新的 JS 上下文，无跨步状态。输入包括 `g.me`、`g.others`、`g.t`、`g.stage`、`g.length`、前方 320 米内的弯道 `g.bends` 和 220 米内的路障 `g.barriers`。车手可以读取位置、速度、耐久、氮气、冷却及倒地剩余时间。精确字段和限制见 [模型指令](../games/moto/policies.py)。
+
+```js
+function decide(g) {
+  return { x: g.me.x, gas: 1, kick: 0, guard: false, boost: g.me.nitro >= 4 }
+}
+```
+
+`x` 是目标横坐标，向右为正，范围为 −6 到 6 米。`gas` 范围为 −1 到 1，负数表示制动。`kick` 为 −1、0 或 1。格挡、侧踢和氮气按此顺序生效。运行中出现无效指令，该车本站退赛。沙盒本身故障则暂停，保留最后一站完整成绩。
+
+75 秒内按冲线顺序得 25、18、15、12、10、8、6、4 分。相同冲线时间共享名次。超时或退赛得 0 分，用时按 75 秒计。总分相同先比较分站冠军数，再比较累计用时，仍相同则并列。
+
+## 离线验证
+
+从仓库根目录执行。浏览器测试使用隔离的站长、临时数据库和模拟模型传输，要求安装 Playwright 与 Chrome。
+
+```sh
+.venv/bin/python -m unittest -q checks.test_moto
+PYTHON="$PWD/.venv/bin/python" TEST_PACK=1 node --test checks/moto-browser.mjs
+```
+
+修改引擎或内置车手后，需确认表演赛与实际脚本仍然一致。需要同步表演赛时，使用以下本地命令重新生成，再运行上述测试。
+
+```sh
+.venv/bin/python - <<'PY'
+import gzip
+import json
+from games.moto import engine, policies
+from games.moto.runner import MotoManager
+
+seats = list(MotoManager.default_models())
+state = engine.initial(MotoManager.default_seed, seats, 1)
+race = MotoManager.simulate(state, {s: policies.local_code(s) for s in seats})
+assert all(r["time"] for r in race[0]["scores"][0])
+raw = json.dumps(race, ensure_ascii=False, separators=(",", ":")).encode()
+(policies.HERE / "exhibition.json.gz").write_bytes(gzip.compress(raw, mtime=0))
+PY
+```
+
+## 原创美术素材
+
+车手、摩托、赛道、护栏、路障、热气球和路面材质由 Three.js 与 Canvas 在运行时构建。下列两张静态贴图由内置 imagegen 生成并转为 WebP。大厅封面取自实际赛道渲染。
+
+### [山谷远景](../public/games/moto/sierra.webp)
+
+```text
+Use case: photorealistic-natural. A cinematic panoramic background texture for an original open-air high-speed desert motorcycle racing game. Ultra wide 3:1 panoramic aspect ratio, maximum native resolution. An extraordinarily realistic clear landscape photograph from the valley floor in the wild Baja peninsula of Mexico in late afternoon. Top 65 percent luminous vast rich azure blue sky, high white sunlit cumulus clouds scattered across the sky with beautiful scale, airy wispy streaks. A gentle pale warm bloom at far upper right from the sun OUT OF FRAME. Lowest 35 percent distant rugged sunlit volcanic mountain range and a distant layered reddish sienna mesa canyon valley, amber sandstone striations, distant blue atmospheric haze separating the ridges, peach highlights and cool shadow contrast. Largest distinct peak left of center, low saddle center. Deep focus, infinite distance, high dynamic range, extreme lifelike geological detail, HDR, clear air, vivid natural travel photography. Composition absolutely all far scenery, no foreground at all. Absolutely NO road, no traffic, no vehicles, no people, no city or structures, no plants near camera, no writing, no overlays, no borders or UI, no lens flare, no frame. This is a background skybox plate only.
+```
+
+### [沙漠植被和岩石](../public/games/moto/baja.webp)
+
+```text
+A square game vegetation atlas on transparent background, four separate ultra photorealistic nature photographer cutout assets arranged in an exact evenly spaced 2 columns x 2 rows grid. Each asset centered inside its quadrant leaving small transparent margins on all sides. No overlap and no clipping. All viewed from the side at ground level in the sunlit Baja Mexico desert. Beautiful warm late afternoon sunlight from the upper right, detailed natural leaves, vivid natural colors, high detail accurate silhouettes, no ground plane. Upper left quadrant: one spreading mature green desert mesquite tree, airy fine small green leaves in a wide multilayered crown, visible gnarled trunk underneath. Upper right: a group of three tall upright branching multi arm green saguaro cacti of varying heights, fluted ridges. Bottom left: One dense round grouping of spiky blue green agaves, sunlit straw colored dry brush and a few yellow wildflowers with realistic thin blades. Bottom right: a large grouping of angular orange sienna sandstone boulders sharply stratified, weathered cliffs and small rocks. All isolated on alpha, each separate item with space all around. Textures for realistic 3D racing game. No borders, grid lines, text, people, labels, background or drop shadows.
+```

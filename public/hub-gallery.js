@@ -1,4 +1,4 @@
-import { games } from './shared/game-icons.js'
+import { cupIcon, games } from './shared/game-icons.js'
 import { english, localPath, t } from './shared/locale.js'
 import { escHtml } from './shared/model-text.js'
 import { brandSvg, matchModelBrand } from './logos.js'
@@ -16,11 +16,29 @@ function model(raw) {
   return `<span class="entrant">${brandSvg(matchModelBrand(raw), 'logo')}<span>${escHtml(name)}</span></span>`
 }
 
-function row({ game, id, created, players, turns }) {
+const cupStates = { live: ['进行中', 'Live'], paused: ['已暂停', 'Paused'], finished: ['已完赛', 'Finished'],
+  failed: ['待处理', 'On hold'], waiting: ['待确认', 'Pending'] }
+
+function row(entry) {
+  const { game, id, created, players, turns } = entry
   const date = new Date(created * 1000)
   const today = date.toDateString() === new Date().toDateString()
   const pad = n => String(n).padStart(2, '0')
   const stamp = today ? `${pad(date.getHours())}:${pad(date.getMinutes())}` : `${pad(date.getMonth()+1)}/${pad(date.getDate())}`
+  if (entry.cup) {
+    const { name, maps, status, done, total } = entry
+    const label = english ? 'Tank Cup' : t('坦克锦标赛')
+    const size = english ? `${players.length} models · ${maps} map${maps === 1 ? '' : 's'}` : t(`${players.length} 个模型 · ${maps} 张地图`)
+    const progress = (status === 'finished' ? total : done + '/' + total) + (english ? ' games' : ' 局')
+    const state = english ? cupStates[status][1] : t(cupStates[status][0])
+    return `<a class="match cup" href="${localPath('/games/tank?cup=' + id)}" title="${escHtml([name, size, progress].filter(Boolean).join(' · '))}">
+      <span class="game"><svg viewBox="0 0 24 24" aria-hidden="true">${cupIcon}</svg>${label}<small>#${id}</small></span>
+      <span class="pair">${name ? '<bdi>' + escHtml(name) + '</bdi>' : ''}<small>${size}</small></span>
+      <span class="turns">${progress}</span>
+      <time datetime="${date.toISOString()}">${stamp}</time>
+      <span class="watch" data-status="${status}">${state} ↗</span>
+    </a>`
+  }
   const duel = players.length === 2
   const lineup = duel ? players.map(model).join('<em>VS</em>') :
     `<span class="group-logos">${players.map(p => brandSvg(matchModelBrand(p), 'logo')).join('')}</span>
@@ -110,7 +128,7 @@ let visibleRows
 const showFilms = pagedList('episodes', 2, movies)
 const showMatches = pagedList('recent', 5, visible => {
   // Preserve focused replay links when the live data confirms the preview.
-  const signature = JSON.stringify(visible, ['game', 'id', 'turns', 'created', 'players'])
+  const signature = JSON.stringify(visible)
   if (signature === visibleRows) return
   byId('recent').innerHTML = visible.map(row).join('') || '<p>暂无已完赛对局</p>'
   visibleRows = signature
@@ -128,7 +146,7 @@ export function mountGallery(summary) {
     history.replaceState(null, '', localPath('/'))
   }
   const filter = byId('game-filter')
-  const recent = summary.recent
+  const recent = [...(summary.cups || []), ...summary.recent].sort((a, b) => b.created - a.created)
   const selected = filter.value
   const available = new Set(recent.map(m => m.game))
   const options = []
@@ -136,9 +154,13 @@ export function mountGallery(summary) {
     titles.set(g.id, g.title)
     if (available.has(g.id)) options.push(new Option(g.title, g.id))
   }
+  if (summary.cups?.length) {
+    available.add('cup')
+    options.push(new Option(t('锦标赛'), 'cup'))
+  }
   filter.replaceChildren(filter.options[0], ...options)
   if (available.has(selected)) filter.value = selected
-  const filtered = () => recent.filter(m => !filter.value || m.game === filter.value)
+  const filtered = () => filter.value === 'cup' ? summary.cups : recent.filter(m => !filter.value || m.game === filter.value)
   filter.onchange = () => showMatches(filtered(), true)
   showMatches(filtered(), selected !== filter.value)
 }

@@ -1,3 +1,4 @@
+import { initIsland } from '../../public/games/wilds/island.js'
 import fs from 'node:fs'
 import {
   meadow,
@@ -29,6 +30,7 @@ function sanitize(d) {
 
 const world = meadow(true)
 const actors = residents(true)
+if (scenario === 'island') initIsland(world, actors, seed)
 
 const allTurns = []
 for (let i = 0; i < historyTurns.length; i++) {
@@ -64,6 +66,9 @@ const players = {}
 for (const p of actors) {
   players[p.name] = {
     alive: true,
+    ...(world.island
+      ? { stamina: p.stamina, wet: p.wet, fruit: p.fresh.length, steps: p.trail.length - 1 }
+      : {}),
     built: p.built,
     say: p.say || '',
     result: p.result || '',
@@ -107,6 +112,13 @@ process.stdout.write(
   JSON.stringify({
     turn: allTurns.length,
     open: true,
+    ...(world.island
+      ? {
+          weather: world.island.previous ?? null,
+          next_weather: world.island.weather,
+          ball: world.island.ball.at,
+        }
+      : {}),
     chat: (world.chat || []).slice(-20),
     signs: [...(world.signs?.values() || [])],
     notebooks: Object.fromEntries(actors.map((p) => [p.name, p.notebook])),

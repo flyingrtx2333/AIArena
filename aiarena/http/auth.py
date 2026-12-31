@@ -48,6 +48,8 @@ def authorize(request, control, session):
             "/api/films/manage",
             "/api/providers",
             "/api/games/strike/plan",
+            "/api/games/life/plan",
+            "/api/games/newworld/plan",
             "/api/games/wilds/plan",
             *request.app.controls,
         )
@@ -62,6 +64,8 @@ def read_body(request):
     access = request.server.access
     size = int(request.headers.get("Content-Length", "0"))
     limit = 65536 if request.path in ("/api/member/sync", "/api/providers") else 8192
+    if request.path == "/api/games/newworld/plan" and access.role(request) == "owner":
+        limit = 196608  # One bounded first-person JPEG and local sensations.
     if request.path == "/api/member/owner-profile":
         limit = members.AVATAR_ENCODED + 1024
         if access.role(request) != "owner":

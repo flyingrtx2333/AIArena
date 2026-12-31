@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#248f80">
+  <title>AI 模拟人生 · AI Arena</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/games/life/life.css">
+</head>
+<body>
+  <main>
+    <canvas id="view" aria-label="晴湾小筑" tabindex="0"></canvas>
+    <div id="loading">晴湾小筑</div>
+    <div id="tags"><div><span></span><i></i></div><div><span></span><i></i></div></div>
+    <header>
+      <div class="bar house">
+        <a href="/" data-icon="back" title="返回大厅"></a>
+        <strong>AI 模拟人生</strong><div class="divider"></div>
+        <i class="coin" data-icon="coin"></i><b id="cash"></b>
+      </div>
+      <div class="bar clock">
+        <i id="sun"></i><div><small id="day"></small><b id="time"></b></div>
+        <div class="divider"></div>
+        <button data-speed="0" data-icon="pause" title="暂停"></button>
+        <button data-speed="1" data-icon="play" title="正常速度"></button>
+        <button data-speed="3" data-icon="faster" title="三倍速"></button>
+        <button data-speed="10" data-icon="fastest" title="十倍速"></button>
+      </div>
+      <nav class="bar">
+        <button data-panel="decor" data-icon="brush" title="家居布置"></button>
+        <button data-panel="diary" data-icon="book" title="生活记录"></button>
+        <button data-panel="settings" data-icon="gear" title="设置"></button>
+      </nav>
+    </header>
+    <div class="bar camera">
+      <button data-cam="in" data-icon="plus" title="放大"></button>
+      <button data-cam="out" data-icon="minus" title="缩小"></button>
+      <button data-cam="left" data-icon="left" title="左转"></button>
+      <button data-cam="right" data-icon="right" title="右转"></button>
+      <button data-cam="home" data-icon="home" title="全景"></button>
+    </div>
+    <footer>
+      <section class="bar current">
+        <button class="portrait" id="other"></button>
+        <button class="portrait" id="active" title="跟随视角"></button>
+        <button class="identity" data-panel="profile">
+          <strong id="name"></strong><small id="mood"></small>
+          <div id="task"></div><div class="track"><i id="progress"></i></div>
+        </button>
+        <button id="cancel" data-icon="close" title="取消行动"></button>
+      </section>
+      <div class="bar commands">
+        <button data-panel="friends" data-icon="heart" title="室友互动"></button>
+        <button data-panel="actions"><i data-icon="spark"></i><span>安排行动</span></button>
+        <button data-panel="model" title="模型决策">AI</button>
+      </div>
+      <section id="needs" class="bar" aria-label="生活需求"></section>
+    </footer>
+    <div hidden id="locale"><!--locale--></div>
+    <dialog>
+      <div class="row"><h2></h2><button data-close data-icon="close" title="关闭"></button></div>
+      <div id="content"></div>
+    </dialog>
+    <div class="bar" id="waiting" hidden role="status"><span></span><button id="abort" data-icon="close" title="取消请求"></button></div>
+    <div id="toast" role="status" hidden></div>
+  </main>
+  <script type="module" src="/games/life/game.js"></script>
+</body>
+</html>

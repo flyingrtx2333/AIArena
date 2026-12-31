@@ -44,6 +44,29 @@ function audio() {
   if (!context) context = new AudioContext()
   if (context.state === 'suspended') context.resume()
 }
+let rainGain, lastRain
+function rain(amount) {
+  if (!context) return
+  if ($('sound').getAttribute('aria-pressed') === 'false' || sheet.open || document.hidden) amount = 0
+  if (amount === lastRain || (!amount && !rainGain)) return
+  lastRain = amount
+  if (!rainGain) {
+    const buffer = context.createBuffer(1, context.sampleRate * 3, context.sampleRate)
+    const channel = buffer.getChannelData(0)
+    for (let i = 0; i < channel.length; i++) channel[i] = Math.random() * 2 - 1
+    const src = context.createBufferSource(),
+      filter = context.createBiquadFilter()
+    src.buffer = buffer
+    src.loop = true
+    filter.type = 'lowpass'
+    filter.frequency.value = 2350
+    rainGain = context.createGain()
+    rainGain.gain.value = 0
+    src.connect(filter).connect(rainGain).connect(context.destination)
+    src.start()
+  }
+  rainGain.gain.setTargetAtTime(amount * 0.074, context.currentTime, 0.22)
+}
 function tone(hz, end, ms, volume = 0.035, type = 'triangle') {
   if (!context || $('sound').getAttribute('aria-pressed') === 'false') return
   const osc = context.createOscillator(),
@@ -63,7 +86,27 @@ async function start() {
   document.body.classList.toggle('watching', watching)
   $('switch').textContent = t(watching ? '自己玩' : 'AI 观战')
   $('switch').onclick = () => (location.search = watching ? '?play' : '')
-  const world = watching ? meadow() : new World(seed, Array.isArray(save?.edits) ? save.edits : [])
+  const query = new URLSearchParams(location.search)
+  let modeId = query.get('experiment')
+  let broadcast
+  if (watching && (modeId === 'live' || !location.search)) {
+    const { connect } = await import('./broadcast.js')
+    broadcast = await connect(modeId === 'live', $('loading').querySelector('span'))
+    if (broadcast) modeId = 'live'
+  }
+  const archives = {
+    genesis: () => import('./genesis-record.js'),
+    agents: () => import('./agents-record.js'),
+    senses: () => import('./senses-record.js'),
+    'senses-kimi': () => import('./senses-kimi-record.js'),
+  }
+  const storedGame = watching && Object.hasOwn(archives, modeId)
+  const archive = watching && (broadcast || storedGame || modeId === 'origins')
+    ? await import('./chronicle.js') : null
+  const agents = broadcast || (storedGame ? (await archives[modeId]()).default : null)
+  const initial = archive?.initialState(Boolean(broadcast))
+  const world =
+    initial?.world ?? (watching ? meadow() : new World(seed, Array.isArray(save?.edits) ? save.edits : []))
   const player = spawn(world, watching ? null : save?.p),
     tiles = atlas()
   const { bag, slots } = inventory(save)
@@ -79,9 +122,11 @@ async function start() {
     fly,
     notify,
     audio,
+    rain,
     act,
     pick,
     burst,
+    tone,
   }
   let hour = watching ? 8.75 : Number.isFinite(save?.hour) ? save.hour : 9.6
   let elapsed = 0,
@@ -97,7 +142,11 @@ async function start() {
   }
   await scene.load((k) => ($('loading').querySelector('progress').value = k))
   scene.quality(quality)
-  const observer = watching ? spectate(world, scene, game) : null
+  const observer = archive
+    ? archive.chronicle(initial, scene, game, query, agents)
+    : watching
+      ? spectate(world, scene, game)
+      : null
   const input = observer || controls(canvas, game)
   function persist() {
     savedAt = elapsed
@@ -110,6 +159,7 @@ async function start() {
   window.addEventListener('pagehide', persist)
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      rain(0)
       input.reset()
       persist()
     }
@@ -218,10 +268,11 @@ async function start() {
     for (const section of sheet.querySelectorAll('section')) section.hidden = section.id !== panel
     sheet.querySelector('h2').textContent = t(
       {
-        journey: '海湾足迹',
+        journey: $('climate')?.hidden ? '海湾足迹' : '海岛足迹',
         perception: '玩家视野',
         portraits: '玩家自述',
         journal: '实验记录',
+        book: observer?.bookTitle,
         matchesPanel: '对局列表',
         experiment: '开新局',
         inventory: '背包',
@@ -230,6 +281,7 @@ async function start() {
     )
     if (panel === 'inventory') pack()
     sheet.showModal()
+    rain(0)
   }
   sheet.addEventListener('close', () => {
     input.reset()
@@ -243,6 +295,7 @@ async function start() {
     const on = $('sound').getAttribute('aria-pressed') === 'false'
     $('sound').setAttribute('aria-pressed', on)
     write('sound', on)
+    if (!on) rain(0)
     audio()
     tone(440, 880, 0.2)
   }

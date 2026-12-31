@@ -1,3 +1,14 @@
+import {
+  canSee,
+  pathTo,
+  speed,
+  pickPatch,
+  kick,
+  roll,
+  passFruit,
+  finishIsland,
+  islandView,
+} from './island.js'
 import { lifeView, fruit, transfer, barter, finishLife } from './life.js'
 import { Y, Z, walkable, surface, grid, localView, witness, startWitnesses, visible } from './perception.js'
 import { B, World, R, H, SEA, index } from './world.js'
@@ -28,8 +39,8 @@ for (let h = 3; h > 0; h--)
       stock.木.push([-x, z, h])
     }
 
-export function meadow(open = false) {
-  const w = new World(906)
+export function meadow(open = false, naturalSeed = null) {
+  const w = new World(naturalSeed ?? 906, [], naturalSeed !== null)
   for (let x = -11; x <= 11; x++)
     for (let z = -9; z <= 9; z++) {
       const start = index(x, 0, z + Z)
@@ -39,8 +50,9 @@ export function meadow(open = false) {
       w.ground[start / H] = Y
       w.scan(start / H)
     }
-  for (const [mat, cells] of Object.entries(stock))
-    for (const [x, z, h] of cells) w.set(x, Y + h - 1, Z + z, ids[mat])
+  if (naturalSeed === null)
+    for (const [mat, cells] of Object.entries(stock))
+      for (const [x, z, h] of cells) w.set(x, Y + h - 1, Z + z, ids[mat])
   w.changes.clear()
   w.owners = new Map()
   w.open = Boolean(open)
@@ -209,7 +221,11 @@ export function observe(w, actors, player) {
         ),
       )
     : { memory: player.history.slice(-7) }
-  const bagKeys = w.open ? Object.keys(ids) : Object.keys(w.life ? goods : ids)
+  const bagKeys = w.island
+    ? Object.keys(goods)
+    : w.open
+      ? Object.keys(ids)
+      : Object.keys(w.life ? goods : ids)
   const bag = Object.fromEntries(bagKeys.map((m) => [m, player.bag[goods[m]]]))
   if (player.senses) return localView(w, actors, player, bag, extra)
   const openPhases = ['清晨', '正午', '下午', '黄昏', '夜晚']
@@ -217,36 +233,28 @@ export function observe(w, actors, player) {
     const [px, pz] = [x, z]
     const tCount = w.turnCount || 0
     const timeLabel = `第${Math.floor(tCount / 5) + 1}天 · ${openPhases[tCount % 5]}`
-    const signsNearby = [...(w.signs?.values() || [])].filter(
-      (s) => Math.hypot(s.at[0] - px, s.at[1] - pz) <= 8,
-    )
-    return {
+    const common = {
       name: player.name,
       time: timeLabel,
       bag,
+      ...terrainView(w, player),
+      heard: player.heard.slice(-12),
+      notebook: { self: player.notebook.self, people: { ...player.notebook.people } },
+      ...extra,
+    }
+    if (w.island) return { ...common, ...islandView(w, actors, player, matChar) }
+    return {
+      ...common,
       players: actors.map((p) => {
         const at = grid(p)
         const dist = Number(Math.hypot(at[0] - px, at[1] - pz).toFixed(1))
-        return {
-          name: p.name,
-          at,
-          dist,
-          ...(p.mood ? { mood: p.mood } : {}),
-          result: p.result,
-        }
+        return { name: p.name, at, dist, ...(p.mood ? { mood: p.mood } : {}), result: p.result }
       }),
       land: land(w),
       stock: Object.fromEntries(
         Object.entries(stock).map(([m, cells]) => [m, cells.filter((c) => get(w, ...c)).length]),
       ),
-      ...terrainView(w, player),
-      heard: (player.heard || []).slice(-12),
-      notebook: {
-        self: player.notebook?.self || '',
-        people: { ...(player.notebook?.people || {}) },
-      },
-      signs_nearby: signsNearby,
-      ...extra,
+      signs_nearby: [...w.signs.values()].filter((s) => Math.hypot(s.at[0] - px, s.at[1] - pz) <= 8),
     }
   }
   return {
@@ -317,7 +325,7 @@ function targets(d) {
     else queue.push([])
   }
   if (d.act === 'go') queue.push(d.at)
-  if (['give', 'approach', 'accept', 'forage'].includes(d.act)) queue.push([])
+  if (['give', 'approach', 'accept', 'forage', 'kick'].includes(d.act)) queue.push([])
   return queue
 }
 export function begin(actors, decisions, w = null) {
@@ -359,6 +367,31 @@ export function begin(actors, decisions, w = null) {
         )
       : d.boxes?.some((box) => box.slice(0, 4).some((n) => Math.abs(n) > 6))
     p.job = { d, queue: outside ? [] : targets(d), n: 0, miss: outside ? 1 : 0, move: null, cool: 0 }
+    if (w?.island) {
+      if (d.act === 'reach') {
+        const at = grid(p)
+        p.job.vector = d.at.map((x, i) => x - at[i])
+      }
+      if (d.act === 'kick') {
+        if (canSee(w, grid(p), w.island.ball.at)) p.job.ball = w.island.ball.at
+        else {
+          p.job.reason = '看不到球'
+          p.job.queue = []
+        }
+      }
+      if (d.act === 'forage') {
+        p.job.patch = pickPatch(w, p)
+      }
+      if (
+        ['give', 'approach'].includes(d.act) &&
+        !canSee(w, grid(p), grid(actors.find((q) => q.name === d.to)))
+      ) {
+        p.job.queue = []
+        p.job.reason = '看不到对方'
+        p.job.miss = 1
+      }
+    }
+    if (w?.eco) w.eco.prepare(w, p)
     if (outside) p.job.reason = '超出施工范围'
   })
   if (actors[0].senses) startWitnesses(actors)
@@ -372,8 +405,9 @@ const faces = [
   [0, 0, 1],
 ]
 function route(w, p, x, z, reach, avoid) {
+  if (w.island) return pathTo(w, p, x, z, reach, avoid)
   const [a, b] = grid(p)
-  const queue = [[a, b, null, w.open ? surface(w, a, b) ?? Math.round(p.y) : Y]],
+  const queue = [[a, b, null, w.open ? (surface(w, a, b) ?? Math.round(p.y)) : Y]],
     visited = new Set([a + ',' + b])
   const limit = w.open ? 2400 : 1000
   for (let i = 0; i < queue.length; i++) {
@@ -399,6 +433,18 @@ function route(w, p, x, z, reach, avoid) {
   return false
 }
 export const verbs = {
+  reach: '前行',
+  stride: '迈步',
+  throw: '抛出',
+  idle: '空档',
+  plant: '播种',
+  drop: '放下',
+  take: '拾取',
+  light: '点火',
+  play: '演奏',
+  fish: '钓鱼',
+  craft: '制作',
+  kick: '踢球',
   go: '散步',
   approach: '走近',
   give: '送材料',
@@ -413,8 +459,13 @@ export const verbs = {
 }
 export function report(p) {
   const { d, n, miss, queue, reason } = p.job
+  if (d.act === 'stride' || d.act === 'reach') return '走了 ' + n + ' 步'
   const detail = reason ? `（${reason}）` : ''
   const fail = miss || queue.length ? ' · 未完成' + detail : ''
+  if (p.job.local) return p.job.outcome || reason || '途中'
+  if (d.act === 'idle') return '未安排动作'
+  if (d.act === 'kick') return reason || (n ? '踢球' : '未踢到球')
+  if (p.fresh && d.act === 'go' && !n && !reason) return '途中 [' + grid(p) + '] → [' + d.at + ']'
   if (d.act === 'missing') return '未返回动作'
   if (d.act === 'wait') return p.life ? '停留' : '休息'
   if (d.act === 'rest') return '休息'
@@ -436,7 +487,8 @@ function work(w, actors, p, burst) {
     const dx = x + 0.5 - p.x,
       dz = z + Z + 0.5 - p.z
     const dist = Math.hypot(dx, dz)
-    const step = Math.min(0.2, dist)
+    const stride = w.island ? speed(w, p) : 0.2
+    const step = Math.min(stride, dist)
     p.x += (step * dx) / dist
     p.z += (step * dz) / dist
     if (w.open) {
@@ -445,10 +497,15 @@ function work(w, actors, p, burst) {
     }
     p.walk += step
     p.moving = true
-    if (dist <= 0.201) {
+    if (dist <= stride + 0.001) {
+      if (w.island) {
+        p.x = x + 0.5
+        p.z = z + Z + 0.5
+      }
       j.move = null
       if (w.open) p.y = surface(w, x, z) ?? p.y
       if (p.trail) p.trail.push(grid(p))
+      if (d.act === 'stride' || d.act === 'reach') j.n++
       if (p.senses) witness(w, actors, p, '移动')
     }
     return
@@ -457,12 +514,52 @@ function work(w, actors, p, burst) {
     j.cool--
     return
   }
+  if ((d.act === 'stride' || d.act === 'reach') && w.eco) {
+    // A short straight walk. Never pathfind around unseen obstacles or
+    // expose the world's numeric bounds as an action validation error.
+    const [dx, dz] = j.vector || d.at
+    const length = Math.max(Math.abs(dx), Math.abs(dz))
+    if (j.n >= (j.vector ? length : Math.min(6, length)) || j.blocked) return
+    const [x,z] = grid(p)
+    const delta = n => Math.round(n * (j.n+1) / length) - Math.round(n * j.n / length)
+    const a = x+delta(dx), b = z+delta(dz)
+    const y = surface(w,a,b)
+    if (y === null || Math.abs(p.y-y) > 2 ||
+        (a !== x && b !== z && (surface(w,x,b) === null || surface(w,a,z) === null))) {
+      j.blocked = true
+      return
+    }
+    p.yaw = Math.atan2(a-x,b-z)
+    j.move = [a,b]
+    return
+  }
+  if (j.local) {
+    if (!queue.length) return
+    const dest = j.local.at
+    if (dest) {
+      const next = route(w, p, ...dest, 1.5, false)
+      if (!next) {
+        j.reason = '无路可达'
+        queue.length = 0
+        return
+      }
+      if (next !== true) {
+        j.move = next
+        p.yaw = Math.atan2(next[0] + 0.5 - p.x, next[1] + Z + 0.5 - p.z)
+        return
+      }
+    }
+    queue.length = 0
+    w.eco.use(w, p, actors, goods)
+    p.swing = 1
+    return
+  }
   const placing = d.act === 'build',
     gathering = d.act === 'gather'
   const weak = p.life && (!p.life.full || !p.life.energy)
   // In open-world live matches, let players replenish any material locally once
   // piles are empty or for non-pile building materials so work never stalls.
-  if (gathering && w.open && !j.arrived) {
+  if (gathering && w.open && !w.island && !j.arrived) {
     const pile = stock[d.mat]
     const left = pile ? pile.filter((c) => get(w, ...c)).length : 0
     if (!pile || !left) {
@@ -478,7 +575,7 @@ function work(w, actors, p, burst) {
   }
   // In this period a gather request visits the pile, even after it has run out.
   // Never use the unseen inventory of a distant pile to cancel the trip.
-  if (gathering && w.life?.signs && !j.arrived) {
+  if (gathering && (w.life?.signs || w.island) && !j.arrived) {
     const dest = d.mat === '石' ? 9 : -9
     const next = route(w, p, dest, 0, 1.5, false)
     if (!next) {
@@ -499,15 +596,28 @@ function work(w, actors, p, burst) {
   while (queue.length) {
     let [x, z, h, m] = queue[0]
     const other = ['give', 'approach', 'accept'].includes(d.act) ? actors.find((q) => q.name === d.to) : null
-    if (other && p.senses && !visible(w, grid(p), grid(other))) {
+    if (
+      other &&
+      ((p.senses && !visible(w, grid(p), grid(other))) || (w.island && !canSee(w, grid(p), grid(other))))
+    ) {
       j.reason = '看不到对方'
       j.miss++
       queue.shift()
       return
     }
     if (other) [x, z] = grid(other)
+    if (j.ball) [x, z] = j.ball
     let bush
-    if (d.act === 'forage') {
+    if (w.island && d.act === 'forage') {
+      bush = j.patch
+      if (!bush?.left || surface(w, ...bush.at) === null) {
+        j.reason = bush ? '果丛已空或被遮挡' : '看不到可采的果丛'
+        j.miss++
+        queue.shift()
+        return
+      }
+      ;[x, z] = bush.at
+    } else if (d.act === 'forage') {
       const [a, b] = grid(p)
       const dist = (o) => Math.hypot(o.x - a, o.z - b)
       const options = w.life.orchards
@@ -528,6 +638,12 @@ function work(w, actors, p, burst) {
     if (hasBlock) {
       const present = get(w, x, z, h)
       if (placing ? present : present !== block) {
+        if (w.island && gathering && queue.length === 1 && !j.n) {
+          j.reason = '料堆已空'
+          j.miss++
+        }
+        if (w.island && !gathering)
+          j.skipped ||= present ? (placing ? '目标已有方块' : '材质不符') : '目标为空'
         if (p.life && d.act === 'remove') {
           j.skipped ||= present ? '材质不符' : '目标为空'
         }
@@ -557,8 +673,8 @@ function work(w, actors, p, burst) {
       p,
       x,
       z,
-      other || bush ? (d.act === 'approach' ? 1.8 : 1.5) : hasBlock ? 3.25 : 0,
-      placing && h <= 2,
+      other || bush || j.ball ? (d.act === 'approach' ? 1.8 : 1.5) : hasBlock ? 3.25 : 0,
+      placing && (w.island ? h + Y - 1 <= w.base(x, z + Z) + 1 : h <= 2),
     )
     if (!next) {
       if (w.open) {
@@ -583,10 +699,18 @@ function work(w, actors, p, burst) {
     }
     if (x !== a || z !== b) p.yaw = Math.atan2(x - a, z - b)
     queue.shift()
-    if (bush) {
+    if (j.ball) {
+      j.reason = kick(w, p, d.at)
+      if (!j.reason) {
+        j.n = 1
+        p.swing = 1
+        p.yaw = Math.atan2(d.at[0] - a, d.at[1] - b)
+      }
+    } else if (bush) {
       j.n = Math.min(weak ? 1 : 3, bush.left)
       bush.left -= j.n
       p.bag[fruit] += j.n
+      if (w.island) for (let k = 0; k < j.n; k++) p.fresh.push(10)
       if (p.senses) witness(w, actors, p, '摘果 ' + j.n + ' 份', [x, z])
     } else if (d.act === 'accept') {
       j.reason = barter(w, p, other, goods)
@@ -596,6 +720,7 @@ function work(w, actors, p, burst) {
       j.n = 1
     } else if (other) {
       j.n = Math.min(d.count, p.bag[goods[d.mat]])
+      if (w.island && d.mat === '果') passFruit(p, other, j.n)
       transfer(w, p, other, d.mat, j.n, goods, false)
       if (j.n < d.count) j.miss++
       if (p.senses && j.n) witness(w, actors, p, '给' + other.name + ' ' + j.n + d.mat, [x, z])
@@ -605,7 +730,12 @@ function work(w, actors, p, burst) {
         zz = z + Z
       if (
         placing &&
-        actors.some((q) => overlaps(q, x, y, zz) || (q.job.move?.[0] === x && q.job.move[1] === z && h <= 2))
+        (actors.some(
+          (q) =>
+            overlaps(q, x, y, zz) ||
+            (q.job.move?.[0] === x && q.job.move[1] === z && (w.island ? y <= w.base(x, zz) + 1 : h <= 2)),
+        ) ||
+          (w.island && w.island.ball.at[0] === x && w.island.ball.at[1] === z && y <= w.base(x, zz) + 1))
       ) {
         j.reason ||= '玩家占位'
         j.miss++
@@ -623,6 +753,7 @@ function work(w, actors, p, burst) {
         j.miss++
         continue
       }
+      if (w.island) w.island.revision++
       if (placing) {
         p.built++
         w.owners.set(index(x, y, zz), p.name)
@@ -642,7 +773,21 @@ function work(w, actors, p, burst) {
 // 20 Hz. Rotate the first mover so simultaneous claims don't always favor seat 0.
 export function tick(w, actors, turn, step, burst) {
   for (let i = 0; i < actors.length; i++) work(w, actors, actors[(turn + step + i) % actors.length], burst)
+  if (w.island) roll(w, actors)
+  if (w.eco?.flying?.length) w.eco.fly(w, actors)
   if (step !== steps - 1) return
+  if (w.island) {
+    for (const p of actors) {
+      if (p.job.move) {
+        const [x, z] = grid(p)
+        p.x = x + 0.5
+        p.z = z + Z + 0.5
+        p.y = surface(w, x, z) ?? p.y
+        if (p.trail.at(-1).join() !== [x, z].join()) p.trail.push([x, z])
+      }
+      if (p.job.d.act === 'go' && grid(p).join() === p.job.d.at.join()) p.job.n = 1
+    }
+  }
   if (w.open) {
     w.turnCount = turn
     const pos = new Map(actors.map((p) => [p.name, grid(p)]))
@@ -653,16 +798,17 @@ export function tick(w, actors, turn, step, burst) {
         const [sx, sz] = pos.get(p.name)
         const skey = sx + ',' + sz
         if (p.job.d.sign) {
-          w.signs.set(skey, { by: p.name, text: p.job.d.sign, at: [sx, sz] })
-        } else if (w.signs.get(skey)?.by === p.name) {
-          w.signs.delete(skey)
+          w.signs.set(w.eco ? skey + ',' + p.name : skey, { by: p.name, text: p.job.d.sign, at: [sx, sz] })
+        } else if (w.signs.get(w.eco ? skey + ',' + p.name : skey)?.by === p.name) {
+          w.signs.delete(w.eco ? skey + ',' + p.name : skey)
         }
       }
       if (p.say) {
         const msg = { turn, by: p.name, kind: 'say', text: p.say }
         w.chat.push(msg)
         for (const q of actors) {
-          if (q === p || distBetween(p.name, q.name) <= 10) q.heard.push(msg)
+          if (q === p || distBetween(p.name, q.name) <= (w.island?.weather.rain > 0.5 ? 6 : 10))
+            q.heard.push(msg)
         }
       }
       if (p.shout) {
@@ -684,6 +830,8 @@ export function tick(w, actors, turn, step, burst) {
       const { plan, note } = p.job.d
       p.history.push({ turn, plan, note, result: p.result, say: p.say })
     }
+    if (w.island) finishIsland(w, actors, turn)
+    if (w.eco) w.eco.advance(w, actors, turn)
     return
   }
   for (const p of actors) {

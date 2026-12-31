@@ -1890,3 +1890,29 @@ select {
     padding-inline: 3px;
   }
 }
+
+#climate {
+  position: absolute;
+  left: max(var(--gap), env(safe-area-inset-left));
+  top: calc(var(--top) + 64px);
+  padding: 8px 12px;
+  color: #f3f8fa;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 940px) {
+  #climate {
+    top: calc(var(--top) + 118px);
+  }
+}
+@media (max-width: 720px) {
+  #climate,
+  #watch:has(#climate:not([hidden])) #trail {
+    top: calc(var(--top) + 99px);
+    transform: none;
+  }
+  #climate {
+    font-size: 11px;
+    padding: 9px;
+  }
+}

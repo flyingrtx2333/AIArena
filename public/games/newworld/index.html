@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080910">
+  <title>美丽新世界 · AI Arena</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/games/newworld/world.css">
+  <link rel="stylesheet" href="/games/newworld/travel.css">
+</head>
+<body>
+<main>
+  <canvas id="sky" aria-label="宇宙模拟，拖动旋转，滚轮缩放" tabindex="0"></canvas>
+  <div id="vignette"></div>
+  <header>
+    <a id="home" href="/" aria-label="返回大厅" title="返回大厅">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5l-7 7 7 7"/></svg>
+    </a>
+    <strong>美丽新世界</strong>
+    <button id="library" aria-label="宇宙存档"><span id="identity"></span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="tools">
+      <button id="map" title="密度视图" aria-label="密度视图" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button>
+      <button id="fullscreen" aria-label="切换全屏" title="切换全屏"><svg viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg></button>
+      <button id="create"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>新宇宙</button>
+    </div>
+  </header>
+  <button id="journey"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="12" ry="4" transform="rotate(-30 12 12)"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg><span>星系演化</span><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+  <aside id="readings">
+    <div class="era"><i></i><span id="era">大爆炸</span></div>
+    <h1><span id="age">0</span> <small id="unit">秒</small></h1>
+    <dl>
+      <div><dt>背景温度</dt><dd id="temp">—</dd></div>
+      <div><dt>尺度因子</dt><dd id="scale">—</dd></div>
+      <div><dt>密度峰值</dt><dd id="peak">—</dd></div>
+    </dl>
+  </aside>
+  <div id="marker" hidden><div></div><output><span id="actual"></span><small id="control" hidden></small></output></div>
+  <nav aria-label="干预工具">
+    <button data-act="0" aria-pressed="true" title="点选测量，拖动旋转"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="12" r="8"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg>观测</button>
+    <button data-act="1" aria-pressed="false" title="向选中区域汇聚"><svg viewBox="0 0 24 24"><path d="m3 3 6 6m-5 0h5V4m12-1-6 6m0-5v5h5M3 21l6-6m-5 0h5v5m12 1-6-6m0 5v-5h5"/></svg>汇聚</button>
+    <button data-act="-1" aria-pressed="false" title="从选中区域扩散"><svg viewBox="0 0 24 24"><path d="M9 9 3 3m0 5V3h5m7 6 6-6m-5 0h5v5M9 15l-6 6m0-5v5h5m7-6 6 6m-5 0h5v-5"/></svg>扩散</button>
+    <hr>
+    <button id="undo" title="撤回上一次干预" disabled><svg viewBox="0 0 24 24"><path d="M9 4 3 10l6 6m-6-6h11a6 6 0 0 1 0 12"/></svg>撤回</button>
+  </nav>
+  <div id="lens">
+    <button id="minus" title="缩小" aria-label="缩小">−</button><button id="zoom" title="重置视角">1.0×</button><button id="plus" title="放大" aria-label="放大">+</button>
+  </div>
+  <div id="toast" role="status" hidden></div>
+  <footer>
+    <div class="row">
+      <button id="toggle" aria-label="暂停"></button>
+      <button id="restart" aria-label="回到大爆炸" title="回到大爆炸"><svg viewBox="0 0 24 24"><path d="M5 9a8 8 0 1 1 0 7M5 3v6h6"/></svg></button>
+      <button id="speed" aria-label="时间速度">1×</button>
+    </div>
+    <div id="timeline">
+      <div id="ticks"></div>
+      <input type="range" min="0" max="10000" value="0" id="scrub" aria-label="演化时间">
+      <div id="events"></div>
+      <div id="epochs"></div>
+    </div>
+    <button id="config" aria-label="宇宙参数" title="宇宙参数"><svg viewBox="0 0 24 24"><path d="M3 6h5m5 0h8M3 18h9m5 0h4M3 12h11m5 0h2"/><circle cx="10" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg><span>参数</span></button>
+  </footer>
+  <div id="fail" hidden role="alert"></div>
+</main>
+<section id="travel" hidden>
+  <canvas id="space" aria-label="拖动旋转视角，滚轮或双指缩放"></canvas>
+  <div class="shade"></div>
+  <div class="trail">
+    <button id="up" aria-label="返回上一级"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg></button>
+    <button data-level="universe">宇宙</button>
+    <button data-level="galaxy">星系</button>
+    <button data-level="solar">太阳系</button>
+    <button data-level="earth">地球</button>
+    <button data-level="land">地表</button>
+    <a id="hall" href="/" aria-label="返回大厅" title="返回大厅"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-7H9v7H3Z"/></svg></a>
+  </div>
+  <div id="travelStatus" role="status"></div>
+  <div id="placeNames"></div>
+  <div class="optics">
+    <button id="closer" aria-label="拉近">+</button>
+    <button id="resetView" title="复位视角" aria-label="复位视角"><svg viewBox="0 0 24 24"><path d="M2 12h4m12 0h4M12 2v4m0 12v4"/><circle cx="12" cy="12" r="7"/></svg></button>
+    <button id="farther" aria-label="拉远">−</button>
+  </div>
+  <div id="person" hidden>
+    <div class="profile"><b id="who"></b><span id="doing"></span><button id="overview">全景</button></div>
+    <div id="modelName"></div>
+    <button id="eyeView" aria-pressed="false" aria-label="切换第一视角"><img id="retina" alt="居民的第一人称视野"><span>第一视角 ↗</span></button>
+    <div id="handState"></div>
+    <div id="vitals"></div>
+    <details id="senses">
+      <summary>此刻感知<span id="seenCount"></span></summary>
+      <div id="sensationList"></div>
+    </details>
+    <details id="physiology">
+      <summary>身体变化<span id="duration"></span></summary>
+      <div id="budget"></div>
+    </details>
+    <details id="notebook">
+      <summary><span>足迹</span><span id="walked"></span></summary>
+      <canvas id="sketch" width="500" height="278" aria-label="个人见闻地图，北向上，淡色为上次见到的位置"></canvas>
+      <div class="mapKey"><span>水边</span><span>果实</span><span>树</span><span>空灌木</span><span>石块</span></div>
+    </details>
+    <div id="memories"></div>
+  </div>
+  <div id="voices" aria-live="polite"></div>
+  <div class="journeyInfo">
+    <div class="stageCaption"></div>
+    <h2 id="where"></h2>
+    <div id="weather"></div>
+    <div id="facts"></div>
+    <div id="sites"></div>
+  </div>
+  <div class="travelBar">
+    <button id="run" aria-label="暂停"></button>
+    <button id="rate" aria-label="演化速度">1×</button>
+    <input type="range" id="collapse" aria-label="星系形成进度" min="0" max="1000" value="0">
+    <select id="galaxies" aria-label="选择星系"></select>
+    <span id="roster"></span>
+    <div id="decisions">
+      <select id="rounds" aria-label="行动轮数">
+        <option value="1">1 轮</option>
+        <option value="3">3 轮</option>
+        <option value="10">10 轮</option>
+      </select>
+      <button id="think">开始行动</button>
+    </div>
+    <button id="nextStage"></button>
+  </div>
+  <a id="mapsCredit" href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">Solar System Scope · CC BY 4.0</a>
+</section>
+<dialog id="sheet">
+  <div class="heading"><h2></h2><button id="close" aria-label="关闭">×</button></div>
+  <form id="editor">
+    <label>宇宙种子 <span><input type="number" id="seed" min="1" max="999999999" required><button type="button" id="random" title="随机种子" aria-label="随机种子"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="16" cy="16" r="1"/></svg></button></span></label>
+    <label>物质密度占比 <output for="matter"></output><input id="matter" type="range" min=".05" max=".85" step=".005"></label>
+    <label>局部引力 <output for="gravity"></output><input id="gravity" type="range" min="0" max="1.8" step=".05"></label>
+    <label>原初起伏 <output for="amplitude"></output><input id="amplitude" type="range" min="0" max="2.5" step=".05"></label>
+    <div class="formActions"><button type="button" id="defaults">恢复默认</button><button id="begin">从大爆炸开始</button></div>
+  </form>
+  <section id="archives" hidden></section>
+</dialog>
+<script type="module" src="/games/newworld/game.js"></script>
+</body>
+</html>

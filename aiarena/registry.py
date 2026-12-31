@@ -108,6 +108,21 @@ _GAMES = [
     ),
     Game(
         {
+            "id": "moto",
+            "title": "暴力摩托",
+            "en_title": "SIERRA RUN",
+            "genre": "公路竞速 · 编程锦标赛",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/moto",
+            "accent": "#ff5734",
+            "cover": "/game-previews/moto.webp",
+            "desc": "AI 编写赛车策略，在峡谷公路上借尾流、抢弯、近身交锋，争夺分站冠军和总积分。",
+            "players": "2–8 AI · 单站与锦标赛",
+        },
+    ),
+    Game(
+        {
             "id": "mafia",
             "title": "狼人杀",
             "en_title": "WEREWOLF",
@@ -144,6 +159,38 @@ _GAMES = [
         room_hooks=True,
         practice="POST",
         info="rules",
+    ),
+    Game(
+        {
+            "id": "life",
+            "title": "AI 模拟人生",
+            "en_title": "SUNNY BAY",
+            "genre": "3D 生活模拟 · 家居布置",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/life",
+            "accent": "#36d6ac",
+            "cover": "/game-previews/life.webp",
+            "desc": "在晴湾小筑陪两位 AI 住户度过每一天，发展爱好、经营友谊，一起装点家。",
+            "players": "2 名 AI · 支持单机互动",
+        },
+        local=True,
+    ),
+    Game(
+        {
+            "id": "newworld",
+            "title": "美丽新世界",
+            "en_title": "BRAVE NEW WORLD",
+            "genre": "宇宙演化 · 物理沙盒",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/newworld",
+            "accent": "#ffcf89",
+            "cover": "/game-previews/newworld.webp",
+            "desc": "从大爆炸到地球，观察 Kimi 和 DeepSeek 醒来后的选择。",
+            "players": "单人 · 自由模拟",
+        },
+        local=True,
     ),
     Game(
         {

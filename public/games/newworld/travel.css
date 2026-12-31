@@ -1,0 +1,959 @@
+#journey {
+  position: absolute;
+  top: calc(var(--top) + 61px);
+  left: var(--margin);
+  gap: 10px;
+  padding: 0 13px;
+  height: 41px;
+  color: var(--gold);
+  background: var(--glass);
+  border: 1px solid #efc77e70;
+  border-radius: 24px;
+  backdrop-filter: blur(14px);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+#journey svg:last-child {
+  width: 15px;
+}
+#journey:hover {
+  background: #392f25;
+  color: #fff3d8;
+}
+#travel,
+#space,
+#travel .shade {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+#travel {
+  background: #030612;
+  --panel: #0b101cd9;
+  --line: #fdf1df42;
+  --row: var(--bottom);
+}
+#space {
+  touch-action: none;
+  cursor: grab;
+}
+#space:active {
+  cursor: grabbing;
+}
+#travel .shade {
+  pointer-events: none;
+  background: linear-gradient(#00051788, transparent 20%, transparent 65%, #020610dc);
+}
+#travel[data-level='land'] .shade {
+  background: linear-gradient(#0316199c, transparent 20%, transparent 69%, #061415be 95%);
+}
+.trail,
+.travelBar,
+.journeyInfo,
+.optics,
+#person,
+#placeNames button,
+#mapsCredit,
+#travelStatus {
+  position: absolute;
+}
+.trail,
+.travelBar {
+  display: flex;
+  align-items: center;
+  left: var(--margin);
+  right: var(--margin);
+  gap: 13px;
+}
+.trail {
+  top: var(--top);
+  z-index: 4;
+}
+.trail button,
+.trail a {
+  min-width: 0;
+  font-size: 15px;
+  color: #f2f2f5;
+  text-shadow: 0 1px 5px #000b;
+}
+.trail [data-level]:not([data-level='universe']):before {
+  content: '/';
+  color: #fff8;
+  padding-right: 5px;
+}
+.trail [aria-current='page'] {
+  color: var(--gold);
+  cursor: default;
+}
+#up,
+#hall,
+#run,
+.optics,
+#galaxies,
+#sites button,
+#person {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 24px;
+  backdrop-filter: blur(18px);
+}
+#up,
+#hall {
+  width: 40px;
+  height: 40px;
+  min-width: 33px;
+}
+#hall {
+  margin-left: auto;
+}
+#travelStatus {
+  top: 50%;
+  width: 100%;
+  color: var(--gold);
+  letter-spacing: 0.12em;
+  text-align: center;
+}
+#travel[data-level='loading'] > :not(#travelStatus) {
+  display: none;
+}
+#placeNames button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #fff;
+  white-space: nowrap;
+  background: #07101dba;
+  text-shadow: 0 1px 2px #000;
+  box-shadow: 0 2px 14px #08101926;
+  min-height: 28px;
+  padding: 3px 10px;
+  transform: translate(-50%, -100%);
+  border-radius: 15px;
+  border: 1px solid #fff4;
+}
+#placeNames button:before,
+#roster button:before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--person, var(--gold));
+  box-shadow: 0 0 8px var(--person, var(--gold));
+}
+#placeNames button:after {
+  content: '';
+  width: 1px;
+  height: 9px;
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  background: #ffffffe0;
+}
+#placeNames button[aria-pressed='true'],
+#roster button[aria-pressed='true'] {
+  border-color: var(--person);
+  color: var(--person);
+}
+#travel:not([data-level='land']) #placeNames button {
+  transform: translate(-50%, 20px);
+  font-size: 13px;
+}
+#travel:not([data-level='land']) #placeNames button:after {
+  top: auto;
+  bottom: 100%;
+  height: 20px;
+}
+.optics {
+  right: var(--margin);
+  top: 45%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+}
+.optics button {
+  font-size: 21px;
+  min-width: 36px;
+}
+.optics svg {
+  width: 18px;
+}
+.journeyInfo {
+  left: var(--margin);
+  bottom: calc(var(--row) + 83px);
+  pointer-events: none;
+  text-shadow: 0 2px 15px #04071b;
+}
+.stageCaption {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: var(--gold);
+}
+#where {
+  font-size: clamp(42px, 5.5vw, 94px);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  margin: 6px 0 10px;
+  line-height: 1.14;
+}
+#facts {
+  font-size: 14px;
+  letter-spacing: 0.07em;
+}
+.travelBar {
+  bottom: var(--row);
+  min-height: 46px;
+}
+#run {
+  width: 47px;
+  height: 47px;
+  background: #fff6e4;
+  color: #10141e;
+  border-radius: 50%;
+  flex: none;
+}
+#run svg {
+  fill: currentColor;
+  stroke: none;
+}
+#rate {
+  font-size: 16px;
+  min-width: 45px;
+}
+#collapse {
+  min-width: 80px;
+  flex: 1;
+  cursor: pointer;
+  accent-color: var(--gold);
+  margin: 0 20px;
+}
+#galaxies {
+  font: inherit;
+  color: var(--paper);
+  padding: 0 12px;
+  height: 40px;
+  cursor: pointer;
+}
+#nextStage {
+  margin-left: auto;
+  background: var(--gold);
+  border-radius: 25px;
+  font-weight: 700;
+  color: #221c14;
+  min-height: 46px;
+  padding: 0 20px;
+  font-size: 15px;
+  letter-spacing: 0.05em;
+}
+#nextStage:after {
+  content: '→';
+  font-size: 19px;
+}
+#nextStage:hover {
+  background: #ffedca;
+}
+#sites {
+  display: flex;
+  gap: 8px;
+  margin-top: 15px;
+  pointer-events: auto;
+}
+#sites button {
+  padding: 0 15px;
+}
+#sites button[aria-pressed='true'] {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+#sites button:disabled {
+  opacity: 1;
+}
+#mapsCredit {
+  bottom: max(4px, calc(var(--bottom) - 32px));
+  right: var(--margin);
+  font-size: 10px;
+  opacity: 0.68;
+  min-height: 18px;
+}
+#travel:not([data-level='galaxy']) :is(#collapse, #galaxies),
+#travel:not([data-level='earth']) #sites,
+#travel:not([data-level='land']) #roster,
+#travel[data-level='land'] #nextStage,
+#travel:is([data-level='land'], [data-level='galaxy']) #mapsCredit {
+  display: none;
+}
+#roster {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#roster button {
+  padding: 0 14px;
+  font-size: 14px;
+  white-space: nowrap;
+  min-height: 40px;
+  border: 1px solid #fffa;
+  border-radius: 22px;
+  background: #031119a8;
+}
+#travel[data-level='land'] #where {
+  font-size: clamp(25px, 3vw, 48px);
+  font-variant-numeric: tabular-nums;
+}
+#person {
+  left: var(--margin);
+  top: calc(var(--top) + 68px);
+  width: 286px;
+  padding: 13px 17px 17px;
+  color: #fcfaf4;
+}
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#who {
+  font-size: 21px;
+  color: var(--person);
+}
+#overview {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--gold);
+}
+#vitals {
+  margin-top: 6px;
+}
+#memories {
+  font-size: 13px;
+  line-height: 1.85;
+  color: #e5e1d6;
+  margin-top: 12px;
+}
+#memories:empty {
+  display: none;
+}
+@media (max-width: 810px) {
+  #roster {
+    gap: 3px;
+  }
+  #roster button {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  #galaxies {
+    max-width: 100px;
+  }
+  #collapse {
+    margin: 0;
+  }
+}
+@media (max-width: 680px) {
+  #journey {
+    top: calc(var(--top) + 51px);
+    height: 35px;
+    min-height: 35px;
+    font-size: 12px;
+    gap: 5px;
+    padding: 0 8px;
+  }
+  #journey svg {
+    width: 17px;
+  }
+  .trail,
+  .travelBar {
+    gap: 7px;
+  }
+  .trail button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .trail [data-level]:not([data-level='universe']):before {
+    padding: 0;
+  }
+  #up,
+  #hall {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+  #travel {
+    --row: calc(var(--bottom) + 12px);
+  }
+  #run {
+    width: 40px;
+    height: 40px;
+  }
+  .optics {
+    padding: 1px;
+    top: 42%;
+  }
+  .optics button {
+    min-width: 32px;
+  }
+  #where {
+    font-size: 39px;
+  }
+  .stageCaption {
+    font-size: 13px;
+  }
+  #facts {
+    font-size: 12px;
+  }
+  .journeyInfo {
+    bottom: calc(var(--row) + 67px);
+  }
+  #travel[data-level='galaxy'] .journeyInfo {
+    bottom: calc(var(--row) + 103px);
+  }
+  #collapse {
+    position: absolute;
+    bottom: 60px;
+    width: 100%;
+  }
+  #galaxies {
+    padding: 0 8px;
+    height: 34px;
+    font-size: 12px;
+  }
+  #nextStage {
+    font-size: 13px;
+    min-height: 40px;
+    padding: 0 12px;
+    gap: 5px;
+    letter-spacing: 0;
+  }
+  #rate {
+    font-size: 14px;
+    min-width: 34px;
+  }
+  #sites {
+    gap: 4px;
+  }
+  #sites button {
+    font-size: 11px;
+    min-height: 34px;
+    padding: 0 7px;
+  }
+  #mapsCredit {
+    bottom: 8px;
+  }
+  #person {
+    top: calc(var(--top) + 48px);
+    width: 230px;
+    padding: 6px 13px 12px;
+    font-size: 12px;
+    border-radius: 18px;
+  }
+  #who {
+    font-size: 16px;
+  }
+  #vitals,
+  #memories {
+    font-size: 11px;
+  }
+  #vitals {
+    margin-top: 0;
+  }
+  #memories {
+    margin-top: 6px;
+    line-height: 1.55;
+  }
+  #roster {
+    width: 100%;
+    justify-content: space-between;
+  }
+  #roster button {
+    padding: 0 6px;
+    flex: 1;
+    font-size: 11px;
+    gap: 4px;
+    min-height: 34px;
+  }
+  #travel[data-level='land'] {
+    --row: var(--bottom);
+  }
+  #travel[data-level='land'] :is(#run, #rate) {
+    position: absolute;
+    bottom: 63px;
+  }
+  #travel[data-level='land'] #run {
+    right: 0;
+  }
+  #travel[data-level='land'] #rate {
+    right: 45px;
+  }
+  #travel[data-level='land'] #where {
+    font-size: 21px;
+    margin: 3px 0;
+  }
+  #travel[data-level='land'] #facts {
+    font-size: 11px;
+  }
+  #placeNames button {
+    min-width: 0;
+    font-size: 11px;
+    padding: 2px 6px;
+    gap: 4px;
+    min-height: 24px;
+  }
+}
+@media (max-width: 370px) {
+  .trail {
+    gap: 5px;
+  }
+  .trail button {
+    font-size: 12px;
+  }
+  #galaxies {
+    width: 74px;
+  }
+  #nextStage {
+    padding: 0 9px;
+    gap: 2px;
+  }
+  #sites button {
+    font-size: 10px;
+    padding: 0 5px;
+  }
+  #roster button {
+    min-width: 0;
+    padding: 0 3px;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #journey {
+    top: calc(var(--top) + 46px);
+    font-size: 12px;
+    min-height: 32px;
+    height: 32px;
+  }
+  #travel {
+    --row: 8px;
+  }
+  #where,
+  #travel[data-level='land'] #where {
+    font-size: 23px;
+    margin: 2px 0;
+  }
+  #facts,
+  .stageCaption {
+    font-size: 11px;
+  }
+  .journeyInfo,
+  #travel[data-level='galaxy'] .journeyInfo {
+    bottom: 66px;
+  }
+  #collapse {
+    position: static;
+    bottom: auto;
+    width: auto;
+  }
+  #mapsCredit {
+    right: var(--margin);
+    bottom: 58px;
+    font-size: 9px;
+  }
+  #person {
+    left: var(--margin);
+    top: 58px;
+    font-size: 12px;
+    padding: 5px 12px 12px;
+    width: 214px;
+  }
+  #travel[data-level='land']:has(#person:not([hidden])) .journeyInfo {
+    display: none;
+  }
+  #memories {
+    font-size: 11px;
+  }
+  #roster {
+    width: auto;
+    gap: 4px;
+  }
+  #travel[data-level='land'] :is(#run, #rate) {
+    position: static;
+  }
+  #sites {
+    margin-top: 5px;
+  }
+  .optics {
+    top: 46%;
+  }
+}
+#travel:not([data-level='land']) :is(#decisions, #voices) {
+  display: none;
+}
+#decisions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+#rounds,
+#think {
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  height: 44px;
+  padding: 0 16px;
+  background: var(--panel);
+  color: var(--paper);
+  cursor: pointer;
+  font: inherit;
+}
+#think {
+  border: 0;
+  font-weight: 650;
+  color: #201c13;
+  background: var(--gold);
+  min-width: 116px;
+}
+#think:enabled:hover {
+  background: #fff0cf;
+}
+#voices {
+  position: absolute;
+  top: calc(var(--top) + 66px);
+  right: var(--margin);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  backdrop-filter: blur(16px);
+  padding: 2px 17px;
+  width: clamp(275px, 25vw, 365px);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  max-height: 36vh;
+  overflow: auto;
+}
+#voices div {
+  padding: 11px 0;
+}
+#voices div + div {
+  border-top: 1px solid var(--line);
+}
+#voices span,
+#modelName {
+  font-size: 12px;
+  color: #dddfdc;
+}
+#voices span {
+  margin-left: 10px;
+}
+#voices p {
+  margin: 4px 0 0;
+}
+#modelName {
+  margin-bottom: 9px;
+}
+#memories {
+  overflow-wrap: anywhere;
+}
+#facts.error {
+  color: #ffd8c9;
+  max-width: min(70vw, 580px);
+  background: #350f0bbd;
+  padding: 5px 10px;
+  border-radius: 10px;
+}
+#travel[data-level='land'] #facts {
+  letter-spacing: 0;
+}
+@media (max-width: 810px) {
+  #decisions {
+    gap: 4px;
+  }
+  #think,
+  #rounds {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 9px;
+    font-size: 12px;
+    min-width: 0;
+  }
+  #think {
+    min-width: 80px;
+  }
+  #roster {
+    width: auto;
+  }
+  #roster button {
+    flex: none;
+  }
+  #voices {
+    font-size: 12px;
+    padding: 0 12px;
+    width: min(92vw, 338px);
+    top: calc(var(--top) + 49px);
+    max-height: 25vh;
+  }
+  #voices div {
+    padding: 6px 0;
+  }
+  #voices span,
+  #modelName {
+    font-size: 11px;
+  }
+  #person:not([hidden]) + #voices {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  #roster {
+    margin-left: 0;
+    margin-right: auto;
+  }
+  #travel[data-level='land'] :is(#run, #rate) {
+    bottom: 72px;
+  }
+  #travel[data-level='land'] #facts {
+    font-size: 10px;
+  }
+  #think,
+  #rounds {
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  #rounds {
+    max-width: 58px;
+  }
+  #think {
+    min-width: 64px;
+  }
+}
+@media (max-height: 540px) {
+  #voices {
+    max-height: 35vh;
+    width: 40vw;
+    font-size: 11px;
+    right: calc(var(--margin) + 50px);
+    top: 54px;
+  }
+  #memories {
+    max-height: 20vh;
+    overflow: auto;
+  }
+  #travel[data-level='land'] :is(#run, #rate) {
+    position: static;
+  }
+}
+#notebook,
+#physiology,
+#senses {
+  margin-top: 10px;
+}
+#notebook summary,
+#physiology summary,
+#senses summary {
+  cursor: pointer;
+  color: var(--person);
+  font-size: 12px;
+  line-height: 25px;
+}
+#walked,
+#duration,
+#seenCount {
+  float: right;
+  color: #e4e7e7;
+}
+#sketch {
+  display: block;
+  width: 100%;
+  background: #081216be;
+  border-radius: 10px;
+  margin: 4px 0;
+}
+.mapKey {
+  display: flex;
+  gap: 11px;
+  color: #eee;
+  font-size: 11px;
+}
+.mapKey span:before {
+  content: '●';
+  margin-right: 3px;
+  color: #6cd9fd;
+}
+.mapKey span:nth-child(2):before {
+  color: #ff796b;
+}
+.mapKey span:nth-child(3):before {
+  color: #8dce86;
+}
+.mapKey span:nth-child(4):before {
+  color: #b3a694;
+}
+#memories {
+  max-height: min(16vh, 132px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#person {
+  max-height: calc(100vh - var(--top) - var(--row) - 317px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 680px) {
+  #person {
+    max-height: calc(100vh - var(--top) - var(--row) - 237px);
+  }
+  #notebook,
+  #physiology {
+    margin-top: 5px;
+  }
+  .mapKey {
+    gap: 5px;
+    font-size: 10px;
+  }
+}
+@media (max-height: 540px) {
+  #person {
+    max-height: calc(100vh - 130px);
+  }
+}
+#travel:not([data-level='land']) #weather {
+  display: none;
+}
+#weather {
+  font-size: 14px;
+  margin: 0 0 6px;
+  color: #ffeac7;
+  text-shadow: 0 1px 4px #020b14;
+}
+#vitals {
+  font-size: 13px;
+  line-height: 1.65;
+  color: #fff3d8;
+}
+#sensationList {
+  font-size: 12px;
+  line-height: 1.6;
+  max-height: clamp(90px, calc(100vh - 696px), 230px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#sensationList div,
+#budget div {
+  padding: 4px 0;
+  display: flex;
+  gap: 10px;
+}
+#sensationList div:nth-child(5) {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+  padding-top: 9px;
+}
+#sensationList span,
+#budget span {
+  color: #aac3cb;
+  flex: none;
+}
+#memories:not(:empty) {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+@media (min-width: 811px) {
+  #person {
+    width: 316px;
+  }
+}
+@media (max-width: 680px) {
+  #weather {
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+  #sensationList,
+  #vitals {
+    font-size: 11px;
+  }
+  #senses {
+    margin-top: 4px;
+  }
+}
+
+.mapKey span:nth-child(5):before {
+  color: #dcdbe4;
+}
+#budget div {
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 680px) {
+  #budget div {
+    font-size: 10px;
+  }
+}
+#eyeView {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 12px;
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #0b1926;
+  margin: 7px 0 9px;
+}
+#retina {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+#eyeView span {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  background: #0b1425cb;
+  padding: 4px 9px;
+  border-radius: 24px;
+  font-size: 12px;
+  color: #ffda9a;
+}
+#handState {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 9px;
+  font-size: 12px;
+}
+#handState div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+#handState span {
+  color: var(--person);
+  flex: none;
+}
+#travel[data-eyes='on'] :is(#placeNames, .optics, #retina) {
+  display: none;
+}
+#travel[data-eyes='on'] #eyeView {
+  aspect-ratio: auto;
+  min-height: 29px;
+}
+#travel[data-eyes='on'] #eyeView span {
+  position: static;
+}
+@media (max-width: 680px) {
+  #handState,
+  #eyeView span {
+    font-size: 10px;
+  }
+  #eyeView {
+    margin: 3px 0 6px;
+  }
+}
+@media (max-height: 540px) {
+  #eyeView {
+    max-height: 78px;
+  }
+  #modelName {
+    display: none;
+  }
+}

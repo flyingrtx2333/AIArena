@@ -141,17 +141,23 @@ class PublicArchive:
         # A new native response must not pair old headers with a newer DB revision.
         return history_store.current(self._headers(fresh=True), flags)
 
+    def cups(self):
+        return self._read("cups", lambda: history_store.cup_headers(self.db))[0]
+
     def history_index(self, flags):
         headers = self._headers()
+        cups = self.cups() if self.game == "tank" else ()
         # A commit replaces the headers. Pause/resume can also change visibility
         # without touching SQLite. Publish the key and its view together.
         flags = flags.copy()
         active = bool(flags["running"] or flags["busy"])
         cached = self._history_index
-        if cached is not None and cached[0] is headers and cached[1] == active:
-            return cached[2]
-        index = history.Index(history_store.current(headers, flags))
-        self._history_index = headers, active, index
+        if cached is not None and cached[0] is headers and cached[1] is cups and cached[2] == active:
+            return cached[3]
+        rows = history_store.current(headers, flags)
+        rows.extend(cups)
+        index = history.Index(rows)
+        self._history_index = headers, cups, active, index
         return index
 
     def matches(self, *, mid=None, limit=12):

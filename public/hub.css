@@ -666,6 +666,14 @@ body {
 .watch svg { width: 16px; height: 16px; fill: currentColor }
 .match:hover, .match:focus-visible { background: #ffffff0c }
 .match:hover .watch { color: #6fdcff }
+.cup .game small { color: #ffd173 }
+.cup .pair { flex-wrap: nowrap; gap: 10px }
+.cup .pair bdi { overflow: hidden; text-overflow: ellipsis }
+.cup .pair small { flex: none; font-size: .76rem; color: var(--secondary) }
+.cup .watch { white-space: nowrap; font-size: .79rem }
+.cup .turns { font-size: .76rem }
+.cup .watch[data-status=live] { color: #6fdcff }
+.cup .watch:is([data-status=failed], [data-status=waiting]) { color: #ffd173 }
 #recent p { color: var(--secondary); padding: 42px 0; text-align: center }
 #missing-replay { color: #f5b455; font-size: .9rem }
 #game-filter:hover { color: white }
@@ -798,6 +806,9 @@ body {
   .gallery-pager[hidden] { display: flex !important; visibility: hidden }
 }
 @container (max-width: 760px) {
+  .match.cup { grid-template-columns: 1fr auto auto auto; gap: 3px 10px; padding: 6px 0 }
+  .cup .pair { grid-row: 2; grid-column: 1 / -1 }
+  .cup .turns { display: block }
   .match { grid-template-columns: 145px minmax(0, 1fr) 46px 58px; gap: 10px }
   .turns { display: none }
   .match, .watch { font-size: .84rem }
@@ -818,6 +829,8 @@ body {
   .game small, .match time, .turns { font-size: .75rem }
 }
 @container (max-width: 355px) {
+  .match.cup { grid-template-columns: 1fr auto auto }
+  .cup time { display: none }
   .match { grid-template-columns: 1fr auto auto }
   .turns { display: none }
   .caption b { font-size: .875rem }

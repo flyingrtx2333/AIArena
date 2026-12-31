@@ -337,9 +337,9 @@ async function load(guest) {
 // preview never grants permissions or determines live game state.
 load(initial?.guest ? initial : null)
 if (initial && !initial.guest) {
-  const { catalog, films, recent } = initial
+  const { catalog, films, recent, cups } = initial
   prepareCatalog(catalog)
-  Object.assign(summary, readSnapshot(), { catalog, films, spectator: true, preview: true })
+  Object.assign(summary, readSnapshot(), { catalog, films, cups, spectator: true, preview: true })
   summary.recent = summary.recent?.filter(m => catalog.some(g => g.id === m.game && g.status === 'live'))
   // The server embeds only the first page. Keep cached filters and pagination
   // when its public match IDs are still current.

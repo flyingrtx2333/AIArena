@@ -21,10 +21,16 @@ import {
 import { dayOf, phaseOf, phases, daylight, fruit, selfView } from './life.js'
 import { settlement, duration, isLife, extended, local } from './settlement.js'
 import { atlas } from './atlas.js'
-import { replays } from './replays.js'
+import { replays as archives } from './replays.js'
+import { islandReplay, shoreReplay } from './island-replay.js'
+import { weatherAt } from './island.js'
+const replays = { ...archives, island: islandReplay, shore: shoreReplay }
+const islandSeeds = { island: 906, shore: 916 }
 
 const $ = (id) => document.getElementById(id)
 const descriptions = {
+  shore: '晴天开局，三人在入夜前遇到大雨。',
+  island: '天气影响视野、体力和果丛生长。三人自由行动。',
   traces: '第 14 至 18 天。三人记得彼此的往来，也可以在路上留下文字。',
   nearby: '第 9 至 13 天。三人带着过去的记忆，依据各自的见闻自由行动。',
   lives: '接续海湾三日，观察第 4 至 8 天。三人自己选择经历、描述性格、决定去向。',
@@ -46,7 +52,7 @@ function control(container, html, fn) {
 function actionDescription(p) {
   const { d, n, skipped, reason, ate } = p.job
   const parts = [t(p.result)]
-  if (reason) parts.push(t(reason))
+  if (reason && !p.result.includes(reason)) parts.push(t(reason))
   if (p.life) {
     if (d.boxes?.length === 1) {
       const [x, z, x2, z2, h, h2, mat] = d.boxes[0]
@@ -95,7 +101,8 @@ function floorPlan({ cells, highest, covered, enclosed }) {
     t('可穿行的架空格') + ' ' + covered,
   ].join(' · ')
 }
-function drawSight({ players, land, life, stock }, colors, actors) {
+function drawSight(view, colors, actors) {
+  const { players, land, life, stock } = view
   const ctx = $('area').getContext('2d')
   const center = (v) => (v + 8) * 20 + 10
   const dot = ([x, z], r, color) => {
@@ -106,6 +113,61 @@ function drawSight({ players, land, life, stock }, colors, actors) {
   }
   ctx.fillStyle = '#10202a'
   ctx.fillRect(0, 0, 340, 340)
+  if (view.weather) {
+    const [px, pz] = view.here.at
+    const plot = ([x, z], size, color) => dot([((x - px) * 340) / 360, ((z - pz) * 340) / 360], size, color)
+    const cell = 340 / 9
+    view.nearby_terrain.slice(1).forEach((row, j) => {
+      const terrain = row.slice(-9)
+      for (let i = 0; i < 9; i++) {
+        ctx.fillStyle =
+          { '~': '#224c65', '^': '#b3aa94', '+': '#457963', '-': '#2c5855' }[terrain[i]] || '#356960'
+        ctx.fillRect(i * cell, j * cell, cell - 1, cell - 1)
+      }
+    })
+    for (const [x, z, h] of view.land) if (h === 1 || h === 2) plot([x, z], 6, '#c6bfa6')
+    for (const shrub of view.shrubs) plot(shrub.at, 6, shrub.果 ? '#ff756c' : '#152a30')
+    if (view.ball) plot(view.ball, 7, '#ffcc73')
+    for (const q of players) plot(q.at, 10, colors[actors.findIndex((p) => p.name === q.name)])
+    $('visible').replaceChildren()
+    $('findings').replaceChildren()
+    const { weather, body } = view
+    detail($('visible'), view.name + ' [' + view.here.at + ']', [
+      [t(weather.天), weather.气温 + '°C', t(weather.头顶遮蔽 ? '有遮蔽' : '露天')].join(' · '),
+      t('视距') + ' ' + weather.视距 + ' · ' + t('湿度') + ' ' + body.湿度 + '/4',
+      t('体力') + ' ' + body.体力 + '/6 · ' + t('果') + ' ' + view.bag.果,
+      ...players.filter((q) => q.name !== view.name).map((q) => t(q.name) + ' [' + q.at + '] ' + q.mood),
+      view.ball && t('球') + ' [' + view.ball + ']',
+    ])
+    detail(
+      $('visible'),
+      '果丛',
+      view.shrubs.map((o) => '[' + o.at + '] × ' + o.果),
+    )
+    detail(
+      $('findings'),
+      '上轮看见',
+      view.witnessed.map((q) => t(q.name) + ' · ' + t(verbs[q.act]) + ' [' + q.at + ']'),
+    )
+    detail(
+      $('findings'),
+      '上轮听到',
+      view.heard
+        .filter((m) => m.turn === view.turn - 1 && m.by !== view.name && m.kind !== 'whisper')
+        .map((m) => t(m.by) + ' · ' + m.text),
+    )
+    detail(
+      $('findings'),
+      '行动结果',
+      view.memory.slice(-2).map((m) => m.result),
+    )
+    detail(
+      $('findings'),
+      '眼前留言',
+      view.signs_nearby.map((m) => t(m.by) + ' · ' + m.text),
+    )
+    return
+  }
   land.forEach((line, z) =>
     [...line].forEach((cell, x) => {
       ctx.fillStyle = { '?': '#172934', '#': '#c6bfa6', '.': '#356960' }[cell]
@@ -172,8 +234,13 @@ export function spectate(world, scene, game) {
   const canvas = $('world'),
     view = game.player
   const query = new URLSearchParams(location.search)
-  let mode = Object.hasOwn(replays, query.get('experiment')) ? query.get('experiment') : 'traces'
-  let actors = settlement(mode, world).actors,
+  let mode = Object.hasOwn(replays, query.get('experiment')) ? query.get('experiment') : 'island'
+  let islandSeed = islandSeeds[mode] ?? 906
+  if (islandSeeds[mode]) {
+    world = meadow(true)
+    scene.reset(world)
+  }
+  let actors = settlement(islandSeeds[mode] ? 'island' : mode, world, islandSeed).actors,
     figures = actors.map((p) => ({ ...p })),
     turn = 1,
     step = 0,
@@ -199,6 +266,8 @@ export function spectate(world, scene, game) {
     pollTimer = 0,
     isOwner = false
   const modeNames = {
+    island: '风雨海岛',
+    shore: '晴转大雨',
     kimi: '合建 · Kimi',
     team: '合建 · 推理',
     joint: '约好合建',
@@ -210,7 +279,12 @@ export function spectate(world, scene, game) {
     days: '海湾三日',
     feast: '乔迁宴',
   }
-  const totalTurns = () => (serverMode ? turns.length : duration(mode))
+  function restart() {
+    return islandSeeds[mode]
+      ? settlement('island', undefined, islandSeed)
+      : settlement(serverMode ? 'free' : mode, serverMode ? meadow(true) : undefined)
+  }
+  const totalTurns = () => (serverMode || islandSeeds[mode] ? turns.length : duration(mode))
   // Keep each life experiment in its own tab. Save accepted decisions, even
   // when a peer hasn't responded. Reloading never makes a model call.
   const slot = (id) => 'arena.wilds.life.v1.' + id
@@ -265,7 +339,11 @@ export function spectate(world, scene, game) {
     row.querySelector('.actor-face img').onerror = function () {
       this.parentElement.hidden = true
     }
-    const tag = control('tags', '<i></i><span class="model-slot"></span><b></b><em class="think-pill" hidden></em><span hidden></span>', () => follow(i))
+    const tag = control(
+      'tags',
+      '<i></i><span class="model-slot"></span><b></b><em class="think-pill" hidden></em><span hidden></span>',
+      () => follow(i),
+    )
     tag.className = 'tag'
     tag.querySelector('b').textContent = t(p.name)
     tag.querySelector('.think-pill').textContent = t('思考中')
@@ -296,13 +374,15 @@ export function spectate(world, scene, game) {
       ][n - 1 + (world.life?.offset || 0) / phases.length],
     )
   function stamp(n) {
+    if (world.island) return 'D' + dayOf(n) + ' · ' + t(phaseOf(n)) + ' · ' + t(weatherAt(islandSeed, n).sky)
     return world.life ? dayLabel(dayOf(n)) + ' · ' + t(phaseOf(n)) : t('回合') + ' ' + n
   }
   const trails = atlas(game, rows, stamp, (n, selected) => {
     seek(n)
     if (selected !== focus) follow(selected)
   })
-  $('trail').onclick = () => trails.open(live ? turns.slice(0, turn - 1) : turns, turn, live, focus)
+  $('trail').onclick = () =>
+    trails.open(live ? turns.slice(0, turn - 1) : turns, turn, live, focus, world.island?.seed)
   function updateTrack() {
     const key = serverMode ? 'match-' + targetId + '-' + turns.length : mode
     if ($('track').dataset.mode === key) return
@@ -326,10 +406,10 @@ export function spectate(world, scene, game) {
     rows.forEach((el, i) => el.setAttribute('aria-pressed', focus === i))
     $('wide').setAttribute('aria-pressed', focus < 0)
   }
-  let selectedModel = defaultModel,
+  let selectedModel = free,
     modelLabels = {},
     serverProfiles = {}
-  let draftModels = Object.fromEntries(actors.map((p) => [p.name, defaultModel]))
+  let draftModels = Object.fromEntries(actors.map((p) => [p.name, free]))
   function seatModelKey(index) {
     if (serverMode) return activeMatch?.config?.models?.[actors[index].name] || defaultModel
     if (live) return draftModels[actors[index].name] || selectedModel
@@ -412,7 +492,7 @@ export function spectate(world, scene, game) {
       ownerBar = $('ownerBar')
     ownerBar.hidden = !isOwner
     if (serverMode && activeMatch) {
-      const scenarioLabel = t(activeMatch.config?.scenario === 'free' ? '自由生活' : '约好合建')
+      const scenarioLabel = t(modeNames[activeMatch.config?.scenario] || modeNames.joint)
       const liveNow = targetId === serverStatus?.id && !activeMatch.result
       const busy = !!(liveNow && serverStatus?.busy)
       const activeRun = !!(liveNow && serverStatus?.running)
@@ -453,7 +533,20 @@ export function spectate(world, scene, game) {
         : world.life
           ? stamp(turn)
           : turn + ' / ' + count
-    $('sight').hidden = serverMode || !local(mode)
+    const climate = $('climate')
+    climate.hidden = !world.island
+    if (world.island) {
+      const c = step === steps ? world.island.previous : world.island.weather
+      climate.textContent = [
+        'D' + dayOf(c.turn),
+        t(phaseOf(c.turn)),
+        t(c.sky),
+        c.temp + '°C',
+        c.wind + ' m/s',
+      ].join(' · ')
+      world.island.display = c
+    }
+    $('sight').hidden = !turns.length || (!world.island && (serverMode || !local(mode)))
     $('profiles').hidden = serverMode || !extended(mode)
     if (serverMode) {
       const mKey = activeMatch?.config?.models?.[actors[0]?.name] || selectedModel
@@ -482,7 +575,11 @@ export function spectate(world, scene, game) {
   function refresh() {
     trails.update(world, actors, turn, live)
     $('evidence').hidden = !ended || $('people').hidden
-    if (ended && world.life) {
+    if (ended && world.island) {
+      $('evidence').textContent = actors
+        .map((p) => t(p.name) + ' ' + (p.trail.length - 1) + ' ' + t('步'))
+        .join(' · ')
+    } else if (ended && world.life) {
       const exchanges = world.life.exchanges.filter((e) => e.turn > (world.life.offset || 0))
       const sum = (fn) => actors.reduce((n, p) => n + fn(p), 0)
       $('evidence').textContent = [
@@ -530,7 +627,13 @@ export function spectate(world, scene, game) {
       const tag = $('tags').children[i]
       const badge = tag.querySelector(':scope > span:last-child')
       const credit = receipts.filter((e) => e.to === p.name)
-      const label = credit.map((e) => t(e.from) + ' → +' + e.n + ' ' + t(e.mat)).join(' · ')
+      const received = world.island
+        ? actors
+            .filter((q) => q.job?.d.act === 'give' && q.job.d.to === p.name && q.job.n)
+            .map((q) => t(q.name) + ' → +' + q.job.n + ' ' + t(q.job.d.mat))
+        : []
+      const label =
+        received.join(' · ') || credit.map((e) => t(e.from) + ' → +' + e.n + ' ' + t(e.mat)).join(' · ')
       badge.hidden = !label
       if (badge.textContent !== label) badge.textContent = label
       const row = rows[i],
@@ -545,14 +648,18 @@ export function spectate(world, scene, game) {
         ? t(stream.done ? '已决定' : '思考中')
         : ready
           ? ended
-            ? p.life
-              ? t('摘果') + ' ' + p.life.picked + ' · ' + t('休息') + ' ' + p.life.rests
-              : t('累计搭建') + ' ' + p.built
+            ? world.island
+              ? t(verbs[d?.act] || '停留')
+              : p.life
+                ? t('摘果') + ' ' + p.life.picked + ' · ' + t('休息') + ' ' + p.life.rests
+                : t('累计搭建') + ' ' + p.built
             : !d || d.act === 'missing'
               ? t('未返回动作')
               : t(verbs[d.act]) +
                 (d.mat ? t(d.mat) : '') +
-                (!['go', 'wait', 'rest', 'offer', 'accept'].includes(d.act) ? ' +' + p.job.n : '')
+                (!['go', 'wait', 'rest', 'offer', 'accept', 'approach', 'kick'].includes(d.act)
+                  ? ' +' + p.job.n
+                  : '')
           : serverMode && !turns.length
             ? t('待开始')
             : decisions[i]
@@ -562,39 +669,48 @@ export function spectate(world, scene, game) {
       const moodSuffix = p.mood ? ' · ' + p.mood : ''
       row.querySelector('em').textContent = (issue ? t(issue) : status) + moodSuffix
       const needs = row.querySelector('.needs')
-      needs.hidden = !p.life
-      if (p.life) {
+      needs.hidden = !p.life && !world.island
+      if (p.life || world.island) {
         needs.querySelector('strong').textContent = t('果') + ' ' + p.bag[fruit]
-        const values = [p.life.full, p.life.energy]
+        const values = world.island ? [p.stamina, p.wet] : [p.life.full, p.life.energy]
+        const labels = world.island ? ['体力', '湿度'] : ['饱食', '体力']
         needs.querySelectorAll('meter').forEach((meter, k) => {
+          meter.max = world.island ? (k === 0 ? 6 : 4) : 5
+          meter.setAttribute('aria-label', t(labels[k]))
+          needs.querySelectorAll('label')[k].textContent = t(labels[k])
           meter.value = values[k]
-          meter.title = meter.getAttribute('aria-label') + ' ' + values[k] + ' / 5'
+          meter.title = meter.getAttribute('aria-label') + ' ' + values[k] + ' / ' + meter.max
         })
       }
-      row.querySelector('small').textContent =
-        t('石') + p.bag[B.brick] + '  ' + t('木') + p.bag[B.wood] + '  ' + t('灯') + p.bag[B.lamp]
+      row.querySelector('small').textContent = world.island
+        ? '[' + [Math.floor(p.x), Math.floor(p.z) - 16] + ']'
+        : t('石') + p.bag[B.brick] + '  ' + t('木') + p.bag[B.wood] + '  ' + t('灯') + p.bag[B.lamp]
       const speechParts = []
       if (ready) {
         if (d?.act === 'missing' && ended) speechParts.push(t('本轮未返回动作'))
         else {
           if (p.say) speechParts.push(p.say)
           if (p.shout) speechParts.push('📢 ' + p.shout)
-          if (p.whisper) speechParts.push('🔒 ' + (p.whisperTo ? p.whisperTo + '：' : '') + p.whisper)
+          if (p.whisper && !world.island)
+            speechParts.push('🔒 ' + (p.whisperTo ? p.whisperTo + '：' : '') + p.whisper)
         }
       }
       row.querySelector('.speech').textContent = speechParts.join(' · ')
-      row.title = ready ? report(p) : ''
+      row.title = ready ? (step === steps ? p.result : report(p)) : ''
     })
     caption()
   }
   // Keep the decision-time view frozen while this turn's moves play out.
   let views
   function snapshot() {
-    views = actors.map((p) => observe(world, actors, p))
+    views = actors.map((p) => {
+      const view = observe(world, actors, p)
+      return world.island ? { ...view, turn: world.turnCount + 1 } : view
+    })
     return views
   }
   function setTurn() {
-    if (!serverMode && local(mode) && !live) snapshot()
+    if (world.island || (!serverMode && local(mode) && !live)) snapshot()
     ready = true
     begin(actors, turns[turn - 1], world)
     refresh()
@@ -647,6 +763,7 @@ export function spectate(world, scene, game) {
       else seek(turn + 1)
       show()
     }
+    $('key').hidden = !!world.island
     $('observers').replaceChildren()
     const colors = rows.map((row) => getComputedStyle(row).getPropertyValue('--mark').trim())
     const buttons = views.map(({ name }, i) => {
@@ -695,7 +812,7 @@ export function spectate(world, scene, game) {
     const entries = $('entries')
     entries.replaceChildren()
     $('premise').textContent = t(descriptions[mode])
-    const { world: replay, actors: cast } = settlement(serverMode ? 'free' : mode, serverMode ? meadow(true) : undefined)
+    const { world: replay, actors: cast } = restart()
     const dates = $('dates')
     dates.replaceChildren()
     dates.hidden = !world.life
@@ -728,7 +845,7 @@ export function spectate(world, scene, game) {
     }
     for (const button of filters.children) button.onclick = () => filter(button.id)
     $('empty').hidden = true
-    $('plan').hidden = false
+    $('plan').hidden = !!world.island
     entries.dataset.topic = 'allEvents'
     turns.forEach((actions, i) => {
       const previous = extended(mode) ? cast.map(selfView) : null
@@ -849,7 +966,7 @@ export function spectate(world, scene, game) {
       }
     })
     if (world.life) filter('allEvents')
-    if (!world.life || !turns.length) floorPlan(survey(live ? world : replay))
+    if (!world.island && (!world.life || !turns.length)) floorPlan(survey(live ? world : replay))
     if (!turns.length) entries.textContent = t('思考中')
     game.open('journal')
     $('sheet').scrollTop = 0
@@ -858,7 +975,7 @@ export function spectate(world, scene, game) {
     serial++
     requesting = false
     $('problem').hidden = true
-    ;({ actors, world } = settlement(serverMode ? 'free' : mode, serverMode ? meadow(true) : undefined))
+    ;({ actors, world } = restart())
     scene.reset(world)
     // Mark the central four chunks plus any chunks touched by open-world edits.
     for (const x of [-1, 0]) for (const z of [0, 1]) world.dirty.add(x + ',' + z)
@@ -895,7 +1012,7 @@ export function spectate(world, scene, game) {
       }
     }
     if (finish) {
-      if (!serverMode && local(mode)) snapshot()
+      if (world.island || (!serverMode && local(mode))) snapshot()
       step = steps
       ready = true
       follow(-1)
@@ -1006,16 +1123,16 @@ export function spectate(world, scene, game) {
     live = false
     targetId = match.id
     activeMatch = match
-    mode = match.config?.scenario === 'free' ? 'free' : 'joint'
+    mode = match.config?.scenario || 'joint'
     if (frameChanged) {
-      const fRes = await fetch(
-        '/api/games/wilds/frame?id=' + match.id + '&turn=' + match.latest,
-        { cache: 'no-store' },
-      )
+      const fRes = await fetch('/api/games/wilds/frame?id=' + match.id + '&turn=' + match.latest, {
+        cache: 'no-store',
+      })
       if (!fRes.ok) throw new Error('frame')
       const frame = await fRes.json()
+      islandSeed = frame.state?.seed ?? match.seed ?? 906
       turns = frame.state?.all_turns || []
-      if (!silent) {
+      if (!silent || switchedMatch) {
         follow(-1)
         if (match.result && turns.length) seek(turns.length, true)
         else seek(turns.length || 1)
@@ -1024,7 +1141,7 @@ export function spectate(world, scene, game) {
         // let frame() advance seamlessly once the current round finishes.
         if (turn === 0) {
           seek(1)
-        } else if (!running || ended || step >= steps) {
+        } else if (ended || step >= steps) {
           ended = false
           turn = Math.min(turn + 1, turns.length)
           step = 0
@@ -1080,12 +1197,13 @@ export function spectate(world, scene, game) {
       const info = document.createElement('button')
       info.className = 'match-row-info'
       const title = document.createElement('strong')
-      const scenarioLabel = t(m.config?.scenario === 'free' ? '自由生活' : '约好合建')
+      const scenarioLabel = t(modeNames[m.config?.scenario] || modeNames.joint)
       const mKey = m.config?.models?.[guideName()] || ''
       const mName = serverStatus?.models?.[mKey] || mKey.split('|').pop()
       title.textContent = '#' + m.id + ' · ' + scenarioLabel + (mName ? ' · ' + mName : '')
       const sub = document.createElement('small')
-      const stateLabel = m.result || (m.id === serverStatus?.id && serverStatus?.running ? t('直播中') : t('已暂停'))
+      const stateLabel =
+        m.result || (m.id === serverStatus?.id && serverStatus?.running ? t('直播中') : t('已暂停'))
       sub.textContent = t('回合') + ' ' + m.latest + ' · ' + stateLabel
       info.append(title, sub)
       info.onclick = async () => {
@@ -1167,6 +1285,7 @@ export function spectate(world, scene, game) {
         targetId = null
         activeMatch = null
         mode = el.dataset.id
+        islandSeed = islandSeeds[mode] ?? 906
         turns = replays[mode]
         live = false
         if ($('sheet').open) $('sheet').close()
@@ -1244,9 +1363,7 @@ export function spectate(world, scene, game) {
   }
   $('new').onclick = async () => {
     game.open('experiment')
-    $('condition').value = [...$('condition').options].some((option) => option.value === mode)
-      ? mode
-      : 'joint'
+    $('condition').value = 'island'
     $('launch').disabled = true
     $('condition').onchange()
     $('unavailable').hidden = true
@@ -1351,12 +1468,16 @@ export function spectate(world, scene, game) {
     const subject = figures[focus]
     const aspect = canvas.clientWidth / canvas.clientHeight
     const portrait = aspect < 0.85
+    const center = (axis, base) =>
+      world.island ? figures.reduce((sum, p) => sum + p[axis], 0) / figures.length : base
+    const cx = center('x', 0.5),
+      cz = center('z', 16.5)
     const bearing = subject ? yaw : yaw - (portrait ? 0.31 : 0)
     let distance = subject
       ? 4.9
       : Math.max(
           ended ? 15 : world.life ? 13 : 9.3,
-          ...figures.map((p) => Math.hypot(p.x - 0.5, p.z - 16.5) * 1.6 + 3),
+          ...figures.map((p) => Math.hypot(p.x - cx, p.z - cz) * 1.6 + 3),
         )
     if (!subject && world.life) {
       // Keep the nearest resident clear of the playback controls even at the
@@ -1368,9 +1489,14 @@ export function spectate(world, scene, game) {
     }
     const radius = distance * zoom * Math.max(1, 0.764 / aspect)
     const height = subject ? 1.15 : ended ? 1.9 : 1.27
-    const targetX = subject?.x ?? 0.5,
-      targetZ = subject?.z ?? 16.5
+    const targetX = subject?.x ?? cx,
+      targetZ = subject?.z ?? cz
     const shift = subject || portrait || $('people').hidden ? 0 : Math.min(0.18, 200 / canvas.clientWidth)
+    view.frameLift = mix(
+      view.frameLift || 0,
+      world.island && portrait && !$('people').hidden ? 0.15 : 0,
+      1 - Math.exp(-dt * 6),
+    )
     view.frameShift = mix(view.frameShift || 0, shift, 1 - Math.exp(-dt * 6))
     let a = angle + (subject ? 0 : clamp((radius - 15) * 0.013, 0, 0.22) + (portrait ? 0.18 : 0.069))
     // Raise the follow camera above intervening walls. Sample columns up to the
@@ -1383,25 +1509,26 @@ export function spectate(world, scene, game) {
         if (top > height) a = Math.max(a, Math.atan2(top - height + 0.23, r))
       }
     }
+    if (world.island && !subject) a = Math.max(a, Math.min(1.1, 0.39 + radius * 0.009))
     const factor = 1 - Math.exp(-dt * 6)
     view.pitch = mix(view.pitch, -a, factor)
     view.yaw += Math.atan2(Math.sin(bearing - view.yaw), Math.cos(bearing - view.yaw)) * factor
     view.x = mix(view.x, targetX + Math.sin(bearing) * Math.cos(a) * radius, factor)
     view.z = mix(view.z, targetZ + Math.cos(bearing) * Math.cos(a) * radius, factor)
-    view.y = mix(view.y, 20 + height + Math.sin(a) * radius - 1.62, factor)
+    view.y = mix(view.y, (subject?.y ?? center('y', 20)) + height + Math.sin(a) * radius - 1.62, factor)
   }
   let skyTime
   function frame(dt) {
     if (running && ready) {
       const behind = serverMode ? Math.max(0, turns.length - turn) : 0
       const effectiveSpeed = behind >= 3 ? Math.max(speed, 4) : behind >= 1 ? Math.max(speed, 2) : speed
-      time += dt * effectiveSpeed
+      time += dt * effectiveSpeed * (world.island?.ball.flight ? 0.55 : 1)
       while (time >= 0.05 && step < steps) {
         time -= 0.05
         tick(world, actors, turn, step++, ({ x, y, z, id }) => game.burst(x, y, z, id))
         if (step % 4 === 0) refresh()
         // Once all three queues are empty, skip just the idle tail of the round.
-        if (step === 145 && actors.every((p) => !p.job.queue.length)) {
+        if (step === 145 && !world.island?.ball.flight && actors.every((p) => !p.job.queue.length)) {
           while (step < steps) tick(world, actors, turn, step++)
         }
       }
@@ -1409,7 +1536,7 @@ export function spectate(world, scene, game) {
         if (turn === totalTurns()) {
           running = false
           ended = !serverMode || Boolean(activeMatch?.result)
-          if (!serverMode && local(mode)) snapshot()
+          if (world.island || (!serverMode && local(mode))) snapshot()
           live = false
           if (focus < 0) follow(-1)
           refresh()
@@ -1424,6 +1551,7 @@ export function spectate(world, scene, game) {
         }
       }
     }
+    game.rain(world.island?.display?.rain || 0)
     const target = world.life || world.open ? daylight[(Math.max(1, turn) - 1) % phases.length] : null
     if (target === null || skyTime == null || time < 0 || ended) skyTime = target
     else {
@@ -1451,6 +1579,12 @@ export function spectate(world, scene, game) {
   return {
     frame,
     openRecord() {
+      if (query.has('matches')) return $('matchesBtn').click()
+      if (world.island) {
+        if (query.get('view') === 'trail') $('trail').click()
+        if (query.get('view') === 'sight' && views) $('sight').click()
+        return
+      }
       if (!extended(mode) || live) return
       const topic = query.get('view')
       if (topic === 'trail' && mode === 'traces') $('trail').click()

@@ -1,0 +1,63 @@
+"""One private JavaScript submission per model route, shared across a championship."""
+
+import json
+import math
+from functools import lru_cache
+from pathlib import Path
+
+from aiarena.matches import strategy
+from aiarena.matches.strategy_sandbox import MAX_CODE, DuelSeat, ScriptError, evaluate_json
+
+HERE = Path(__file__).resolve().parent
+TASK = """请为一名公路摩托车手编写能赢得积分赛的策略。只输出完整的 function decide(g) {...}，
+原生 JavaScript，QuickJS 每次独立执行，无外部接口，无跨步变量，限 32000 字节。每 0.2 秒同时决策。
+返回 {x:目标横坐标(-6到6), gas:油门(-1刹车到1全油), kick:侧踢方向(-1左0无1右), guard:布尔, boost:布尔}。
+g.t 秒，g.stage 从1开始，g.length 赛程米数。g.me 是自己，g.others 是其他未完赛车手数组，
+车手字段 seat 席号、s 已行驶米数、x 道路横坐标(向右为正，米)、v 速度(m/s)、hp 耐久、nitro 氮气(均0至100)、
+cooldown 距下次可踢秒数、down 倒地剩余秒数。g.bends 按顺序含当前和前方320米内弯道
+{start,end,angle,safe}，起止为绝对里程，angle 正为右弯、负为左弯，safe 为弯心安全速度，超速会向外滑。
+g.barriers 是前方220米内路障数组 {s,x}，通过时需横向避开1.15米。
+引擎自动沿路前进，横移最多1.1米/步。速度10至78，正常极速约66，刹车约每秒30。内线缩短路程，出界损伤减速。
+同线前方2至18米有车可借尾流加速补氮。氮气每步耗4。格挡优先，减速免踢。其次侧踢相应方向横距不超过2.25米、
+纵距不超过2.8米的最近一车，伤34、推开并减速，冷却1.2秒。否则允许加速。耐久归零倒地1.6秒后恢复。
+75秒未冲线不得分。按冲线先后得25、18、15、12、10、8、6、4分。同分比较分站冠军数、总用时。"""
+
+
+@lru_cache(maxsize=8)
+def local_code(seat):
+    return (HERE / "rider.js").read_text().replace("/*profile*/0", str(ord(seat) - 65))
+
+
+def execute(worker, code, view):
+    if not code or len(code.encode("utf-8")) > MAX_CODE:
+        raise ScriptError("策略为空或过长")
+    # No host callbacks. Fresh context per decision, persistent isolated process per seat.
+    data = json.dumps(view, separators=(",", ":"), allow_nan=False)
+    source = ('"use strict";\nconst Date = undefined; Math.random = undefined;\n'
+              + code + '\nJSON.stringify(decide(' + data + '));')
+    a = evaluate_json(source, 2, worker)
+    if not isinstance(a, dict) or set(a) - {"x", "gas", "guard", "kick", "boost"}:
+        raise ScriptError("应返回赛车指令对象")
+    for field, limit in (("x", 6), ("gas", 1)):
+        n = a.get(field)
+        if type(n) not in (int, float) or not -limit <= n <= limit or not math.isfinite(n):
+            raise ScriptError(f"{field} 必须是 ±{limit} 范围内的数字")
+    if type(a.get("kick", 0)) is not int or a.get("kick", 0) not in (-1, 0, 1):
+        raise ScriptError("kick 应为 -1、0 或 1")
+    if any(type(a.get(key, False)) is not bool for key in ("boost", "guard")):
+        raise ScriptError("boost 和 guard 必须是布尔值")
+    return {"kick": 0, "guard": False, "boost": False, **a}
+
+
+def generate(model, view, stages, save, budget):
+    """Exactly one metered submission, validated inside the same sandbox as race decisions."""
+    task = TASK + f"\n本次共{stages}站，整届复用同一函数。输入样例：{json.dumps(view, ensure_ascii=False)}"
+
+    def check(code):
+        worker = DuelSeat()
+        try:
+            return execute(worker, code, view)
+        finally:
+            worker.close()
+
+    strategy.generate("moto", model, 1, [{"role": "user", "content": task}], check, save, None, budget)

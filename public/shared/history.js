@@ -1,5 +1,5 @@
 import { setupResults } from "./history-results.js"
-import { games } from './game-icons.js'
+import { cupIcon, games } from './game-icons.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
 
 // The search form, timestamps and model logos do not depend on the account.
@@ -66,7 +66,7 @@ function modelIcons(results) {
 
 function decorate(results) {
   for (const el of results.querySelectorAll('[data-icon]')) {
-    const icon = games[el.dataset.icon]
+    const icon = el.dataset.icon === 'cup' ? cupIcon : games[el.dataset.icon]
     if (icon) mark(el, 'game-' + el.dataset.icon, () => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icon + '</svg>')
   }
   for (const lineup of results.querySelectorAll('.lineup')) modelIcons(lineup)
@@ -207,6 +207,7 @@ async function refresh(url = urlForSearch(), mode = 'replace', focusKey) {
         const updated = results.querySelector(`[data-match="${CSS.escape(state.dataset.match)}"]`)?.closest('.record')
         if (!updated) continue
         row.href = updated.getAttribute('href')
+        if (row.classList.contains('cup')) row.querySelector('.lineup').replaceWith(updated.querySelector('.lineup'))
         for (const key of ['.turns', '.end', '.state', '.watch']) {
           row.querySelector(key).replaceWith(updated.querySelector(key))
         }

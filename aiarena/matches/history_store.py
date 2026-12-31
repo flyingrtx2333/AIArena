@@ -96,13 +96,41 @@ def recent_matches(archives, limit=12):
     return rows
 
 
+def cup_headers(db):
+    """One public entry per tournament. Cup IDs and replay IDs can coincide."""
+    columns = {r[1] for r in db.execute("PRAGMA table_info(cup_players)")}
+    if not columns:
+        return []  # Pre-tournament archives.
+    model = "coalesce(cast_model, model)" if "cast_model" in columns else "model"
+    # Read the schedule counts from the primary and pending indexes. No frames,
+    # strategy code, errors or model call records are needed for either list.
+    rows = db.execute(f"""
+        SELECT id, name, created, status, json_array_length(seeds),
+               (SELECT count(*) FROM cup_games WHERE cup=c.id),
+               (SELECT count(*) FROM cup_games WHERE cup=c.id AND result=''),
+               (SELECT json_group_array(entry) FROM (
+                   SELECT {model} AS entry FROM cup_players
+                   WHERE cup=c.id AND phase!='skipped' ORDER BY player))
+        FROM tank_cups c ORDER BY created DESC, id DESC
+    """)
+    cups = []
+    for cid, name, created, status, maps, total, pending, entries in rows:
+        models = {str(i): key for i, key in enumerate(json.loads(entries), 1)}
+        cast = public_models(dict(models=models, decision_mode="program"))
+        cups.append(dict(game="tank", cup=True, id=cid, name=name, created=created,
+                         status="live" if status == "running" else status,
+                         maps=maps, total=total, done=total - pending,
+                         players=[model_id(key) for key in cast.values()]))
+    return cups
+
+
 def headers(game, db):
     """One statement per changed game. Never read calls' text or game frames."""
     spec = schema(game)
     active_sql, stamp = spec.active, spec.stamp
     rows = db.execute(f"""
         SELECT m.id, m.created, m.latest, json_extract(m.config, '$.models'),
-               json_extract(m.config, '$.decision_mode'),
+               json_extract(m.config, '$.decision_mode'), json_extract(m.config, '$.rounds'),
                m.id = ({active_sql}), m.result NOT IN ('', 'null'), f.ended,
                CASE WHEN f.ended IS NULL AND m.result NOT IN ('', 'null') THEN
                    (SELECT MAX(c.{stamp}) FROM calls c
@@ -114,9 +142,11 @@ def headers(game, db):
     """)
     header = _header_builder()
     matches = []
-    for mid, created, turns, models, mode, selected, finished, ended, estimate in rows:
+    for mid, created, turns, models, mode, rounds, selected, finished, ended, estimate in rows:
         if models:
             row = header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)))
+            if game == "moto" and type(rounds) is int:
+                row["rounds"] = rounds
             row.update(selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
                        estimated=estimate is not None)
             matches.append(row)

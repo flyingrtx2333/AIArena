@@ -4,7 +4,7 @@ from urllib.parse import parse_qs
 
 from aiarena.application import public_program_calls, viewer_status
 from aiarena.matches import live as spectator_live
-from aiarena.models import connections, usage_audit
+from aiarena.models import connections, program_traces, usage_audit
 from aiarena.registry import PRACTICE_POST, REGISTRY
 from aiarena.rooms import service as rooms
 
@@ -134,6 +134,23 @@ def replay(request, role, game, mgr, spec, action, url):
 def get(request, role, game, action, url):
     spec = REGISTRY[game]
     mgr = request.app.sources[game]
+    if game == "wilds" and action == "continuity":
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            after = int(parse_qs(url.query).get("after", ["0"])[0])
+            data = spec.module("stream").read(after)
+        except (ValueError, OverflowError):
+            return request.send({}, 400, cache="private, no-store")
+        return request.send(data, compress=True, cache="private, no-store")
+    if game == "moto" and action == "strategies":
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            mid = int(parse_qs(url.query)["id"][0])
+            return request.send(mgr.strategies(mid), cache="private, no-store", compress=True)
+        except (KeyError, ValueError, OverflowError):
+            return request.send({}, 404, cache="private, no-store")
     if game == "tank" and action == "cups":
         params = parse_qs(url.query, keep_blank_values=True)
         owner = role == "owner"
@@ -151,6 +168,15 @@ def get(request, role, game, action, url):
                     data = mgr.cups.duel(cid, int(params["duel"][0]), owner)
         except (ValueError, OverflowError):
             return request.send({}, 404)
+        return request.send(data, compress=True, cache="private, no-store")
+    if game == "moto" and action == "traces":
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            params = parse_qs(url.query)
+            data = program_traces.read(mgr, int(params["id"][0]), int(params["seq"][0]))
+        except (KeyError, ValueError, OverflowError):
+            return request.send({}, 404, cache="private, no-store")
         return request.send(data, compress=True, cache="private, no-store")
     if game == "tank" and action == "traces":
         if role != "owner":
@@ -253,6 +279,12 @@ def post(request, control, body):
     if request.path == "/api/games/strike/plan" and "strike" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")
         return request.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))
+    if request.path == "/api/games/newworld/plan" and "newworld" in REGISTRY:
+        chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "newworld")
+        return request.send(REGISTRY["newworld"].module("guide").choose(body, chat=chat), cache="no-store")
+    if request.path == "/api/games/life/plan" and "life" in REGISTRY:
+        chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "life")
+        return request.send(REGISTRY["life"].module("guide").choose(body, chat=chat), cache="no-store")
     if request.path == "/api/games/wilds/plan" and "wilds" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "wilds")
         return request.send(REGISTRY["wilds"].module("guide").choose(body, chat=chat), cache="no-store")

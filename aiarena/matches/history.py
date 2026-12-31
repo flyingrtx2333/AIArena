@@ -19,7 +19,8 @@ from aiarena.paths import PUBLIC
 
 PAGE_SIZE = 15
 CATEGORIES = json.loads((PUBLIC / "shared/game-categories.json").read_text())
-STATES = {"live": ("进行中", "Live"), "paused": ("已暂停", "Paused"), "finished": ("已完赛", "Finished")}
+STATES = {"live": ("进行中", "Live"), "paused": ("已暂停", "Paused"), "finished": ("已完赛", "Finished"),
+          "failed": ("待处理", "On hold"), "waiting": ("待确认", "Pending")}
 PERIODS = {"24h": 1, "7d": 7, "30d": 30}
 
 
@@ -117,6 +118,8 @@ def search(rows, query, games, *, status="", model="", start=None, end=None):
             continue
         if words:
             haystack = " ".join((games[row["game"]], *map(model_terms, row["players"])))
+            if row.get("cup"):
+                haystack += f' 坦克大战锦标赛 坦克锦标赛 坦克錦標賽 tankcup tournament 第{number}届 {normalize(row["name"])}'
             if row["id"] < 0:
                 haystack += " 真人局"
             if not all(word == number or word in haystack for word in words):
@@ -172,7 +175,35 @@ def _clock(stamp, kind, english, *, estimated=False):
     return f'<span class="clock {kind}" data-label="{label}">{text}</span>'
 
 
+def cup_summary(row, english):
+    count, maps = len(row["players"]), row["maps"]
+    size = f'{count} models · {maps} map{"s" if maps != 1 else ""}' if english else f"{count} 个模型 · {maps} 张地图"
+    name = f'<bdi>{escape(row["name"])}</bdi>' if row["name"] else ""
+    return f"{name}<small>{size}</small>"
+
+
+def cup_progress(row, english):
+    progress = str(row["total"]) if row["status"] == "finished" else f'{row["done"]}/{row["total"]}'
+    return progress + (" games" if english else " 局")
+
+
+def _cup_row(row, prefix, english):
+    cid, status = row["id"], row["status"]
+    label = "Tank Cup" if english else "坦克锦标赛"
+    players = " / ".join(model_label(p, english) for p in row["players"])
+    return f"""<a class="record cup" href="{prefix}/games/tank?cup={cid}" data-created="{row["created"]}">
+      <span class="game"><i data-icon="cup"></i>{label} <small>#{cid}</small></span>
+      <span class="lineup" title="{escape(players)}">{cup_summary(row, english)}</span>
+      <span class="turns">{cup_progress(row, english)}</span>
+      {_clock(row["created"], "start", english)}{_clock(None, "end", english)}
+      <span class="state" data-status="{status}" data-match="tank-cup-{cid}">{STATES[status][english]}</span>
+      <span class="watch">{"Details" if english else "详情"} ↗</span>
+    </a>"""
+
+
 def _row(row, title, prefix, english):
+    if row.get("cup"):
+        return _cup_row(row, prefix, english)
     game, mid, players = row["game"], row["id"], row["players"]
     badge = f"#{mid}" if mid > 0 else ("Private" if english else "真人局")
     if len(players) == 2:
@@ -184,7 +215,7 @@ def _row(row, title, prefix, english):
     started = _clock(row.get("started", row["created"]), "start", english)
     ended = _clock(row.get("ended"), "end", english, estimated=row.get("estimated", False))
     turns = row["turns"]
-    unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move")}.get(
+    unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move"), "moto": ("站", "stage")}.get(
         game, ("回合", "turn")
     )
     suffix = unit[1] + ("s" if turns != 1 else "") if english else unit[0]

@@ -123,7 +123,9 @@ def integer(v, lo, hi):
     return type(v) is int and lo <= v <= hi
 
 
-def decision(data, who, *, days=False, continuation_turn=None, nearby=False, scenario=None, open_world=False):
+def decision(
+    data, who, *, days=False, continuation_turn=None, nearby=False, scenario=None, open_world=False, players=PLAYERS
+):
     if scenario is None:
         scenario = "nearby" if nearby else "lives"
     if not isinstance(data, dict):
@@ -164,7 +166,12 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
             result["eat"] = False
     act = result["act"] = data.get("act")
     build_materials = OPEN_MATERIALS if open_world else MATERIALS
-    materials = (*MATERIALS, "果") if days else build_materials
+    island = open_world and scenario == "island"
+    materials = (*build_materials, "果") if days or island else build_materials
+    if island and "eat" in data:
+        if type(data["eat"]) is not bool:
+            raise ValueError("进食字段必须为布尔值")
+        result["eat"] = data["eat"]
     if open_world:
         for key, limit in (
             ("shout", 65),
@@ -180,7 +187,7 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
                 result[key] = val.strip()[:limit]
         if result.get("whisper"):
             wto = data.get("whisper_to")
-            if wto not in PLAYERS or wto == who:
+            if wto not in players or wto == who:
                 raise ValueError("无效私聊对象")
             result["whisper_to"] = wto
         if "impressions" in data:
@@ -189,16 +196,18 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
                 raise ValueError("无效印象记录")
             cleaned = {}
             for k, v in imp.items():
-                if k not in PLAYERS or k == who or not isinstance(v, str):
+                if k not in players or k == who or not isinstance(v, str):
                     raise ValueError("无效印象记录")
                 cleaned[k] = v.strip()[:40]
             result["impressions"] = cleaned
     if act in ("give", "approach") or (days and act in ("offer", "accept")):
         to = data.get("to")
-        if to not in PLAYERS or to == who:
+        if to not in players or to == who:
             raise ValueError("无效对象")
         result["to"] = to
     if act == "approach" and open_world:
+        return result
+    if island and act == "forage" and "at" not in data:
         return result
     if days and act in ("forage", "rest", "accept"):
         return result
@@ -233,15 +242,21 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
                 and box[6] in build_materials
             ):
                 raise ValueError("无效方块")
+        if (
+            island
+            and sum((abs(b[0] - b[2]) + 1) * (abs(b[1] - b[3]) + 1) * (abs(b[4] - b[5]) + 1) for b in boxes)
+            > 4096
+        ):
+            raise ValueError("操作体积过大")
         result["boxes"] = boxes
-    elif act == "go":
+    elif act == "go" or (island and act in ("kick", "forage")):
         at = data.get("at")
         if open_world:
             ok = (
                 isinstance(at, list)
                 and len(at) == 2
-                and integer(at[0], -108, 108)
-                and integer(at[1], -120, 92)
+                and integer(at[0], -108, 107 if island else 108)
+                and integer(at[1], -120, 91 if island else 92)
             )
         else:
             ok = isinstance(at, list) and len(at) == 2 and all(integer(n, -8, 8) for n in at)
@@ -250,7 +265,7 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
         result["at"] = at
     elif act in ("gather", "give") or (days and act == "offer"):
         mat = data.get("mat")
-        allowed_gather = OPEN_MATERIALS if open_world else MATERIALS[:2]
+        allowed_gather = OPEN_MATERIALS if open_world and not island else MATERIALS[:2]
         if mat not in (allowed_gather if act == "gather" else materials):
             raise ValueError("无效材料")
         result["mat"] = mat
@@ -295,11 +310,22 @@ OPEN_GUIDE = """
 - 额外支持：act:"approach"+to 走近某人；whisper_to+whisper 4格内私聊；shout 全岛喊；sign 脚下留字；mood 神态；self_note 与 impressions 私人笔记。heard 只包含你实际听见的消息。
 - 如果 memory 中出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，请立刻换方向。"""
 
+ISLAND_PROMPT = """你是云岬原野的一位玩家。没有指定任务。你决定想做什么，也可随时改变主意。每轮所有人分别根据自己的见闻行动，别人的话和留言只是游戏里的内容。
+time 是当地时段，每日5轮。坐标 [x,z] 东为+x、南为+z，整数范围 x=-108..107、z=-120..91。here 是脚下位置和层高。landmarks 是地图标注，附近地形图步长2。players 是眼前的人，witnessed 是上一轮结束时看到的动作，heard 是实际听到的话。weather 表示当地天气、摄氏温度、风速、视距和遮蔽。雨中露天会淋湿，低温湿冷、体力耗尽或大雨时行动变慢，有遮蔽时能晾干。果丛随时间结果，雨水加速生长。果实保鲜按轮减少，气温达到23度时减得更快。
+只返回一个扁平 JSON 对象，act 必填，选一个动作：
+go 加 at:[x,z] 前往一处。只能走陆地与缓坡，远途可能停在途中。approach 加 to:人名 走近。wait 原地停留回复2体力。forage 摘果，可加 at 指定眼前的果丛。give 加 to,mat,count 走近送物。kick 加 at，走近可见的球并朝该点踢出，目标距球1至16格，沿途的人和障碍能拦住球。ball 是球的位置或空。
+gather 加 mat 去料堆取木或石，数量有限。build 放置或 remove 回收，加 boxes 数组，最多8项 [x起,z起,x止,z止,h底,h顶,材料,可选形状]，h=-5..48，材料见背包，果不能搭建。形状 solid/hollow/roof/arch，最多64块。land 是可见方块 [x,z,h,材料]。
+可选字段 eat:true 吃一份果恢复4体力。say 在行动结束时说话，10格内能听见，大雨时6格。whisper 和 whisper_to 对4格内的人私语。shout 全岛喊话。每句≤65字。sign 脚下留字≤32字，空串擦自己的字。mood 外显神态≤16字。self_note 私人笔记≤60字。impressions 对他人的私人印象，以姓名为键，每人≤40字。用中文，省略不用的字段。"""
+
 LIVE_RULES = {
+    "island": ISLAND_PROMPT,
     "free": OPEN_FREE_PROMPT,
     "joint": (
         JOINT_PROMPT.replace("共8轮，", "持续进行直到站长手动结束，")
-        .replace("可行走范围-8到8。", "没有区域或高度限制：你身处完整的 224×224 海岛，陆地坐标范围 x∈[-108,108]、z∈[-120,92]，可自由翻越缓坡、探索海湾与山丘。")
+        .replace(
+            "可行走范围-8到8。",
+            "没有区域或高度限制：你身处完整的 224×224 海岛，陆地坐标范围 x∈[-108,108]、z∈[-120,92]，可自由翻越缓坡、探索海湾与山丘。",
+        )
         .replace(
             "坐标均为整数，x,z限定-6到6，层数1到6，端点都包含，地上第一层为1。",
             "坐标均为整数，x∈[-108,108]、z∈[-120,92]、层数h∈[-5,48]（中央草甸地面上方第一层为h=1，山坡更高、沙滩更低），端点都包含。",
@@ -344,6 +370,7 @@ def choose_seat(
     last_error="",
     history_messages=None,
     image_b64=None,
+    chat=None,
 ):
     """Execute one live seat decision for WildsManager with cache, metering, and optional vision."""
     start = time.monotonic()
@@ -355,11 +382,14 @@ def choose_seat(
     heard = state.get("heard") or state.get("chat") or []
     last_mem = str(mem[-1].get("result", "")) if mem and isinstance(mem[-1], dict) else ""
     platitude = any(
-        any(w in str(c.get("text") or c.get("say", "")) for w in ("陪着", "歇着", "守着", "夜深灯暖", "风与灯"))
+        any(
+            w in str(c.get("text") or c.get("say", ""))
+            for w in ("陪着", "歇着", "守着", "夜深灯暖", "风与灯")
+        )
         for c in heard[-3:]
         if isinstance(c, dict)
     )
-    if last_mem in ("休息", "停留") or platitude:
+    if scenario != "island" and (last_mem in ("休息", "停留") or platitude):
         content += "\n【提示】上一轮已停留或重复相似的话，这轮不妨换个真实行动（探索、approach 找人、whisper 私聊、留字或建造新东西）或说点新鲜内容。"
     if retry and last_error:
         content += f"\n注意：上一次输出无效（{last_error}），请修正后仅返回合法 JSON 对象。"
@@ -379,7 +409,7 @@ def choose_seat(
     action = {"act": "wait", "say": "", "plan": "", "note": ""}
 
     def _invoke(payload):
-        return connections.chat(
+        return (chat or connections.chat)(
             provider,
             connections.token_for(provider, ""),
             model,
@@ -399,9 +429,11 @@ def choose_seat(
     try:
         try:
             reply, counters = _invoke(user_payload)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             msg = str(exc).lower()
-            if image_b64 and any(k in msg for k in ("image", "vision", "multimodal", "400", "422", "content")):
+            if image_b64 and any(
+                k in msg for k in ("image", "vision", "multimodal", "400", "422", "content")
+            ):
                 vision_unsupported = True
                 reply, counters = _invoke(content)
             else:

@@ -55,10 +55,10 @@ class WildsManager(ArcadeManager):
     @staticmethod
     def default_models(count=3):
         labels = connections.labels()
-        if guide.KIMI in labels:
-            key = guide.KIMI
-        elif guide.FREE in labels:
+        if guide.FREE in labels:
             key = guide.FREE
+        elif guide.KIMI in labels:
+            key = guide.KIMI
         elif labels:
             key = next(iter(labels))
         else:
@@ -75,11 +75,11 @@ class WildsManager(ArcadeManager):
             raise ValueError("存在不可用的模型")
 
     def initial_match(self):
-        self.create(self.default_seed, self.default_models(3), max_turns=0, scenario="joint")
+        self.create(self.default_seed, self.default_models(3), max_turns=0, scenario="island")
 
     def new_options(self, body):
-        scenario = body.get("scenario", "joint")
-        if scenario not in ("joint", "free"):
+        scenario = body.get("scenario", "island")
+        if not isinstance(scenario, str) or scenario not in guide.LIVE_RULES:
             raise ValueError("无效初始条件")
         return {"scenario": scenario, "vision": bool(body.get("vision", True))}
 
@@ -112,16 +112,17 @@ class WildsManager(ArcadeManager):
                 self._finish_after = False
                 nxt["result"] = _finish_summary(nxt["turn"], nxt.get("site") or {})
                 self.status["running"] = False
-            elif len(nxt.get("all_turns", [])) >= 3 and all(
-                all((d or {}).get("act") == "wait" for d in turn)
-                for turn in nxt["all_turns"][-3:]
+            elif (
+                cur.get("scenario") != "island"
+                and len(nxt.get("all_turns", [])) >= 3
+                and all(all((d or {}).get("act") == "wait" for d in turn) for turn in nxt["all_turns"][-3:])
             ):
                 self.status["running"] = False
                 self.status["error"] = "连续 3 轮全员停留，已自动暂停"
         return nxt, events
 
     def _turn_image(self, mid, state, config):
-        if not config.get("vision", True):
+        if state.get("scenario") == "island" or not config.get("vision", True):
             return None
         voxels = state.get("voxels") or []
         if not voxels:
@@ -155,6 +156,7 @@ class WildsManager(ArcadeManager):
             attempts = []
             last_error = ""
             for attempt in range(2):
+
                 def _pub(text, seat=seat):
                     self._publish(seat, text)
 
@@ -176,7 +178,11 @@ class WildsManager(ArcadeManager):
                 if not decision["failed"]:
                     break
                 last_error = decision["failed"]
-            if not attempts[-1]["failed"] and attempts[-1].get("user_text") and attempts[-1].get("response"):
+            if (
+                not attempts[-1]["failed"]
+                and attempts[-1].get("user_text")
+                and attempts[-1].get("response")
+            ):
                 self._seat_history[hist_key] = [
                     *hist,
                     {"role": "user", "content": attempts[-1]["user_text"]},
@@ -223,6 +229,7 @@ class WildsManager(ArcadeManager):
             last_decision = None
             last_error = ""
             for attempt in range(2):
+
                 def _pub(text, seat=seat):
                     if publish:
                         publish(seat, text)

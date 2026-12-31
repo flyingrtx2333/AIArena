@@ -43,7 +43,9 @@ class Residents(unittest.TestCase):
         self.assertIn("wilds", PUBLIC_GAMES)
         self.assertEqual(next(g for g in PLAYER_CATALOG if g["id"] == "wilds")["route"], "")
         for lang in pages.LANGUAGES:
-            html = pages.render(lang, "/games/wilds", "replay&match=1", lambda *_a, **_k: [], spectator=False)
+            html = pages.render(
+                lang, "/games/wilds", "replay&match=1", lambda *_a, **_k: [], spectator=False
+            )
             self.assertIn(b"/games/wilds/game.js", html)
             self.assertIn(b"/api/games/wilds/status", html)
 
@@ -368,11 +370,15 @@ class Residents(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             mgr = runner.WildsManager(Path(tmp) / "wilds.db")
             try:
-                mid = mgr.active_id()
+                mid = mgr.create(906, mgr.default_models(), max_turns=0, scenario="free")
                 cur = mgr.frame(mid, 0)["state"]
                 self.assertTrue(cur["open"])
                 actions = {
-                    guide.PLAYERS[0]: {"act": "build", "boxes": [[0, -4, 0, -4, 1, 8, "石"]], "say": "高塔"},
+                    guide.PLAYERS[0]: {
+                        "act": "build",
+                        "boxes": [[0, -4, 0, -4, 1, 8, "石"]],
+                        "say": "高塔",
+                    },
                     guide.PLAYERS[1]: {"act": "go", "at": [14, -4], "say": "去东边"},
                     guide.PLAYERS[2]: {"act": "wait", "say": ""},
                 }
@@ -396,7 +402,9 @@ class Residents(unittest.TestCase):
                             guide.PLAYERS[0],
                         )
                 self.assertEqual(
-                    guide.decision({"act": "gather", "mat": "瓦"}, guide.PLAYERS[0], open_world=True)["mat"],
+                    guide.decision({"act": "gather", "mat": "瓦"}, guide.PLAYERS[0], open_world=True)[
+                        "mat"
+                    ],
                     "瓦",
                 )
                 obs_far = nxt["observations"][guide.PLAYERS[1]]
@@ -407,8 +415,12 @@ class Residents(unittest.TestCase):
                 self.assertIn("time", obs_far)
                 self.assertIn("notebook", obs_far)
                 # Distance-limited say (<=10): player 2 (near) hears it, player 1 (at [14,-4]) does not.
-                self.assertFalse(any(m["by"] == guide.PLAYERS[0] and m["text"] == "高塔" for m in obs_far["heard"]))
-                self.assertTrue(any(m["by"] == guide.PLAYERS[0] and m["text"] == "高塔" for m in obs_near["heard"]))
+                self.assertFalse(
+                    any(m["by"] == guide.PLAYERS[0] and m["text"] == "高塔" for m in obs_far["heard"])
+                )
+                self.assertTrue(
+                    any(m["by"] == guide.PLAYERS[0] and m["text"] == "高塔" for m in obs_near["heard"])
+                )
                 nxt2, _ = mgr.simulate(
                     nxt,
                     {
@@ -435,7 +447,12 @@ class Residents(unittest.TestCase):
                             "impressions": {guide.PLAYERS[1]: "挺靠谱"},
                             "say": "",
                         },
-                        guide.PLAYERS[1]: {"act": "go", "at": [20, 0], "shout": "大家听见了吗", "say": "小声说"},
+                        guide.PLAYERS[1]: {
+                            "act": "go",
+                            "at": [20, 0],
+                            "shout": "大家听见了吗",
+                            "say": "小声说",
+                        },
                         guide.PLAYERS[2]: {"act": "wait", "say": ""},
                     },
                 )[0]
@@ -446,7 +463,11 @@ class Residents(unittest.TestCase):
                 self.assertFalse(any(m.get("text") == "秘密暗号" for m in obs2["heard"]))
                 # Shout heard by everyone regardless of distance.
                 for o in (obs0, obs1, obs2):
-                    self.assertTrue(any(m.get("kind") == "shout" and m.get("text") == "大家听见了吗" for m in o["heard"]))
+                    self.assertTrue(
+                        any(
+                            m.get("kind") == "shout" and m.get("text") == "大家听见了吗" for m in o["heard"]
+                        )
+                    )
                 # Private notebook is NOT leaked to others.
                 self.assertEqual(obs0["notebook"]["self"], "我的私密日记")
                 self.assertEqual(obs0["notebook"]["people"].get(guide.PLAYERS[1]), "挺靠谱")
@@ -457,7 +478,12 @@ class Residents(unittest.TestCase):
                 # Decision validation for whisper/approach/impressions.
                 self.assertEqual(
                     guide.decision(
-                        {"act": "approach", "to": guide.PLAYERS[1], "whisper_to": guide.PLAYERS[1], "whisper": "hi"},
+                        {
+                            "act": "approach",
+                            "to": guide.PLAYERS[1],
+                            "whisper_to": guide.PLAYERS[1],
+                            "whisper": "hi",
+                        },
                         guide.PLAYERS[0],
                         open_world=True,
                     )["whisper_to"],
@@ -481,7 +507,9 @@ class Residents(unittest.TestCase):
                 mgr.status.update(busy=False, running=True, error="")
                 idle = nxt2
                 for _ in range(3):
-                    idle, _ = mgr.simulate(idle, {name: {"act": "wait", "say": ""} for name in guide.PLAYERS})
+                    idle, _ = mgr.simulate(
+                        idle, {name: {"act": "wait", "say": ""} for name in guide.PLAYERS}
+                    )
                 self.assertFalse(mgr.status["running"])
                 self.assertIn("连续 3 轮全员停留", mgr.status["error"])
             finally:
@@ -555,9 +583,21 @@ class Residents(unittest.TestCase):
                 nxt, _ = mgr.simulate(
                     cur,
                     {
-                        guide.PLAYERS[0]: {"act": "build", "boxes": [[-5, -5, -1, -1, 1, 2, "白石", "hollow"]], "say": ""},
-                        guide.PLAYERS[1]: {"act": "build", "boxes": [[1, -1, 5, 3, 1, 3, "瓦", "roof"]], "say": ""},
-                        guide.PLAYERS[2]: {"act": "build", "boxes": [[1, -6, 5, -6, 1, 3, "石", "arch"]], "say": ""},
+                        guide.PLAYERS[0]: {
+                            "act": "build",
+                            "boxes": [[-5, -5, -1, -1, 1, 2, "白石", "hollow"]],
+                            "say": "",
+                        },
+                        guide.PLAYERS[1]: {
+                            "act": "build",
+                            "boxes": [[1, -1, 5, 3, 1, 3, "瓦", "roof"]],
+                            "say": "",
+                        },
+                        guide.PLAYERS[2]: {
+                            "act": "build",
+                            "boxes": [[1, -6, 5, -6, 1, 3, "石", "arch"]],
+                            "say": "",
+                        },
                     },
                 )
                 # Hollow 5x5x2 perimeter = 16 * 2 = 32 blocks (< 40 solid).
@@ -566,6 +606,43 @@ class Residents(unittest.TestCase):
                 self.assertEqual(nxt["players"][guide.PLAYERS[2]]["built"], 13)  # 5x3=15 minus 2 doorway
             finally:
                 mgr.close()
+
+    def test_island_rules_and_reconstruction(self):
+        settings = {"scenario": "island", "open_world": True}
+        a, b, c = guide.PLAYERS
+        self.assertEqual(
+            guide.decision({"act": "give", "to": b, "mat": "果", "count": 1}, a, **settings)["mat"], "果"
+        )
+        for invalid in [
+            {"act": "kick", "at": [0, 92]},
+            {"act": "wait", "eat": "true"},
+            {"act": "forage", "at": [1]},
+            {"act": "gather", "mat": "灯"},
+            {"act": "build", "boxes": [[-85, -85, 85, 85, 1, 4, "木"]]},
+        ]:
+            with self.assertRaises(ValueError):
+                guide.decision(invalid, a, **settings)
+        with self.assertRaises(ValueError):
+            guide.decision({"act": "kick", "at": [0, 1]}, a, open_world=True, scenario="free")
+        payload = {"scenario": "island", "seed": 906}
+        initial = runner._run_sim(payload)
+        obs = initial["observations"][a]
+        self.assertEqual(obs["weather"]["天"], "小雨")
+        chat = Mock(return_value=('{"act":"kick","at":[3,1]}', {}))
+        out = guide.choose_seat(guide.FREE, "island", 1, obs | {"memory": [{"result": "休息"}]}, chat=chat)
+        messages = chat.call_args.kwargs["messages"]
+        self.assertNotIn("城堡", messages[0]["content"])
+        self.assertNotIn("不妨", messages[1]["content"])
+        self.assertFalse(out["failed"])
+        wait = {"act": "wait"}
+        first = runner._run_sim(payload | {"next_decisions": [out["action"], wait, wait]})
+        self.assertEqual(first["ball"], [3, 1])
+        self.assertIn("截住", first["players"][c]["result"])
+        self.assertEqual(first["weather"], initial["next_weather"])
+        self.assertGreater(first["players"][b]["wet"], 0)
+        replay = runner._run_sim(payload | {"history_turns": first["all_turns"]})
+        for key in ["players", "observations", "ball", "weather", "next_weather"]:
+            self.assertEqual(replay[key], first[key])
 
     def test_metered_route(self):
         db = self.enterContext(closing(sqlite3.connect(":memory:")))

@@ -1,0 +1,153 @@
+"""One arcade match represents one sprint or an entire multi-stage championship."""
+
+import gzip
+import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+
+from aiarena.matches import strategy
+from aiarena.matches.arcade import ArcadeManager, TurnPaused
+from aiarena.matches.strategy_sandbox import BadStrategy, DuelSeat
+from aiarena.models.model_names import route_key
+from aiarena.paths import database_path
+from games.moto import engine, policies
+
+
+class MotoManager(ArcadeManager):
+    title = "暴力摩托"
+    player_key = "riders"
+    summary_keys = ("points", "wins", "time", "hits")
+    default_seed = 6314
+    default_turns = 1
+
+    def __init__(self, path=None):
+        super().__init__(path or database_path("moto"), game="moto")
+        with self.db:
+            if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
+                self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS moto_scripts (
+                match_id INTEGER NOT NULL, seat TEXT NOT NULL, code TEXT NOT NULL,
+                PRIMARY KEY(match_id,seat))""")
+            self.db.execute("""CREATE TRIGGER IF NOT EXISTS clear_moto_scripts AFTER DELETE ON matches
+                BEGIN DELETE FROM moto_scripts WHERE match_id=old.id; END""")
+
+    @staticmethod
+    def default_models(count=4):
+        return dict.fromkeys(engine.SEATS[:count], "local")
+
+    def initial_match(self):
+        # Frozen offline race. Opening the lobby never starts a sandbox or a model.
+        mid = self.create(self.default_seed, self.default_models(), demo=True)
+        state, events = json.loads(gzip.decompress((policies.HERE / "exhibition.json.gz").read_bytes()))
+        with self.db:
+            self.db.execute("INSERT INTO frames(match_id,turn,state,events) VALUES(?,1,?,?)",
+                            (mid, json.dumps(state), json.dumps(events)))
+            self.db.execute("UPDATE matches SET latest=1,winner=?,result=? WHERE id=?",
+                            (state["winner"], state["result"], mid))
+
+    def validate_models(self, models):
+        if (not isinstance(models, dict) or not 2 <= len(models) <= 8
+                or list(models) != list(engine.SEATS[:len(models)])):
+            raise ValueError("需要 2 至 8 名连续席位的车手")
+        for key in models.values():
+            if not isinstance(key, str) or (key != "local" and ("|" not in key or not self.available(key))):
+                raise ValueError("所选模型不可用")
+
+    def new_options(self, body):
+        return {"stages": body.get("stages", 1)}
+
+    def create(self, seed, models, max_turns=None, *, stages=1, demo=False):
+        # Arcade's turn limits are designed for step games. Here each turn is a full race.
+        self.validate_models(models)
+        if type(stages) is not int or stages not in (1, 3, 6):
+            raise ValueError("请选择单站、三站或六站赛")
+        if not demo:
+            try:
+                strategy.check_runtime()
+            except BadStrategy as exc:
+                raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
+        return super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
+                              rounds=stages, budget=strategy.common_budget("moto", models))
+
+    @staticmethod
+    def new_state(seed, seats, max_turns, **kwargs):
+        return engine.initial(seed, seats, max_turns)
+
+    def control(self, body):
+        with self.lock:
+            if body.get("action") == "seat_model":
+                raise ValueError("整届比赛使用固定阵容")
+            if body.get("action") in ("new", "select", "resume") and self.status["running"]:
+                raise ValueError("请先暂停当前赛事")
+            if body.get("action") == "new" and "models" in body:
+                self.validate_models(body["models"])
+            super().control(body)
+
+    def strategies(self, mid):
+        """Private owner view. Never include source in match headers, frames or audit rows."""
+        with self.lock:
+            models = self.match_info(mid)["config"]["models"]
+            saved = dict(self.db.execute("SELECT seat,code FROM moto_scripts WHERE match_id=?", (mid,)))
+            routes = {route_key(models[k]): script for k, script in saved.items()}
+            return {k: (saved.get(k) or policies.local_code(k)) if v == "local" else routes.get(route_key(v))
+                    for k, v in models.items()}
+
+    def _collect_turn(self, mid, state, config):
+        models = config["models"]
+        codes = self.strategies(mid)
+        if not state["turn"]:
+            with self.lock, self.db:
+                self.db.executemany("INSERT OR IGNORE INTO moto_scripts VALUES(?,?,?)",
+                                    [(mid, k, codes[k]) for k, v in models.items() if v == "local"])
+        writers = {}
+        for seat, key in models.items():
+            if not codes[seat]:
+                writers.setdefault(route_key(key), seat)
+        # All riders receive the same rule text and one sample from their own grid position.
+        if writers:
+            bikes = engine.grid(state["seats"], 1)
+            views = {k: b.view() for k, b in bikes.items()}
+
+            def submit(seat):
+                view = engine.observation(state["course"], 1, 0, views, seat)
+
+                def save(row, code, trace):
+                    with self.lock, self.db:
+                        seq = self._record_call(mid, 1, seat, row)
+                        if trace:
+                            self.db.execute("UPDATE calls SET trace=? WHERE seq=?", (trace, seq))
+                        if code:
+                            self.db.execute("INSERT INTO moto_scripts VALUES(?,?,?)", (mid, seat, code))
+
+                try:
+                    policies.generate(models[seat], view, config["max_turns"], save, config.get("budget", 0))
+                except BadStrategy as exc:
+                    return f"{seat} · {exc}"
+                return None
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                errors = list(filter(None, pool.map(submit, writers.values())))
+            if errors:
+                raise TurnPaused(" / ".join(errors), public_error="有车手未交卷，等待重试")
+            codes = self.strategies(mid)
+        return codes, {}
+
+    @staticmethod
+    def simulate(state, codes):
+        with ExitStack() as stack:
+            workers = {k: DuelSeat() for k in codes}
+            for worker in workers.values():
+                stack.callback(worker.close)
+
+            def decide(k, view):
+                return policies.execute(workers[k], codes[k], view)
+
+            try:
+                return engine.run(state, decide)
+            except BadStrategy as exc:
+                # A host or worker failure is not a lost race. Leave the last committed stage intact.
+                raise TurnPaused(str(exc), public_error="编程沙盒不可用") from exc
+
+
+def create_manager():
+    return MotoManager()

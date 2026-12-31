@@ -6,10 +6,15 @@ const radius = 8
 export const Y = 20,
   Z = 16
 export const grid = (p) => [Math.floor(p.x), Math.floor(p.z) - Z]
+// The playable area uses island coordinates. The terrain's storage includes
+// four extra rows on its north side because of the local origin offset.
+export const islandMargin = (x, z) => Math.min(x + 108, 107 - x, z + 120, 91 - z)
 export function surface(w, x, z) {
   const zz = z + Z
+  if (w.eco && islandMargin(x, z) < 0) return null
   if (x < -R + 4 || x > R - 5 || zz < -R + 4 || zz > R - 5) return null
   const gy = w.ground[(x + R) * W + zz + R]
+  if (w.eco && gy <= SEA) return SEA
   if (gy <= SEA || gy >= H - 2) return null
   if (w.get(x, gy, zz) || w.get(x, gy + 1, zz)) return null
   return gy

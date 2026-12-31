@@ -8,6 +8,7 @@
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/games/wilds/wilds.css">
+  <link rel="stylesheet" href="/games/wilds/chronicle.css">
 </head>
 <body>
   <main>
@@ -38,6 +39,7 @@
           <button id="usageBtn" hidden>AI 用量</button>
           <button id="matchesBtn">对局列表</button>
         </div>
+        <output id="climate" class="plate" hidden></output>
         <div id="tags"></div>
         <button id="trail" class="plate" hidden aria-label="查看足迹">
           <canvas id="mini" width="510" height="510"></canvas>
@@ -140,11 +142,20 @@
         <div id="dimensions"></div>
       </figure>
     </section>
+    <section id="book" hidden></section>
     <section id="matchesPanel" hidden>
+      <a class="originsLink" id="continuityLink" href="?experiment=live">百日原野 · 六人 Kimi <b>↗</b></a>
+      <a class="originsLink" href="?experiment=genesis">六种心声 · 六模型百日 <b>↗</b></a>
+      <a class="originsLink" href="?experiment=senses-kimi">初见原野 · WorkBuddy Kimi <b>↗</b></a>
+      <a class="originsLink" href="?experiment=senses">初见原野 · 六个本地模型 <b>↗</b></a>
+      <a class="originsLink" href="?experiment=agents">文明起源 · 独立智能体 <b>↗</b></a>
+      <a class="originsLink" href="?experiment=origins">文明起源 · 六人百日 <b>↗</b></a>
       <div id="matchList"></div>
       <details id="archiveBox">
-        <summary>内置早期实验档案</summary>
+        <summary>内置实验回放</summary>
         <div id="modes">
+          <button data-id="island">风雨海岛</button>
+          <button data-id="shore">晴转大雨</button>
           <button data-id="kimi">合建 · Kimi</button>
           <button data-id="team">合建 · 推理</button>
           <button data-id="joint">约好合建</button>
@@ -160,7 +171,7 @@
     </section>
     <section id="experiment" hidden>
       <div id="seatModels" class="seat-models"></div>
-      <label><span>初始条件</span><select id="condition"><option value="joint">约好合建</option><option value="free">自由生活</option></select></label>
+      <label><span>初始条件</span><select id="condition"><option value="island">风雨海岛</option><option value="joint">约好合建</option><option value="free">自由生活</option></select></label>
       <p id="rule"></p>
       <p id="requests">每轮 3 次模型请求，持续进行直到站长手动结束。</p>
       <button id="continue" hidden></button>

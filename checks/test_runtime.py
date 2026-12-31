@@ -67,8 +67,14 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
     def test_all_public_games_step_and_close(self):
         # No external providers or MLX needed. Use the offline StarOrbit exhibition.
         with (
-            patch.dict(os.environ, {"ORBIT_DB": ":memory:"}, clear=True),
+            patch.dict(os.environ, {"ORBIT_DB": ":memory:", "PATH": os.environ["PATH"]}, clear=True),
             patch.dict(catalog.MODELS, {}, clear=True),
+            # The Wilds runner chooses from loaded provider profiles even with an empty catalog.
+            # Keep this cross-game smoke test offline, including when real credentials are present.
+            patch("aiarena.models.connections.labels", return_value={}),
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.chat", return_value=('{"act":"wait"}', {})),
+            patch("aiarena.models.connections.call", side_effect=AssertionError("unexpected model request")),
         ):
             app = Application()
             self.addCleanup(app.close)
@@ -83,6 +89,11 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
                         self.assertIsInstance(manager, Timeline)
                     if REGISTRY[key].counterplay:
                         self.assertIsInstance(manager, Counterplay)
+                    if key == "moto":
+                        # Their opening exhibition is a finished replay. Step a fresh local match.
+                        demo = manager.match_info(manager.active_id())
+                        self.assertTrue(demo["config"]["demo"] and demo["result"])
+                        manager.create(4041, demo["config"]["models"])
             # Council has no offline player. Assign the same isolated model
             # fixture used by the room and browser tests before stepping it.
             from checks.mafia_fixtures import reply

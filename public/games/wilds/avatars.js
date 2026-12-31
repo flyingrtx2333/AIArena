@@ -5,9 +5,12 @@ const outfits = [
   [0xe36a30, 0xffd05f, 0x53332e, 0xffca92, 0x3a5260],
   [0x167f96, 0x73ead2, 0x232437, 0xdf996e, 0x253750],
   [0x9453ab, 0xffb7c3, 0x893f36, 0xffc89c, 0x433358],
+  [0x3e73c1, 0xb4e2ff, 0x54312b, 0xc78d67, 0x363955],
+  [0x589447, 0xcce784, 0x3f2923, 0xffceae, 0x384133],
+  [0xb53e58, 0xffaaa6, 0x2b222f, 0xf1b080, 0x374051],
 ]
 export function avatars(scene, material) {
-  const mesh = new T.InstancedMesh(new T.BoxGeometry(), material, 192)
+  const mesh = new T.InstancedMesh(new T.BoxGeometry(), material, outfits.length * 64)
   mesh.frustumCulled = false
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   scene.add(mesh)
@@ -68,13 +71,13 @@ export function avatars(scene, material) {
       cube(head, s * 0.135, -0.047, 0.26, 0.122, 0.092, 0.02, white)
       cube(head, s * 0.117, -0.042, 0.275, 0.064, 0.105, 0.017, 0x272233)
       cube(head, s * 0.136, -0.12, 0.259, 0.094, 0.034, 0.015, 0xef8768)
-      if (i === 2) cube(head, s * 0.244, -0.19, -0.21, 0.152, 0.36, 0.175, hair)
+      if (i % 3 === 2) cube(head, s * 0.244, -0.19, -0.21, 0.152, 0.36, 0.175, hair)
     }
     cube(head, 0, -0.168, 0.26, 0.085, 0.026, 0.02, 0xac5947)
-    if (i !== 2) {
+    if (i % 3 !== 2) {
       cube(head, 0, 0.288, 0, 0.617, 0.16, 0.6, coat)
       cube(head, 0, 0.24, i === 0 ? 0.081 : 0, 0.668, 0.073, i === 0 ? 0.78 : 0.64, trim)
-      if (i === 1) cube(head, 0, 0.4, 0, 0.14, 0.105, 0.14, trim)
+      if (i % 3 === 1) cube(head, 0, 0.4, 0, 0.14, 0.105, 0.14, trim)
     } else {
       cube(head, -0.27, 0.259, 0.15, 0.21, 0.15, 0.14, trim)
       cube(head, -0.27, 0.26, 0.226, 0.084, 0.08, 0.03, white)
@@ -113,9 +116,12 @@ export function avatars(scene, material) {
       const k = Math.min(1, dt * 17)
       body.rotation.y += Math.atan2(Math.sin(p.yaw - body.rotation.y), Math.cos(p.yaw - body.rotation.y)) * k
       const walk = p.moving ? Math.sin(p.walk * 2.65) : 0
+      const kick = p.job?.d.act === 'kick' ? p.swing : 0
       const figure = figures[i]
       const sit = (figure.sit =
-        (figure.sit || 0) + ((p.job?.d.act === 'rest' ? 1 : 0) - (figure.sit || 0)) * Math.min(1, dt * 7))
+        (figure.sit || 0) +
+        ((p.job?.d.act === 'rest' || (p.fresh && p.job?.d.act === 'wait') ? 1 : 0) - (figure.sit || 0)) *
+          Math.min(1, dt * 7))
       const think = (figure.think =
         (figure.think || 0) + ((p.thinking ? 1 : 0) - (figure.think || 0)) * Math.min(1, dt * 8))
       body.position.set(p.x, p.y + 0.05 * Math.abs(walk) - 0.52 * sit, p.z)
@@ -123,9 +129,9 @@ export function avatars(scene, material) {
       head.rotation.y = 0.15 * Math.sin(time * 1.4 + i)
       head.rotation.z = 0.08 * think * Math.sin(time * 2.4 + i)
       for (const { leg, arm, s } of limbs) {
-        leg.rotation.x += (-walk * s * 0.68 - 1.53 * sit - leg.rotation.x) * k
+        leg.rotation.x += (-walk * s * 0.68 - 1.53 * sit - (s === 1 ? 1.35 * kick : 0) - leg.rotation.x) * k
         arm.rotation.x +=
-          (walk * s * 0.55 - 0.72 * sit - 0.09 - (s === -1 ? 1.6 * p.swing : 0) - arm.rotation.x) * k
+          (walk * s * 0.55 - 0.72 * sit - 0.09 - (s === -1 ? 1.6 * p.swing - kick : 0) - arm.rotation.x) * k
         arm.rotation.z = s * (0.045 + 0.035 * Math.sin(time * 2 + i))
       }
       body.updateMatrixWorld(true)
@@ -148,11 +154,7 @@ export function avatars(scene, material) {
         for (let c = 0; c < 3; c++) {
           const ang = time * 1.9 + (c * Math.PI * 2) / 3 + i
           const bob = 0.08 * Math.sin(time * 5.2 - c * 1.05)
-          thinkNode.position.set(
-            p.x + Math.cos(ang) * 0.30,
-            baseY + 2.52 + bob,
-            p.z + Math.sin(ang) * 0.30,
-          )
+          thinkNode.position.set(p.x + Math.cos(ang) * 0.3, baseY + 2.52 + bob, p.z + Math.sin(ang) * 0.3)
           thinkNode.rotation.set(time * 1.8 + c, time * 2.2, c * 0.7)
           thinkNode.scale.setScalar(0.145 * think)
           thinkNode.updateMatrix()
@@ -164,28 +166,41 @@ export function avatars(scene, material) {
         for (let k = 0; k < 5; k++) thinkMesh.setMatrixAt(tn++, thinkNode.matrix)
       }
     })
+    mesh.count = n
+    thinkMesh.count = tn
     if (n) mesh.instanceMatrix.needsUpdate = true
     if (tn) thinkMesh.instanceMatrix.needsUpdate = true
   }
 }
 
-// Small walkable berry patches. Only update their instances on a harvest or a new day.
+// Walkable berry patches. Keep only the nearest shrubs in the instance buffer.
 export function orchards(scene, material) {
-  const mesh = new T.InstancedMesh(new T.BoxGeometry(), material, 96)
+  const mesh = new T.InstancedMesh(new T.BoxGeometry(), material, 48 * 48)
   mesh.frustumCulled = false
   scene.add(mesh)
   const transform = new T.Matrix4()
   let last = ''
-  return (life) => {
-    mesh.visible = !!life
-    if (!life) return
-    const state = life.orchards.map((o) => o.left).join()
+  return (life, island, eye) => {
+    mesh.visible = !!life || !!island
+    if (!mesh.visible) return
+    const bushes = island
+      ? island.patches
+          .filter((o) => Math.hypot(o.at[0] - eye.x, o.at[1] + 16 - eye.z) < 32)
+          .sort(
+            (a, b) =>
+              Math.hypot(a.at[0] - eye.x, a.at[1] + 16 - eye.z) -
+              Math.hypot(b.at[0] - eye.x, b.at[1] + 16 - eye.z),
+          )
+          .slice(0, 48)
+          .map((o) => ({ x: o.at[0], z: o.at[1], y: o.y, left: o.left }))
+      : life.orchards
+    const state = bushes.map((o) => [o.x, o.z, o.y, o.left].join()).join('/')
     if (state === last) return
     last = state
     mesh.count = 0
-    for (const o of life.orchards) {
+    for (const o of bushes) {
       function cube(x, y, z, dx, dy, dz, color) {
-        transform.makeScale(dx, dy, dz).setPosition(o.x + 0.5 + x, 20 + y, o.z + 16.5 + z)
+        transform.makeScale(dx, dy, dz).setPosition(o.x + 0.5 + x, (o.y ?? 20) + y, o.z + 16.5 + z)
         mesh.setMatrixAt(mesh.count, transform)
         mesh.setColorAt(mesh.count++, new T.Color(color))
       }
@@ -211,6 +226,7 @@ export function orchards(scene, material) {
         cube(x + 0.05, y + 0.1, z, 0.11, 0.04, 0.08, 0x97bc37)
       })
     }
-    mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   }
 }

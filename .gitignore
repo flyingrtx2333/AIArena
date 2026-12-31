@@ -47,6 +47,12 @@
 !/games/tetris/*.py
 !/games/bubble/
 !/games/bubble/*.py
+!/games/moto/
+!/games/moto/*.py
+!/games/moto/rider.js
+!/games/moto/exhibition.json.gz
+!/checks/moto-browser.mjs
+!/docs/moto.md
 !/games/junqi/
 !/games/junqi/*.py
 !/games/tycoon/
@@ -56,6 +62,12 @@
 !/games/wilds/
 !/games/wilds/*.py
 !/games/wilds/sim.mjs
+!/games/wilds/origins.mjs
+!/games/wilds/observations.mjs
+!/games/newworld/
+!/games/newworld/*.py
+!/games/life/
+!/games/life/*.py
 !/checks/wilds.cjs
 !/docs/wilds.md
 !/games/tank/

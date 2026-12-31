@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from html import escape, unescape
 from urllib.parse import parse_qs
 from weakref import ref
@@ -138,7 +139,7 @@ def _copy(route, english, match, page=1):
         label = f"{title} #{match['id']}"
         detail = (", " if english else "、").join(dict.fromkeys(players))
         turns = match["turns"]
-        unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move")}.get(
+        unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move"), "moto": ("站", "stage")}.get(
             game["id"], ("回合", "turn")
         )
         if english:
@@ -335,7 +336,12 @@ def guest_home(shared, recent, board):
             score[key] = {game: n for game, n in row[key].items() if n}
         scores.append(score)
     data.update(guest=True, recent=recent, leaderboard=scores)
-    return recent[:5], data["films"], _json(data)
+    data["cups"] = shared.get("cups", [])
+    return _home_rows(recent, data["cups"]), data["films"], _json(data)
+
+
+def _home_rows(recent, cups):
+    return sorted([*cups[:5], *recent[:5]], key=lambda row: row["created"], reverse=True)[:5]
 
 
 def _switch(lang, route):
@@ -574,7 +580,7 @@ def _replay_reads(game, match, params, spectator):
 
 
 def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False, spectator=True,
-           films=None, guest=None, discussion=None, home=None, public_history=True):
+           films=None, guest=None, discussion=None, home=None, cups=(), public_history=True):
     """Localize trusted static templates before adding any match-derived text."""
     english = lang == "en"
     shell_route = "/watch" if route.startswith("/watch/") else route
@@ -754,8 +760,11 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             )[:5]
             films = gallery.lobby_films()
             preview = _lobby_preview(films, spectator)
-            if rows:
+            if rows or cups:
                 preview["recent"] = rows
+            if cups:
+                preview["cups"] = cups
+                rows = _home_rows(rows, cups)
             payload = _json(preview)
         covers = "".join(
             f'<link rel="preload" as="image" fetchpriority="low" href="{escape(film.get("thumbnail") or film["cover"])}">'
@@ -774,6 +783,19 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         if rows:
             links = []
             for row in rows:
+                if row.get("cup"):
+                    href = f'{LANGUAGES[lang]}/games/tank?cup={row["id"]}'
+                    label = "Tank Cup" if english else "坦克锦标赛"
+                    stamp = datetime.fromtimestamp(row["created"], UTC)
+                    links.append(
+                        f'<a class="match cup" href="{href}">'
+                        f'<span class="game">{label}<small>#{row["id"]}</small></span>'
+                        f'<span class="pair">{history.cup_summary(row, english)}</span>'
+                        f'<span class="turns">{history.cup_progress(row, english)}</span>'
+                        f'<time datetime="{stamp.isoformat()}">{stamp:%m/%d}</time>'
+                        f'<span class="watch">{history.STATES[row["status"]][english]} ↗</span></a>'
+                    )
+                    continue
                 href = LANGUAGES[lang] + game_path(row["game"], row["id"])
                 title = GAMES[row["game"]]["title"]
                 local = "Local AI" if english else "本地引擎"

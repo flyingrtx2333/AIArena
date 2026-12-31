@@ -54,6 +54,12 @@ class GuestLobby:
         return encode_json(data).encode()
 
 
+def recent_cups(request, limit=12):
+    # Native clients consume recent as ordinary replays only.
+    tank = request.app.public_archives.get("tank")
+    return tank.cups()[:limit] if tank else []
+
+
 def lobby_shared(request, role, live):
     if role != "owner":
         live = player_games(live)
@@ -61,6 +67,7 @@ def lobby_shared(request, role, live):
         live = dict(live, strike={"coach": True})
     return dict(
         films=gallery.lobby_films(),
+        cups=recent_cups(request) if "tank" in live else [],
         can_login=request.server.access.audience(request) == "login",
         roomGames=list(rooms.GAMES if role == "owner" else player_games(rooms.GAMES)),
         mailReady=bool(request.server.players.mail.config),

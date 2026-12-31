@@ -152,6 +152,7 @@ def render(request, role, page, url):
             request.app.page_matches,
             delivery=request.server.bundles,
             home=home,
+            cups=lobby.recent_cups(request, 5) if page[1] == "/" and home is None else (),
             active=request.app.active_cast,
             save_data=request.headers.get("Save-Data") == "on",
             spectator=role != "owner",
@@ -195,13 +196,15 @@ def serve(request, role, page, url, name):
         if role != "owner" and path.is_relative_to(root / "games"):
             game = path.relative_to(root / "games").parts[0]
             if game not in PLAYER_GAMES and (
-                path.suffix == ".html" or (game in REGISTRY and REGISTRY[game].local and path.suffix == ".js")
+                path.suffix == ".html" or (game in REGISTRY and REGISTRY[game].local and path.suffix in {".js", ".rig"})
             ):
                 return _coming_soon(request, page)
     if page:
         if page[1] == "/history":
             return history(request, role, page, url)
         return render(request, role, page, url)
+    if path.suffix == ".rig":
+        return request.send(path.read_bytes(), mime="application/octet-stream", cache="private, max-age=3600")
     if path.suffix == ".mp4":
         return gallery.stream_movie(request, url.path, asset=path)
     mime = mimetypes.guess_type(name)[0] or "application/octet-stream"

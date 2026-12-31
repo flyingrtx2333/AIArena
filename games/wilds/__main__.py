@@ -5,7 +5,7 @@ import json
 from functools import partial
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from aiarena.lobby import pages
 from aiarena.models import connections, debug_usage
@@ -31,6 +31,8 @@ FILES.update(
     }
 )
 MIME = {
+    ".vert": "text/plain",
+    ".frag": "text/plain",
     ".css": "text/css",
     ".js": "text/javascript",
     ".json": "application/json",
@@ -77,6 +79,18 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/hub/summary":
             return self.send({"models": connections.labels() if self.server.ledger else {}})
+        if path == "/api/games/wilds/continuity":
+            from games.wilds import stream
+
+            try:
+                after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
+                return self.send(
+                    stream.read(after)
+                    if self.server.broadcast
+                    else {"status": "waiting", "turns": [], "total": 0}
+                )
+            except (ValueError, OverflowError):
+                return self.send({}, 400)
         if path == "/api/games/wilds/status":
             return self.send(
                 {
@@ -153,6 +167,9 @@ def main():
     parser.add_argument(
         "--usage-db", help="Enable model tests against the main site's existing usage database"
     )
+    parser.add_argument(
+        "--broadcast", action="store_true", help="Follow settled main-site turns on loopback"
+    )
     args = parser.parse_args()
     if args.usage_db:
         with debug_usage.ledger(args.usage_db):
@@ -160,6 +177,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.address = "127.0.0.1:" + str(server.server_port)
         server.ledger = args.usage_db
+        server.broadcast = args.broadcast
         print("http://" + server.address + "/games/wilds", flush=True)
         server.serve_forever()
 

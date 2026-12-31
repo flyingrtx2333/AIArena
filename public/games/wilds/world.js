@@ -50,6 +50,18 @@ export const names = [
 ]
 export const foliage = (id) => id === B.green || (id >= B.pine && id <= B.gold)
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+// The same light direction drives the renderer and bodily observations.
+export function skyLight(hour) {
+  const phase = ((hour - 6) * Math.PI) / 12
+  const sunHeight = Math.sin(phase)
+  const day = clamp(0.68 + sunHeight * 2.37, 0, 1)
+  const direction = [
+    -0.33 * Math.cos(phase) - 0.236,
+    Math.max(0.092, Math.abs(sunHeight) * (0.69 + 0.43 * day)),
+    -0.98 + 0.71 * sunHeight,
+  ]
+  return { sunHeight, day, direction }
+}
 export const mix = (a, b, k) => a + (b - a) * k
 export const smooth = (t) => ((t = clamp(t, 0, 1)), t * t * (3 - 2 * t))
 export function hash(x, z, salt = 0) {
@@ -107,7 +119,7 @@ export const inside = (x, y, z) => x >= -R && z >= -R && x < R && z < R && y >= 
 export const index = (x, y, z) => ((x + R) * W + z + R) * H + y
 export const chunk = (x) => Math.floor(x / CHUNK)
 export class World {
-  constructor(seed, edits = []) {
+  constructor(seed, edits = [], natural = false) {
     this.seed = seed
     this.cells = new Uint8Array(W * W * H)
     this.tops = new Uint8Array(W * W)
@@ -115,7 +127,7 @@ export class World {
     this.changes = new Map()
     this.lamps = new Set()
     this.dirty = new Set()
-    this.generate()
+    this.generate(natural)
     for (const [i, b] of edits) {
       if (
         Number.isInteger(i) &&
@@ -159,13 +171,16 @@ export class World {
     if (b === B.lamp) this.lamps.add(i)
     else this.lamps.delete(i)
     this.scan(Math.floor(i / H))
+    this.markDirty(x, z)
+    return true
+  }
+  markDirty(x, z) {
     // AO also samples diagonals on the neighboring chunk.
     for (let a = chunk(x - 1); a <= chunk(x + 1); a++)
       for (let c = chunk(z - 1); c <= chunk(z + 1); c++)
         if (inside(a * CHUNK, 0, c * CHUNK)) this.dirty.add(a + ',' + c)
-    return true
   }
-  generate() {
+  generate(natural) {
     const seed = this.seed
     const put = (x, y, z, b) => {
       if (inside(x, y, z)) this.cells[index(x, y, z)] = b
@@ -242,6 +257,7 @@ export class World {
         const t = hash(x, z, seed + 9)
         tree(x, z, this.base(x, z) > 21 || t < 0.54 ? B.pine : t < 0.7 ? B.green : t < 0.86 ? B.gold : B.pink)
       }
+    if (natural) return
     tree(6, 8, B.pink)
     tree(-8, 10, B.pine)
     tree(-10, 13, B.pine)
