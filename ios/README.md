@@ -77,6 +77,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、反弹点及音频解码和停止。[游戏界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐沿用项目媒体。
 
+## TestFlight 1.0 (34)
+
+2026-12-31 从提交 `2102b1f` 构建。四国军棋由服务端军长 1.0 走棋，所选角色负责聊天。更新选座、试玩、行棋状态和回放战况，安装包不含军长权重。
+
+15 项军棋单元测试和 1 项模拟器回放测试通过。交付编号 `dc1e128e-d195-40c4-afc9-03f1107eeea9`。Apple 返回 `BUILD-STATUS: VALID`，本地签名包与交付文件匹配（`ARTIFACT_MATCH`）。内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`，简体中文、繁体中文和英文测试说明已回读。回执见 `build/TestFlight-1.0-34/`。未在真机安装验收，未提交正式审核。
+
 ## TestFlight 1.0 (33)
 
 2026-12-31 从提交 `9fc934a` 构建。优化台湾繁体和英文注册流程、房间授权、免费积分提示、狼人杀视角续播与军棋试玩退出确认。11 部集锦支持省流画质、原画切换和英文字幕。第 51 局狼人杀有英文对白，其他对局的自由文本在支持的系统上提供翻译入口。
