@@ -388,6 +388,7 @@ def visible(s, c, e):
         "extra",
         "end",
         "broadcast",
+        "politics",
         "council",
         "crisis",
         "wonder",
@@ -531,6 +532,12 @@ def resolve(snapshot, orders, offers=None, messages=None):
         from .epochs import succession
         succession(s)
     observe(s)
+    if s.get("ruleset", 1) >= 37 and "age" in s:
+        from . import covert, intrigue, politics
+
+        intrigue.resolve(s)
+        covert.resolve(s)
+        politics.resolve(s)
     finish(s)
     if s.get("ruleset", 1) >= 18 and not s["result"]:
         incidents.spawn(s)

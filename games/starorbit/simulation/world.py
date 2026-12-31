@@ -6,7 +6,7 @@ from games.starorbit.simulation.founding import prepare, roster
 from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
-RULESET = 35
+RULESET = 37
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -120,6 +120,10 @@ def start(seed, config=None):
         if s["ruleset"]>=30:
             from .epochs import configure
             configure(s,config,width,shape)
+        if s["ruleset"] >= 37:
+            from . import politics
+
+            politics.initialize(s)
     observe(s)
     return s
 

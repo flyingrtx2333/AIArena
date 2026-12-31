@@ -38,6 +38,10 @@ def objective(s, c, default, seq):
     for goods in s["age"].get("ratified", []):
         if c in goods:
             safe.update(set(goods) - {c})
+    if s["ruleset"] >= 37:
+        from games.starorbit.simulation import covert, intrigue
+
+        safe.update(intrigue.protected(s, c, seq))
     wars = {k.replace(c, "") for k in s["wars"] if c in k} - safe
 
     def threat(i):
@@ -69,6 +73,8 @@ def objective(s, c, default, seq):
             return a["relieve"]
     if s["ruleset"] >= 34 and (point := joint.rendezvous(s, c)) is not None:
         a["relieve"] = point
+        return point
+    if s["ruleset"] >= 37 and (point := covert.objective(s, c, safe)) is not None:
         return point
     if a["policy"] == "固守":
         return (

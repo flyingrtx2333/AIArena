@@ -4,10 +4,12 @@ Only the strategic review uses inference. A meeting signs policy and diplomatic
 orders, never a transcript of hidden reasoning. No seat can read today's replies.
 """
 
+import re
 from collections import Counter
 from copy import deepcopy
-import re
 
+from games.starorbit.ai import admiralty, directives, envoys, fronts
+from games.starorbit.ai.strategy import route
 from games.starorbit.simulation import (
     campaign,
     civilization,
@@ -30,8 +32,6 @@ from games.starorbit.simulation.world import (
     pact,
     pair,
 )
-from games.starorbit.ai import directives, admiralty, envoys, fronts
-from games.starorbit.ai.strategy import route
 
 WEAPONS = ("光束", "动能", "鱼雷")
 PLATING = ("装甲", "力场")
@@ -216,15 +216,15 @@ def observe(s, c):
         for d, o in s["age"]["treaties"].items()
         if o["to"] == c and o["until"] > s["turn"] and (enemies is None or d in enemies)
     ]
-    view = dict(
-        land=land,
-        fleets=len(fleet(s, c)),
-        stores=n["bank"] + [e["food"], e["alloy"], e["rare"]],
-        contacts=peers,
-        observed={k: v for k, v in weapons.items() if k != "标准"},
-        targets=[label for _, _, label in sorted(intel)[:12]],
-        offers=offers,
-    )
+    view = {
+        "land": land,
+        "fleets": len(fleet(s, c)),
+        "stores": n["bank"] + [e["food"], e["alloy"], e["rare"]],
+        "contacts": peers,
+        "observed": {k: v for k, v in weapons.items() if k != "标准"},
+        "targets": [label for _, _, label in sorted(intel)[:12]],
+        "offers": offers,
+    }
     if enemies is not None:
         actions = {d: envoys.options(s, c, d) for d in known_peers}
         view["actions"] = actions
@@ -232,17 +232,22 @@ def observe(s, c):
     return view
 
 
-def brief(s, c, reason):
+def brief(s, c, reason, *, recipients=None):
     n = s["nations"][c]
     a, r = n["agent"], n["research"]
     view = observe(s, c)
+    if recipients is not None and s["ruleset"] >= 36:
+        # The empty string means the seat was shown no addressee. An absent
+        # key means a resumed decision for which no prompt was built today.
+        topic = view["conversation"]
+        recipients[c] = topic[0] if topic else ""
     civil = n["civil"]
     modern = s["ruleset"] >= 24
     if s["ruleset"] >= 25:
         return directives.brief(s, c, reason, view)
     fields = [
-        f"【星海内阁】独立执政{c}{n.get('nick', '')}，{s['turn'] + 1}/120日·{reason}。"
-        "统一或96日起六基础科技+连通银心及2晶脉守3日胜。到期比文明分，联邦均分同胜。",
+        (f"【星海内阁】独立执政{c}{n.get('nick', '')}，{s['turn'] + 1}/120日·{reason}。"
+        "统一或96日起六基础科技+连通银心及2晶脉守3日胜。到期比文明分，联邦均分同胜。"),
         f"国风{n['doctrine']}。{civil['kind']}·{civil['ideal']}，{civil['trait']}。",
         f"己星{view['land']}，舰{view['fleets']}，矿能晶粮合金稀有{view['stores']}。派系{n['factions']}。",
         "本国观测(号/属/舰) " + " ".join(view["targets"]),
@@ -376,7 +381,7 @@ def _send(s, c, d, body, events):
     if not body or body in ("沉默", "无", "正文", "给对方的条件或理由"):
         return False
     name = s["nations"][d].get("nick") or d
-    words = re.sub(r"老?(?:kimi|基米|奇米)", name, body, flags=re.I)
+    words = re.sub(r"老?(?:kimi|基米|奇米)", name, body, flags=re.IGNORECASE)
     if s["ruleset"] >= 25:
         # Replace stand-alone seat references without changing words or hidden names.
         names = {
@@ -446,13 +451,61 @@ def repair_brief(prompt, feedback):
     return "\n".join(lines)
 
 
-def apply(s, c, text, cause, events):
+def _letter_recipient(before, c, body, peers, recipient, orders, agent):
+    """Only a bare JSON sentence may inherit the addressee from its own brief."""
+    if len(body) > envoys.MAX_CHARS or not re.fullmatch(
+        r"[\u3400-\u9fff][\u3400-\u9fff，。！？；、,.!?…]+", body
+    ):
+        return None
+    if body.startswith((
+        "致", "给", "发给", "转发", "收件", "全体", "全部", "所有", "公开",
+        "广播", "群发", "诸国", "各国", "私信", "回信", "回复", "答复", "外交",
+    )):
+        return None
+    if any(
+        (name := before["nations"][d].get("nick")) and name in body
+        for d in [c, *peers]
+    ):
+        return None
+    if recipient is None:
+        topic = envoys.focus(before, c)
+        recipient = topic[0] if topic else ""
+    if recipient not in peers:
+        return None
+    # A simultaneous initiative or vote for a different country makes an
+    # unaddressed note ambiguous. Never use an order to select the recipient.
+    directed = False
+    for op, key in (("外交", "mandate"), ("答复", "reply")):
+        if any(row[0] == op for row in orders):
+            action = agent.get(key)
+            if not action or action[1] != recipient:
+                return None
+            directed = True
+    # A suggested opening or a new conversation alone is insufficient.
+    if directed or envoys.pending(agent, recipient) is not None:
+        return recipient
+    if envoys.new_request(before, c, recipient):
+        return recipient
+    return None
+
+
+def apply(s, c, text, cause, events, *, before=None, recipient=None):
     n = s["nations"][c]
     a = n["agent"]
     orders, structured = _orders(text, s["ruleset"])
     choice = _decision(orders, structured)
     if not choice:
         raise ValueError(f"{c} 国策格式无效")
+    if structured and s["ruleset"] >= 37:
+        from games.starorbit.simulation import intrigue
+
+        scheme = next((row[1] for row in orders if row[0] == "谋"), "")
+        if scheme:
+            morning = before or s
+            if recipient is None:
+                topic = envoys.focus(morning, c)
+                recipient = topic[0] if topic else ""
+            intrigue.order(morning, s, c, recipient, scheme)
     policy, school, *args = choice
     if s["ruleset"] >= 29 and school != "沿用":
         if school in technology.PROJECTS:
@@ -493,6 +546,7 @@ def apply(s, c, text, cause, events):
     discussion = envoys.focus(s, c) if 33 <= s["ruleset"] < 35 else None
     a["goal"] = policy + " · " + school
     sent = False
+    bare = ""
     modern = s["ruleset"] >= 24
     attached = ""
     if modern:
@@ -568,6 +622,8 @@ def apply(s, c, text, cause, events):
                 a["mandate"] = values[:2]
             elif len(values) == 3 and values[2] in peers:
                 a["mandate"] = values
+        elif op == "信" and len(values) == 1 and structured and s["ruleset"] >= 36:
+            bare = values[0]
         elif op == "信" and len(values) > 1 and not sent:
             dest = (
                 directives.country(s, values[0], peers)
@@ -584,6 +640,10 @@ def apply(s, c, text, cause, events):
             else:a["strategy"].pop("target",None)
     if attached and not sent:
         _send(s, c, a["mandate"][1], attached, events)
+    elif bare and not sent:
+        dest = _letter_recipient(before or s, c, bare, peers, recipient, orders, a)
+        if dest:
+            _send(s, c, dest, bare, events)
     if unread:
         envoys.read(a, unread)
     if s["ruleset"] >= 35 and a["mandate"] and a["mandate"][0] == "盟":
@@ -599,14 +659,14 @@ def apply(s, c, text, cause, events):
     a["diary"] = (
         a["diary"]
         + [
-            dict(
-                day=s["turn"] + 1,
-                reason=cause,
-                policy=policy,
-                goal=a["goal"],
-                target=a["target"],
-                school=school,
-            )
+            {
+                "day": s["turn"] + 1,
+                "reason": cause,
+                "policy": policy,
+                "goal": a["goal"],
+                "target": a["target"],
+                "school": school,
+            }
         ]
     )[-8:]
     emit({"events": events}, "policy", f"{c} · {policy} · {a['goal']}", c, private=c)
@@ -616,6 +676,7 @@ def choose_target(s, c):
     n, day = s["nations"][c], s["turn"]
     a = n["agent"]
     targets = []
+    attitudes = {}
     for i in owned(s, c):
         for j in s["stars"][i]["links"]:
             k = n["known"].get(str(j))
@@ -636,6 +697,12 @@ def choose_target(s, c):
                 if a.get("proxy", {}).get("enemy") == d:
                     score += 22
                 score -= a["relations"].get(d, {}).get("trust", 0) // 10
+                if s["ruleset"] >= 37:
+                    from games.starorbit.simulation import covert, politics
+
+                    if d not in attitudes:
+                        attitudes[d] = politics.bias(s,c,d) + covert.deterrent(s,c,d)
+                    score -= attitudes[d]
             targets.append((score, j))
     if a["target"] is not None:
         dest = a["target"]
@@ -668,6 +735,11 @@ def execute(s, c, seq):
         crystal -= reserved["晶"]
     land = owned(s, c)
     target = choose_target(s, c)
+    promises = set()
+    if s["ruleset"] >= 37:
+        from games.starorbit.simulation import intrigue
+
+        promises = intrigue.protected(s, c, seq)
     if s["ruleset"] >= 32:
         target = fronts.objective(s, c, target, seq)
     a["operation"] = target
@@ -856,6 +928,7 @@ def execute(s, c, seq):
             and other != c
             and (
                 pact(s, c, other) == "互"
+                or other in promises
                 or f"互 {other}" in seq
                 or f"和 {other}" in seq
                 or (
@@ -963,13 +1036,14 @@ def review(before, s, c):
         )[-8:]
 
 
-def prepare(before, replies, reasons):
+def prepare(before, replies, reasons, *, recipients=None):
     s = deepcopy(before)
     s["events"] = []
     orders = {c: [] for c in s["nations"] if active(s, c)}
     for c in sorted(replies):
         text = replies[c]
-        apply(s, c, text, reasons[c], s["events"])
+        recipient = recipients.get(c) if recipients is not None else None
+        apply(s, c, text, reasons[c], s["events"], before=before, recipient=recipient)
         n = s["nations"][c]
         n["agent"]["baseline"] = [
             len(owned(s, c)),
@@ -977,6 +1051,10 @@ def prepare(before, replies, reasons):
             n["research"]["count"],
         ]
     galaxy_age.diplomacy(s, orders)
+    if s["ruleset"] >= 37:
+        from games.starorbit.simulation import intrigue
+
+        intrigue.prepare(s, orders)
     if s["ruleset"] >= 34:
         joint.plan(s)
     events, s["events"] = s["events"], []
@@ -985,9 +1063,9 @@ def prepare(before, replies, reasons):
     return s, orders, events
 
 
-def settle(before, replies, reasons, models):
+def settle(before, replies, reasons, models, *, recipients=None):
     s, orders, events = prepare(
-        before, {c: r["text"] for c, r in replies.items()}, reasons
+        before, {c: r["text"] for c, r in replies.items()}, reasons, recipients=recipients
     )
     result = resolve(s, orders, messages=events)
     trace = {}
@@ -1015,14 +1093,14 @@ def govern(s, config, ai, progress, saved):
     models = config["models"]
     reasons = {c: reason for c in models if active(s, c) and (reason := cause(s, c))}
     replies = {c: r for c, r in saved.items() if c in reasons}
-    requests, specs = {}, {}
+    requests, specs, recipients = {}, {}, {}
     remaining = getattr(ai, "remaining", None)
     # In a contested budget, wake the longest waiting sovereign first.
     for c in sorted(reasons, key=lambda k: s["nations"][k]["agent"]["last"]):
         reason = reasons[c]
         if c in replies:
             continue
-        prompt = brief(s, c, reason)
+        prompt = brief(s, c, reason, recipients=recipients)
         if remaining is not None and models[c] != "local":
             need = ai.reservation(prompt, ai.request_budget(models[c], prompt))
             if remaining < need + 2400 and s["turn"]:
@@ -1031,10 +1109,10 @@ def govern(s, config, ai, progress, saved):
                 continue  # A signed standing policy remains in force. No simulated AI reply.
             remaining -= need
         requests[c] = prompt
-        specs[c] = dict(sovereign=True, parties=[])
+        specs[c] = {"sovereign": True, "parties": []}
     if requests:
         replies.update(ai.batch(requests, models, config["limit"], specs))
-    return settle(s, replies, reasons, models)
+    return settle(s, replies, reasons, models, recipients=recipients)
 
 
 def simulate(s):
@@ -1059,5 +1137,5 @@ def simulate(s):
                 text += " 共享侦察，共守银心。"
         elif s["ruleset"] >= 24 and s["age"]["crisis"] and policy == "救灾" and peers:
             text += f"\n信 {peers[0]} 我方已承诺救灾，请共同承担余款。"
-        replies[c] = dict(text=text)
+        replies[c] = {"text": text}
     return settle(s, replies, reasons, models)

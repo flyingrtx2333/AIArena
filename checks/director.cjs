@@ -343,5 +343,37 @@ test('diplomatic battle links require visible aid and both fleets inside the tou
   assert.equal(letterText('守约，复=允赤霄', '赤霄'), '守约')
   assert.equal(letterText('守约，交战在即', '云海'), '守约，交战在即')
   assert.equal(letterText('互补，交割如期'), '互补，交割如期')
+  assert.equal(letterText('结盟吧，谋=佯和'), '结盟吧')
+  assert.equal(letterText('希望共享商路，谋求互利'), '希望共享商路，谋求互利')
   assert.equal(note.body, '请支援，交')
+})
+
+test('cabinet secrets are scoped to the viewer, government and replay day', async () => {
+  const text = readFileSync(join(__dirname, '../public/games/starorbit/conversations.js')).toString('base64')
+  const { politicalRecord } = await import('data:text/javascript;base64,' + text)
+  const memory = [1, 3, 5, 7].map(day => ({day, peer:'B', text:'援助'}))
+  const cabinet = {trait:'守信', goal:'守护盟友', memory}
+  const s = {ruleset:37, turn:6, nations:{A:{governmentSince:3, agent:{politics:cabinet}}}}
+  assert.equal(politicalRecord(s, 'A', 'B'), null)
+  assert.equal(politicalRecord({...s, ruleset:36}, 'A'), null)
+  assert.deepEqual(politicalRecord(s, 'A', 'A'), {...cabinet, memory:[memory[2],memory[1]]})
+  assert.deepEqual(politicalRecord(s, 'A'), politicalRecord(s, 'A', 'A'))
+  assert.deepEqual(memory.map(x => x.day), [1,3,5,7])
+})
+
+test('a recipient sees only intelligence, not the scheme or an unrelated plot', async () => {
+  const text = readFileSync(join(__dirname, '../public/games/starorbit/conversations.js')).toString('base64')
+  const { conversations, politicalLabel } = await import('data:text/javascript;base64,' + text)
+  const mail = {turn:1, kind:'mail', c:'A', to:'B', private:'AB', body:'停战可否'}
+  const scheme = {turn:2, kind:'politics', c:'B', other:'A', tag:'smear', private:'B'}
+  const report = {...scheme, tag:'intel', private:'A'}
+  const events = [{...scheme, c:'D', private:'D', tag:'plot'}, scheme, report, mail]
+  for (const [viewer, event, label] of [['A',report,'待核情报'],['B',scheme,'离间']]) {
+    const [thread] = conversations(events, viewer)
+    assert.deepEqual(thread.messages, [mail,event])
+    assert.equal(politicalLabel(event), label)
+  }
+  assert.deepEqual(conversations(events, 'C'), [])
+  assert.equal(politicalLabel({kind:'pact', relation:'退出'}), '')
+  assert.equal(politicalLabel({kind:'pact', relation:'毁约'}), '毁约')
 })

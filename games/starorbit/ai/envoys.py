@@ -15,6 +15,8 @@ from games.starorbit.simulation.world import (
 
 MEMORY_DAYS = 24
 MAX_CHARS = 36
+INTRODUCTION = "商议互不侵犯"
+SOCIAL = ("寒暄试探", "叙旧", "致谢", "慰问", "庆贺", "边境喊话", "追问旧怨")
 
 # Only a structured order can quote a quantity. Keep the rest of a letter intact.
 _NUMBER = r"[\d零一二三四五六七八九十百千万两半]+"
@@ -136,6 +138,8 @@ def options(s, c, d):
             choices.append("和")
         elif treaty:
             choices.append("解")
+            if s["ruleset"] >= 37:
+                choices.append("战")
         else:
             choices.extend(("互", "战"))
         if treaty not in ("盟", "通") and key not in s["wars"]:
@@ -199,11 +203,63 @@ def inbox(s, c, peers):
             and not _CHANGE.search(body)
         ):
             continue
-        choices.append((urgent, bool(offer), -since, d))
-    return max(choices)[-1] if choices else None
+        # Several offers can arrive before the same council. A reminder
+        # should not push an older, expiring agreement out of the inbox.
+        deadline = -offer[1] if offer and s["ruleset"] >= 36 else 0
+        choices.append((urgent, bool(offer), deadline, -since, d))
+    if not choices:
+        return None
+    urgent, _, deadline, _, sender = max(choices)
+    if s["ruleset"] >= 36 and not urgent and deadline != -(s["turn"] + 1):
+        # Leave ordinary mail unread if an offer without a letter expires
+        # on the next turn. agenda() can then put the final vote first.
+        for d, bid in s["age"]["treaties"].items():
+            if (
+                d in peers
+                and bid["to"] == c
+                and bid["until"] == s["turn"] + 1
+                and offer_key(s, c, d) != a["relations"].get(d, {}).get("answered")
+            ):
+                return None
+    return sender
 
 
-def agenda(s, c, d, *, common=None, actions=None):
+def _importing(s, c):
+    """The refinery can only process one matching shipment per day."""
+    need = s["nations"][c]["industry"]["need"]
+    for key, deal in s.get("contracts", {}).items():
+        if c in key:
+            supplier = key.replace(c, "")
+            if (
+                deal["goods"][supplier].startswith(need)
+                and s["nations"][supplier]["industry"]["supply"] == need
+            ):
+                return True
+    return False
+
+
+def _trade_agenda(s, c, d, actions, rel):
+    if "长贸" not in actions and "贸" not in actions:
+        return None
+    own, other = s["nations"][c], s["nations"][d]["industry"]
+    need = own["industry"]["need"]
+    renew = rel.get("renewUntil", 0) > s["turn"]
+    if other["supply"] != need and not renew:
+        return None
+    mutual = other["supply"] == need and other["need"] == own["industry"]["supply"]
+    shortage = own["bank"][RES.index(need)] < 2 * industries.LOT[need]
+    at_war = pair(c, d) in s["wars"]
+    if at_war and not (renew or mutual or shortage):
+        return None
+    # Worth more than a routine border negotiation. An exhausted front,
+    # an urgent letter, a pending vote or a joint defence can still take priority.
+    score = 88 if renew else 85 if shortage else 82 if mutual else 60
+    topic = "续签" if renew else "互供" if mutual else "进口加工"
+    op = "长贸" if "长贸" in actions else "贸"
+    return score, f"{topic}{'兼停战' if at_war else ''}(交={op}{d})"
+
+
+def agenda(s, c, d, *, common=None, actions=None, importing=None):
     """Rank actionable discussions using only this seat's intelligence and public wars."""
     n = s["nations"][c]
     a, age, day = n["agent"], s["age"], s["turn"]
@@ -220,6 +276,8 @@ def agenda(s, c, d, *, common=None, actions=None):
             if s["ruleset"] >= 35
             else f"答复{incoming['op']}并说明条件"
         )
+        if s["ruleset"] >= 36:
+            return 150 + max(0, 12 - (incoming["until"] - day)), topic
         return 150 + int(pending(a, d) is not None), topic
     modern = s["ruleset"] >= 34
     if s["ruleset"] >= 35 and actions is None:
@@ -251,13 +309,25 @@ def agenda(s, c, d, *, common=None, actions=None):
         return 0, ""
     if age["treaties"].get(c, {}).get("to") == d:
         return 0, ""
+    trade = None
+    if s["ruleset"] >= 36:
+        if importing is None:
+            importing = _importing(s, c)
+        if not importing:
+            trade = _trade_agenda(s, c, d, actions, rel)
     if key in s["wars"]:
         if actions is not None and "和" not in actions:
             return 0, ""
         front = age.get("fronts", {}).get(key, {})
         fatigue = front.get("fatigue", {}).get(c, 0)
+        if trade and fatigue < 16:
+            return trade
         if fatigue >= 8 or day - front.get("since", day) >= 12:
+            if s["ruleset"] >= 36:
+                return 92 if fatigue >= 16 else 78, f"停战(交=和{d})"
             return 92 if fatigue >= 16 else 78, f"谈撤军停战(交=和{d})"
+        if s["ruleset"] >= 36:
+            return 0, ""
         return 30, "交涉边界或提出撤军条件"
     if not modern and (common := statecraft.common_enemies(s, c, d)):
         foe = common[0]
@@ -271,6 +341,14 @@ def agenda(s, c, d, *, common=None, actions=None):
     if age["crisis"]:
         return 65, "商量救灾分摊"
     if key in s.get("contracts", {}):
+        return 0, ""
+    if s["ruleset"] >= 36:
+        if trade:
+            return trade
+        # A first exchange needs a concrete topic. Do not require pleasantries
+        # every time another unknown border becomes visible.
+        if not sent and not rel.get("talked") and not pact(s, c, d) and "互" in actions:
+            return 20, INTRODUCTION
         return 0, ""
     if (
         "长贸" in actions
@@ -299,11 +377,18 @@ def focus(s, c, *, enemies=None, actions=None):
         return None
     if s["ruleset"] >= 35 and (sender := inbox(s, c, peers)):
         return sender, "回应来信"
+    if s["ruleset"] >= 37:
+        from games.starorbit.simulation import intrigue, politics
+
+        pending_talk = intrigue.partner(s,c)
+        if pending_talk and pending_talk[0] in peers:
+            return pending_talk
     # Break ties by least recent correspondence, not the lowest seat every time.
     a = s["nations"][c]["agent"]
     letters = a.get("letters", {})
     choices = []
     awaiting_vote = False
+    importing = _importing(s, c) if s["ruleset"] >= 36 else None
     for d in peers:
         if (
             s["ruleset"] >= 35
@@ -318,7 +403,18 @@ def focus(s, c, *, enemies=None, actions=None):
             d,
             common=enemies[d] if enemies is not None else None,
             actions=actions[d] if actions is not None else None,
+            importing=importing,
         )
+        if s["ruleset"] >= 37 and score < 105:
+            opinion = politics.bias(s,c,d)
+            if score:
+                score += opinion
+            # Small talk can compete with a routine opening. It cannot
+            # displace an urgent letter, a signature or an active front.
+            available = actions[d] if actions is not None else options(s,c,d)
+            social = small_talk(s,c,d,available)
+            if social and score < 30:
+                score,topic = 25 + abs(opinion), social
         if score:
             last = letters.get(d, {}).get("sent", {}).get("day", -1)
             choices.append((score, -last, d, topic))
@@ -330,6 +426,31 @@ def focus(s, c, *, enemies=None, actions=None):
             return None
         return d, topic
     return None
+
+
+def small_talk(s, c, d, actions):
+    a = s["nations"][c]["agent"]
+    relation = a["relations"].get(d,{})
+    sent = a.get("letters",{}).get(d,{}).get("sent")
+    if (not actions or (sent and s["turn"] - sent["day"] < 12)
+            or s["turn"] - relation.get("settled",-12) < 6
+            or s["age"]["treaties"].get(c,{}).get("to") == d):
+        return None
+    memories = a["politics"]["memory"]
+    for item in reversed(memories):
+        if item["peer"] != d or item["day"] <= (sent or {}).get("day", -1):
+            continue
+        if item["text"] in ("驰援","军援","赠矿"):
+            return "致谢"
+        if item["text"] in ("背盟","背誓","欺骗","夺地"):
+            return "追问旧怨"
+        if item["text"] in ("协击","守约","守诺"):
+            return "庆贺"
+    if pair(c,d) in s["wars"]:
+        return "边境喊话"
+    if s["age"].get("crisis"):
+        return "慰问"
+    return "叙旧" if relation.get("talked") else "寒暄试探"
 
 
 def brief(s, c, target):

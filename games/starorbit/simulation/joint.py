@@ -10,14 +10,38 @@ TOUR = 4
 INTERVAL = 8
 
 
+def _priority(x, ally, enemies, forces):
+    """Estimate the uncovered part of a shared front from yesterday's report."""
+    here = x["ships"]
+    foe = max(enemies, key=lambda d: (here.get(d, 0), forces[d], d))
+    total = sum(forces[d] for d in enemies)
+    if not total:
+        return None
+    incursion = bool(here.get(foe))
+    capital = bool(x.get("capital"))
+    # As in tactical combat, a working star battery is one defending unit.
+    deficit = total - here.get(ally, 0) - bool(x.get("guard"))
+    if not incursion and not capital and total == 1 and deficit <= 0:
+        return None
+    score = (incursion, capital, deficit > 0, bool(forces[ally]), deficit, total)
+    # Local ships can leave this turn. Reinforce a breach in full, otherwise
+    # cover the gap plus the one mobile reserve provided by _detachment.
+    return score, foe, total if incursion else max(0, deficit)
+
+
 def _front(s, c, ally):
+    enemies = {key.replace(ally, "") for key in s["wars"] if ally in key}
+    enemies = sorted(
+        foe for foe in enemies if not pact(s, c, foe) and pair(c, foe) not in s["truces"]
+    )
+    if not enemies:
+        return None
     n = s["nations"][c]
     intel = {
         int(i): x
         for i, x in n["known"].items()
         if x["turn"] == s["turn"] and x.get("source") in (None, ally)
     }
-    enemies = {key.replace(ally, "") for key in s["wars"] if ally in key}
     fronts = []
     for i, x in intel.items():
         if x["owner"] != ally:
@@ -25,8 +49,13 @@ def _front(s, c, ally):
         forces = Counter()
         for j in [i, *s["stars"][i]["links"]]:
             forces.update(intel.get(j, {}).get("ships", {}))
-        for foe in sorted(enemies):
-            if not forces[foe] or pact(s, c, foe) or pair(c, foe) in s["truces"]:
+        if s["ruleset"] >= 36:
+            if choice := _priority(x, ally, enemies, forces):
+                score, foe, strength = choice
+                fronts.append((score, -i, foe, strength))
+            continue
+        for foe in enemies:
+            if not forces[foe]:
                 continue
             # Prioritize an actual incursion, a threatened capital and joint lines.
             pressure = forces[foe] - x["ships"].get(ally, 0)
@@ -36,12 +65,10 @@ def _front(s, c, ally):
                 bool(forces[ally]),
                 pressure,
                 forces[foe],
-                -i,
-                foe,
             )
-            fronts.append(score)
+            fronts.append((score, -i, foe, forces[foe]))
     if fronts:
-        *_, strength, neg, foe = max(fronts)
+        _, neg, foe, strength = max(fronts)
         return -neg, foe, strength
 
 
