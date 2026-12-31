@@ -5,6 +5,7 @@ import re
 from games.starorbit.simulation.world import (
     active,
     can_address,
+    can_upgrade_truce,
     emit,
     owned,
     pact,
@@ -211,6 +212,10 @@ def after_battles(s):
 def tribute(s):
     for k, terms in list(s["truces"].items()):
         payer = terms["payer"]
+        if can_upgrade_truce(s, k) and pact(s, *k) == "盟":
+            if terms["until"] <= s["turn"]:
+                del s["truces"][k]
+            continue
         if not all(active(s, c) for c in k) or pact(s, *k) != "互":
             del s["truces"][k]
             continue
@@ -355,6 +360,11 @@ def deliveries(s, record_exchange):
             s["nations"][key.replace(c, "")]["bank"][index] += amount
             s["nations"][c]["bank"][1] += 2
         record_exchange(s, key, goods[a], goods[b])
+        if deal.get("signed") and s.get("ruleset", 1) >= 27:
+            from games.starorbit.simulation import industries
+
+            industries.process(s, a, b, goods[b])
+            industries.process(s, b, a, goods[a])
         day = 1 + s["turn"] - deal["start"]
         emit(
             s,

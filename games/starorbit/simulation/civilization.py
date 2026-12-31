@@ -2,7 +2,7 @@
 
 from random import Random
 
-from games.starorbit.simulation import campaign, frontier
+from games.starorbit.simulation import campaign, frontier, industries
 from games.starorbit.simulation.galaxy_age import relief_due
 from games.starorbit.simulation.technology import TREE, advance, level, knows
 from games.starorbit.simulation.world import (
@@ -85,6 +85,8 @@ def initialize(s):
     from games.starorbit.simulation.galaxy_age import seed_galaxy
 
     seed_galaxy(s, rng)
+    if s["ruleset"] >= 27:
+        industries.initialize(s)
 
 
 def found(n, kind, ideal):
@@ -139,6 +141,8 @@ def industry(s, c, income):
     n = s["nations"][c]
     e, a = n["economy"], n["agent"]
     day, kind = s["turn"], n["civil"]["kind"]
+    if s["ruleset"] >= 27:
+        industries.produce(s, c, income)
     policy = a["policy"]
     colonies = [s["stars"][i] for i in owned(s, c)]
     machine = kind == "机械"
@@ -289,6 +293,8 @@ def industry(s, c, income):
     points = 3 + min(6, labs) + (policy == "科研") * 4 + bonus + level(n, "遗产") // 2
     if n["civil"]["ideal"] == "集体" and not fighting:
         points += 1
+    if e.get("jointLabs"):
+        points += 2
     advance(s, c, points)
     e.update(
         population=population, workers=workers, labs=labs, routes=routes, science=points

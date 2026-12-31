@@ -11,6 +11,7 @@ from games.starorbit.simulation.world import (
     Invalid,
     active,
     alliance,
+    can_upgrade_truce,
     cost,
     emit,
     federation_rules,
@@ -111,7 +112,8 @@ def diplomacy(s, orders, offers):
                         accepted.append(d)
                 else:
                     key = target(s, c, d)
-                    require(key not in protected, "停战保护期内")
+                    if op != "盟" or not can_upgrade_truce(s, key):
+                        require(key not in protected, "停战保护期内")
                     if op == "解":
                         blocked.add(key)
                         withdraw(s, c, d)
@@ -186,7 +188,7 @@ def diplomacy(s, orders, offers):
     rng.shuffle(pairs)
     for op, k in pairs:
         c, d = k
-        if k in blocked:
+        if k in blocked and not (op == "盟" and can_upgrade_truce(s, k)):
             continue
         if op == "和" and k in s["wars"]:
             if frontier.enabled(s):

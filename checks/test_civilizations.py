@@ -13,6 +13,7 @@ from games.starorbit.simulation import (
     civilization,
     engine,
     galaxy_age,
+    industries,
     technology,
     world,
 )
@@ -866,3 +867,109 @@ class JointAction(unittest.TestCase):
         self.settle()
         self.assertFalse(self.s.get("contracts"))
         self.assertEqual(self.s["age"]["treaties"]["A"]["op"], "贸")
+
+    def test_seeded_industries_always_have_a_supplier_and_respect_contact(self):
+        for count in range(2, 9):
+            cfg = dict(CONFIG, models=dict.fromkeys("ABCDEFGH"[:count], KEY))
+            nations = world.start(31223, cfg)["nations"]
+            exports = {n["industry"]["supply"] for n in nations.values()}
+            for n in nations.values():
+                role = n["industry"]
+                self.assertIn(role["need"], exports - {role["supply"]})
+        self.assertEqual(industries.quote(fresh(), "A", "B"), ["能8", "晶3"])
+        self.assertFalse(sovereign.observe(fresh(), "A")["contacts"])
+        self.assertIn("产晶缺能", " ".join(sovereign.observe(self.s, "A")["contacts"]))
+        self.sign("A", 交="贸 B 矿 晶")
+        self.assertIsNone(self.nations["A"]["agent"]["mandate"])
+        self.sign("A", 交="贸 B 能7 晶3")
+        self.assertIsNone(self.nations["A"]["agent"]["mandate"])
+        self.s["ruleset"] = 26
+        self.sign("A", 交="贸 B")
+        self.assertIsNone(self.nations["A"]["agent"]["mandate"])
+
+    def test_short_trade_three_deliveries_then_mutual_federation(self):
+        s = self.s
+        world.war(s, "A", "B")
+        for terms in ({"A": "贸 B"}, {"B": "允 A"}, {}, {}, {"A": "盟 B"}, {"B": "允 A"}):
+            self.assertFalse(s["allies"])
+            s, _ = sovereign.settle(
+                s,
+                {
+                    c: dict(text=json.dumps(dict(策="民生", 交=v)))
+                    for c, v in terms.items()
+                },
+                dict.fromkeys(terms, "复盘"),
+                CONFIG["models"],
+            )
+        self.assertEqual(s["allies"], ["AB"])
+        self.assertIn("AB", s["truces"])
+        self.assertNotIn("AB", s["wars"])
+        for c in "AB":
+            self.assertEqual(s["nations"][c]["economy"]["processed"], 3)
+        from games.starorbit.simulation import frontier
+
+        s["turn"] = s["truces"]["AB"]["until"]
+        frontier.tribute(s)
+        self.assertNotIn("AB", s["truces"])
+        self.assertEqual(world.alliance(s, "A"), "B")
+
+    def test_only_one_complete_import_is_processed_per_day(self):
+        n = self.nations["A"]
+        e = deepcopy(n["economy"])
+        n["bank"][2] = 10
+        for supplier, goods in (("B", "晶2"), ("C", "晶3"), ("B", "晶6"), ("D", "晶3")):
+            industries.process(self.s, "A", supplier, goods)
+        self.assertEqual(n["economy"]["processed"], 1)
+        self.assertEqual(n["bank"][2], 7)
+        for key in ("alloy", "prosperity"):
+            self.assertEqual(n["economy"][key], e[key] + 3)
+
+    def test_matching_ally_shares_technology_low_reserves_restore_production(self):
+        s = self.s
+        s["turn"] = 9
+        self.nations["A"]["bank"][2] = 10
+
+        def income():
+            amounts = [8, 8, 8]
+            industries.produce(s, "A", amounts)
+            return amounts
+
+        self.assertEqual(income(), [8, 16, 2])
+        self.assertFalse(self.nations["A"]["economy"]["jointLabs"])
+        s["allies"] = ["AB"]
+        self.assertEqual(income(), [8, 16, 4])
+        self.assertTrue(self.nations["A"]["economy"]["jointLabs"])
+        self.nations["A"]["bank"][2] = 5
+        self.assertEqual(income(), [8, 8, 8])
+        self.assertTrue(self.nations["A"]["economy"]["selfSupply"])
+
+    def test_reconstruction_pays_only_qualifying_partners_for_six_days(self):
+        event = self.alarm()
+        for c, amount in zip("ABC", (12, 8, 4)):
+            self.nations[c]["economy"]["alloy"] = amount
+            galaxy_age.pledge(self.s, c, amount)
+        self.s["turn"] += 1
+        galaxy_age.crisis(self.s)
+        self.assertEqual(event["recovery"], ["A", "B"])
+        self.assertEqual(self.nations["A"]["economy"]["alloy"], 0)
+        for _ in range(7):
+            self.s["turn"] += 1
+            for c in "ABC":
+                industries.produce(self.s, c, [0, 0, 0])
+        self.assertEqual([self.nations[c]["economy"]["alloy"] for c in "ABC"], [6, 6, 0])
+
+    def test_failed_crisis_only_suspends_exposed_exports_for_eight_days(self):
+        event = self.alarm()
+        s = self.s
+        s["turn"] = event["end"]
+        galaxy_age.crisis(s)
+        self.assertFalse(event["success"])
+        for c, n in self.nations.items():
+            n["bank"] = [60, 60, 60]
+            supply = n["industry"]["supply"]
+            for day in (1, 8, 9):
+                s["turn"] = event["end"] + day
+                income = [0, 0, 0]
+                industries.produce(s, c, income)
+                suspended = supply == event["sector"] and day <= 8
+                self.assertEqual(sum(income), 0 if suspended else industries.LOT[supply])
