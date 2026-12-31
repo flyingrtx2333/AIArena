@@ -30,6 +30,9 @@ def request():
 @patch.object(rooms, "PLAYER_GAMES", tuple(rooms.GAMES))
 class Table(unittest.TestCase):
     def setUp(self):
+        # These fixtures exercise play after everyone has opted in. The real
+        # decision flow and transport gate are covered in test_room_consent.
+        self.enterContext(patch("aiarena.rooms.consent._allowed", return_value=True))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "rooms.db"

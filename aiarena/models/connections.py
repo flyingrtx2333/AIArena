@@ -632,6 +632,7 @@ def read_stream(response, token, publish):
 # change the process-wide socket timeout or the settings of other games.
 request_deadline = ContextVar("request_deadline", default=None)
 request_observer = ContextVar("request_observer", default=None)
+inference_guard = ContextVar("inference_guard", default=None)
 usage_guard = ContextVar("usage_guard", default=None)
 usage_observer = ContextVar("usage_observer", default=None)
 
@@ -987,6 +988,9 @@ def chat(
         return perform_send(payload)
 
     def perform_send(payload):
+        # A credit reservation may have waited while a player withdrew consent.
+        if permission := inference_guard.get():
+            permission(p)
         # Account for every transport attempt, including a fallback inside
         # one chat() call. No credentials or exchange bodies enter billing.
         observe = usage_observer.get()

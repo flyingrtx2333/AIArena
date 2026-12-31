@@ -1,0 +1,123 @@
+"""Consent is personal and precedes model transport, including retries and legacy rooms."""
+import unittest
+from contextlib import contextmanager
+from unittest.mock import patch
+
+from aiarena.models import connections
+from aiarena.rooms import consent, service
+from checks.test_room_codes import client
+from games.junqi import room_usage
+
+A, B = "openai|gpt-6-luna", "deepseek|deepseek-chat"
+
+
+class RoomConsent(unittest.TestCase):
+    def setUp(self):
+        self.api = service.Rooms(":memory:")
+        self.addCleanup(self.api.close)
+        self.spawn = self.enterContext(patch.object(self.api, "_spawn"))
+        self.enterContext(patch.dict(service.MODELS, {A: "GPT", B: "DeepSeek"}, clear=True))
+        self.host, self.other = client(), client()
+        self.create()
+
+    def create(self):
+        first = self.send(self.host, "create", game="junqi", size=4, name="秋天")
+        self.id = first["id"]
+        self.assertNotIn("aiPrivacy", first)
+
+    def send(self, who, action="read", **kw):
+        view, cookie = self.api.request(who, "owner" if who is self.host else "spectator",
+                                        dict(id=getattr(self, "id", ""), action=action, **kw))
+        if cookie:
+            who.headers["Cookie"] = cookie.split(";")[0]
+        return view
+
+    def edit(self, action, **kw):
+        return self.send(self.host, action, ticket=self.send(self.host)["ticket"], **kw)
+
+    def select(self, key=A):
+        return self.edit("model", seat="B", model=key, all=True)
+
+    def decide(self, who, allow=True):
+        return self.send(who, "ai_consent", scope=self.send(who)["aiPrivacy"]["scope"], allow=allow)
+
+    def test_no_proxy_or_implicit_grant_and_no_spectator_disclosure(self):
+        self.select()
+        offer = self.edit("reserve", seat="C")
+        invite = offer["invites"]["C"]
+        self.assertNotIn("aiPrivacy", self.send(self.other, invite=invite))
+        guest = self.send(self.other, "join", invite=invite, name="小舟")
+        self.assertEqual(guest["aiPrivacy"]["providers"], ["OpenAI"])
+        self.assertNotIn(A, str(guest))
+        self.send(self.other, "ready", ticket=guest["ticket"], ready=True)
+        before = self.decide(self.host)
+        self.assertEqual(before["aiPrivacy"]["waiting"], 1)
+        with self.assertRaises(ValueError):
+            self.send(self.other, "ai_consent", scope=before["aiPrivacy"]["scope"], allow=True)
+        with self.assertRaises(PermissionError):
+            self.send(client(), "ai_consent", scope=guest["aiPrivacy"]["scope"], allow=True)
+        with self.assertRaisesRegex(ValueError, "第三方 AI"):
+            self.edit("start", allow=True)
+        self.spawn.assert_not_called()
+        self.decide(self.other)
+        self.assertEqual(self.send(self.host, seen=before["stamp"])["aiPrivacy"]["waiting"], 0)
+        self.assertEqual(self.edit("start")["phase"], "playing")
+        self.assertTrue(self.spawn.called)
+
+    def test_scope_change_and_room_reuse(self):
+        original = self.select()["aiPrivacy"]
+        with self.assertRaises(ValueError):
+            self.decide(self.host, "true")
+        self.decide(self.host)
+        self.assertFalse(self.select(B)["aiPrivacy"]["allowed"])
+        with self.assertRaises(ValueError):
+            self.send(self.host, "ai_consent", scope=original["scope"], allow=True)
+        self.assertFalse(self.select()["aiPrivacy"]["allowed"])
+        self.decide(self.host)
+        self.create()
+        self.assertNotEqual(self.select()["aiPrivacy"]["scope"], original["scope"])
+        self.assertTrue(consent.pending(self.api._load(self.id)))
+
+    def test_withdraw_stops_existing_worker_and_resume(self):
+        self.select()
+        self.decide(self.host)
+        self.edit("start")
+        room = self.api._load(self.id)
+        with room_usage.scope(self.api, room, "B", "回复", 1), patch.object(connections, "call") as send:
+            connections.inference_guard.get()("openai")
+            with self.assertRaises(PermissionError):
+                connections.inference_guard.get()("deepseek")
+            @contextmanager
+            def queued(model, payload):
+                self.decide(self.host, False)
+                yield
+
+            token = connections.usage_guard.set(queued)
+            try:
+                with self.assertRaises(PermissionError):
+                    connections.chat("openai", "", "gpt-6-luna", "fixture", 256, {"mode": "off", "budget": 256})
+            finally:
+                connections.usage_guard.reset(token)
+            send.assert_not_called()
+        self.assertIsNone(connections.inference_guard.get())
+        legacy = self.api._load(self.id)
+        self.assertNotIn("inference", legacy["members"]["A"])
+        self.api.workers.clear()
+        self.spawn.reset_mock()
+        self.api._wake(legacy)
+        self.spawn.assert_not_called()
+        legacy["paused"] = True
+        self.api._save(legacy)
+        for op in ("resume", "discuss", "junqi_chat", "act"):
+            with self.assertRaisesRegex(ValueError, "第三方 AI"):
+                self.send(self.host, op)
+        self.assertTrue(self.decide(self.host)["aiPrivacy"]["allowed"])
+        self.assertFalse(self.send(self.host, "resume")["paused"])
+
+    def test_quick_start_requires_new_consent(self):
+        self.select()
+        self.decide(self.host)
+        self.edit("start")
+        quick = self.send(self.host, "quick", game="junqi", size=4, name="秋天")
+        self.assertEqual(quick["phase"], "lobby")
+        self.assertFalse(quick["aiPrivacy"]["allowed"])

@@ -1,3 +1,4 @@
+import { privacyLabel } from './room-privacy.js'
 import { escHtml as esc } from './providers-modal.js'
 import { t, english } from './locale.js'
 import { confirmAction } from './dialog.js'
@@ -13,7 +14,7 @@ export const reportReasons = {
 
 // Presence and spectator approval run independently of private turn polling.
 // A heartbeat must never repaint the game or clear a partially filled form.
-export function roomSocial(request, get, notice) {
+export function roomSocial(request, get, notice, privacy) {
   const panel = document.createElement('dialog')
   panel.className = 'room-members'
   panel.setAttribute('aria-label', t('房间成员'))
@@ -22,11 +23,13 @@ export function roomSocial(request, get, notice) {
   pill.hidden = true
   pill.setAttribute('aria-label', t('房间成员'))
   pill.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M16 3a4 4 0 0 1 0 8m2 2a7 7 0 0 1 4 6v2"/></svg>'
+  const icon = pill.innerHTML
   document.getElementById('room-reset').before(pill)
   panel.innerHTML = `<header>${pill.innerHTML}<strong>${t('房间成员')}</strong><span translate="no"></span>
       <button aria-label="${t('关闭')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="members-scroll">
+      <button class="ai-access" hidden></button>
       <div class="members-list"></div>
       <div class="members-feedback" role="status"></div>
       <div class="members-viewers">
@@ -35,6 +38,8 @@ export function roomSocial(request, get, notice) {
       </div>
       <div class="members-audience"></div>
     </div>`
+  const access = panel.querySelector('.ai-access')
+  access.onclick = privacy
   document.body.append(panel)
   panel.querySelector('button').onclick = () => panel.close()
   const members = panel.querySelector('.members-list')
@@ -77,7 +82,13 @@ export function roomSocial(request, get, notice) {
     if (!data?.me || data.invited) return
     const audience = data.owner ? info?.audience || [] : []
     const waiting = audience.filter(v => !v.approved).length
+    access.hidden = !data.aiPrivacy
+    if (!access.hidden) access.textContent = privacyLabel(data.aiPrivacy)
     pill.hidden = !data.state
+    const needsConsent = data.aiPrivacy?.waiting > 0
+    if (needsConsent) pill.textContent = tr('AI 授权', 'AI access')
+    else if (!pill.firstElementChild) pill.innerHTML = icon
+    pill.setAttribute('aria-label', needsConsent ? privacyLabel(data.aiPrivacy) : t('房间成员'))
     if (data.phase === 'finished' && info?.messages) {
       document.dispatchEvent(new CustomEvent('room-discussion', { detail: { match:data.match, count:info.messages } }))
     }

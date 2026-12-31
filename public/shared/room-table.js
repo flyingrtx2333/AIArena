@@ -1,3 +1,4 @@
+import { privacyLabel, reviewPrivacy } from './room-privacy.js'
 import { roomRequest as request } from './room-api.js'
 import { claimText, creditNumber, offerLabel } from './credits.js'
 import { confirmAction, confirmReset } from './dialog.js'
@@ -54,7 +55,13 @@ export function createRoomTable({
     data,
     people,
     hostNickname
-  const social = roomSocial(request, () => ({ ...data, seats: people }), notice)
+  async function privacy() {
+    const info = data.aiPrivacy
+    if (!info || !await reviewPrivacy(info)) return
+    if (data.aiPrivacy?.scope !== info.scope || data.aiPrivacy?.allowed !== info.allowed) return
+    await guard(() => send('ai_consent', {scope: info.scope, allow: !info.allowed}))
+  }
+  const social = roomSocial(request, () => ({ ...data, seats: people }), notice, privacy)
   function seatRow(s) {
     const p = people[s]
     const label = wing(s)
@@ -122,6 +129,7 @@ export function createRoomTable({
         <select aria-label="房号邀请人数" id="room-count">${Array.from({length: free + 1}, (_, i) =>
           `<option value="${i}" ${i === open ? 'selected' : ''}>${i} 人</option>`).join('')}</select></label>
         ${open ? '<button data-room="copy-code">复制房号</button>' : ''}</div>` : ''}
+      ${data.aiPrivacy ? `<button class="ai-access" data-room="privacy">${privacyLabel(data.aiPrivacy)}</button>` : ''}
       <div class="chairs">${sides.map(seatRow).join('')}</div>
       ${credit ? `<div class="room-credit" aria-live="polite">
         <span>${credit.pro ? 'Pro · ' : ''}${english?'Balance ':'余额 '}${creditNumber(credit.balance)}</span>
@@ -354,6 +362,7 @@ export function createRoomTable({
     if (!action) return
     const seat = btn.closest('[data-side]')?.dataset.side
     if (action === 'claim') return claim(btn)
+    if (action === 'privacy') return privacy()
     if (action === 'members') return social.show()
     if (action === 'copy-code') return copy(Object.keys(people).find(s => people[s].byCode))
     if (action === 'copy') return copy(seat)

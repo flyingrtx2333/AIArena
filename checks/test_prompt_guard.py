@@ -85,6 +85,8 @@ class PromptGuardTest(unittest.TestCase):
             council_table.begin(r)
             api._save(r)
             v,_=api.request(req,"owner",{"action":"read","id":rid})
+            v, _ = api.request(req, "owner", dict(action="ai_consent", id=rid, allow=True,
+                                                    scope=v["aiPrivacy"]["scope"]))
             ticket=v["prompt"]["ticket"]
             with self.assertRaisesRegex(ValueError,"模型控制指令"):
                 api.request(req,"owner",{"action":"act","id":rid,"ticket":ticket,"choice":"done","text":ATTACKS[0]})

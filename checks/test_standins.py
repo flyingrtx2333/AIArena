@@ -91,7 +91,7 @@ class Standins(unittest.TestCase):
         self.assertEqual(state["_cast"]["names"][me], "Claude")
         self.assertEqual(state["_cast"]["names"][other], "GPT")
         self.assertEqual(characters.profile(state["_cast"]["actors"][me])["personality"], characters.DEFAULTS["claude"])
-        answer = reply("vote", {"target": wolf}, prompt_tokens=120, completion_tokens=15)
+        answer = reply("vote", {"target": wolf, "thought": "他改过票"}, prompt_tokens=120, completion_tokens=15)
         with patch.object(connections, "call", return_value=answer) as send:
             move, row = ai._call_model(state, me, CLAUDE, "day_vote", models)
         self.assertEqual(move["target"], wolf)

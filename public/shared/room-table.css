@@ -193,3 +193,10 @@ dialog.room-members > header {
 .room-complaint [role=alert] { color:#ffb6b6 }
 .room-complaint > div { display:flex; justify-content:flex-end; gap:8px }
 .room-complaint button[type=submit] { background:#ffe199; color:#18213a }
+#room-panel .ai-access,.room-members .ai-access { display:block; width:100%; padding:9px; color:#ffe199; background:#ffe19912; border-radius:9px; font-size:14px; }
+.room-members .ai-access[hidden] { display:none }
+.ai-disclosure .members-scroll { padding:var(--gutter); line-height:1.6 }
+.ai-disclosure p { color:#d9e3fa; margin:12px 0 }
+.ai-disclosure a { color:#aacaff }
+.ai-choices { display:flex; padding:12px var(--gutter); gap:12px; border-top:var(--divider) }
+.ai-choices button { flex:1; min-height:44px }

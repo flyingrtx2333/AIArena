@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from checks import test_junqi_replays
 from aiarena.models import connections
+from aiarena.rooms import consent
 from aiarena.rooms.state import _hash
 from games.junqi import room_usage
 
@@ -15,6 +16,14 @@ class RoomUsage(unittest.TestCase):
     def test_calls(self):
         game = self.play(2)
         next(game)
+        guest = self.room["members"].pop("B")
+        self.room["models"]["B"] = "openai|gpt-test"
+        for seat in self.room["members"]:
+            view = {}
+            consent.project(self.room, seat, view)
+            consent.decide(self.room, seat, dict(scope=view["aiPrivacy"]["scope"], allow=True))
+        with patch.object(self.api, "_wake"):
+            self.api._save(self.room)
         key = self.room["matchTag"]
         query = dict(action="junqi_usage", id=self.rid, match=_hash(key))
 
@@ -66,6 +75,7 @@ class RoomUsage(unittest.TestCase):
             fetch(match="old")
         with self.assertRaises(PermissionError):
             room_usage.read(self.api.db, "other", ok["seq"], True)
+        self.room["members"]["B"] = guest
         list(game)
         self.assertEqual(fetch("player", {"id": "friend"}, replay=self.room["replay_id"]), public)
         self.assertEqual(fetch(replay=self.room["replay_id"], seq=ok["seq"]), detail)

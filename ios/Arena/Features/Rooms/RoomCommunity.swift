@@ -73,6 +73,23 @@ struct RoomCommunity<Content: View>: View {
   @Environment(\.scenePhase) private var phase
   @State private var status = Field()
   @State private var members = false
+  @State private var disclosure: RoomAIPrivacy?
+  private var privacy: RoomAIPrivacy? { RoomAIPrivacy(room) }
+  private func privacyButton(_ info: RoomAIPrivacy) -> some View {
+    Button {
+      disclosure = info
+    } label: {
+      Label(info.title, systemImage: "hand.raised.fill")
+    }.disabled(busy).accessibilityIdentifier("room-ai-privacy")
+  }
+
+  private func privacySheet(_ info: RoomAIPrivacy) -> some View {
+    RoomAIPrivacySheet(info: info) {
+      guard !busy, privacy?.id == info.id, privacy?.allowed == info.allowed else { return }
+      send("ai_consent", info.arguments)
+    }
+  }
+
   @State private var discuss = false
   @State private var draft = DiscussionDraft()
   @State private var deciding = false
@@ -115,9 +132,21 @@ struct RoomCommunity<Content: View>: View {
     content()
       .environment(\.rosterAction, RosterAction(waiting: waiting) { members = true })
       .safeAreaInset(edge: .top, spacing: 0) {
-        if room["phase"].text == "finished" { afterMatch }
+        VStack(spacing: 0) {
+          if let privacy, privacy.waiting > 0 {
+            privacyButton(privacy).font(.subheadline.bold()).foregroundStyle(Color.sand)
+              .frame(maxWidth: .infinity, minHeight: 44).background(.ultraThinMaterial)
+          }
+          if room["phase"].text == "finished" { afterMatch }
+        }
       }
-      .sheet(isPresented: $members) { roster }
+      .sheet(item: Binding(
+        get: { members ? nil : disclosure }, set: { disclosure = $0 }
+      ), content: privacySheet)
+      .sheet(isPresented: $members) {
+        roster.sheet(item: $disclosure, content: privacySheet)
+      }
+      .onChange(of: privacy?.id) { _, _ in disclosure = nil }
       .sheet(isPresented: $discuss) {
         if replay && room["phase"].text == "finished" {
           CouncilDiscussion(room: room, request: request, draft: $draft)
@@ -178,6 +207,7 @@ struct RoomCommunity<Content: View>: View {
     let faces = RoomFaces(seats)
     return NavigationStack {
       List {
+        if let privacy { privacyButton(privacy) }
         if let usage = RoomUsageSource(room: room) {
           NavigationLink {
             RoomUsage(source: usage, siteOwner: siteOwner, request: request)

@@ -2,6 +2,9 @@ import SwiftUI
 
 func roomSafetyMessage(_ message: String) -> String {
   switch message {
+  case "请所有玩家先确认第三方 AI 授权。若看不到入口，请更新客户端。":
+    tr(message, "All players must allow third-party AI access. Update the app if this option is missing.")
+  case "AI 服务已变化，请重新查看授权内容": tr(message, "AI services changed. Review access again.")
   case "内容含辱骂、骚扰或推广信息，请修改后重试":
     tr(message, "Remove abusive language, harassment or promotional content and try again.")
   case "当前已被禁言，请稍后再试": tr(message, "You are temporarily muted. Try again later.")

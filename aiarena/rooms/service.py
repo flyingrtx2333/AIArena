@@ -18,7 +18,7 @@ from aiarena.models import model_names, prompt_guard, usage_audit
 from aiarena.models.catalog import MODELS as MODELS
 from aiarena.paths import database_path
 from aiarena.registry import PLAYER_GAMES, REGISTRY
-from aiarena.rooms import safety, social as room_social, value as room_value
+from aiarena.rooms import consent, safety, social as room_social, value as room_value
 from aiarena.rooms.directory import RoomDirectory, accounts as _accounts, close_version as _close_version
 from aiarena.rooms.state import (
     GAMES,
@@ -297,6 +297,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 data.pop(field, None)
     if db is not None:
         safety.project(db, room, seat, data, live=True)
+        consent.project(room, seat, data)
     # Public phase transitions can wake a poll. Individual sealed choices
     # within a phase must not change another seat's identifier.
     stamp = _hash(json.dumps(data, ensure_ascii=False))
@@ -491,6 +492,7 @@ class Rooms:
     def _save(self, room, *, discard=False):
         # Optional game effects must never delay accepting a move or end up in
         # SQLite. Start only after a successful commit, on a managed thread.
+        consent.invalidate(room)
         effect = room.pop("_after_commit", None)
         with self.db:
             now = time.time()
@@ -546,7 +548,7 @@ class Rooms:
 
     def _wake(self, room):
         rid = room["id"]
-        if rid in self.workers or room["paused"]:
+        if rid in self.workers or room["paused"] or consent.pending(room):
             return
         if _pending_work(room) or any(t[0] not in room["members"] for t in _tasks(room).values()):
             self.workers.add(rid)
@@ -582,7 +584,7 @@ class Rooms:
             if hasattr(adapter, "disabled"):
                 return adapter.disabled(room, task)
             raise ValueError("模型已停用")
-        with metering.capture(self, room) as record:
+        with consent.guard(self, room), metering.capture(self, room) as record:
             if hasattr(adapter, "bot"):
                 answer, row = adapter.bot(self, room, task, models, **options)
             else:
@@ -637,7 +639,7 @@ class Rooms:
             while True:
                 with self.lock:
                     room = None if self._closing else self._load(rid)
-                    if not room or room["paused"]:
+                    if not room or room["paused"] or consent.pending(room):
                         self.workers.discard(rid)
                         return
                     jobs = _tasks(room)
@@ -931,7 +933,7 @@ class Rooms:
                     room.update(setup)
                     room["members"][host] = room["members"].pop("A")
                     _clear_legacy_seats(room)
-                    if not _public_lineup(room) or not _desk(room):
+                    if (not _public_lineup(room) or not _desk(room)) and not consent.pending(room):
                         self._edit(room, host, "start", {})
                 self._save(room)
                 return _view(room, _seat(room, "owner"), db=self.db), None
@@ -949,6 +951,7 @@ class Rooms:
             identity = self._identity(request, room, actor)
             if identity != _host(room) and action not in (
                 "report",
+                "ai_consent",
                 "block",
                 "social",
                 "again",
@@ -976,6 +979,12 @@ class Rooms:
                 return status, None
             if not seat and action not in ("read", "join"):
                 raise RoomAccessError("seat_required" if actor or identity else "session_required")
+            if action == "ai_consent":
+                consent.decide(room, seat, body)
+                self._save(room)
+                return _view(room, seat, avatars_for=avatars_for, db=self.db), None
+            if action in ("discuss", "resume", "junqi_chat", "act") and consent.pending(room):
+                raise ValueError(consent.WAIT)
             if action in ("report", "block"):
                 return safety.act(self.db, room, seat, body), None
             if action in ("discuss", "junqi_chat", "rename"):
@@ -1079,7 +1088,7 @@ class Rooms:
                 raise PermissionError
             elif action in ("read", "join"):
                 adapter = hooks(room)
-                if action == "read" and room["phase"] == "playing" and hasattr(adapter, "on_return"):
+                if action == "read" and room["phase"] == "playing" and hasattr(adapter, "on_return") and not consent.pending(room):
                     adapter.on_return(self, room, identity)
                 avatars = avatars_for(_accounts(room).values()) if avatars_for else {}
                 seen = body.get("seen") if action == "read" else None
@@ -1271,6 +1280,8 @@ class Rooms:
                 if type(points) is not int or points != 1 or type(body.get("rateVersion")) is not int:
                     raise ValueError("请刷新网页或更新客户端，确认按量计费后开局")
                 room.update(charge="metered", _reserve=body["rateVersion"])
+            if consent.pending(room):
+                raise ValueError(consent.WAIT)
             game = GAMES[room["game"]]
             adapter = hooks(room)
             settings = adapter.settings(room) if hasattr(adapter, "settings") else {}

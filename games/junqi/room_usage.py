@@ -14,12 +14,14 @@ _ticket = ContextVar("junqi_ticket", default=None)
 
 @contextmanager
 def scope(service, room, seat, phase, turn):
+    from aiarena.rooms import consent
+
     key = room.get("matchTag")
     # Legacy rooms without an audit tag still need the ticket check between sends.
     binding = _target.set((service, key, seat, phase, turn, room["id"]))
     ticket = _ticket.set(room.get("ticket"))
     try:
-        with usage_audit.room_scope(key):
+        with consent.guard(service, room), usage_audit.room_scope(key):
             yield
     finally:
         _target.reset(binding)

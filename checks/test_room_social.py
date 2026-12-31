@@ -18,6 +18,9 @@ def client():
 
 class Social(unittest.TestCase):
     def setUp(self):
+        # These fixtures exercise play after everyone has opted in. The real
+        # decision flow and transport gate are covered in test_room_consent.
+        self.enterContext(patch("aiarena.rooms.consent._allowed", return_value=True))
         self.api = rooms.Rooms(":memory:", pace=0)
         self.addCleanup(self.api.close)
         self.host, self.guest, self.third = client(), client(), client()

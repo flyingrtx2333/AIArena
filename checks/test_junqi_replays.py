@@ -114,6 +114,9 @@ class JunqiReplays(unittest.TestCase):
         del desk["members"]["B"]
         model = "openai|gpt-6-luna"
         desk["models"]["B"] = model
+        for seat in desk["members"]:
+            view = rooms._view(desk, seat, db=self.api.db)
+            rooms.consent.decide(desk, seat, {"scope": view["aiPrivacy"]["scope"], "allow": True})
         private = "师长>旅长 71→95"
         command = json.dumps(dict(tool="play", move=1, reason="师长>旅长\n71>95"), ensure_ascii=False)
         reply = {"choices": [{"message": {"content": command, "reasoning_content": "通道原始记录"}, "finish_reason": "stop"}]}

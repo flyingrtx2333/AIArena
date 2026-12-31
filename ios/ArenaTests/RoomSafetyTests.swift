@@ -2,6 +2,23 @@ import XCTest
 @testable import AIArena
 
 final class RoomSafetyTests: XCTestCase {
+  func testRoomAISharingRequiresAnExplicitDecisionForTheCurrentSeat() throws {
+    XCTAssertNil(RoomAIPrivacy(Field()))
+    let scope: [String: Any] = ["scope": "current", "providers": ["OpenAI", "DeepSeek"], "waiting": 1]
+    XCTAssertNil(RoomAIPrivacy(Field(["aiPrivacy": scope])))
+    XCTAssertNil(RoomAIPrivacy(Field(["me": "A", "aiPrivacy": ["scope": "stale"]] as [String: Any])))
+    func decision(_ granted: Bool) throws -> RoomAIPrivacy {
+      var value = scope
+      value["allowed"] = granted
+      return try XCTUnwrap(RoomAIPrivacy(Field(["me": "A", "aiPrivacy": value] as [String: Any])))
+    }
+    let ask = try decision(false)
+    XCTAssertEqual(ask.providers, ["OpenAI", "DeepSeek"])
+    XCTAssertEqual(ask.arguments["scope"] as? String, "current")
+    XCTAssertEqual(ask.arguments["allow"] as? Bool, true)
+    XCTAssertEqual(try decision(true).arguments["allow"] as? Bool, false)
+  }
+
   func testOnlyCurrentOtherHumanMayBeReported() throws {
     let room = Field([
       "id": "table", "me": "A",

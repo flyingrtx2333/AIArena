@@ -23,6 +23,9 @@ FRIEND = {"id": "player-two", "name": "阿二", "avatar": "kimi"}
 
 class Credits(unittest.TestCase):
     def setUp(self):
+        # These fixtures exercise play after everyone has opted in. The real
+        # decision flow and transport gate are covered in test_room_consent.
+        self.enterContext(patch("aiarena.rooms.consent._allowed", return_value=True))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.file = Path(folder) / "rooms.sqlite3"
         self.enterContext(patch.object(connections, "FILE", Path(folder) / "profiles"))
@@ -632,7 +635,7 @@ class Credits(unittest.TestCase):
         with (
             patch("aiarena.models.connections.settings", return_value={"mode":"off", "budget":256}),
             patch("aiarena.models.connections.token_for", return_value="fixture"),
-            patch("aiarena.models.connections.chat", return_value=("2", usage)) as chat,
+            patch("aiarena.models.connections.chat", return_value=(json.dumps({"tool": "deploy", "formation": "左翼接力"}), usage)) as chat,
         ):
             self.rooms._run(game["id"])
         self.assertEqual(chat.call_count, 3)
