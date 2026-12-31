@@ -2243,7 +2243,7 @@
 .research-path .learned { color: #78dfbd }
 .research-path .excluded { text-decoration: line-through; opacity: .64 }
 
-.relief-history summary { padding: 10px 0; color: #b3dee6; font-size: 13px; cursor: pointer }
+:is(.relief-history,.industry-list) summary { padding: 10px 0; color: #b3dee6; font-size: 13px; cursor: pointer }
 .relief-report { margin: 5px 0 14px; border-bottom: 1px solid #93b7d11f }
 .relief-meter { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #88e3d1; font-variant-numeric: tabular-nums }
 .relief-meter progress { flex: 1; min-width: 0; height: 6px; accent-color: #70dabb }

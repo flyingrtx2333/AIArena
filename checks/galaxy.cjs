@@ -183,6 +183,8 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     const age = data.frame.state.age
     age.crisis = { name: '裂隙入侵', start: 27, end: 36, need: 36, aid: { A: 4, C: 6 }, pledges: { A: 12, C: 16 } }
     age.treaties = { A: { op: '通', to: 'B', until: 12 }, C: { op: '密', to: 'D', until: 10 } }
+    age.crisis.sector = '矿'
+    Object.assign(data.frame.state.nations.A.economy, { processed:2, jointLabs:true, recoveryUntil:6 })
     age.crisis.appeals = { A:'B', C:'D' }
     age.crisis.standby = { A:4, C:18 }
     age.crisis.topped = { A:2 }
@@ -199,6 +201,8 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await click('#rail-tab')
     await click('.country[data-key="A"]')
     await p.waitForSelector('#drawer .national-policy')
+    const economy = await p.locator('#drawer .civilization').innerText()
+    for (const detail of ['产业分工', '进口加工', '2 批', '今日科研 +2', '重建回收']) assert.ok(economy.includes(detail), detail)
     assert.equal(await p.locator('.research-path span').count(), 70)
     assert.match(await p.locator('.relief-report').innerText(), /已交 4 . 认缴 12/)
     assert.equal(await p.locator('.relief-meter progress').getAttribute('value'), '10')
@@ -207,6 +211,8 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await click('.rail-close')
     await click('header [data-open="mail"]')
     const own = await p.locator('#body').innerText()
+    assert.match(own, /矿产供应/)
+    assert.equal(await p.locator('.industry-list .row').count(), 1)
     assert.match(own, /军事通行/)
     assert.match(own, /缺 26 合金/)
     assert.match(own, /备付 4/)
@@ -217,6 +223,8 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await goto()
     await click('header [data-open="mail"]')
     const all = await p.locator('#body').innerText()
+    assert.equal(await p.locator('.industry-list .row').count(), 6)
+    assert.match(all, /互补/)
     assert.match(all, /秘密同盟/)
     assert.match(all, /认缴 16/)
     assert.match(all, /三日商约 · 每日矿8换晶3/)

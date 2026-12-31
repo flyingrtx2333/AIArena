@@ -3,7 +3,7 @@
 import json
 import re
 
-from games.starorbit.simulation import civilization, technology
+from games.starorbit.simulation import civilization, industries, technology
 
 
 def _field(value):
@@ -19,7 +19,7 @@ def _enum(value, choices):
     return value if value in choices else ""
 
 
-def _normalize(obj):
+def _normalize(obj, ruleset):
     """Normalize optional fields without inventing extra mandates or authorizing ambiguous charges."""
     for key in ("交", "外交"):
         if isinstance(obj.get(key), list) and len(obj[key]) == 1:
@@ -31,9 +31,10 @@ def _normalize(obj):
             k for k, n in obj["装"].items() if type(n) is int and n > 0
         )
     if not any(k in obj for k in ("交", "外交")):
+        actions = ("贸", "允", "拒", "盟") if ruleset >= 27 else ("贸", "允", "拒")
         choices = [
             k
-            for k in ("贸", "允", "拒")
+            for k in actions
             if _field(obj.get(k)) not in ("", "无", "沉默")
         ]
         if len(choices) == 1:
@@ -83,7 +84,7 @@ def unpack(text, *, ruleset=25):
         return []
 
     if ruleset >= 26:
-        _normalize(obj)
+        _normalize(obj, ruleset)
 
     def field(*keys):
         return next((_field(obj[k]) for k in keys if k in obj), "")
@@ -152,7 +153,7 @@ ALIASES = {
 }
 
 
-def diplomacy(s, values, peers):
+def diplomacy(s, c, values, peers):
     if len(values) < 2:
         return None, ""
     op, target, *rest = values
@@ -167,6 +168,8 @@ def diplomacy(s, values, peers):
             and rest[2:3] == ["对付"]
         ):
             rest = rest[1:2] + rest[3:]
+    if s["ruleset"] >= 27 and op == "同盟":
+        op = "盟"
     op = ALIASES.get(op, op)
     d = country(s, target, peers)
     if not d:
@@ -176,6 +179,12 @@ def diplomacy(s, values, peers):
     if op == "贸":
         from games.starorbit.simulation import frontier
 
+        if s["ruleset"] >= 27:
+            quote = industries.quote(s, c, d)
+            # Short form signs only the public standard lots. Do not infer
+            # quantities for other goods or reinterpret an invalid custom bid.
+            if quote and (not rest or rest[:2] == [item[0] for item in quote]):
+                rest = quote + rest[2:]
         if len(rest) < 2 or not frontier.valid_goods(*rest[:2]):
             return None, ""
         return [op, d, *rest[:2]], "".join(rest[2:])
@@ -188,7 +197,14 @@ def _diplomacy(s, c, view):
     n, age = s["nations"][c], s["age"]
     a = n["agent"]
     yield "接触 " + " ".join(view["contacts"])
-    yield "外交可选 “交”填单个字符串「动作 国字母 理由」，称国名。和(停战8天)/互/通/密/盟/附庸/保护/战/解/援/独立/制裁/代理(加敌国)/信。商约用「贸 国 我付 对付」(矿8/能8/晶3)互换3天，战时附停战，违约禁签8天。"
+    if s["ruleset"] >= 27:
+        yield (
+            '外交可选"交":"动作 国字母"。贸=按不同特产报价，互换3天(每日矿8/能8/晶3)，战时停战，'
+            '进口所缺每天加工1批得3合金3繁荣。盟=异业联邦每天各+2研，互补缓解减产，共用银心同胜。'
+            '也可和(8天)/互/通/密/附庸/保护/战/解/援/独立/制裁/代理/信，附言称国名。'
+        )
+    else:
+        yield "外交可选 “交”填单个字符串「动作 国字母 理由」，称国名。和(停战8天)/互/通/密/盟/附庸/保护/战/解/援/独立/制裁/代理(加敌国)/信。商约用「贸 国 我付 对付」(矿8/能8/晶3)互换3天，战时附停战，违约禁签8天。"
     pending = []
     for d, offer in age["treaties"].items():
         if offer["until"] <= s["turn"] or c not in (d, offer["to"]):
@@ -227,16 +243,28 @@ def brief(s, c, reason, view):
     n = s["nations"][c]
     a, e, tree = n["agent"], n["economy"], n["research"]["tree"]
     day = s["turn"]
+    short = s["ruleset"] >= 27
+    stocks = f"己星{view['land']}舰{view['fleets']} 矿能晶粮合金稀有{view['stores']}"
     lines = [
         f"【星海内阁】独立执政{c}{n.get('nick', '')} {day + 1}/120日·{reason}。统一或96日起六基础+连通银心及2晶脉守3日胜，否则比文明分，联邦均分同胜。",
         f"国风{n['doctrine']} {n['civil']['kind']}·{n['civil']['ideal']} {n['civil']['trait']}",
-        f"己星{view['land']}舰{view['fleets']} 矿能晶粮合金稀有{view['stores']} 派系{n['factions']}",
-        "星图号/属/舰 " + " ".join(view["targets"]),
+        stocks if short else stocks + f" 派系{n['factions']}",
+        "星图号/属/舰 " + " ".join(view["targets"][:8] if short else view["targets"]),
         "研 "
         + " ".join(k + str(len(v)) for k, v in tree.items())
         + f" 基础{len(n.get('branches', []))}/6",
         "可造 " + " ".join(technology.available(n)),
     ]
+    if short:
+        role = n["industry"]
+        sector = f"产{role['supply']}缺{role['need']}(7日起短板产量1/4，低库存转产保供)"
+        if e.get("selfSupply"):
+            sector += "转产中"
+        if e.get("disruptedUntil", 0) > day:
+            sector += f"暂停增产至{e['disruptedUntil']}日"
+        if e.get("recoveryUntil", 0) > day:
+            sector += f"重建每日合金+1至{e['recoveryUntil']}日"
+        lines.append(sector)
     if view["observed"]:
         lines.append("军备" + str(view["observed"]))
     if day:

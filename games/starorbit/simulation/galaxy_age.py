@@ -1,9 +1,11 @@
 """Seeded non-player actors, expedition chains, treaties and galaxy-wide crises."""
 
+from games.starorbit.simulation import industries
 from games.starorbit.simulation.technology import knows
 from games.starorbit.simulation.world import (
     active,
     can_address,
+    can_upgrade_truce,
     emit,
     fleet,
     owned,
@@ -136,6 +138,14 @@ def appeal(s, c):
     ]
     requested = "、".join(callers) + "向我募捐。" if callers else ""
     paid = event["aid"].get(c, 0)
+    if sector := event.get("sector"):
+        exposed = "本国" if s["nations"][c]["industry"]["supply"] == sector else ""
+        return (
+            f"{event['name']}至{event['end']}日缺{event['need']-total}合金。{requested}"
+            f"已付{paid}/认{event['pledges'].get(c,0)}。救=累计额(均摊{share(s,c)}，救灾策默认加12)，"
+            f"补=末两日额外上限(现{event['standby'].get(c,0)})，填偶数或0，募=求援国字母。"
+            f"每2得1分。成功且两国各交≥6则达标国各回收6合金。失败损8晶5合金，{exposed}{sector}业停增产8天。"
+        )
     return (
         f"{event['name']}至{event['end']}日，缺{event['need'] - total}合金。{requested}"
         f"已付{paid}，已授权{event['pledges'].get(c, 0)}，建议累计{share(s, c)}。"
@@ -257,6 +267,8 @@ def crisis(s):
             age["crisis"]["pledges"] = {}
         if s.get("ruleset", 1) >= 25:
             age["crisis"].update(appeals={}, standby={}, topped={})
+        if s.get("ruleset", 1) >= 27:
+            age["crisis"]["sector"] = industries.exposure(s, live)
         emit(
             s,
             "crisis",
@@ -332,6 +344,8 @@ def crisis(s):
                 if c != d and can_address(s, c, d):
                     remember(s["nations"][c], d, 8 if success else 3, "共同救灾", day)
     event.update(resolved=day, success=success)
+    if "sector" in event:
+        industries.recovery(s, event, live)
     age["history"].append(event)
     age["crisis"] = None
     result = "联合干预成功" if success else "救援失败 · 损失晶体与合金"
@@ -442,7 +456,7 @@ def diplomacy(s, orders):
                 if (c, d, op) in declined or (old.get("to") == d and old["op"] == op):
                     continue
                 if (
-                    key in s["truces"]
+                    (key in s["truces"] and not (op == "盟" and can_upgrade_truce(s, key)))
                     or (op == "和" and key not in s["wars"])
                     or pact(s, c, d) == op
                 ):
@@ -498,7 +512,11 @@ def diplomacy(s, orders):
             c >= d
             or d not in treaties
             or treaties[d]["to"] != c
-            or (op != "贸" and pair(c, d) in s["truces"])
+            or (
+                op != "贸"
+                and pair(c, d) in s["truces"]
+                and not (op == "盟" and can_upgrade_truce(s, pair(c, d)))
+            )
         ):
             continue
         reply = treaties[d]["op"]

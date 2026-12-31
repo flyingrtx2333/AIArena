@@ -1300,6 +1300,30 @@ function revealChapter() {
   const mark = container.querySelector('.storyline [aria-current]')
   if (mark) container.scrollTop += mark.getBoundingClientRect().top-container.getBoundingClientRect().top-container.clientHeight*.44
 }
+const commodity = { 矿:'矿产', 能:'能源', 晶:'晶体' }
+function industryList(s) {
+  const seats = Object.keys(s.nations).filter(c => !s.nations[c].dead && s.nations[c].industry && identified(c))
+  if (!seats.length) return ''
+  return '<details class="industry-list" open><summary>产业供需</summary>' + seats.map(c => {
+    const { supply, need } = s.nations[c].industry
+    const mutual = seats.filter(d => s.nations[d].industry.supply === need && s.nations[d].industry.need === supply)
+    const partners = mutual.length ? ' · 互补 ' + mutual.map(d => empireName(d)).join('、') : ''
+    return row(empireName(c), '产' + commodity[supply] + ' · 缺' + commodity[need] + partners, c)
+  }).join('') + '</details>'
+}
+function industryReport(s, c) {
+  const { economy: e, industry } = s.nations[c]
+  if (!industry) return ''
+  const lines = [row('产业分工', '产' + commodity[industry.supply] + ' · 缺' + commodity[industry.need], c)]
+  if (e.selfSupply) lines.push(row('转产保供', '暂停特产增产'))
+  if (e.disruptedUntil > s.turn) lines.push(row('行业受灾', '减产至第 ' + e.disruptedUntil + ' 日'))
+  if (e.jointLabs) lines.push(row('联合研发', '今日科研 +2'))
+  if (e.processed) lines.push(row('进口加工', e.processed + ' 批 · 合金 +' + e.processed*3 + ' · 繁荣 +' + e.processed*3))
+  if (e.recoveryUntil > s.turn || e.recovered) lines.push(row('重建回收', '合金 +' + (e.recovered || 0) +
+    (e.recoveryUntil > s.turn ? ' · 至第 ' + e.recoveryUntil + ' 日' : '')))
+  return lines.join('')
+}
+
 function reliefReport(s, seat = '') {
   const active = s.age.crisis
   const rounds = seat ? [active].filter(Boolean) : [active, ...s.age.history.slice().reverse()].filter(Boolean)
@@ -1323,7 +1347,10 @@ function reliefReport(s, seat = '') {
     const calls = Object.entries(event.appeals || {}).filter(([from, to]) =>
       (!fog || [from, to].includes(fog)) && (!seat || [from,to].includes(seat)))
       .map(([from, to]) => row('募捐', empireName(from) + ' → ' + empireName(to), from)).join('')
-    return '<div class="relief-report">' + row(event.name, summary) +
+    const impact = !event.sector ? '' : event.success
+      ? (event.recovery?.length ? row('联合重建', '达标国各回收 6 合金') : '')
+      : row(commodity[event.sector] + '供应', event.resolved ? '暂停增产 8 天' : '失败将暂停增产 8 天')
+    return '<div class="relief-report">' + row(event.name, summary) + impact +
       '<div class="relief-meter"><progress aria-label="已交合金" value="' + paid + '" max="' + event.need + '"></progress>' +
       '<b>' + paid + ' / ' + event.need + '</b></div>' + lines + calls + '</div>'
   }).join('')
@@ -1350,6 +1377,7 @@ function eventPanel(mail) {
   let html = mail || filter ? '' : recap(events.map(e=>({...e,text:displayEvent(e)})), row, action, stardate)
   if (mail) {
     if (state().ruleset >= 24) html += reliefReport(state()) + openProposals(state())
+    if (state().ruleset >= 27) html += industryList(state())
     if (fog) html += contactList(fog)
     html +=
       row(state().ruleset >= 17 ? '联邦' : '正式联盟', formatPairs(state().allies)) + accords(state()) + row('交战', formatPairs(state().wars))
@@ -1475,6 +1503,7 @@ function civilizationPanel(s, c) {
   return '<div class="civilization" style="--side:' + color(c) + '">' +
     section(n.civil.origin + ' · ' + n.civil.kind + ' / ' + n.civil.ideal) +
     info(n.civil.trait) +
+    industryReport(s, c) +
     (a.vision ? row('立国使命', resolveNames(a.vision), c) : '') +
     (s.ruleset >= 24 ? reliefReport(s, c) : crisis ? row(crisis.name, '救援 ' + Object.values(crisis.aid).reduce((x, y) => x + y, 0) + ' / ' + crisis.need + ' · 至第 ' + crisis.end + ' 日', c) : '') +
     '<div class="national-policy"><b>' + esc(a.policy + ' · ' + a.school) + '</b><small>' +
@@ -1499,6 +1528,11 @@ function civilizationRules() {
     '<p>各国独立观察和记忆，通常每 8 天复盘。首都迁移、外交提案等会提前召集内阁。每日按国策执行生产、调动和研究，预算不足时继续执行常令。</p>' +
     '<p>十条科技路线各有五级研究和一次二选一。火控、舰工、防护、电子、工业、动力各达到二级可解锁基础科技。光束克装甲，动能克力场，鱼雷克重舰。敌对舰队沿同一航道相向行进时会在途中交火。</p>' +
     '<p>殖民地的粮食、宜居度与民心影响人口和迁徙，动乱可能导致分离。机械文明消耗能源维生。环日天梯建成后每天增产能源与稀有元素。</p>' +
+    (state().ruleset >= 27 ?
+      section('产业与合作') +
+      '<p>特产每天多产 8 矿、8 能或 3 晶。第 7 天起，短缺资源的基础产量降至四分之一。库存低于两批时暂停特产增产，转产保供。</p>' +
+      '<p>商约连续交割三天。进口所缺的对方特产，每天可加工一批，得 3 合金和 3 繁荣。异业联邦每天各得 2 科研，盟友可供应的短缺资源恢复至一半产量。</p>' +
+      '<p>救援失败后，受灾行业暂停增产 8 天。至少两国各交满 6 合金且联合救援成功，达标国随后 6 天每天各回收 1 合金。</p>' : '') +
     (state().ruleset >= 24 ?
       '<p>条约提案保留 12 天，双方同意后生效。协商停战维持 8 天。附庸向保护国纳贡，也可争取独立。</p>' +
       '<p>危机期间，各国可单独认缴合金。每次选择救灾国策默认加认 12，库存不足时分批交付。每交 2 合金得 1 分，达到目标即停止。联合救援成功增加繁荣，失败损失晶体和合金。</p>' :

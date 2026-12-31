@@ -143,6 +143,14 @@ def observe(s, c):
         status = pact(s, c, d) or ("战" if pair(c, d) in s["wars"] else "中立")
         if s["ruleset"] >= 24 and (truce := s["truces"].get(pair(c, d))):
             status = f"停战至{truce['until']}日"
+        if s["ruleset"] >= 27:
+            role = other["industry"]
+            if pact(s, c, d) == "盟":
+                status = "盟"
+            peers.append(
+                f"{d}{other.get('nick','')}产{role['supply']}缺{role['need']}({status},信{r.get('trust',0)})"
+            )
+            continue
         peers.append(
             f"{d}{other.get('nick', '')}({other['civil']['kind']},{status},信任{r.get('trust', 0)}"
             + (" " + r["history"][-1] if r.get("history") else "")
@@ -312,7 +320,7 @@ def brief(s, c, reason):
 def _dispatch(s, c, values, peers):
     """Parse only a sovereign's own instructions, never somebody else's letter."""
     if s["ruleset"] >= 25:
-        values, attached = directives.diplomacy(s, values, peers)
+        values, attached = directives.diplomacy(s, c, values, peers)
         if attached is not None:
             return values, attached
     if len(values) < 2:

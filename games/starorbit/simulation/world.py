@@ -6,7 +6,7 @@ from games.starorbit.simulation.founding import prepare, roster
 from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
-RULESET = 26
+RULESET = 27
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -280,6 +280,11 @@ def alliance(s, c):
 
 def federation_rules(s):
     return s.get("ruleset", 1) >= 17
+
+
+def can_upgrade_truce(s, key):
+    """A joint federal charter can upgrade an unpaid armistice, never end its protection."""
+    return s.get("ruleset", 1) >= 27 and key in s["truces"] and not s["truces"][key]["payer"]
 
 
 def countries(s):
