@@ -77,6 +77,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、反弹点及音频解码和停止。[游戏界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐沿用项目媒体。
 
+## TestFlight 1.0 (32)
+
+2026-12-31 从提交 `1c428af` 构建。真人房间会列出在线 AI 服务和共享内容，所有玩家分别同意后才可使用。更换服务范围需重新授权，可在房间成员中撤回。旧版客户端如看不到授权入口，需更新到构建 32 或使用网页版。玩家可举报和屏蔽，站长可处理举报。配套服务、隐私政策和帮助页已上线，切换时 5 个房间状态及更新时间保持一致。
+
+23 项单元测试与 2 项模拟器界面测试通过，界面测试使用隔离房间数据。交付编号 `4ec87438-6e93-418e-bb97-45eaff109ba2`。Apple 返回 `BUILD-STATUS: VALID`，签名包核验通过（`ARTIFACT_MATCH`）。内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`，中英文说明已回读。产物与回执见 `build/TestFlight-1.0-32/`。未在真机安装验证，未提交正式审核。
+
 ## TestFlight 1.0 (31)
 
 2026-12-31 从提交 `3219978` 构建。移除《三国烽火》和《天道争锋》及其专用资源，重排大厅中八款游戏的动态预览。旧链接不再打开这两款游戏，房间、收藏和续看列表跳过已移除的项目。
