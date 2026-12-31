@@ -52,7 +52,7 @@ export function snapshot(result, events, crisisActive = false, recovery = false)
 // crossfade partner need decoded PCM. Resume earlier themes where they left off.
 export function score(ctx, bus, status) {
   const offsets = new Map()
-  let active, request, delay, desired, retryAfter = 0
+  let active, request, delay, desired, queued, retryAfter = 0
 
   function fade(seconds) {
     if (!active) return
@@ -99,11 +99,21 @@ export function score(ctx, bus, status) {
       }
     } finally {
       clearTimeout(timeout)
-      if (request === controller) request = null
+      if (request === controller) {
+        request = null
+        if (queued && queued !== name) change(queued)
+      }
     }
   }
 
-  return function change(name, immediate = false) {
+  function change(name, immediate = false) {
+    // High-speed updates can outpace a cold MP3 download. Finish one track
+    // before considering the latest automatic scene. User choices take priority.
+    if (!immediate && name && request) {
+      queued = name
+      return
+    }
+    queued = null
     if (desired === name && (request || (!immediate && delay) || active?.name === name ||
         (!immediate && ctx.currentTime < retryAfter))) return
     desired = name
@@ -119,7 +129,7 @@ export function score(ctx, bus, status) {
     } else if (!active || immediate) {
       start(name)
     } else {
-      const wait = Math.max(1, active.since + 12 - ctx.currentTime)
+      const wait = Math.max(.75, active.since + 12 - ctx.currentTime)
       status(songs[active.name])
       delay = setTimeout(() => {
         delay = null
@@ -127,6 +137,7 @@ export function score(ctx, bus, status) {
       }, 1000 * wait)
     }
   }
+  return change
 }
 
 const weapons = {
@@ -136,7 +147,7 @@ const weapons = {
 const power = ['beam', 'kinetic', 'torpedo', 'swarm', 'pulse', 'cannon', 'lance']
 
 // Two channels per tick: one launch and one impact. A wreck replaces the hit.
-export function salvo({ shots, tracks }) {
+export function salvo({ shots, tracks, field }) {
   const units = new Map(tracks.map(a => [a.id, a])), ticks = new Map()
   function mark(t, channel, kind, id, priority) {
     if (!ticks.has(t)) ticks.set(t, {})
@@ -148,6 +159,15 @@ export function salvo({ shots, tracks }) {
     mark(start, 'launch', kind, src, power.indexOf(kind))
     if (damage) mark(end, 'impact', units.get(dst)?.plating === '力场' ? 'shield' : 'hit', dst, damage)
   }
-  for (const a of tracks) if (a.death) mark(a.death, 'impact', 'death', a.id, Infinity)
+  // A real field intervention can cancel a hit entirely. Use the same record
+  // as the visual report, never infer a rescue from remaining HP.
+  for (const hit of field?.hits || []) {
+    const kind = field.key === 'rescue' ? 'rescue' : hit.delta > 0 ? 'surge' : 'cover'
+    mark(hit.tick, 'impact', kind, hit.delta > 0 ? hit.src : hit.dst, kind === 'rescue' ? 102 : 101)
+  }
+  for (const a of tracks) {
+    if (a.exit) mark(a.exit, 'impact', 'retreat', a.id, 100)
+    if (a.death) mark(a.death, 'impact', a.id ? 'death' : 'collapse', a.id, a.id ? 103 : 104)
+  }
   return ticks
 }

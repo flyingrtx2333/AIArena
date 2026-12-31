@@ -1,6 +1,7 @@
 import { cosmos } from './cosmos.js'
 import { battleSite } from './director.js'
 import { theatre } from './battle.js'
+import { soundSpace } from './audio.js'
 import * as T from '../../three.module.min.js'
 import { planet, star, orbit, debris } from './orbits.js'
 import { warship, shipyard } from './shipyard.js'
@@ -412,6 +413,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     const next = battle?.lane || (view === 'fleet' && hasFleet) ? 'fleet' : 'orbit'
     if (next !== mode) keep = false
     mode = next
+    soundSpace(battle?.lane ? 'lane' : mode === 'fleet' ? 'fleet' : x.kind === '黑洞' ? 'hole' : 'orbit')
     if (!same) {
       age = 0
       manualReplay = false
@@ -449,6 +451,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
   }
   function leave() {
     if (index === null) return
+    soundSpace('')
     clear()
     document.body.classList.remove('in-system', 'system-sheet', 'no-markers')
     $('local-tags').setAttribute('aria-pressed', 'true')
