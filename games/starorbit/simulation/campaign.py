@@ -97,7 +97,7 @@ def dispatch(s, c, op, args, moving):
         num = numbers(args[2:3], 1)[0]
         available = [f for f in fleet(s, c, i) if f["id"] not in moving]
         if len(args) == 4:
-            ids = numbers(args[3].split(","), 1, 99999)
+            ids = numbers(args[3].split(","), 1, max(99999,s["serial"]))
             ships = [f for f in available if f["id"] in ids]
             require(
                 len(ships) == num == len(ids),
@@ -227,7 +227,12 @@ def intelligence(s):
                 result = "情报网建立"
             elif agents.pop(key, None) == d:
                 rival = s["nations"][d]
-                if task == "破坏" and x.get("vein") and frontier.enabled(s):
+                if task=="破坏" and s.get("ruleset",1)>=30 and any(f["name"]=="焚天神兵" for f in fleet(s,d,i)):
+                    for f in fleet(s,d,i):
+                        if f["name"]=="焚天神兵":f["jammedUntil"]=s["turn"]+2
+                    result="光矛停机三日"
+                    emit(s,"intel",f"{i} 星焚天光矛遭破坏",d,i,d)
+                elif task == "破坏" and x.get("vein") and frontier.enabled(s):
                     x["offline"] = s["turn"] + 2
                     result = "晶脉停产三天"
                     emit(s, "intel", x["name"] + "晶脉遇袭，停产三天", d, i, d)
@@ -323,7 +328,7 @@ def events(s):
 
 def recent_races(s, c):
     """Public near-wins only. A fresh run needs three more resolutions."""
-    if s.get("ruleset", 1) < 15 or s["deadline"] - s["turn"] < 3:
+    if s.get("ruleset", 1) < 15 or (s["deadline"] or float("inf")) - s["turn"] < 3:
         return {}
     return {
         d: n["interrupted"]

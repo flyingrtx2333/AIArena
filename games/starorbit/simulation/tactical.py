@@ -57,12 +57,14 @@ def deploy(s, x, units, sources, *, lane=False):
             ]
             if src is None and f.get("orbit"):
                 point = f["orbit"]
+            if f.get("formation") and f["formation"]==f["id"] and "orbit" not in f:
+                point=[point[0]*1.12,point[1],point[2]*1.12]
             tracks[f["id"]] = {
                 "id": f["id"],
                 "of": c,
                 "stats": f["stats"],
                 "ship": f["name"],
-                **{k: f[k] for k in ("weapon", "plating", "jam") if k in f},
+                **{k: f[k] for k in ("weapon", "plating", "jam","formation","jammedUntil") if k in f},
                 "hp": f["hp"],
                 "path": [point],
                 "tactic": f.get("tactic", "巡航"),
@@ -97,6 +99,9 @@ def advance(ship, goal, points, reach, flank, falling_back=False, *, lane=False)
         "防御": (reach * 0.81, 0.15),
         "撤退": (reach * 0.91, 0.25),
     }.get(stance, (reach * 0.58, 0.35))
+    if ship.get("formation"):
+        if ship["formation"]==ship["id"]:keep=reach*.87
+        elif ship["stats"][2]>=4:keep=min(keep,4.8)
     if stance == "突击":
         speed *= 1.32
     if stance == "防御":
@@ -210,6 +215,13 @@ def engage(s, x, *, crossing=None):
         k: a["stats"][1] // 3 + int("护盾" in tech[k]) + int(a["tactic"] == "防御")
         for k, a in tracks.items()
     }
+    modern=s.get("ruleset",1)>=30
+    if modern:
+        for k,a in tracks.items():
+            if a.get("jammedUntil",0)>=s["turn"] and "jammedUntil" in a:reach[k]=0
+            if a.get("formation")==k:armour[k]+=min(2,sum(b.get("formation")==k and i!=k for i,b in tracks.items()))
+            if k and a["of"]==x["owner"] and "空间封锁" in s["nations"][a["of"]]["research"].get("wonders",[]):armour[k]+=1
+            if x.get("zone")=="星云":reach[k]*=.8
     # Only a nation's own rounds in flight count towards its fire plan.
     pending = Counter()
     falling_back = {}
@@ -287,7 +299,7 @@ def engage(s, x, *, crossing=None):
                 )
                 a["path"].append(pos)
         for k, j in aims.items():
-            if tick < ready[k]:
+            if tick < ready[k] or not reach[k]:
                 continue
             ship = tracks[k]
             distance = dist(ship["path"][-1], tracks[j]["path"][-1])
@@ -320,6 +332,22 @@ def engage(s, x, *, crossing=None):
                 penetration, reload_ticks = salvo(ship, tracks[j], distance, power, armour[j])
             else:
                 penetration, reload_ticks = max(1, power - armour[j]), 8
+            if modern and k:
+                if ship.get("formation") in alive and tracks[ship["formation"]]["ship"]=="泰坦":penetration+=1
+                if ship["ship"]=="航母":reload_ticks=6
+                if ship.get("weapon") in ("焚天光矛","天启脉冲炮"):
+                    secondary=[]
+                    for other in choices[side[k]]:
+                        if other==j or not other:continue
+                        src,end,p=(tracks[h]["path"][-1] for h in (k,j,other))
+                        if ship["weapon"]=="天启脉冲炮":
+                            if tracks[other].get("plating")=="力场" and dist(end,p)<5:secondary.append((dist(end,p),other,4))
+                        elif distance>6:
+                            gap=dist(src,p)
+                            if distance<gap<=reach[k] and dist(end,p)+distance-gap<.65:secondary.append((gap,other,max(1,penetration//2)))
+                    for _,other,hit in sorted(secondary)[:2]:
+                        impacts[tick+travel].append((tick,k,other,hit))
+                        pending[c,other]+=hit
             if adaptive:
                 pending[c, j] += penetration
                 if original != j:
@@ -346,7 +374,7 @@ def engage(s, x, *, crossing=None):
                     lost[target["of"]] += 1
         for k in sorted(alive):
             ship = tracks[k]
-            if ship["tactic"] != "撤退" or hp[k] * 2 > 6 + 3 * ship["stats"][1]:
+            if (ship["tactic"] != "撤退" and ship.get("formation")!=k) or hp[k] * 2 > 6 + 3 * ship["stats"][1]:
                 continue
             c = ship["of"]
             rear = sources[k] if crossing is not None else next((i for i in x["links"] if s["_rear"].get(i) == c), None)

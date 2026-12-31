@@ -6,7 +6,7 @@ from collections import Counter
 
 from aiarena.models.model_names import family, stand_in
 
-SLOTS = "ABCDEFGH"
+SLOTS = "ABCDEFGHIJKLMNOPQRSTUVWXYZΓΔΘΛΣΩ"
 PAINT = {
     "天青": "#54defe",
     "橘焰": "#ff993e",
@@ -25,6 +25,7 @@ PAINT = {
     "赤铜": "#d56843",
     "靛紫": "#886bff",
 }
+EXTENDED = {f"星辉{i+1}":"#"+color for i,color in enumerate("77d4a7 ef9446 e271b7 78a6cf 94c56b 5ba8ac fdce93 d48993 8caef8 f78951 c0a159 77bcec ef7968 8cd6c3 a680c3 f6eb72".split())}
 INSIGNIA = [
     "飞翼",
     "凤凰",
@@ -79,7 +80,7 @@ def brand_for(model_name):
 
 def roster(count):
     if type(count) is not int or not 2 <= count <= len(SLOTS):
-        raise ValueError("帝国数量须为 2 至 8")
+        raise ValueError("帝国数量须为 2 至 32")
     return SLOTS[:count]
 
 
@@ -101,6 +102,9 @@ def prepare(s, config):
     rng = random.Random(s["seed"] ^ 0xED69)
     paints = list(PAINT)
     marks = INSIGNIA.copy()
+    if len(names)>16:
+        paints.extend(EXTENDED)
+        marks.extend(INSIGNIA)
     rng.shuffle(paints)
     rng.shuffle(marks)
     k = len(names)
@@ -117,7 +121,7 @@ def prepare(s, config):
                 prefix=prefix,
                 name=prefix + "-待命",
                 choices=menu,
-                color=PAINT[menu["colors"][0]],
+                color=(PAINT | EXTENDED)[menu["colors"][0]],
                 brand=slug,
                 logo=label,
             )
@@ -127,7 +131,7 @@ def prepare(s, config):
                 prefix=prefix,
                 name=prefix + "-待命",
                 choices=menu,
-                color=PAINT[menu["colors"][0]],
+                color=(PAINT | EXTENDED)[menu["colors"][0]],
                 logo=menu["marks"][0],
             )
     s["target"] = (2 * len(s["stars"]) + 2) // 3
@@ -167,7 +171,7 @@ def adopt(n, c, args):
         n.update(
             nick=nick,
             paint=paint,
-            color=PAINT[paint],
+            color=(PAINT | EXTENDED)[paint],
             name=n["prefix"] + "-" + nick,
             defaults=missing,
         )
@@ -181,7 +185,7 @@ def adopt(n, c, args):
     n.update(
         nick=nick,
         paint=paint,
-        color=PAINT[paint],
+        color=(PAINT | EXTENDED)[paint],
         logo=logo or menu["marks"][0],
         name=n["prefix"] + "-" + nick,
         defaults=missing,

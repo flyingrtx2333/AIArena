@@ -120,6 +120,9 @@ def unpack(text, *, ruleset=25):
             parts += [field("文明"), field("思潮")]
         if parts:
             result.append([action, *parts])
+    if ruleset>=30:
+        for key in ("军略","编队","专项"):
+            if field(key):result.append([key,*field(key).split()])
     return result
 
 
@@ -159,7 +162,7 @@ ALIASES = {
 def diplomacy(s, c, values, peers):
     if s["ruleset"] >= 28 and values:
         # Only split complete action/seat tokens. Never extract orders from prose.
-        if compact := re.fullmatch(r"(贸|贸易|盟|结盟|和|停|停战|允|拒)([A-H])", values[0]):
+        if compact := re.fullmatch(r"(贸|贸易|盟|结盟|和|停|停战|允|拒)([A-ZΓΔΘΛΣΩ])", values[0]):
             values = [*compact.groups(), *values[1:]]
         if values[0] == "停":
             values = ["和", *values[1:]]
@@ -223,7 +226,9 @@ def _diplomacy(s, c, view):
     n, age = s["nations"][c], s["age"]
     a = n["agent"]
     yield "接触 " + " ".join(view["contacts"])
-    if s["ruleset"] >= 27:
+    if s["ruleset"]>=30 and (age['mode']!="civil" or len(s['nations'])>8):
+        yield "交=动作 国字母 可选短信。贸按特产互换3天加工+3合金繁荣，盟互补+2研，共享侦察。和8天/互/通/密/战/解/援/制裁/信，称国名。"
+    elif s["ruleset"] >= 27:
         form = "动作 国字母 可选短信" if s["ruleset"] >= 28 else "动作 国字母"
         yield (
             f'外交可选"交":"{form}"。贸=按不同特产报价，互换3天(每日矿8/能8/晶3)，战时停战，'
@@ -272,13 +277,19 @@ def brief(s, c, reason, view):
 
     n = s["nations"][c]
     a, e, tree = n["agent"], n["economy"], n["research"]["tree"]
+    from . import admiralty
+    from games.starorbit.simulation.epochs import GOALS
     day = s["turn"]
+    lean=admiralty.long_game(s)
     short = s["ruleset"] >= 27
     stocks = f"己星{view['land']}舰{view['fleets']} 矿能晶粮合金稀有{view['stores']}"
     yard = "可造 " + " ".join(technology.available(n))
     study = "两字路线，缺省沿用"
-    if s["ruleset"] >= 29:
-        study = "路线或专项，省略沿用"
+    if s["ruleset"]>=30:
+        yard+=" "+admiralty.planning(s,c)
+        options=admiralty.options(s,c)
+        if options:yard+=" 专项"+options
+    elif s["ruleset"]==29:
         project = a.get("project")
         order = a.get("commission")
         if project:
@@ -299,7 +310,15 @@ def brief(s, c, reason, view):
         + f" 基础{len(n.get('branches', []))}/6",
         yard,
     ]
-    if short:
+    if lean:
+        lines[0]=f"【星海内阁】{c}{n.get('nick','')}第{day+1}天·{reason} "+GOALS[s["age"]["mode"]]
+        lines[1]=f"{n['civil']['kind']}·{n['civil']['ideal']} 产{n['industry']['supply']}缺{n['industry']['need']}"
+        lines[2]=f"己星{len(view['land'])}舰{view['fleets']} 矿能晶粮合稀{view['stores']}"
+        lines[3]="星/属/舰 "+" ".join(view['targets'][:5])
+        if len(view['contacts'])>5:
+            needed={d for d,v in s['age']['treaties'].items() if v['to']==c}
+            view=dict(view,contacts=sorted(view['contacts'],key=lambda item:(item[0] not in needed,'战' not in item and '盟' not in item,(ord(item[0])+day)%31))[:max(5,len(needed))])
+    if short and not lean:
         role = n["industry"]
         sector = f"产{role['supply']}缺{role['need']}(7日起短板产量1/4，低库存转产保供)"
         if e.get("selfSupply"):
@@ -309,14 +328,18 @@ def brief(s, c, reason, view):
         if e.get("recoveryUntil", 0) > day:
             sector += f"重建每日合金+1至{e['recoveryUntil']}日"
         lines.append(sector)
-    if view["observed"]:
+    if lean and view["observed"]:
+        lines.append("敌装"+" ".join(k+str(v) for k,v in view["observed"].items()))
+    elif view["observed"]:
         lines.append("军备" + str(view["observed"]))
     if day:
         lines += [
             f"使命{a.get('vision', '')} 分{s.get('influence', {}).get(c, 0)} 繁荣{e['prosperity']} 天梯{e['project']}/20",
             f"原{a['policy']}·{a['school']} {a['goal']} {a['review']}",
         ]
-        if a["memories"]:
+        if lean:
+            lines[-2:] = [f"使命{a.get('vision','')} 原{a['policy']}·{a['school']} {a.get('strategy',{}).get('objective','')} {a['review']}"]
+        if a["memories"] and not lean:
             lines.append("复盘" + a["memories"][-1])
         if a.get("claim") is not None and a["claim"] not in view["land"]:
             lines.append(f"旧疆{a['claim']}星")
@@ -330,7 +353,7 @@ def brief(s, c, reason, view):
         lines.append(galaxy_age.appeal(s, c))
     if story := incidents.pending(s, c):
         lines.append(f"{story['at']}星{story['title']}，{story['due']}日结算")
-    if day >= 84:
+    if s["age"].get("arrayDay") and day >= s["age"]["arrayDay"]-12:
         lines.append(
             f"银心{n.get('progress', {})} 阵列{s['science'].get('bloc', '无')} {s['science']['days']}/3"
         )
@@ -338,6 +361,10 @@ def brief(s, c, reason, view):
         p + v[5] + "/" + v[6] for p, v in technology.TREE.items() if len(tree[p]) == 5
     ]:
         lines.append("甲/乙 " + " ".join(choices))
+    if s["ruleset"]>=30:
+        if day==0:
+            lines.append("可选军略=钢铁洪流/巨舰大炮/蜂群战争/幽灵舰队/末日威慑/堡垒防御，编队=舰队名 提督名")
+        study="路线或专项名，专项持续至交付，专项填取消可止"
     lines.append(
         '只回JSON对象。必填"策"选'
         + "/".join(civilization.POLICIES)

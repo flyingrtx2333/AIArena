@@ -11,14 +11,14 @@ const origin = 'http://arena.test'
 const game = '/games/starorbit'
 
 // Real opening position, no live database, saved credentials or inference.
-function opening(dir, civil = false) {
+function opening(dir, civil = false, large = false) {
   return JSON.parse(execFileSync(process.env.PYTHON || 'python3', ['-B', '-c', `
 import json
 from aiarena.models import connections
 from games.starorbit.archive import Archive
 
 archive = Archive()
-mid = archive.create(65532, dict(models=dict.fromkeys("ABCDEF", "local"), width=8, limit=72, style="quality", civilizations=${civil ? "True" : "False"}))
+mid = archive.create(65532, dict(models=dict.fromkeys("${large ? "ABCDEFGHIJKL" : "ABCDEF"}", "local"), ${large ? 'width=21,size=257,shape="双旋臂",mode="eternal",' : "width=8,"} limit=72, style="quality", civilizations=${civil ? "True" : "False"}))
 frame = archive.frame(mid, 0)
 status = dict(id=mid, ruleset=frame["state"]["ruleset"], matches=archive.listing(),
               models={"local": "Qwen3 1.7B"}, profiles=connections.public(), streams={},
@@ -282,6 +282,24 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.match(await p.locator('.rd-details').innerText(), /蜂群船坞[\s\S]*已掌握/)
     await p.keyboard.press('Escape')
     await p.waitForSelector('.research-viewer', {state: 'hidden'})
+    Object.assign(data, opening(dir, true, true))
+    await goto()
+    assert.equal(await p.locator('.country').count(), 12)
+    await shot('large')
+    await click('[data-open="log"]')
+    assert.match(await p.locator('.era-history').innerText(), /双旋臂.*257 星系/)
+    await click('#close')
+    await click('#fresh')
+    await p.selectOption('#era', 'eternal')
+    await p.selectOption('#count', '12')
+    await p.selectOption('#width', '257')
+    await p.selectOption('#shape', '双旋臂')
+    assert.equal(await p.locator('#drawer .player .model-trigger:enabled').count(), 12)
+    assert.match(await p.locator('#goal').innerText(), /复国/)
+    await shot('campaign')
+    await p.setViewportSize({ width: 390, height: 844 })
+    await shot('campaign-mobile')
+    assert.ok(await p.locator('#drawer').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     assert.deepEqual(errors, [])
   } finally {
     await b.close()

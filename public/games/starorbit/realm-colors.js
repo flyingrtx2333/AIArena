@@ -20,7 +20,14 @@ export function realmColors(s) {
   const seats = Object.keys(s.nations).sort()
   const result = {}
   const used = []
-  const separation = seats.length > 5 ? 0.08 : 0.12
+  const separation = seats.length>10 ? 0.48/seats.length : seats.length > 5 ? 0.08 : 0.12
+  if(seats.length>10){
+    for(const [i,c] of seats.entries()){
+      const h=(i*.61803398875)%1
+      result[c]='#'+new Color().setHSL(h,.77,.62+(i%2)*.09,SRGBColorSpace).getHexString()
+    }
+    return result
+  }
   // Keep distinct original colours first, so a replacement can't displace one.
   for (const c of seats) {
     const hex = s.nations[c].color || defaults[c]

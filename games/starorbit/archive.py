@@ -150,6 +150,34 @@ class Archive:
             self.db.execute("INSERT INTO frames VALUES(?,0,?,'{}',0)", (mid, store(s)))
         return mid
 
+    def branch(self, source, turn):
+        """Copy committed game state only. Model calls and accounting stay on the parent."""
+        if type(turn) is not int or turn < 0:raise ValueError("无效分支日期")
+        cfg = self.config(source)
+        state = self.frame(source,turn)["state"]
+        if state.get("result") or state.get("ruleset",0)<30 or "age" not in state:
+            raise ValueError("请选择新版文明战役终局前的日期")
+        cfg["parent"]={"id":source,"turn":turn}
+        seed=self.db.execute("SELECT seed FROM matches WHERE id=?",(source,)).fetchone()[0]
+        with self.db:
+            mid=self.db.execute("INSERT INTO matches(created,config,seed,latest,result) VALUES(?,?,?,?,?)",(int(time.time()),store(cfg),seed,turn,"null")).lastrowid
+            rows=self.db.execute("INSERT INTO frames SELECT ?,turn,state,'{}',0 FROM frames WHERE id=? AND turn<=?",(mid,source,turn))
+            if rows.rowcount!=turn+1:raise ValueError("历史存档不完整")
+        return mid
+
+    def conclude(self,mid,turn):
+        state=self.frame(mid,turn)["state"]
+        if state.get("result") or state.get("age",{}).get("mode") not in ("eternal","conquest"):
+            raise ValueError("只能结束进行中的无限战役")
+        if self.db.execute("select 1 from calls where match_id=? and turn>?",(mid,turn)).fetchone():
+            raise ValueError("有未结算的模型决策，请先完成当日")
+        state["result"]={"winners":"","reason":"手动封存"}
+        from games.starorbit.simulation.world import emit
+        emit(state,"end","手动封存 · 银河史完结")
+        with self.db:
+            self.db.execute("UPDATE frames SET state=? WHERE id=? AND turn=?",(store(state),mid,turn))
+            self.db.execute("UPDATE matches SET result=? WHERE id=?",(store(state["result"]),mid))
+
     def config(self, mid):
         return json.loads(self.db.execute("SELECT config FROM matches WHERE id=?", (mid,)).fetchone()[0])
 
@@ -301,8 +329,10 @@ class Archive:
                     "wars",
                 ),
             )
+            if state.get("ruleset",0)>=30:
+                day["events"]=[{k:v for k,v in e.items() if k!="action"} for e in state["events"]]
             if "age" in state:
-                day["age"] = pick(state["age"], ("arrayDay", "crisis", "history"))
+                day["age"] = pick(state["age"], ("arrayDay", "crisis", "history","mode","shape","epoch"))
             day["stars"] = [
                 pick(x, ("owner", "name", "vein", "focus", "population")) for x in state["stars"]
             ]

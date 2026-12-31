@@ -232,6 +232,10 @@ def upkeep(s):
                 campaign.colony(x, income, s["turn"])
             if not x["linked"]:
                 continue
+            if x.get("zone") == "失落遗迹" and not x.get("excavated"):
+                x["excavated"] = c
+                n["research"]["points"] += 24
+                emit(s, "tech", f"{c} 发掘{x['name']}失落遗迹 · 研究点 +24", c, i, private=c)
             if x.get("shutdown", -1) < s["turn"]:
                 for j in range(3):
                     income[j] += x["prod"][j]
@@ -251,12 +255,21 @@ def upkeep(s):
             x["guard"] = min(cap, x["guard"] + (4 if "age" in s and i == n["home"] else 2))
         if "age" in s:
             civilization.industry(s, c, income)
+            if s["ruleset"]>=30:
+                from .epochs import develop
+                develop(s,c,income)
         ships = fleet(s, c)
         if campaign.modern(s):
             campaign.maintain(s, c, income)
             ships = fleet(s, c)
         else:
             income[1] -= math.ceil(len(ships) / 3)
+        if s.get("ruleset",1)>=30:
+            for f in ships:
+                if f['name']=='焚天神兵':
+                    income[1]-=12
+                    if n["bank"][1]+income[1]<0:f["jammedUntil"]=s["turn"]+1
+                if s["stars"][f["at"]].get("zone")=="危险禁区":f["hp"]=max(1,f["hp"]-3)
         n["income"] = income
         n["bank"] = [max(0, v + inc) for v, inc in zip(n["bank"], income)]
         for f in ships:
@@ -483,6 +496,9 @@ def resolve(snapshot, orders, offers=None, messages=None):
         frontier.deliveries(s,campaign.record_exchange)
         if s.get("ruleset", 1) >= 25 and "age" in s:
             galaxy_age.performance(s)
+    if s.get("ruleset",1)>=30:
+        from .epochs import succession
+        succession(s)
     observe(s)
     finish(s)
     if s.get("ruleset", 1) >= 18 and not s["result"]:

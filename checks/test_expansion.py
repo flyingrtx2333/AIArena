@@ -59,7 +59,8 @@ class Expansion(unittest.TestCase):
                         self.assertEqual(s["nations"][c]["bank"], [70, 65, 18])
 
     def test_bounds(self):
-        for n in [1, 9, 2.1, True]:
+        self.assertEqual(len(roster(32)),32)
+        for n in [1, 33, 2.1, True]:
             with self.assertRaises(ValueError):
                 roster(n)
         for w in [3, 17, "8", None, 5.0]:

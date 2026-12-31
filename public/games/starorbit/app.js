@@ -256,7 +256,7 @@ function renderFault() {
     return
   }
   const seatsIds = frames.length ? Object.keys(state().nations) : []
-  const seatMatch = String(raw).match(/(?:^|[\s·])([A-H])(?=$|[\s·,，:：])/)
+  const seatMatch = String(raw).match(/(?:^|[\s·])([A-ZΓΔΘΛΣΩ])(?=$|[\s·,，:：])/)
   const seat = seatMatch && seatsIds.includes(seatMatch[1]) ? seatMatch[1] : ''
   let text = String(raw)
     .replace(/[a-z0-9-]+\|/gi, '')
@@ -318,11 +318,27 @@ function normalize(day) {
   for (const star of day.state.stars) star.name = starAliases[star.name] || star.name
   return day
 }
+function compactDay(s) {
+  const pick = (x, keys) => Object.fromEntries(keys.map(k=>[k,x[k]]))
+  const state = pick(s, ['turn','deadline','result','streak','ruleset','science','joint','target','influence','allies','wars'])
+  state.events = s.events.map(({action,...event})=>event)
+  state.stars = s.stars.map(x=>pick(x,['name','owner','vein','focus','population']))
+  state.ships = s.ships.map(({of})=>({of}))
+  state.age = pick(s.age,['arrayDay','crisis','history','mode','shape','epoch'])
+  state.nations = Object.fromEntries(Object.entries(s.nations).map(([c,n])=>{
+    const summary = pick(n,['home','nick','progress','income','bank','tech','branches','dead','first_contacts','civil'])
+    summary.discoveries = n.research.count
+    summary.known = Object.fromEntries(Object.entries(n.known).filter(([,v])=>v.turn===s.turn)
+      .map(([i,{turn,owner}])=>[i,{turn,owner}]))
+    return [c,summary]
+  }))
+  return {state,trace:{}}
+}
 function remember(turn, full) {
   frames[turn] = normalize(full)
   recentFrames.add(turn)
   if (recentFrames.size > 16) {
-    const oldest = recentFrames.values().next().value
+    const oldest = [...recentFrames].find(k=>k!==at && k!==turn)
     recentFrames.delete(oldest)
     frames[oldest] = days[oldest]
   }
@@ -394,7 +410,7 @@ async function sync(target) {
     const requested = linked ? Math.max(0, Math.min(m.latest, Math.trunc(Number(query.get('turn'))) || 0)) : 0
     status = data
     const first = frames.length
-    if (!first && m.latest && (replayId !== null || m.result)) {
+    if (!first && m.latest && (replayId !== null || m.result || (m.config.mode && m.latest>12))) {
       const turn = linked ? requested : m.latest
       const [index, full] = await waitForFrame(Promise.all([
         request('timeline?id=' + mid), request('frame?id=' + mid + '&turn=' + turn),
@@ -413,7 +429,14 @@ async function sync(target) {
       for (const {state} of batch) {
         for (const star of state.stars) star.name = starAliases[star.name] || star.name
       }
-      frames.push(...batch)
+      if(!days && m.config.mode && batch[0].state.age?.mode) days=[]
+      if(days){
+        for(const item of batch){
+          const s=item.state
+          days.push(s.age?.mode ? compactDay(s) : item)
+          remember(s.turn,item)
+        }
+      }else frames.push(...batch)
       if (!first && i <= requested && requested <= latest() && latest() < m.latest) {
         // Draw the requested turn while later batches are still buffering.
         at = requested
@@ -432,8 +455,7 @@ async function sync(target) {
       at = requested
       render(false)
     } else if (stream && !waiting && at < latest()) {
-      at = !first ? latest() : at + 1
-      render(first > 0)
+      await go(!first ? latest() : at + 1, first > 0)
     } else if (!first || (first !== frames.length && panel === 'archive')) render(false)
     transport()
     if (updating && live() && stream && !replay) refreshThoughts()
@@ -475,8 +497,8 @@ const seatModelName = (c) => {
 const seatName = (c, n = nations()) => {
   if (!c) return '中立'
   const nick = n[c]?.nick || (at > 0 && frames[1]?.state.nations[c]?.nick)
-  if (nick && !/^(?:帝国)?[A-H]$/.test(nick)) return nick
-  return '第' + (c.charCodeAt(0) - 64) + '帝国'
+  if (nick && !/^(?:帝国)?[A-ZΓΔΘΛΣΩ]$/.test(nick)) return nick
+  return '第' + (seats.indexOf(c) + 1) + '帝国'
 }
 const identified = c => !fog || !c || c === fog || encounters.has(c)
 const empireName = (c, n) => identified(c) ? seatName(c, n) : '未知文明 ' + c
@@ -516,8 +538,8 @@ const resolveStars = text => String(text).replace(/天狼星A|人马座 A\*|南�
 const resolveNames = (text, n = nations()) => {
   if (!text) return ''
   return resolveStars(text)
-    .replace(/国度([A-H])(?![a-zA-Z_])/g, '$1')
-    .replace(/(?<![a-zA-Z0-9_])([A-H]{1,8})(\d+)?(?![a-zA-Z_])/g, (raw, seats, id) => {
+    .replace(/国度([A-ZΓΔΘΛΣΩ])(?![a-zA-Z_])/g, '$1')
+    .replace(/(?<![a-zA-Z0-9_])([A-ZΓΔΘΛΣΩ]{1,8})(\d+)?(?![a-zA-Z_])/g, (raw, seats, id) => {
       const keys = [...seats]
       if (!keys.every((key) => n[key])) return raw
       return keys.map((key) => empireName(key, n)).join('、') + (id ? '·' + id : '')
@@ -594,7 +616,8 @@ function transport() {
             : playing
               ? '运行中'
               : '已暂停'
-  if (!state().result && !state().deadline && at >= 30) $('state').textContent += ' · 加时'
+  if (state().age?.mode && state().age.mode!=='civil') $('state').textContent+=' · '+campaigns[state().age.mode].split(' · ')[0]
+  if (!state().age && !state().result && !state().deadline && at >= 30) $('state').textContent += ' · 加时'
   $('timeline').style.setProperty('--played', (at / (latest() || 1)) * 100 + '%')
   $('state').classList.toggle('running', playing)
   $('play').innerHTML = icon(playing ? 'pause' : 'play')
@@ -1379,9 +1402,30 @@ function openProposals(s) {
   }).join('')
 }
 
+function galaxyHistory(events) {
+  const s=state(), config=match().config
+  const editable=!status.spectator && replayId===null && !status.running && !status.busy && !fog
+  const branch=editable && !s.result ? action('branch','从第 '+at+' 天创建平行世界',at,'decision-link') : ''
+  const seal=editable && live() && at===latest() && !s.result && !s.deadline ? action('conclude','封存本局',at,'decision-link') : ''
+  const columns=[]
+  if(!fog && at) for(let t=0;t<=at;t+=Math.max(1,Math.ceil(at/120))) {
+    const totals={}
+    for(const star of frames[t].state.stars)if(star.owner)totals[star.owner]=(totals[star.owner]||0)+1
+    const bars=ids.filter(c=>totals[c]).map(c=>`<i style="height:${100*totals[c]/s.stars.length}%;background:${color(c)}"></i>`).join('')
+    columns.push(`<button data-act="event" data-key="${t}::" title="第 ${t} 天" aria-label="第 ${t} 天">${bars}</button>`)
+  }
+  const periods=events.filter(e=>e.era || e.birth || e.kind==='fall'||e.kind==='crisis'||e.kind==='wonder'||e.kind==='council'||e.kind==='war'||e.kind==='pact'||['泰坦','蜂巢母舰','天启','焚天神兵'].includes(e.hull))
+  const items=periods.slice(0,80).map(e=>`<button data-act="event" data-key="${e.turn}::"><time>第 ${e.turn} 天</time><span>${esc(displayEvent(e))}</span></button>`).join('')
+  const source=config.parent ? row('分支起点','#'+config.parent.id+' · 第 '+config.parent.turn+' 天'):''
+  return '<section class="era-history">'+panelTitle('book','银河编年史',s.age.shape+' · '+s.stars.length+' 星系')+
+    row(campaigns[s.age.mode],'第 '+at+' 天')+source+
+    (columns.length?'<div class="era-lands">'+columns.join('')+'</div><div class="era-axis"><span>开局</span>疆域占比<span>第 '+at+' 天</span></div>':'')+
+    branch+seal+(items?'<div class="era-events">'+items+'</div>':'')+'</section>'
+}
 function eventPanel(mail) {
   const events = history().filter((e) => !mail || diplomatic.includes(e.kind))
   let html = mail || filter ? '' : recap(events.map(e=>({...e,text:displayEvent(e)})), row, action, stardate)
+  if(!filter && !mail && state().age?.mode)html=galaxyHistory(events)+html
   if (mail) {
     if (state().ruleset >= 24) html += reliefReport(state()) + openProposals(state())
     if (state().ruleset >= 27) html += industryList(state())
@@ -1511,6 +1555,14 @@ function civilizationPanel(s, c) {
     section(n.civil.origin + ' · ' + n.civil.kind + ' / ' + n.civil.ideal) +
     info(n.civil.trait) +
     (frame().shipyard ? action('research', '科技树 · ' + r.count + ' / 60　查看舰船', c, 'decision-link') : '') +
+    (a.strategy ? row('文明时代', r.era + (r.cycles ? ' · 前沿 '+r.cycles : ''),c)+
+      row('军略',a.strategy.doctrine+' · 第 '+a.strategy.since+' 天起',c)+
+      (a.strategy.objective ? row('长期目标',resolveNames(a.strategy.objective),c) : '')+
+      (a.project ? row('专项研发',a.project,c) : '')+
+      (a.commission && a.commission.until>s.turn ? row('备造',a.commission.hull+' · 至第 '+a.commission.until+' 天',c) : '')+
+      (a.fleet?section(a.strategy.name)+row('提督',a.strategy.admiral,c)+row(a.fleet.flag+' #'+a.fleet.leader,a.fleet.mission+' · '+a.fleet.ids.length+' 艘',c)+
+        action('star',s.stars[a.fleet.at].name+' · 查看编队',a.fleet.at,'decision-link') : '')+
+      (r.wonders?.length?row('工程',r.wonders.join('、'),c):'') : '')+
     industryReport(s, c) +
     (a.vision ? row('立国使命', resolveNames(a.vision), c) : '') +
     (s.ruleset >= 24 ? reliefReport(s, c) : crisis ? row(crisis.name, '救援 ' + Object.values(crisis.aid).reduce((x, y) => x + y, 0) + ' / ' + crisis.need + ' · 至第 ' + crisis.end + ' 日', c) : '') +
@@ -1529,11 +1581,12 @@ function civilizationPanel(s, c) {
 }
 
 function civilizationRules() {
-  return '<p><b>军事统一</b>　成为唯一幸存国。两国可以组成联邦，分别指挥，共享胜利。</p>' +
-    '<p><b>银心阵列</b>　第 96 日起，完成六项基础科技，连续 3 天连通银心和至少两处运转晶脉。联邦可分头控制。</p>' +
-    '<p><b>文明胜利</b>　第 120 日按连通星系 × 4、科技 × 2、繁荣每三点、天梯进度和救灾贡献计分。联邦取成员均值，同分并列第一则平局。</p>' +
+  const s=state()
+  return (s.age.arrayDay===null ? (s.age.mode==='eternal' ? '<p><b>永恒银河</b>　统一记入编年史，文明仍可复兴、独立或分裂。可暂停后手动封存。</p>' : '<p><b>征服模式</b>　仅军事统一获胜，无截止日。</p>') : '<p><b>军事统一</b>　成为唯一幸存国。两国可以组成联邦，分别指挥，共享胜利。</p>' +
+    '<p><b>银心阵列</b>　第 '+s.age.arrayDay+' 日起，完成六项基础科技，连续 3 天连通银心和至少两处运转晶脉。联邦可分头控制。</p>' +
+    '<p><b>文明胜利</b>　第 '+s.deadline+' 日按连通星系 × 4、科技 × 2、繁荣每三点、天梯进度和救灾贡献计分。联邦取成员均值，同分并列第一则平局。</p>') +
     section('国家决策') +
-    '<p>各国独立观察和记忆，通常每 8 天复盘。首都迁移、外交提案等会提前召集内阁。每日按国策执行生产、调动和研究，预算不足时继续执行常令。</p>' +
+    (s.ruleset>=30 && (s.age.mode!=='civil'||ids.length>8) ? '<p>各国在和平期每 24 天、战争期每 8 天复盘。提案、危机和重创可提前召集内阁。预算不足暂停。</p>' : '<p>各国独立观察和记忆，通常每 8 天复盘。首都迁移、外交提案等会提前召集内阁。每日按国策执行生产、调动和研究，预算不足时继续执行常令。</p>') +
     '<p>十条科技路线各有五级研究和一次二选一。火控、舰工、防护、电子、工业、动力各达到二级可解锁基础科技。光束克装甲，动能克力场，鱼雷克重舰。敌对舰队沿同一航道相向行进时会在途中交火。</p>' +
     '<p>殖民地的粮食、宜居度与民心影响人口和迁徙，动乱可能导致分离。机械文明消耗能源维生。环日天梯建成后每天增产能源与稀有元素。</p>' +
     (state().ruleset >= 27 ?
@@ -1555,7 +1608,8 @@ function victoryProgress(s, c) {
   const level = key => Math.max(...[...key].map(d => s.nations[d].branches?.length || 0))
   const best = Math.max(0, ...others.map(level))
   const days = s.science?.bloc === bloc ? s.science.days : 0
-  if (s.age && !arrayUnlocked(s)) return row('银心阵列', '第 96 日开放 · 基础科技 ' + level(bloc) + ' / 6', c) + row('在场对手', others.length + ' 国')
+  if (s.age && s.age.arrayDay===null) return row('战役',campaigns[s.age.mode])+row('在场对手', others.length + ' 国')
+  if (s.age && !arrayUnlocked(s)) return row('银心阵列', '第 '+s.age.arrayDay+' 日开放 · 基础科技 ' + level(bloc) + ' / 6', c) + row('在场对手', others.length + ' 国')
   let progress = days ? row('领先至少两项', days + ' / 3 天', c) : ''
   if (arrayUnlocked(s)) {
     const sites = arraySites(s, bloc, fog)
@@ -2026,7 +2080,8 @@ function system(i) {
     if (x.shutdown >= s.turn) html += row('基础产出暂停', stardate(x.shutdown + 1) + ' 恢复')
     if (x.landmark) html += row(x.landmark.name, '连通时每日 ' + x.landmark.bonus.map((v, i) => v ? '+' + v + ' ' + '矿能晶'[i] : '').filter(Boolean).join(' '))
   }
-  if (x.vein && s.deadline) {
+  if(x.zone && (!fog || k?.turn===s.turn)) html+=row('星区', x.zone + (x.portals?' · 通往 '+x.portals.map(i=>s.stars[i].name).join('、'):''))
+  if (x.vein && (s.deadline || s.age)) {
     const known = k && (!fog || k.turn === s.turn)
     const status = !known ? '连通后每日 +3 晶' : k.offline >= s.turn ? '停产至 ' + stardate(k.offline)
       : !seat ? '尚未开采' : fog && seat !== fog ? '已占领' : x.linked ? '运转中 · 每日 +3 晶' : '补给中断'
@@ -2172,13 +2227,13 @@ function parseCommands(response, s = state()) {
       let m
       if ((m = line.match(/^船\s+(\d+)\s+(\S+)$/))) return {tag:'造舰', text:starName(m[1])+' · '+m[2], cls:'cmd-build'}
       if ((m = line.match(/^国策\s+(.+)$/))) return {tag:'国策', text:m[1], cls:'cmd-gold'}
-      if ((m = line.match(/^([互通密联])\s+([A-H]+)$/)))
+      if ((m = line.match(/^([互通密联])\s+([A-ZΓΔΘΛΣΩ]+)$/)))
         return {
           tag: pactLabel[m[1]] || '多国联盟',
           text: formatPairs([m[2]], s.nations),
           cls: 'cmd-diplo',
         }
-      if ((m = line.match(/^商\s+([A-H])\s+(\S+)\s+(\S+)$/)))
+      if ((m = line.match(/^商\s+([A-ZΓΔΘΛΣΩ])\s+(\S+)\s+(\S+)$/)))
         return {tag:'三日商约', text:empireName(m[1])+' · '+m[2]+' ⇄ '+m[3], cls:'cmd-diplo'}
       if ((m = line.match(/^誓言\s+(.+)$/))) return {tag:'开国誓言',text:resolveNames(m[1]),cls:'cmd-gold'}
       if ((m = line.match(/^守\s+(\d+)\s+(\S+)$/)))
@@ -2206,19 +2261,19 @@ function parseCommands(response, s = state()) {
         return { tag: '设施', text: `${starName(m[1])} ${m[2]}`, cls: 'cmd-build' }
       if ((m = line.match(/^研\s+(.+)$/))) return { tag: '研发', text: m[1], cls: 'cmd-tech' }
       if ((m = line.match(/^信\s+全\s+(.+)$/))) return { tag: '公告', text: resolveNames(m[1]), cls: 'cmd-comm' }
-      if ((m = line.match(/^信\s+([A-H]+)\s+(.+)$/)))
+      if ((m = line.match(/^信\s+([A-ZΓΔΘΛΣΩ]+)\s+(.+)$/)))
         return { tag: '密信', text: `→ ${resolveNames(m[1])}　${resolveNames(m[2])}`, cls: 'cmd-comm' }
       if ((m = line.match(/^(?:报|换)\s+(.+)$/)))
         return { tag: '提案', text: resolveNames(m[1]), cls: 'cmd-diplo' }
       if ((m = line.match(/^收\s+(.+)$/))) return { tag: '接受', text: '#' + m[1], cls: 'cmd-ok' }
       if ((m = line.match(/^拒\s+(.+)$/))) return { tag: '拒绝', text: '#' + m[1], cls: 'cmd-war' }
-      if ((m = line.match(/^盟\s+([A-H])$/)))
+      if ((m = line.match(/^盟\s+([A-ZΓΔΘΛΣΩ])$/)))
         return { tag: '结盟', text: empireName(m[1]), cls: 'cmd-ok' }
-      if ((m = line.match(/^解\s+([A-H])$/)))
+      if ((m = line.match(/^解\s+([A-ZΓΔΘΛΣΩ])$/)))
         return { tag: '解约', text: empireName(m[1]), cls: 'cmd-war' }
-      if ((m = line.match(/^战\s+([A-H])\s+(\d+)$/)))
+      if ((m = line.match(/^战\s+([A-ZΓΔΘΛΣΩ])\s+(\d+)$/)))
         return { tag: '有限战争', text: empireName(m[1]) + ' · 夺取' + starName(m[2]), cls: 'cmd-war' }
-      if ((m = line.match(/^战\s+([A-H])$/)))
+      if ((m = line.match(/^战\s+([A-ZΓΔΘΛΣΩ])$/)))
         return { tag: '宣战', text: empireName(m[1]), cls: 'cmd-war' }
       if ((m = line.match(/^国名\s+(\S+)/))) return { tag: '建国', text: m[1], cls: 'cmd-gold' }
       if ((m = line.match(/^计划\s+(.+)$/))) return { tag: '战略', text: m[1], cls: 'cmd-plan' }
@@ -2546,7 +2601,8 @@ function captureDraftIfNew() {
   if (panel === 'new' && $('count')) {
     draft = {
       count: +$('count').value,
-      era: $('era')?.value,
+      era: $('era')?.value, shape: $('shape')?.value,
+      pauseAt: $('pause-at').value,
       width: +$('width').value,
       seed: $('seed').value,
       style: $('gameStyle').value,
@@ -2954,7 +3010,10 @@ async function manage(act, targetModel) {
   }
 }
 
-const seats = [...'ABCDEFGH']
+const seats = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZΓΔΘΛΣΩ']
+const campaigns = {civil:'文明战役 · 120 天', long:'银河争霸 · 360 天', conquest:'征服模式 · 无期限', eternal:'永恒银河 · 无期限', classic:'经典战役 · 36 天'}
+const shapes = ['盘状','双旋臂','四旋臂','椭圆','星环','星团']
+const selectedEra = () => $('era')?.value || draft?.era || 'civil'
 const newIds = () => seats.slice(0, +$('count').value)
 function modelLogo(key, providerId) {
   const slug = standIn(key) || matchModelBrand(key === 'local' ? 'qwen' : key)
@@ -3051,6 +3110,10 @@ function openModelPicker(seat, mode = 'new') {
   })
 }
 function mapOptions(count, width) {
+  const extra = selectedEra() === 'classic' ? [] : [29,65,129,257,513,1025].filter(size=>{
+    const w=Math.floor((size-1)/count)
+    return w>=4 && w<=128 && (w>16 || (size-1)%count)
+  })
   return Array.from({ length: 13 }, (_, j) => {
     const w = j + 4
     return (
@@ -3062,9 +3125,12 @@ function mapOptions(count, width) {
       (count * w + 1) +
       ' 星系</option>'
     )
-  }).join('')
+  }).join('') + extra.map(size=>`<option value="${size}" ${size===width?'selected':''}>${size} 星系</option>`).join('')
 }
 function mapGoal(count, width) {
+  if (selectedEra()==='eternal') return '统一后继续演化，边疆可独立、复国。预算不足暂停，可续玩或手动封存。'
+  if (selectedEra()==='conquest') return '仅军事统一结束 · 允许联邦共同获胜'
+  if (selectedEra()==='long') return '军事统一 · 第 288 天开放银心阵列 · 第 360 天比文明分'
   if (status.ruleset >= 23 && ($('era')?.value || draft?.era || 'civil') === 'civil') return '军事统一 · 成为唯一幸存国\n银心阵列 · 第 96 日起，完成六项基础科技并连续 3 天连通银心和两处运转晶脉\n文明胜利 · 第 120 日文明分最高'
   if (status.ruleset >= 21) return '军事统一 · 成为唯一幸存国\n科技胜利 · 满 6 项，连续 3 天领先至少 2 项\n对手达 5 项后，改为满科技并连续 3 天连通银心、维持至少 2 处晶脉运转'
   if (status.ruleset >= 17) return '军事统一 · 成为唯一幸存国\n科技胜利 · 点满 6 项，连续 3 天领先至少 2 项'
@@ -3074,8 +3140,10 @@ function mapGoal(count, width) {
   if (!(status.ruleset >= 16)) return '单国或正式联盟' + solo
   return '单国' + solo + `。\n联盟满 5 天后连续 3 天控制 ${Math.ceil(total * 4 / 5)} / ${total} 星系。`
 }
-function budgetOptions(value) {
-  return [100000,150000,200000].map((n,i)=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+['经济','均衡','高配'][i]+' · '+formatTokens(n)+' Token</option>').join('')
+function budgetOptions(value,adjust=false) {
+  const more=adjust && ['long','eternal','conquest'].includes(match()?.config.mode)
+  const options=more?[...new Set([100000,150000,200000,value,value+100000])].sort((a,b)=>a-b):[100000,150000,200000]
+  return options.map((n,i)=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+(['经济','均衡','高配'][i]||'续玩')+' · '+formatTokens(n)+' Token</option>').join('')
 }
 function newGame() {
   const count = draft?.count ?? 4,
@@ -3084,12 +3152,14 @@ function newGame() {
   return (
     '<div class="setup-fields">' +
     '<button class="quick-match" data-act="demo">' + icon('play') + '快速观战<span>本机四国对战</span></button>' +
-    (status.ruleset >= 23 ? '<label class="row">战役<select id="era"><option value="civil">文明战役 · 120 天</option><option value="classic" ' +
-      (draft?.era === 'classic' ? 'selected' : '') + '>经典战役 · 36 天</option></select></label>' : '') +
+    (status.ruleset >= 23 ? '<label class="row">战役<select id="era">'+Object.entries(campaigns).map(([id,name]) =>
+      `<option value="${id}" ${selectedEra()===id?'selected':''}>${name}</option>`).join('')+'</select></label>' : '') +
+    '<label class="row" id="shape-field" '+(selectedEra()==='classic'?'hidden':'')+'>银河形态<select id="shape">'+
+      shapes.map(name=>`<option ${draft?.shape===name?'selected':''}>${name}</option>`).join('')+'</select></label>'+
     '<div class="setup-map"><label class="row">帝国数量<select id="count">' +
     seats
       .slice(1)
-      .map((_, i) => '<option ' + (count === i + 2 ? 'selected' : '') + '>' + (i + 2) + '</option>')
+      .map((_, i) => '<option '+(i+2>8 && selectedEra()==='classic'?'disabled ':'') + (count === i + 2 ? 'selected' : '') + '>' + (i + 2) + '</option>')
       .join('') +
     '</select></label>' +
     '<label class="row">地图大小<select id="width">' +
@@ -3126,9 +3196,11 @@ function newGame() {
       })
       .join('') +
     styleField('gameStyle', draft?.style || 'quality') +
+    '<label class="row" id="pause-field" '+(selectedEra()==='classic'?'hidden':'')+'>自动暂停<select id="pause-at">'+
+    [0,30,60,90,120,150,180,360].map(d=>'<option value="'+d+'" '+(+draft?.pauseAt===d?'selected':'')+'>'+(d?'第 '+d+' 天':'不指定日期')+'</option>').join('')+'</select></label>'+
     '<label class="row">整局云端预算<select id="targetTokens">'+budgetOptions(draft?.targetTokens??(status.ruleset >= 23 ? 100000 : 150000))+'</select></label>' +
     '<label class="row">云端并发上限<select id="parallel">' +
-    seats
+    seats.slice(0,8)
       .map(
         (_, i) =>
           '<option ' +
@@ -3237,7 +3309,7 @@ function drawPanel() {
     const editable=!status.spectator && live() && !status.running && !status.busy && !match().result
     const budget=target?'<section class="allocation">'+tokenRow('整局预算', match().usage?.tokens, target, ' Token')+
       '<progress max="'+target+'" value="'+(match().usage?.tokens||0)+'"></progress>'+
-      (editable?'<label class="row">调整预算<select id="adjust-budget">'+budgetOptions(target)+'</select></label>':'')+'</section>':''
+      (editable?'<label class="row">调整预算<select id="adjust-budget">'+budgetOptions(target,true)+'</select></label>':'')+'</section>':''
     const history = !fog && usageHistory
     const visible = history ? [...(history.data?.values() || [])].flatMap(m => m.parts || [])
       : callRows.filter(r => !fog || fog === r.seat)
@@ -3285,7 +3357,7 @@ function drawPanel() {
             '</span><small>' +
             Object.keys(m.config.models).length +
             ' 国 · ' +
-            (1 + Object.keys(m.config.models).length * (m.config.width || 6)) +
+            (m.config.size || 1 + Object.keys(m.config.models).length * (m.config.width || 6)) +
             ' 星系　' +
             new Date(m.created * 1000).toLocaleDateString() +
             '</small><small class="summary">' +
@@ -3493,9 +3565,13 @@ document.addEventListener('change', (e) => {
     return saveProvider()
   }
   if (['count', 'width', 'era'].includes(e.target.id)) {
-    const count = +$('count').value,
-      width = +$('width').value
-    if (e.target.id === 'count') $('width').innerHTML = mapOptions(count, width)
+    const classic=selectedEra()==='classic'
+    $('shape-field').hidden=classic
+    $('pause-field').hidden=classic
+    for(const opt of $('count').options) opt.disabled=classic && +opt.value>8
+    if(classic && +$('count').value>8) $('count').value='8'
+    const count=+$('count').value, width=+$('width').value
+    if (e.target.id !== 'width') $('width').innerHTML = mapOptions(count, width)
     $('goal').textContent = mapGoal(count, width)
     seats.forEach((c, i) => {
       const field = $('model' + c)
@@ -3562,6 +3638,17 @@ document.addEventListener('click', async (e) => {
     return
   }
   const { act, key } = el.dataset
+  if(act==='branch'){
+    if(confirm('将第 '+key+' 天复制为独立存档，原局保留。新局暂停，继续后单独计量。') && await control('branch',{source:mid,turn:+key})){
+      follow(false)
+      close()
+    }
+    return
+  }
+  if(act==='conclude'){
+    if(confirm('封存后只能回放或从历史分支继续，确认结束本局？') && await control('conclude',{turn:+key}))location.reload()
+    return
+  }
   if (act === 'research') {
     research.open(frame(), researchRoster(), colors, fog || key || '')
     return
@@ -3789,13 +3876,16 @@ document.addEventListener('click', async (e) => {
     if (
       await control('new', {
         seed,
-        config: act === 'demo' ? { demo: true, civilizations: $('era')?.value === 'civil' } : {
-          civilizations: $('era')?.value === 'civil',
+        config: act === 'demo' ? { demo: true, civilizations: selectedEra() !== 'classic' } : {
+          civilizations: selectedEra() !== 'classic',
+          mode: selectedEra(),shape: $('shape').value,
+          pauseAt: +$('pause-at').value || undefined,
+          ...(+$('width').value>16 ? {size:+$('width').value}:{}),
           models,
           style: $('gameStyle').value,
           targetTokens: +$('targetTokens').value,
           parallel: +$('parallel').value,
-          width: +$('width').value,
+          width: +$('width').value>16 ? Math.floor((+$('width').value-1)/newIds().length) : +$('width').value,
           limit: +$('limit').value,
         },
       })

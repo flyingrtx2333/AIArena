@@ -100,13 +100,27 @@ class StarOrbitManager(Supervisor):
             raise ValueError("另一窗口已切换对局，请刷新")
         if action == "pause":
             self.status["running"] = False
+        elif action in ("branch","conclude"):
+            if self.status["busy"] or self.status["running"]:raise ValueError("请先暂停当前战役")
+            if action=="branch":
+                source=body["source"]
+                self.info(source)
+                self.archive.select(self.archive.branch(source,body["turn"]))
+            else:
+                if body.get("turn")!=self.info(mid)["latest"]:raise ValueError("战役进度已更新")
+                self.archive.conclude(mid,body["turn"])
+            self.status.update(error="",streams={},single=False)
         elif action == "budget":
             if self.status["busy"] or self.status["running"]:
                 raise ValueError("调整预算请先暂停")
             if not self.info(mid)["config"].get("targetTokens"):
                 raise ValueError("此局未启用整局预算")
             with self.archive.db:
-                self.archive.update_config(mid, targetTokens=budget(body.get("targetTokens")))
+                value=body.get("targetTokens")
+                cfg=self.info(mid)["config"]
+                if not (cfg.get("mode") in ("long","eternal","conquest") and type(value) is int and value==cfg["targetTokens"]+100000):
+                    value=budget(value)
+                self.archive.update_config(mid,targetTokens=value)
             self.status["error"] = ""
         elif action == "style":
             with self.archive.db:
@@ -153,6 +167,15 @@ class StarOrbitManager(Supervisor):
                     "parallel": data.get("parallel", 8),
                     "limit": data["limit"],
                 }
+                if conf["civilizations"]:
+                    if data.get("pauseAt") is not None:
+                        day = data["pauseAt"]
+                        if type(day) is not int or day < 1:
+                            raise ValueError("暂停日期必须为正整数")
+                        conf["pauseAt"] = day
+                    for key in ("mode","shape","size"):
+                        if key in data:
+                            conf[key]=data[key]
                 if set(conf["models"]) != set(roster(len(conf["models"]))) or any(
                     v not in MODELS for v in conf["models"].values()
                 ):
@@ -168,6 +191,8 @@ class StarOrbitManager(Supervisor):
                     for key in conf["models"].values()
                 ):
                     conf["targetTokens"] = budget(data["targetTokens"])
+                if conf.get("mode") in ("eternal","long","conquest") and any(k!="local" for k in conf["models"].values()):
+                    conf.setdefault("targetTokens",100000)
                 conf["versions"] = {k: MODELS[v] for k, v in conf["models"].items()}
                 mid = self.archive.create(int(body["seed"]), conf)
             if action == "resume":
@@ -263,10 +288,10 @@ class StarOrbitManager(Supervisor):
             match["config"].get("targetTokens") and s.get("ruleset", 1) >= 21
             and ("age" in s or cabinet.eligible(s, match["config"]))
         )
-        if match["config"].get("targetTokens") and s.get("deadline"):
+        if match["config"].get("targetTokens") and (s.get("deadline") or "age" in s):
             seats = sum(not n["dead"] for n in s["nations"].values())
             remaining = match["config"]["targetTokens"] - match["usage"]["tokens"]
-            self.ai.pace = remaining // max(1, (s["deadline"] - s["turn"]) * seats)
+            self.ai.pace = remaining // max(1, ((s["deadline"] - s["turn"]) if s["deadline"] else 120) * seats)
             if "age" in s:
                 self.ai.remaining = remaining
         self.ai.preflight = preflight
@@ -357,7 +382,10 @@ class StarOrbitManager(Supervisor):
                 elapsed = time.monotonic() - begin
                 with self.lock:
                     self.archive.save(mid, state, trace, elapsed)
-                    if mid == self.archive.active_id() and (state["result"] or self.status.get("single")):
+                    if mid == self.archive.active_id() and (
+                        state["result"] or self.status.get("single")
+                        or state["turn"] == match["config"].get("pauseAt")
+                    ):
                         self.status["running"] = False
                     self.status.update(busy=False, phase="")
                     print(mid, state["turn"], round(elapsed, 1), state["result"], flush=True)

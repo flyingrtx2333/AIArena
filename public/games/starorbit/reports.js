@@ -97,7 +97,7 @@ function rankStats(s, c, stats) {
   const tech = s.age ? (k.research?.count ?? k.discoveries ?? 0) : s.deadline ? (k.branches || []).length : Object.keys(k.tech || {}).length
   const allies = (s.allies || []).filter((p) => p.includes(c)).length
   const wars = (s.wars || []).filter((p) => p.includes(c)).length
-  const score = k.dead ? 0 : s.deadline ? (s.influence[c] ?? 4) : stars * 100 + ships * 15 + income * 6 + tech * 25 + bank
+  const score = k.dead ? 0 : (s.deadline || s.age) ? (s.influence[c] ?? 4) : stars * 100 + ships * 15 + income * 6 + tech * 25 + bank
   return { c, k, stars, ships, income, bank, tech, allies, wars, score }
 }
 
@@ -197,7 +197,7 @@ export function leaderboard({
     rankChart(history, rows, stats, rankSort, color, stardate) +
     list +
     (rankSort === 'score'
-      ? s.age ? '<details class="score-help"><summary>第 120 日文明分</summary>连通星系 × 4 ＋ 科技 × 2 ＋ 繁荣每 3 点 ＋ 天梯进度 ＋ 救灾贡献。联邦按成员均值计。</details>'
+      ? s.age ? '<details class="score-help"><summary>文明分</summary>连通星系 × 4 ＋ 科技 × 2 ＋ 繁荣每 3 点 ＋ 天梯进度 ＋ 救灾贡献。联邦按成员均值计。</details>'
         : s.ruleset >= 17 ? '<details class="score-help"><summary>影响力仅供参考</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
         : s.deadline ? '<details class="score-help"><summary>第 ' + s.deadline + ' 日影响力规则</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
         : '<details class="score-help"><summary>综合分怎么算</summary>星系 × 100 ＋ 舰艇 × 15 ＋ 产能 × 6 ＋ 科技 × 25 ＋ 资源储备</details>'
@@ -221,7 +221,8 @@ function victoryReason(s, winners) {
     case '军事统一':
       return '其他国家均已失去全部星系，' + (winners.length > 1 ? '该联邦' : '该帝国') + '成为唯一幸存国。'
     case '平局':
-      if (s.age && s.turn >= s.deadline) return '第 120 日，最高文明分并列。'
+      if(s.result?.reason==='手动封存') return '手动封存 · 第 '+s.turn+' 天'
+      if (s.age && s.deadline && s.turn >= s.deadline) return '第 '+s.deadline+' 日，最高文明分并列。'
       return s.turn >= s.deadline ? '第 ' + s.turn + ' 天结束，无人实现军事统一或科技胜利。' : '所有国家均已覆灭。'
     case '科技胜利':
       if (arrayRace(s)) return '银心阵列完成。点满 6 项科技后，连续 3 天保持银心连通、至少 2 处晶脉运转。'

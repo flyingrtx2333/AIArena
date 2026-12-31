@@ -3,6 +3,8 @@
 import math
 import random
 
+from .founding import SLOTS
+
 # Every template slot has identical production and stellar type across all sectors.
 CATALOG = {
     "黄矮星": (
@@ -26,9 +28,19 @@ CATALOG = {
 KINDS = list(CATALOG)
 
 
-def layout(seed, count, width):
+SHAPES = ("盘状", "双旋臂", "四旋臂", "椭圆", "星环", "星团")
+SIZES = (29, 65, 129, 257, 513, 1025)
+
+
+def layout(seed, count, width, *, size=None, shape="盘状"):
     """Best-candidate sampling within a wedge, then rotate the whole connected sector."""
-    if type(width) is not int or not 4 <= width <= 16:
+    if shape not in SHAPES:
+        raise ValueError("未知星图形态")
+    if size is not None:
+        if type(size) is not int or size not in SIZES or not 4 <= (size-1)//count <= 128:
+            raise ValueError("星图规模与帝国数量不匹配")
+        width=(size-1)//count
+    elif type(width) is not int or not 4 <= width <= 16:
         raise ValueError("每个星区须有 4 至 16 个星系")
     rng = random.Random(seed)
     angle = math.tau / count
@@ -109,6 +121,8 @@ def layout(seed, count, width):
         for a in "苍玄霜云璇离清岚青紫望晓沧月飞微"
         for b in "辰烬渊庭海屿澜墟川岸泽阙"
     ]
+    if width * count > len(extra_names):
+        extra_names += [a+b+c for a in "星海北东方极天云" for b in "苍玄霜云璇离清岚青紫望晓沧月飞微" for c in "辰烬渊庭海屿澜墟川岸泽阙"]
     random.Random(seed ^ 0x7A40).shuffle(extra_names)
     # Distribute landmarks over the galaxy rather than concentrating them in one sector.
     starts = {k: rng.randrange(count) for k in KINDS}
@@ -120,6 +134,16 @@ def layout(seed, count, width):
             i = (a + starts[kind]) % count
             slot = i * width + j + 1
             phi = -math.pi * 0.75 + i * angle + t
+            radius = r
+            if shape in ("双旋臂", "四旋臂"):
+                arms=2 if shape=="双旋臂" else 4
+                twist=r*.24
+                phi += twist - .76 * math.sin(arms*phi)/arms
+            elif shape=="星环":
+                radius=7+r*.56
+            elif shape=="星团":
+                radius=9+(r-9)*.58 + (j%3-1)*2.8
+                phi-=t*.42
             name = names[index[kind]] if index[kind] < len(names) else extra_names.pop()
             index[kind] += 1
             sky.append(
@@ -128,12 +152,12 @@ def layout(seed, count, width):
                     "name": name,
                     "kind": kind,
                     "p": [
-                        round(r * math.cos(phi), 3),
+                        round(radius * math.cos(phi), 3),
                         round(heights[j], 3),
-                        round(r * math.sin(phi), 3),
+                        round(radius * math.sin(phi) * (0.62 if shape=="椭圆" else 1), 3),
                     ],
                     "prod": prod[:],
-                    "owner": chr(65 + i) if j == 0 else None,
+                    "owner": SLOTS[i] if j == 0 else None,
                     "links": [],
                     "works": [],
                     "guard": 7 if j == 0 else 0,
@@ -154,6 +178,15 @@ def layout(seed, count, width):
         for a, b in bridges:
             link(start + a, 1 + ((i + 1) % count) * width + b)
         link(0, start + core)
+    # Equal starting wedges. Non-divisible leftovers are contested core systems.
+    extra=(size or len(sky))-len(sky)
+    for i in range(extra):
+        a=math.tau*i/extra
+        slot=len(sky)
+        sky.append(dict(id=slot,name=f"核心回廊 {i+1}",kind="白矮星",p=[round(1.8*math.cos(a),3),0,round(1.8*math.sin(a),3)],prod=[3,2,3],owner=None,links=[],works=[],guard=0,linked=False))
+        link(0,slot)
+        for offset in (0,1):
+            link(slot,1+((i*count//extra+offset)%count)*width+core)
     for x in sky:
         x["links"].sort()
     return sky

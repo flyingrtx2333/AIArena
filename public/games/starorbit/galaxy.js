@@ -497,7 +497,13 @@ export function createGalaxy(onSelect, onDrag) {
       const label = core && s.ruleset >= 21 ? '银心' : x.name
       tag.textContent = unknown ? '?' : (home ? '✦ ' : old ? '◷ ' : '') + label
       tag.classList.toggle('unexplored', !!unknown)
-      if (!unknown && x.vein && s.deadline) {
+      if(!old && x.zone){
+        const z=document.createElement('span')
+        z.textContent=({'虫洞':'◎','星门':'⊡','失落遗迹':'△','富矿带':'◇','脉冲星':'✺','危险禁区':'⚠','星云':'≋'}[x.zone]||'')+' '
+        z.style.color=x.zone==='危险禁区'?'#ff966d':'#82dce3'
+        tag.prepend(z)
+      }
+      if (!unknown && x.vein && (s.deadline || s.age)) {
         const resource = document.createElement('span')
         const offline = !old && k.offline >= s.turn
         resource.textContent = '◆ '
@@ -524,9 +530,9 @@ export function createGalaxy(onSelect, onDrag) {
       tag.onclick = () => onSelect(i)
       labels.append(tag)
       tag.title = unknown ? '尚未侦察' :
-        (old ? '第 ' + k.turn + ' 日情报 · ' : '') + x.name +
+        (old ? '第 ' + k.turn + ' 日情报 · ' : '') + x.name + (!old && x.zone ? ' · '+x.zone : '') +
         (x.kind ? ' · ' + x.kind : '') +
-        (x.vein && s.deadline ? ' · 稀有晶脉' : '') +
+        (x.vein && (s.deadline || s.age) ? ' · 稀有晶脉' : '') +
         (port ? ' · 商港' : '')
       return {
         i,
