@@ -1,5 +1,6 @@
 import { $, tr, rider, raceName } from './panels.js'
 import { paints, bikeIndex } from './bike.js'
+import { carDistance } from './traffic.js'
 
 const pad = (n) => String(n).padStart(2, '0')
 function clock(t) {
@@ -20,8 +21,19 @@ const labels = {
   traffic: tr('碰撞来车', 'hit oncoming traffic'),
   barrier: tr('撞路障', 'hit a barrier'),
   rail: tr('擦碰护栏', 'hit the rail'),
+  bump: tr('撞车', 'collided with'),
+  shoulder: tr('滑出路肩', 'ran wide'),
   finish: tr('冲线', 'finished'),
   fault: tr('策略异常 · 退赛', 'script error · retired'),
+}
+
+const recovery = {
+  air: tr('腾空', 'Air'),
+  slide: tr('滑行', 'Slide'),
+  rise: tr('起身', 'Rise'),
+  run: tr('回追', 'Run'),
+  lift: tr('扶车', 'Lift'),
+  mount: tr('上车', 'Mount'),
 }
 
 function mapTrace(path, riders, follow, course, t, colors) {
@@ -63,7 +75,7 @@ function mapTrace(path, riders, follow, course, t, colors) {
     c.stroke()
   }
   for (const car of course.traffic || []) {
-    const s = car.s + t * car.v
+    const s = carDistance(car, t)
     if (s < p[0] - 55 || s > p[0] + 168 || s > course.length) continue
     const [x, y] = coords(path(s, car.x - 2).pos)
     c.fillStyle = '#b2270e'
@@ -154,7 +166,7 @@ export function hud(app, events, path) {
     const i = seats.indexOf(e.seat)
     el.style.setProperty('--bike', colors[i])
     const b = document.createElement('b')
-    b.textContent = labels[e.kind]
+    b.textContent = e.kind === 'fall' && e.frames ? tr('甩出车外', 'thrown off') : labels[e.kind]
     el.append(names[i], b, e.other ? names[seats.indexOf(e.other)] : '')
     return el
   }
@@ -191,11 +203,13 @@ export function hud(app, events, path) {
         ? 'DNF'
         : finished(i)
           ? finish[i].toFixed(2) + 's'
-          : !rank
-            ? tr('领跑', 'P1')
-            : gap > 0
-              ? '−' + gap + 'm'
-              : tr('并排', 'Even')
+          : r.wreck
+            ? recovery[r.wreck.phase]
+            : !rank
+              ? tr('领跑', 'P1')
+              : gap > 0
+                ? '−' + gap + 'm'
+                : tr('并排', 'Even')
       b.style.setProperty('--rank', rank)
       b.style.setProperty('--hp', r[3])
       b.toggleAttribute('data-follow', f === i)
@@ -219,7 +233,7 @@ export function hud(app, events, path) {
         tag.style.top = y * 100 + '%'
       }
     }
-    const recent = events.filter((e) => e.t <= t && t - e.t < 1.85).slice(-2)
+    const recent = events.filter((e) => (e.contact ?? e.t) <= t && t - (e.contact ?? e.t) < 1.85).slice(-2)
     const key = recent.map((e) => e.t + e.seat + e.kind).join()
     if (key !== lastEvents) {
       $('events').replaceChildren(...recent.map(message))
@@ -274,7 +288,7 @@ export function motor() {
   // Mix a short low-frequency hit with a filtered crack. The motor and
   // impacts share the mute control, but have different frequency envelopes.
   function impact(hit, now) {
-    const metal = hit.kind !== 'kick' && hit.kind !== 'block'
+    const metal = hit.kind !== 'kick' && hit.kind !== 'block' && hit.kind !== 'land'
     const end = now + (metal ? 0.27 : 0.16)
     const low = ctx.createOscillator()
     const snap = ctx.createBufferSource()

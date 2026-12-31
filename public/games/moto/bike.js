@@ -41,12 +41,13 @@ function afterburners(lean) {
 
 export function motorcycle(scene, index) {
   const root = new T.Group(),
-    lean = new T.Group()
-  root.add(lean)
+    lean = new T.Group(),
+    pilot = new T.Group()
+  root.add(lean, pilot)
   scene.add(root)
   const number = String(index + 1).padStart(2, '0')
   const wheels = chassis(lean, paints[index], number)
-  const rider = racer(lean, paints[index], number)
+  const rider = racer(pilot, paints[index], number)
   const soft = halo()
 
   // Ambient occlusion under the frame and a smaller dense core at each tyre.
@@ -60,8 +61,12 @@ export function motorcycle(scene, index) {
     root.add(shade)
     return shade
   }
-  contact(1.65, 3.21, 0, 0.82)
-  for (const w of wheels) contact(0.48, 0.87, w.position.z, 0.98)
+  const shadow = contact(1.65, 3.21, 0, 0.82)
+  const tyres = wheels.map((w) => contact(0.48, 0.87, w.position.z, 0.98))
+  const foot = contact(1.05, 1.75, 0, 0.67)
+  const inverse = new T.Matrix4()
+  const road = new T.Quaternion()
+  const street = new T.Euler(0, 0, 0, 'YXZ')
   function glow(color, x, y, z, w, h) {
     const sprite = new T.Sprite(
       new T.SpriteMaterial({
@@ -79,11 +84,11 @@ export function motorcycle(scene, index) {
   }
   const brake = glow('#ff2713', 0, 0.94, 0.98, 0.59, 0.28)
   const jets = afterburners(lean)
-  function pose(sample, frame, t, steer, motion) {
+  function pose(sample, frame, t, steer, motion, path) {
     const [distance, , speed, , , flags] = sample
-    const { accel, spill, roll, yaw, jolt, pitch } = motion
+    const { accel, spill, roll, yaw, jolt, pitch, wreck: w } = motion
     root.position.copy(frame.pos)
-    root.rotation.set(Math.atan(frame.slope), -frame.yaw - steer * 0.05 + yaw, 0, 'YXZ')
+    root.rotation.set(Math.atan(frame.slope), -frame.yaw + (w ? w.yaw : -steer * 0.05 + yaw), 0, 'YXZ')
     const bank = T.MathUtils.clamp(-frame.turn * speed * 1.12 - steer * 0.15, -0.66, 0.66)
     const angle = T.MathUtils.clamp(bank + roll, -0.85, 0.85)
     lean.rotation.z = T.MathUtils.lerp(angle, -1.22 * Math.sign(spill), Math.abs(spill))
@@ -91,11 +96,48 @@ export function motorcycle(scene, index) {
     lean.position.y = 0.069 * (1 - Math.cos(lean.rotation.z)) + Math.abs(spill) * 0.13
     lean.rotation.x = 0.01 * accel - pitch * 0.021
     lean.position.y -= T.MathUtils.clamp(jolt, -1, 1) * 0.015
-    rider.pose(bank, steer, motion, distance, speed, t)
+    foot.visible = !!w
+    const flat = Math.abs(Math.sin(w?.bank || 0))
+    shadow.position.x = (w?.side || 0) * flat * 0.48
+    shadow.scale.x = 1 + flat * 0.58
+    shadow.material.opacity = 0.82 / (1 + 3 * (w?.h || 0))
+    for (const tyre of tyres) tyre.visible = !w || (flat < 0.14 && w.h < 0.04)
+    if (w) {
+      lean.rotation.set(w.pitch, 0, w.bank, 'XZY')
+      // As the rider lifts, support moves from the pegs and silencer
+      // to the rounded tyre shoulders. Keep the lowest point planted.
+      const upright = Math.cos(w.bank)
+      const support = Math.max(
+        0.084 * (1 - upright),
+        0.36 * flat - 0.396 * upright,
+        0.28 * flat - 0.282 * upright,
+      )
+      lean.position.y = w.h + support + 0.84 * Math.abs(Math.sin(w.pitch))
+      root.updateMatrix()
+      lean.updateMatrix()
+      const surface = path(w.rs, w.rx)
+      pilot.position.copy(surface.pos).applyMatrix4(inverse.copy(root.matrix).invert())
+      road.setFromEuler(street.set(Math.atan(surface.slope), -surface.yaw + w.heading, 0))
+      pilot.quaternion.copy(root.quaternion).invert().multiply(road)
+      pilot.updateMatrix()
+      foot.position.copy(pilot.position)
+      foot.position.y += 0.019
+      foot.quaternion.copy(pilot.quaternion)
+      foot.rotateX(-Math.PI / 2)
+      foot.scale.y = 1.66 - w.stand
+      foot.material.opacity = 0.7 / (1 + 3 * w.height)
+      inverse.copy(pilot.matrix).invert().multiply(lean.matrix)
+      rider.dismount(w, (p) => p.applyMatrix4(inverse))
+    } else {
+      lean.rotation.order = 'XYZ'
+      pilot.rotation.copy(lean.rotation)
+      pilot.position.copy(lean.position)
+      rider.pose(bank, steer, motion, distance, speed, t)
+    }
     for (const w of wheels) w.rotation.x = -distance / 0.328
     brake.material.opacity = flags & 8 || accel < -0.45 ? 0.35 : 0.063
     for (const [i, jet] of jets.entries()) {
-      jet.visible = !!(flags & 2)
+      jet.visible = !w && !!(flags & 2)
       jet.scale.y = 0.29 + 0.065 * Math.sin(t * 56 + i * 2 + index) + 0.058 * Math.sin(t * 105 + i)
     }
   }

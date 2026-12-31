@@ -14,7 +14,7 @@ function decide(g) {
   if (turn) {
     const delta = turn.start - me.s
     if (delta < 65) {
-      x = turn.angle > 0 ? (brave ? 4.8 : 4.2) : (brave ? -2.7 : 1.04)
+      x = turn.angle > 0 ? (g.rails && id === 0 ? 5.85 : brave ? 4.8 : 4.2) : (brave ? -2.7 : 1.04)
       const u = Math.max(0, (me.s - turn.start) / (turn.end - turn.start))
       const target = turn.safe + risk + 13 * (1 - Math.sin(Math.PI * u)) + Math.max(0, delta * .12)
       gas = Math.max(-1, Math.min(1, (target - me.v) * .35 + .55))
@@ -22,8 +22,9 @@ function decide(g) {
     }
   }
   if (brave && side && !me.cooldown) x = side.x - Math.sign(side.x - me.x) * 1.1
-  // Leave the passing lane early enough to complete the steering movement.
-  if (g.traffic.some(car => (car.s - me.s) / (me.v - car.v) < 1.1)) {
+  // The late apex rider takes a tighter passing window while the tyres are fresh.
+  const margin = g.rails && id === 3 && me.hp > 50 ? .54 : 1.1
+  if (g.traffic.some(car => (car.s - me.s) / (me.v - car.v) < margin)) {
     x = Math.max(x, outside ? 1.5 : .77)
   }
   const guard = !!side && !side.cooldown && (!brave || me.hp <= 34)

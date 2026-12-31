@@ -20,7 +20,7 @@ from aiarena.matches.strategy_sandbox import BadStrategy, ScriptError
 from aiarena.models import connections, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.paths import ROOT
-from games.moto import engine, policies
+from games.moto import engine, physics, policies
 from games.moto.runner import MotoManager
 
 
@@ -153,7 +153,10 @@ class Race(unittest.TestCase):
     def test_eight_rider_six_stage_cup_scores_all_finishes(self):
         state = engine.initial(6314, list("ABCDEFGH"), 6)
         for stage in range(1, 7):
-            state, events = engine.run(state, lambda k, g: dict(GO, x=g["me"]["x"]))
+            # Return to the starting lane after a skid instead of steering
+            # into oncoming traffic for the rest of the stage.
+            lanes = engine.grid(state["seats"], stage)
+            state, events = engine.run(state, lambda k, g: dict(GO, x=lanes[k].x))
             self.assertEqual(len(state["samples"][-1]), 8)
             self.assertEqual(state["course"]["kind"], (stage - 1) % 3)
             self.assertEqual(bool(state["result"]), stage == 6)
@@ -191,6 +194,106 @@ class Race(unittest.TestCase):
         self.assertEqual(obs["barriers"], [])
         self.assertNotEqual(engine.course(9271, 2), track)
         self.assertEqual(engine.course(9271, 1), track)
+
+
+class CollisionPhysics(unittest.TestCase):
+    @staticmethod
+    def crash(x, speed=61):
+        car = dict(s=17, v=-26, x=-1.64)
+        road = dict(bends=[], length=550, traffic=[car], rails=[])
+        rider = engine.Bike("A", x, v=speed)
+        events = []
+        engine.advance(road, 0, {"A": rider}, {"A": dict(GO, x=x)}, events, duels=True, collisions=True)
+        return rider, events, car
+
+    def test_swept_glance_versus_head_on_reaction_and_no_tunnelling(self):
+        self.assertFalse(self.crash(-.32)[1])
+        skim, events, _ = self.crash(-.35)
+        self.assertEqual([e["kind"] for e in events], ["traffic"])
+        self.assertGreater(skim.hp, 60)
+        self.assertGreater(skim.x, -.35)
+        b, (hit, fall), car = self.crash(-1.64)
+        self.assertEqual(fall["cause"], "traffic")
+        self.assertEqual(fall["contact"], hit["contact"])
+        self.assertLess(hit["contact"], engine.DT)
+        self.assertAlmostEqual(car["s"] + hit["contact"] * car["v"] - hit["s"], 3.15, places=3)
+        self.assertGreater(physics.traffic_at(car, .25)[1], car["v"])
+        self.assertEqual(physics.traffic_at(car, 3)[1], car["v"])
+        self.assertEqual(b.hp, 0)
+        rows = fall["frames"]
+        self.assertGreater(max(row[7] for row in rows), 3)
+        self.assertGreater(rows[-1][5] - rows[-1][0], 8)
+        self.assertEqual(rows[-1][2:3] + rows[-1][7:], [0, 0])
+        self.assertGreater(len(fall["strikes"]), 1)
+        self.assertTrue(all(row[2] >= 0 and row[7] >= 0 for row in rows))
+        self.assertLess(fall["land"], fall["run"])
+        self.assertLess(fall["run"], fall["lift"])
+        self.assertLess(fall["mount"] + fall["contact"], fall["end"])
+        self.assertEqual(self.crash(-1.64)[1][1], fall)
+
+    def test_rail_normal_speed_kick_and_open_shoulder(self):
+        for side in (-1, 1):
+            for x, guarded, eject in ((6., True, False), (5.7, True, True), (5.7, False, False)):
+                b = engine.Bike("B", x * side, v=58)
+                a = engine.Bike("A", 4.5 * side, v=58)
+                events = []
+                road = dict(bends=[], length=500, rails=[dict(start=0, end=60, side=side)] if guarded else [])
+                controls = dict(A=dict(GO, x=a.x, kick=side), B=dict(GO, x=6 * side))
+                engine.advance(road, 0, dict(A=a, B=b), controls, events, duels=True, collisions=True)
+                self.assertEqual(events[1]["kind"], "rail" if guarded else "shoulder")
+                self.assertEqual(events[1]["side"], -side)
+                self.assertAlmostEqual(events[1]["x"], physics.EDGE * side)
+                self.assertLess(b.x * side, physics.EDGE)
+                self.assertEqual(bool(b.fall), eject)
+                if eject:
+                    self.assertEqual(events[2]["cause"], "rail")
+                    self.assertEqual(events[2]["side"], -side)
+
+    def test_swept_motorcycle_contacts_transfer_momentum_symmetrically(self):
+        def run(order, speed):
+            bikes = dict(A=engine.Bike("A", 2, v=speed), H=engine.Bike("H", 2, s=3, v=30))
+            events = []
+            engine.advance(dict(length=500, bends=[], rails=[]), 0, {k: bikes[k] for k in order},
+                           dict.fromkeys(order, dict(GO, x=2)), events, duels=True, collisions=True)
+            return engine.pack(bikes), events
+        (a, h), events = run("AH", 40)
+        self.assertGreater(h[2], a[2])
+        self.assertGreaterEqual(h[0] - a[0], 1.92)
+        self.assertEqual([e["kind"] for e in events], ["bump"])
+        self.assertEqual(run("HA", 67), run("AH", 67))
+        self.assertEqual([e["cause"] for e in run("AH", 67)[1] if e["kind"] == "fall"], ["bump", "bump"])
+
+    def test_unmounted_bike_cannot_score_or_act_and_remount_starts_at_rest(self):
+        b = engine.Bike("A", 2, s=99, v=51, hp=12)
+        a = engine.Bike("H", .9, s=99, v=51)
+        events = []
+        road = dict(bends=[], length=100, rails=[])
+        engine.advance(road, 0, dict(A=b, H=a), dict(A=dict(GO, x=2), H=dict(GO, x=.9, kick=1)),
+                       events, duels=True, collisions=True)
+        self.assertEqual(b.crash["cause"], "kick")
+        self.assertGreater(b.s, road["length"])
+        count = b.fall
+        for tick in range(1, count + 1):
+            engine.advance(road, tick, dict(A=b), {}, events, duels=True, collisions=True)
+            self.assertIsNone(b.finish)
+            self.assertEqual(b.fall, count - tick)
+        self.assertEqual((b.hp, b.v, b.flags, b.crash), (100, 0, 0, None))
+        engine.advance(road, count + 1, dict(A=b), dict(A=GO), events, duels=True, collisions=True)
+        self.assertEqual(b.finish, events[1]["end"])
+
+    def test_saved_versions_keep_their_rules_and_six_stage_results(self):
+        state = MotoManager.new_state(6314, list("ABCDEFGH"), 6, duels=True)
+        view = engine.opening_view(state, "A")
+        self.assertNotIn("rails", view)
+        self.assertIn("1.6秒", policies.rules(view))
+        for _ in range(6):
+            state, events = engine.run(state, lambda k, g: dict(GO, x=g["me"]["x"]))
+            self.assertEqual(sum(e["kind"] == "finish" for e in events), 8)
+            self.assertNotIn("collisions", state)
+        current = engine.opening_view(engine.initial(6314, ["A", "C"], 1), "A")
+        self.assertTrue(current["rails"])
+        self.assertIn("g.rails", policies.rules(current))
+        self.assertNotIn("1.6秒", policies.rules(current))
 
 
 class Tournament(unittest.TestCase):
@@ -237,7 +340,10 @@ class Tournament(unittest.TestCase):
         self.assertTrue(m.match_info(1)["config"]["traffic"])
         start = m.frame(1, 0)["state"]["course"]
         self.assertTrue(start["traffic"])
-        self.assertEqual(start, m.frame(1, 1)["state"]["course"])
+        track = m.frame(1, 1)["state"]["course"]
+        for car in track["traffic"]:
+            car.pop("impulses", None)
+        self.assertEqual(start, track)
         self.wire.assert_not_called()
 
     def test_demo_excluded_and_invalid_setup_rejected(self):
@@ -480,6 +586,7 @@ class Tournament(unittest.TestCase):
         self.assertEqual(m.strategies(mid), {"B": CODE, "D": policies.local_code("D"), "E": CODE})
         for i in range(4):
             frame = m.frame(mid, i)["state"]
+            self.assertTrue(frame["collisions"])
             self.assertEqual(frame["seats"], list("BDE"))
             self.assertCountEqual(frame["standings"], list("BDE"))
             if i:

@@ -158,12 +158,38 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   await snap(p, 'race')
   await seek(p, 1.2)
   await snap(p, 'exchange')
-  await seek(p, 34.02)
+  const replay = await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')
+  const { state, events } = await replay.json()
+  const crash = events.find((e) => e.cause === 'traffic')
+  assert.ok(crash && state.collisions)
+  const rider = p.locator('.rank').nth(state.seats.indexOf(crash.seat))
+  for (const [time, status, file] of [
+    [crash.contact + 0.11, '腾空', 'impact'],
+    [crash.contact + crash.land / 2, '腾空', 'airborne'],
+    [crash.contact + crash.land + 0.38, '滑行', 'ground'],
+    [crash.contact + crash.run - 0.5, '起身', 'rise'],
+    [crash.contact + crash.run + 0.86, '回追', 'run'],
+    [crash.contact + crash.lift + 0.78, '扶车', 'pickup'],
+    [crash.contact + crash.mount + 0.45, '上车', 'remount'],
+  ]) {
+    await seek(p, time)
+    assert.equal(await rider.getAttribute('aria-pressed'), 'true')
+    assert.equal(await rider.locator('small').textContent(), status)
+    await snap(p, file)
+  }
+  await seek(p, crash.end + 0.35)
+  assert.ok(Number(await p.innerText('#velocity')) > 0)
+  await seek(p, crash.contact + 0.16)
+  assert.equal(await rider.locator('small').textContent(), '腾空')
+  await checkTrack(p)
+  const photo = state.scores[0][0].time.toFixed(2)
+  await seek(p, photo)
   await snap(p, 'photo')
   await p.click('#score')
   assert.equal(await p.locator('[data-clip]').count(), 3)
   await p.click('.duels summary')
-  assert.match(await p.innerText('.duels tbody'), /4 ∶ 4/)
+  assert.match(await p.innerText('.duels tbody'), /1 ∶ 2/)
+  assert.match(await p.innerText('.moments'), /迎面撞飞/)
   await snap(p, 'highlights')
   await p.setViewportSize({ width: 320, height: 660 })
   assert.ok(
@@ -177,10 +203,8 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   await p.click('[data-clip="2"]')
   await p.waitForFunction(() => document.getElementById('rate').textContent === '0.4×')
   await p.waitForSelector('#matches-modal:visible')
-  assert.equal(await p.inputValue('#seek'), '34.02')
+  assert.equal(await p.inputValue('#seek'), photo)
   await p.keyboard.press('Escape')
-  const replay = await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')
-  const { state } = await replay.json()
   assert.ok(state.course.traffic.length && state.course.traffic.every((car) => car.x < 0 && car.v < 0))
   assert.equal(state.course.barriers, undefined)
   await seek(p, 1.43)
@@ -208,6 +232,7 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   await p.click('#sound')
   await p.click('#btn-rules')
   assert.match(await p.innerText('#rules'), /g\.me/)
+  assert.match(await p.innerText('#rules'), /g\.rails/)
   await p.keyboard.press('Escape')
   await p.click('#strategy')
   await p.waitForSelector('#thought-modal:visible')
@@ -242,6 +267,11 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   await seek(p, 0.7)
   await checkTrack(p)
   await snap(p, 'lightweight')
+  await seek(p, crash.contact + 0.68)
+  await checkTrack(p)
+  await snap(p, 'mobile-throw')
+  await seek(p, crash.contact + crash.run + 0.88)
+  await snap(p, 'mobile-run')
   assert.match(await p.innerText('h1'), /Sierra Run/i)
   await p.click('#btn-rules')
   assert.match(await p.innerText('#rules'), /Slipstream/)

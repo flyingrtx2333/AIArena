@@ -1,3 +1,5 @@
+import { trajectory, wreck } from './wreck.js'
+
 // All choreography is evaluated from the replay clock. No physics state is
 // integrated in the renderer, so pausing and seeking also reproduce the recoil.
 const { abs, exp, sin, sign } = Math
@@ -12,7 +14,9 @@ export function combat({ samples, dt, seats, course }, events, path) {
   const hits = [],
     strikes = [],
     guards = [],
-    spills = []
+    spills = [],
+    crashes = [],
+    contactsOnRoad = []
   const at = (k, i) => samples[clamp(k, 0, samples.length - 1)][i]
   const contacts = new Map()
   const gridKick = samples[1]?.some((row) => row[6])
@@ -29,13 +33,56 @@ export function combat({ samples, dt, seats, course }, events, path) {
     const { seat, other, kind, t } = event
     const to = seats.indexOf(seat)
     const step = Math.round(t / dt)
+    if (event.strength && kind !== 'fall') contactsOnRoad.push({ ...event, i: to, step })
     if (kind === 'kick' || kind === 'block') {
       // A block is logged against the defender. A hit is logged against the kicker.
       const attacker = kind === 'kick' ? to : seats.indexOf(other)
       contacts.set(step * seats.length + attacker, { kind, to: kind === 'kick' ? seats.indexOf(other) : to })
     } else if (kind === 'traffic') {
       const point = path(event.s + 0.82, event.x, 0.59).pos
-      hits.push({ kind, t: event.contact, point, from: to, to, side: event.side, power: 1.48 })
+      const power = event.strength ? clamp(event.strength / 45, 0.45, 1.8) : 1.48
+      hits.push({ kind, t: event.contact, point, from: to, to, side: event.side, power })
+    } else if (kind === 'bump') {
+      const j = seats.indexOf(other)
+      const point = path(event.s, event.x + 0.34 * event.side, 0.59).pos
+      const power = clamp(event.strength / 16, 0.26, 1.1)
+      hits.push({ kind, t: event.contact, point, from: to, to: j, side: event.side, power })
+      hits.push({ kind, t: event.contact, point, from: j, to, side: -event.side, power, silent: true })
+    } else if (kind === 'fall' && event.frames) {
+      crashes.push({ ...event, i: to })
+      for (const age of event.strikes) {
+        const [s, x] = trajectory(event, age)
+        hits.push({
+          kind,
+          from: to,
+          to,
+          t: event.contact + age,
+          point: path(s, x + 0.28 * event.side, 0.12).pos,
+          side: event.side,
+          power: age === event.strikes[0] ? 0.94 : 0.44,
+        })
+      }
+      const [, , , , , s, x] = trajectory(event, event.land)
+      hits.push({
+        kind: 'land',
+        from: to,
+        to,
+        t: event.contact + event.land,
+        point: path(s, x, 0.15).pos,
+        side: event.side,
+        power: 0.78,
+      })
+    } else if (kind === 'rail' && event.contact != null) {
+      const point = path(event.s, -event.side * 7.28, 0.59).pos
+      hits.push({
+        kind,
+        t: event.contact,
+        point,
+        from: to,
+        to,
+        side: event.side,
+        power: clamp(event.strength / 7, 0.35, 1.44),
+      })
     } else if (kind === 'rail' || kind === 'barrier') {
       const [s, x] = at(step, to)
       const barrier = kind === 'barrier' && course.barriers.find((b) => b.s > at(step - 1, to)[0] && b.s <= s)
@@ -97,7 +144,8 @@ export function combat({ samples, dt, seats, course }, events, path) {
     }
   }
 
-  for (let i = 0; i < seats.length; i++) {
+  // Only old replays encode a spill as a single flag without any trajectory.
+  for (let i = 0; i < seats.length && !crashes.length; i++) {
     for (let k = 1; k < samples.length; k++) {
       if (!(at(k, i)[5] & 16)) continue
       const t = k * dt
@@ -189,7 +237,7 @@ export function combat({ samples, dt, seats, course }, events, path) {
     for (const h of hits) {
       const age = t - h.t
       if (age < 0 || age > 0.6) continue
-      impacts.push({ ...h, age })
+      if (!h.silent) impacts.push({ ...h, age })
       const p = poses[h.to]
       if (age < dt && h.kind === 'kick' && (!gridKick || h.t >= 4 * dt) && !(recoiling & (1 << h.to))) {
         recoiling |= 1 << h.to
@@ -209,6 +257,43 @@ export function combat({ samples, dt, seats, course }, events, path) {
       p.jolt += h.power * (snap - 0.45 * whiplash)
       p.pitch +=
         (h.kind === 'barrier' || h.kind === 'traffic' ? 1 : -0.56) * h.power * (snap - 0.46 * whiplash)
+    }
+    // Split the 200 ms sample at the measured impact. Interpolating across
+    // the whole tick would brake before contact and miss the bumper or rail.
+    for (const c of contactsOnRoad) {
+      if (c.step !== k + 1) continue
+      const a = at(k, c.i),
+        b = at(k + 1, c.i)
+      const before = t <= c.contact
+      const u = before
+        ? (t - k * dt) / Math.max(0.00001, c.contact - k * dt)
+        : (t - c.contact) / Math.max(0.00001, c.step * dt - c.contact)
+      const pos = (j, value) => (before ? a[j] + u * (value - a[j]) : value + u * (b[j] - value))
+      poses[c.i].contact = { s: pos(0, c.s), x: pos(1, c.x), speed: before ? a[2] : b[2] }
+    }
+    for (const c of crashes) {
+      if (t < c.contact || t >= c.end) continue
+      const p = poses[c.i]
+      p.wreck = wreck(c, t)
+      p.surge = p.lunge = 0
+      const age = t - c.contact
+      if (age > p.wreck.stop) continue
+      for (let n = Math.floor(age * 18); n > (age - 0.29) * 18 && n / 18 >= c.strikes[0]; n--) {
+        const [s, x, h, yaw, roll] = trajectory(c, n / 18)
+        if (h > 0.035 || roll < 1.08) continue
+        const offset = c.side * 0.43
+        const point = path(s + sin(yaw) * offset, x + Math.cos(yaw) * offset, 0.085).pos
+        impacts.push({
+          kind: 'scrape',
+          t: c.contact + n / 18,
+          age: age - n / 18,
+          from: c.i,
+          to: c.i,
+          point,
+          side: -c.side,
+          power: 0.94 * (1 - age / p.wreck.stop),
+        })
+      }
     }
     return { poses, impacts }
   }

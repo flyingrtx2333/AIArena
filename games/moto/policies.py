@@ -17,10 +17,10 @@ g.t 秒，g.stage 从1开始，g.length 赛程米数。g.me 是自己，g.others
 cooldown 距下次可踢秒数、down 倒地剩余秒数。g.bends 按顺序含当前和前方320米内弯道
 {start,end,angle,safe}，起止为绝对里程，angle 正为右弯、负为左弯，safe 为弯心安全速度，超速会向外滑。
 右侧通行，x>0 为顺向车道，x<0 可借道超车。g.traffic 是前方320米内按距离排序的对向车数组 {s,x,v}，
-s 为当前绝对里程，v 为负的纵向速度，恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。
-引擎自动沿路前进，横移最多1.1米/步。速度10至78，正常极速约66，刹车约每秒30。内线缩短路程，出界损伤减速。
+s 为当前绝对里程，v 为负的纵向速度，{traffic}
+引擎自动沿路前进，横移最多1.1米/步。速度{minimum}至78，正常极速约66，刹车约每秒30。内线缩短路程，出界损伤减速。
 {contact}氮气每步耗4。格挡优先，减速免踢。其次侧踢相应方向横距不超过2.25米、
-纵距不超过2.8米的最近一车，冷却1.2秒。否则允许加速。耐久归零倒地1.6秒后恢复。
+纵距不超过2.8米的最近一车，冷却1.2秒。否则允许加速。{fall}
 75秒未冲线不得分。按冲线先后得25、18、15、12、10、8、6、4分。同分比较分站冠军数、总用时。"""
 
 CLASSIC = "同线前方2至18米有车可借尾流加速补氮。侧踢伤34、推开并减速。"
@@ -29,6 +29,19 @@ DUELS = """前方2至40米、横差小于2.5米可借尾流加速补氮，脱离
 g.points按席位给出赛前累计积分。g.rivals[对手席位]为本届截至上一步的交手次数，hits我踢中他、taken他踢中我、
 blocks我挡住他、blocked他挡住我。g.recent为本站最近6秒与我相关的最多8次交锋，按时间升序，每项包含t、kind、
 seat、other；kick表示seat踢中other，block表示seat挡住other。"""
+
+TRAFFIC = """受撞后减速并在2秒内恢复。纵距3.15米时横距不超过1.31米会相撞。越接近正面、相对速度越大，冲击越强。
+g.rails列出前方320米内的护栏段{start,end,side}，side为-1左或1右。车心横坐标绝对值达到6.86米会撞栏或滑上路肩。"""
+FALL = """摩托会互相碰撞并传递冲量。重撞、同时被两人同向踢中或耐久归零会摔车。摔后人车分别滑行，自动起身跑回扶车，
+耗时取决于落点距离，期间不能操作或完赛。复位时耐久恢复，从静止起步。"""
+
+
+def rules(view):
+    physics = "rails" in view
+    return (TASK.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
+            .replace("{traffic}", TRAFFIC if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
+            .replace("{minimum}", "0" if physics else "10")
+            .replace("{fall}", FALL if physics else "耐久归零倒地1.6秒后恢复。"))
 
 
 @lru_cache(maxsize=8)
@@ -59,7 +72,7 @@ def execute(worker, code, view):
 
 def generate(model, view, stages, save, budget, *, draft=None, trial=None, review=None):
     """Exactly one metered submission, validated inside the same sandbox as race decisions."""
-    task = TASK.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
+    task = rules(view)
     task += f"\n本次共{stages}站，整届复用同一函数。输入样例：{json.dumps(view, ensure_ascii=False)}"
 
     def check(code):
