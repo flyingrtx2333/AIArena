@@ -318,7 +318,7 @@ LOCAL_ROUTES = frozenset(g.card["route"] for g in REGISTRY.values() if g.local)
 # Keep the full engine registry for owner testing. New games start closed to players.
 PLAYER_GAMES = tuple(key for key in ("junqi", "mafia", "tank", "tetris") if key in PUBLIC_GAMES)
 # Browser-only trials need a playable page, never a match store, ranking or game API.
-OPEN_TRIALS = frozenset(key for key in ("prophunt",) if key in REGISTRY and REGISTRY[key].local)
+OPEN_TRIALS: frozenset[str] = frozenset()
 PLAYER_PAGES = frozenset(PLAYER_GAMES) | OPEN_TRIALS
 PLAYER_CATALOG = [
     card if card["id"] in PLAYER_PAGES else dict(card, status="soon", route="", badge="SOON")

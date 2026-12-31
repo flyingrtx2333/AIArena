@@ -326,9 +326,9 @@ class ArenaPages(unittest.TestCase):
             self.assertEqual(re.findall(r'class="dock-card" data-game="(\w+)"', lobby),
                              ["junqi", "mafia", "tank", "tetris"])
             cards = re.findall(r'<a data-game="(\w+)" (.*?)</a>', lobby)
-            self.assertEqual({key for key, body in cards if 'href=' in body}, {"junqi", "mafia", "tank", "tetris", "prophunt"})
+            self.assertEqual({key for key, body in cards if 'href=' in body}, {"junqi", "mafia", "tank", "tetris"})
             for key, body in cards:
-                if key not in ("junqi", "mafia", "tank", "tetris", "prophunt"):
+                if key not in ("junqi", "mafia", "tank", "tetris"):
                     self.assertIn('aria-disabled="true"', body)
                     self.assertIn("Coming soon" if prefix else "敬请期待", body)
             owner = self.page(prefix + "/", owner=True)

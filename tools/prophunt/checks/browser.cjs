@@ -3,11 +3,19 @@ const {readFileSync}=require('fs')
 const root=process.env.ARENA_ORIGIN||'http://127.0.0.1:18945'
 const url=root+'/games/prophunt'
 const test=require('node:test')
-let browser
+let browser,ownerState
 test.before(async()=>browser=await chromium.launch({channel:'chrome',headless:true,timeout:90000}))
 test.after(async()=>await browser.close())
 async function page(t,src=url+'?paused',touch=false){
- const p=await browser.newPage(touch?{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true}:{viewport:{width:1920,height:1080}})
+ if(!ownerState){
+  const login=await browser.newPage()
+  await login.goto(root)
+  await require('../../../checks/owner.cjs')(login,process.env.ARENA_TEST_OWNER_FILE)
+  ownerState=await login.context().storageState()
+  await login.close()
+ }
+ const layout=touch?{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true}:{viewport:{width:1920,height:1080}}
+ const p=await browser.newPage({...layout,storageState:ownerState})
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message.slice(0,250)))
  p.on('response',r=>{if(r.status()>=400)console.error(r.status(),new URL(r.url()).pathname)})
@@ -96,7 +104,17 @@ test('touch layout and transformation',async t=>{
  assert.ok(await p.isVisible('#pad'))
  assert.ok(await p.evaluate(()=>document.body.scrollWidth<=innerWidth))
 })
-test('guest enters from the lobby, changes map and returns',async t=>{
+test('a guest following an old link sees a disabled lobby card',async t=>{
+ const p=await browser.newPage()
+ t.after(()=>p.close())
+ await p.goto(url+'?map=borgo')
+ await p.waitForURL(root+'/#all-games')
+ const card=p.locator('#all-games a[data-game=prophunt]')
+ assert.equal(await card.getAttribute('aria-disabled'),'true')
+ assert.equal(await card.getAttribute('href'),null)
+ assert.match(await card.innerText(),/敬请期待/)
+})
+test('owner enters from the lobby, changes map and returns',async t=>{
  const p=await page(t)
  await p.click('#home')
  await p.waitForSelector('#all-games a[data-game=prophunt][href]')

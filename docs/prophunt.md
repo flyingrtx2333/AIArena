@@ -1,6 +1,6 @@
 # AI 躲猫猫
 
-游戏大厅的「全部游戏」和「动作」分类均提供 [AI 躲猫猫](/games/prophunt)。游客可以观战、接管一名队员或导入本地回放。四个角色由浏览器模拟，不访问模型服务，不进入积分榜，公开入口只开放静态页面和游戏素材。
+游戏大厅的「全部游戏」和「动作」分类均展示 AI 躲猫猫。游客和普通账号看到「敬请期待」，访问旧链接会返回大厅。站长可进入 [测试页面](/games/prophunt) 观战、接管队员或导入本地回放。四个角色由浏览器模拟，不访问模型服务，不进入积分榜。
 
 石泉小镇是原创山城街区，东西拱门均可通行，钟楼街有 1.68 米高差。建筑和台阶使用简化碰撞体，百叶窗、挂花和晾衣绳不参与命中判定。室内和远景不开放。前 8 秒搜捕方无视野，误射扣 12 点体力。每名躲藏者被命中两次即出局。对局限时 60 秒，支持同图换边。默认回放为本地策略对局，种子 166。
 
@@ -19,8 +19,10 @@
 .venv/bin/python -m unittest -q checks.test_prophunt
 cd tools/prophunt
 node --test checks/game.test.mjs
-ARENA_ORIGIN=http://127.0.0.1:18945 node --test checks/browser.cjs
+ARENA_ORIGIN=http://127.0.0.1:18945 ARENA_TEST_OWNER_FILE="$ORBIT_OWNER_FILE" node --test checks/browser.cjs
 ```
+
+浏览器测试使用一次性本地测试服。启动时指定独立的 `ORBIT_DB` 和全新的 `ORBIT_OWNER_FILE` 绝对路径，测试进程沿用相同的 `ORBIT_OWNER_FILE`。测试会初始化该临时站长账号。
 
 ## 依赖与授权
 
