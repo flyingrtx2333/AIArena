@@ -898,3 +898,38 @@ test('mixer loads on demand, retries just the missing stem and keeps levels acro
   assert.equal(await p.inputValue('#mix-music'), '0')
   assert.equal(await p.inputValue('#mix-engine'), '67')
 })
+
+test('cold start stays audible before any MP3 arrives and switches to the full soundtrack', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  const pending = []
+  await p.route('**/moto/audio/*.mp3', (route) => pending.push(route))
+  await p.evaluate(() => {
+    const compressor = AudioContext.prototype.createDynamicsCompressor
+    const start = AudioBufferSourceNode.prototype.start
+    window.started = []
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.started.push(this.buffer.duration)
+      return start.apply(this, args)
+    }
+    AudioContext.prototype.createDynamicsCompressor = function () {
+      const node = compressor.call(this)
+      const scope = this.createAnalyser()
+      const pcm = new Float32Array(scope.fftSize)
+      node.connect(scope)
+      window.audible = () => {
+        scope.getFloatTimeDomainData(pcm)
+        return pcm.some((x) => Math.abs(x) > 0.01)
+      }
+      return node
+    }
+  })
+  await p.click('#sound')
+  await p.click('#play')
+  await p.waitForFunction(() => window.audible() && window.started.includes(7.5))
+  assert.equal(pending.length, 4)
+  await Promise.all(pending.map((route) => route.continue()))
+  await p.waitForFunction(() => window.started.filter((duration) => duration >= 59).length >= 2)
+  await p.waitForFunction(() => window.audible())
+  await p.click('#play')
+  await p.waitForFunction(() => !window.audible())
+})

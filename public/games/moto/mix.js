@@ -35,6 +35,54 @@ const bank = {
 }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi))
 
+// Keep the race audible on a cold, slow connection. Short local voices share
+// the main mixer, gear ratios and 128 bpm clock until each bank has decoded.
+function warmup(ctx) {
+  const wave = (cycles) => Math.sin(2 * Math.PI * cycles)
+  const noise = () => Math.random() * 2 - 1
+  function voice(seconds, sample) {
+    const buffer = ctx.createBuffer(1, 16000 * seconds, 16000)
+    const pcm = buffer.getChannelData(0)
+    for (let i = 0; i < pcm.length; i++) pcm[i] = sample(i / 16000)
+    return buffer
+  }
+  let low = 0,
+    high = 0,
+    body = 0
+  const wind = voice(1, (t) => {
+    high += (noise() - high) * 0.22
+    low += (high - low) * 0.024
+    return (high - low) * (0.84 + 0.14 * wave(3 * t))
+  })
+  const engine = voice(1, (t) => {
+    const cycle = 40 * t + 0.014 * wave(t * 3)
+    const pulse = cycle % 1
+    body += (noise() - body) * 0.24
+    return (
+      0.21 * wave(4 * cycle) +
+      0.14 * wave(2 * cycle) +
+      0.12 * wave(5 * cycle) +
+      (0.28 * wave(12 * cycle) + 0.37 * body) * Math.exp(-4 * pulse) +
+      0.21 * body
+    )
+  })
+  const hit = voice(
+    0.25,
+    (t) => (0.78 * wave(76 * t + 1.4 * (1 - Math.exp(-119 * t))) + 0.51 * noise()) * Math.exp(-25 * t),
+  )
+  const beat = voice(7.5, (t) => {
+    const b = (t * 128) / 60,
+      u = b % 1,
+      half = u % 0.5
+    const note = b < 8 ? 41.203 : 32.703
+    const bass = wave((2 * note * half * 60) / 128 + 0.13 * wave((4 * note * half * 60) / 128))
+    const kick = wave(23 * u + 2 * (1 - Math.exp(-37 * u))) * Math.exp(-6 * u)
+    const snare = (b % 2 >= 1 ? 0.56 : 0.09) * Math.exp(-19 * u)
+    return 0.78 * kick + 0.34 * bass * wave(half) ** 2 + noise() * (snare + 0.22 * Math.exp(-51 * half))
+  })
+  return { engine, wind, hit, beat }
+}
+
 export function mixer(ctx) {
   const output = ctx.createGain()
   const limiter = ctx.createDynamicsCompressor()
@@ -84,6 +132,7 @@ export function mixer(ctx) {
     bus.connect(name === 'music' ? output : scene)
     if (name === 'engine' || name === 'fx') bus.connect(room)
   }
+  const intro = warmup(ctx)
   const buffers = new Map(),
     pending = new Map(),
     loops = new Map(),
@@ -125,11 +174,11 @@ export function mixer(ctx) {
     // A missing music stem must not silence the engines or stop playback.
     return Promise.allSettled([load('paddock'), load(name), load('overdrive'), load('podium')])
   }
-  function fade(v) {
+  function fade(v, tau = 0.009) {
     const now = ctx.currentTime
     v.gain.gain.cancelScheduledValues(now)
-    target(v.gain.gain, 0, 0.009)
-    v.source.stop(now + 0.055)
+    target(v.gain.gain, 0, tau)
+    v.source.stop(now + 6 * tau)
   }
   function stop() {
     if (!active) return
@@ -165,11 +214,20 @@ export function mixer(ctx) {
   }
   function loop(key, name, bus, level, pitch = 1, pan = 0, filter = 15000, position = null) {
     const music = bus === 'music'
-    const buffer = buffers.get(music ? name : 'paddock')
+    const full = buffers.get(music ? name : 'paddock')
+    const buffer =
+      full ||
+      (music
+        ? key === 'backing'
+          ? intro.beat
+          : null
+        : ['sport', 'power', 'light'].includes(name)
+          ? intro.engine
+          : intro.wind)
     if (!buffer) return
     let v = loops.get(key)
-    if (v && v.name !== name) {
-      fade(v)
+    if (v && (v.name !== name || v.source.buffer !== buffer)) {
+      fade(v, v.name === name ? (music ? 0.15 : 0.038) : 0.009)
       loops.delete(key)
       v = null
     }
@@ -177,7 +235,11 @@ export function mixer(ctx) {
       if (!music && level < 0.001) return
       const source = ctx.createBufferSource(),
         gain = ctx.createGain()
-      const [start, length] = music ? [0, name === 'overdrive' ? 15 : 60] : bank[name]
+      const [start, length] = !full
+        ? [0, buffer.duration]
+        : music
+          ? [0, name === 'overdrive' ? 15 : 60]
+          : bank[name]
       source.buffer = buffer
       source.loop = position == null
       source.loopStart = start
@@ -210,12 +272,17 @@ export function mixer(ctx) {
   }
   function shot(name, level, pan = 0, pitch = 1, bus = 'fx') {
     const buffer = buffers.get('paddock')
-    if (!buffer || !bank[name] || shots.size >= 18 || level < 0.001) return
-    const [at, duration] = bank[name]
+    if (!bank[name] || shots.size >= 18 || level < 0.001) return
+    if (
+      !buffer &&
+      !['crash', 'rail', 'bump', 'kick', 'block', 'land', 'bat', 'chain', 'shift'].includes(name)
+    )
+      return
+    const [at, duration] = buffer ? bank[name] : [0, intro.hit.duration]
     const source = ctx.createBufferSource(),
       gain = ctx.createGain(),
       side = ctx.createStereoPanner()
-    source.buffer = buffer
+    source.buffer = buffer || intro.hit
     source.playbackRate.value = pitch
     side.pan.value = clamp(pan, -1, 1)
     gain.gain.value = level
