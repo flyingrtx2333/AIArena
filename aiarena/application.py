@@ -252,7 +252,7 @@ class Application:
         return data
 
     def _make_feed(self, game, can_login):
-        interval = {"bubble": 0.15, "tiandao": 0.18, "tetris": 0.45, "tank": 0.3}.get(game, 0.2)
+        interval = {"bubble": 0.15, "tetris": 0.45, "tank": 0.3}.get(game, 0.2)
         return spectator_live.Feed(
             lambda: self.guest_status(game, can_login), interval,
             immutable_matches=self.public_archives[game].listing.read_only,

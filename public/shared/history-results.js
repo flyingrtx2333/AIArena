@@ -11,11 +11,9 @@ function stats(game, p, rank, culprit) {
     case 'tank': return [tr('击杀 ', 'KOs ') + p.kills, 'HP ' + p.hp + '/' + p.max_hp]
     case 'tetris': return ['#' + rank, p.score + tr(' 分', ' pts'), p.lines + tr(' 行', ' lines')]
     case 'junqi': return [tr('夺旗 ', 'Flags ') + p.flags, tr('余子 ', 'Pieces ') + p.count]
-    case 'sanguo': return [p.name, t(p.role), 'HP ' + p.hp + '/' + p.max_hp]
     case 'mystery': return [p.name, culprit ? tr('真凶', 'Culprit') : tr('调查者', 'Investigator')]
     case 'bubble': return [tr('击倒 ', 'KOs ') + p.kills, tr('破箱 ', 'Crates ') + p.crates]
     case 'tycoon': return [tr('地产 ', 'Plots ') + p.plots, tr('租金 ', 'Rent ') + p.income]
-    case 'tiandao': return [t(p.realm), tr('灵石 ', 'Stones ') + p.stones]
     case 'wilds': return [tr('建造 ', 'Built ') + (p.built || 0) + tr(' 块', '')]
     default: return []
   }
@@ -57,7 +55,7 @@ function reveal(lineup, game, match) {
     }
     box.append(node)
   }
-  title.textContent = names.length && !['mafia','junqi','sanguo','mystery'].includes(game)
+  title.textContent = names.length && !['mafia','junqi','mystery'].includes(game)
     ? names.join(' / ') + tr(' 获胜', ' won') : t(match.result.reason || match.result)
   lineup.replaceChildren(box)
   lineup.classList.add('revealed')

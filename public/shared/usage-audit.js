@@ -74,8 +74,7 @@ const measures = {
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 })
 const gameColors = new Map(Object.entries({
   starorbit: '#63bbff', tetris: '#a992ff', tank: '#ffae69', bubble: '#5ddbc3',
-  mafia: '#ff798d', junqi: '#eed371', tycoon: '#afd872', tiandao: '#e9a2dc',
-  sanguo: '#ffae67',
+  mafia: '#ff798d', junqi: '#eed371', tycoon: '#afd872',
   mystery: '#edc187',
   strike: '#8898ff', wilds: '#79e1bd', test: '#abb1c0',
 }))

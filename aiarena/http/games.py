@@ -208,12 +208,6 @@ def get(request, role, game, action, url):
             )
         except (ValueError, KeyError) as e:
             return request.send({"error": str(e)}, 400)
-    if action == "demo" and spec.info == action:
-        try:
-            seed = int(parse_qs(url.query)["seed"][0])
-            return request.send(spec.module("ai").exhibition(seed), compress=True)
-        except (ValueError, KeyError):
-            return request.send({"error": "无效的演示种子"}, 400)
     if action in ("rules", "map") and spec.info == action:
         return request.send(spec.module("runner").public_rules(), compress=True, snapshot=True, edge_ttl=60)
     if action == "practice" and spec.practice == "GET":
@@ -255,7 +249,7 @@ def post(request, control, body):
         return request.send(data, cache="private, no-store")
     if request.path in PRACTICE_POST:
         spec = PRACTICE_POST[request.path]
-        return request.send(spec.module("practice").play(body), compress=spec.key in ("mystery", "junqi"))
+        return request.send(spec.module("practice").play(body), compress=True)
     if request.path == "/api/games/strike/plan" and "strike" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")
         return request.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))

@@ -1,7 +1,5 @@
 export const games = {
   mystery: '<path fill="#edc187" d="M2 4h9v16H2zm11 0h9v16h-9z"/><circle cx="13" cy="10" r="4" stroke="#512d26" stroke-width="2" fill="none"/><path d="m16 13 4 4" stroke="#512d26" stroke-width="2"/>',
-  sanguo: '<path fill="#a04131" d="M4 8h16l-1 14-7-3-7 3z"/><path fill="#ffd788" d="M12 1Q9 6 5 4q1 3 7 4 6-1 7-4-5 2-7-3zm0 8 3 4-3 4-3-4z"/>',
-  tiandao: '<circle cx="12" cy="12" r="10" fill="#eac988"/><path d="M2 17l6-8 2 3 4-7 8 12z" fill="#184842"/><path d="M11 10l3-5 3 5-3-2z" fill="#fff1d1"/>',
   junqi: '<path d="M4 22V3" stroke="#f3d991" stroke-width="2"/><path d="M5 3h16l-4 6 4 6H5z" fill="#ca4840"/><path fill="#ffdf8a" d="m11 5 1 3h3l-2.5 2 1 3L11 11l-2.5 2 1-3L7 8h3z"/>',
   tycoon: '<circle cx="12" cy="12" r="10" fill="#ffba32"/><path fill="#fff1b6" d="m12 4 2 5 6 .5-4.5 4 1 5.5-4.5-3-4.5 3 1-5.5-4.5-4L10 9z"/>',
   bubble: '<circle cx="10" cy="14" r="8" fill="#44ddd8"/><circle cx="18" cy="5" r="4" fill="#68cfff"/><circle cx="7" cy="11" r="2" fill="white"/>',

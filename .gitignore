@@ -49,10 +49,6 @@
 !/games/bubble/*.py
 !/games/junqi/
 !/games/junqi/*.py
-!/games/tiandao/
-!/games/tiandao/*.py
-!/games/sanguo/
-!/games/sanguo/*.py
 !/games/tycoon/
 !/games/tycoon/*.py
 !/games/strike/
@@ -88,8 +84,6 @@
 !/checks/bubble.cjs
 !/checks/junqi.cjs
 !/checks/junqi_matchup.py
-!/checks/tiandao.cjs
-!/checks/sanguo.cjs
 !/checks/mystery.cjs
 !/checks/tycoon.cjs
 !/checks/strike.mjs

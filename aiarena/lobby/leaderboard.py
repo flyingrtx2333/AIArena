@@ -120,8 +120,6 @@ def global_leaderboard(
     bubble_matches=None,
     tycoon_matches=None,
     junqi_matches=None,
-    tiandao_matches=None,
-    sanguo_matches=None,
     mystery_matches=None,
 ):
     """Compatibility with existing analysis scripts. The platform passes a mapping."""

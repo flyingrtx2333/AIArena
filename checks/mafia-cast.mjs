@@ -121,16 +121,10 @@ test('shared dialogue distinguishes exact model IDs, duplicate seats and old nic
   assert.equal(portraitDialogue({config:{models:{A:'local', B:'local'}}})('A和B'), '蓝色大肥鱼和Claude')
 })
 
-test('route letters and legacy character names are resolved in their game context', async () => {
+test('route letters are resolved in the tycoon game context', async () => {
   const { tycoonDialogue } = await import('../public/games/tycoon/dialogue.js')
-  const { textFor } = await import('../public/games/tiandao/dialogue.js')
   const team = { A: 'deepseek', B: 'openai' }
   const say = tycoonDialogue(['A', 'B'], team, { A: keys[2], B: keys[0] })
   assert.equal(say('A选方案B，付租给B'), '混元四选方案B，付租给蓝色大肥鱼')
   assert.equal(tycoonDialogue(['A', 'B'], team, null)('A付租给B'), '你付租给GPT')
-  const actors = {
-    A: { s: 'A', key: keys[0], alias: '听澜' },
-    B: { s: 'B', key: keys[0], alias: '明焰' },
-  }
-  assert.equal(textFor('沈青崖和明焰', actors), '蓝色大肥鱼和蓝色小肥鱼')
 })

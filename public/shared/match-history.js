@@ -68,11 +68,9 @@ export function createMatchHistory({ game, colors, status, act }) {
   const mystery = game === 'mystery'
   const tycoon = game === 'tycoon'
   const junqi = game === 'junqi'
-  const sanguo = game === 'sanguo'
-  const tiandao = game === 'tiandao'
-  const metrics = sanguo ? ['身份', '体力'] : tiandao ? ['境界', '灵石'] : junqi ? ['余子', '夺旗'] : tycoon ? ['地产', '租金收入'] : game === 'bubble' ? ['击倒', '破箱'] : blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
-  const scoreLabel = sanguo ? '伤害' : tiandao ? '修为' : tycoon ? '总资产' : junqi ? '战果' : '得分'
-  const unit = isMafia ? '天' : mystery ? '阶段' : junqi || sanguo ? '步' : '回合'
+  const metrics = junqi ? ['余子', '夺旗'] : tycoon ? ['地产', '租金收入'] : game === 'bubble' ? ['击倒', '破箱'] : blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
+  const scoreLabel = tycoon ? '总资产' : junqi ? '战果' : '得分'
+  const unit = isMafia ? '天' : mystery ? '阶段' : junqi ? '步' : '回合'
   let filter = 'all'
   let busy = false
   const label = (key) => (!key || key === 'local' ? '本地启发式' : characters[key]?.publicName || status().models?.[key] || key.split('|').pop())
@@ -154,7 +152,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     const progress = isMafia ? Math.min(m.day, max) : m.latest
     const result = m.result || (playing ? '进行中' : m.latest ? '已暂停' : '未开始')
     const canReplay = m.latest > 0
-    const locked = (isMafia || mystery || game === 'bubble' || tycoon || junqi || tiandao || sanguo) && (running || deciding)
+    const locked = (isMafia || mystery || game === 'bubble' || tycoon || junqi) && (running || deciding)
     const resume = !spectator && !m.result && !playing && !locked
     const primary = resume ? 'resume' : canReplay ? 'replay' : ''
     const button = (action, text) =>
@@ -182,7 +180,7 @@ export function createMatchHistory({ game, colors, status, act }) {
             ? [p.lines, p.garbage_sent]
             : isMafia
               ? [p.role_name || '未知', p.alive ? '存活' : '出局']
-              : sanguo ? [escHtml(p.role), p.hp] : tiandao ? [escHtml(p.realm), p.stones] : junqi ? [p.count, p.flags] : tycoon ? [p.plots, p.income] : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
+              : junqi ? [p.count, p.flags] : tycoon ? [p.plots, p.income] : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
         const ko = p && !p.alive
           ? isMafia
             ? `<small class="mh-ko">${p.death_cause ? escHtml(p.death_cause) + ' · ' : ''}第 ${p.ko_turn || m.latest} 阶段出局</small>`
@@ -194,7 +192,7 @@ export function createMatchHistory({ game, colors, status, act }) {
           ? p
             ? `<span class="mh-role ${p.role ? 'is-' + escHtml(p.role) : ''}">${escHtml(p.role_name || '未知')}</span><span class="mh-state ${p.alive ? 'is-alive' : 'is-out'}">${p.alive ? '存活' : '出局'}</span>`
             : `<span class="mh-state">—</span>`
-          : `<span class="mh-metric mh-primary"><small>${scoreLabel}</small><strong>${sanguo && p ? p.damage : p?.score ?? '—'}</strong></span>${stats.map((v, i) => `<span class="mh-metric"><small>${metrics[i]}</small><b>${v}</b></span>`).join('')}`
+          : `<span class="mh-metric mh-primary"><small>${scoreLabel}</small><strong>${p?.score ?? '—'}</strong></span>${stats.map((v, i) => `<span class="mh-metric"><small>${metrics[i]}</small><b>${v}</b></span>`).join('')}`
         return `<div class="mh-stats ${winner ? 'mh-winner' : ''} ${p && !p.alive ? 'is-dead' : ''}">
         <div class="mh-player">
           ${m.names?.[seat] ? '' : `<span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>`}
@@ -215,7 +213,7 @@ export function createMatchHistory({ game, colors, status, act }) {
           ${active && !room ? '<span class="mh-badge is-current">当前</span>' : ''}
           ${room ? '<span class="mh-badge is-room">真人</span>' : ''}
           <time>${timeLabel(m.created)}</time>
-          <span class="mh-progress">${progress}${sanguo ? '' : `<small> / ${max}</small>`} ${unit}</span>
+          <span class="mh-progress">${progress}<small> / ${max}</small> ${unit}</span>
           ${result ? `<span class="mh-outcome ${outcomeTone}" title="${escHtml(result)}">${escHtml(result)}</span>` : ''}
         </div>
         <div class="mh-side">

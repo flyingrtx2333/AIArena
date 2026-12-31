@@ -762,6 +762,23 @@ class ViewerHTTP(unittest.TestCase):
                 fragment = self.request(route, cookie=token, headers={"X-Arena-Fragment": "results"})[2]
                 self.assertEqual(restored["results"].encode(), fragment)
 
+    def test_retired_games_are_absent_for_guests_and_owner(self):
+        self.start("arena.example")
+        owner = self.provision()
+        for cookie in ("", owner):
+            for api in ("summary", "navigation"):
+                data = json.loads(self.request("/api/hub/" + api, cookie=cookie)[2])
+                ids = {g["id"] for g in data["catalog"]} | set(data["roomGames"])
+                self.assertTrue(ids.isdisjoint({"tiandao", "sanguo"}))
+            for game in ("sanguo", "tiandao"):
+                for path in (f"/games/{game}", f"/en/games/{game}/index.html", f"/zh-hant/games/{game}",
+                             f"/games/{game}/game.js", f"/api/games/{game}/status", f"/game-previews/{game}.webp"):
+                    self.assertEqual(self.request(path, cookie=cookie)[0], 404, path)
+                self.assertEqual(self.request("/api/rooms", {"action": "enter", "game": game}, cookie=cookie)[0], 400)
+        self.assertEqual(self.request("/api/games/tiandao/demo?seed=1", cookie=owner)[0], 404)
+        self.assertEqual(self.request("/api/games/sanguo/rules", cookie=owner)[0], 404)
+        self.assertEqual(self.request("/api/games/sanguo/practice", {}, cookie=owner)[0], 403)
+
     def test_unreleased_game_routes_and_catalog(self):
         self.start("arena.example")
         owner = self.provision()
@@ -784,7 +801,7 @@ class ViewerHTTP(unittest.TestCase):
                 self.assertEqual(self.request(path, cookie=owner)[0], 200)
             self.assertEqual(self.request("/api/games/tycoon/status", cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/games/wilds/plan", {}, cookie=cookie)[0], 403)
-            self.assertEqual(self.request("/api/games/sanguo/practice", {}, cookie=cookie)[0], 403)
+            self.assertEqual(self.request("/api/games/mystery/practice", {}, cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/games/tycoon/practice", cookie=cookie)[0], 403)
             self.assertEqual(self.request("/api/rooms", {"action": "enter", "game": "tycoon"}, cookie=cookie)[0], 403)
         data = json.loads(self.request("/api/hub/summary", cookie=owner)[2])
@@ -1133,13 +1150,13 @@ class ViewerHTTP(unittest.TestCase):
             "games/tank/control",
             "games/mafia/control",
             "games/bubble/control",
-            "games/tiandao/control",
+            "games/mystery/control",
         ]:
             self.assertEqual(self.request("/api/" + route, {"action": "new"})[0], 403)
         for route in [
             "status",
             "games/bubble/status",
-            "games/tiandao/status",
+            "games/mystery/status",
         ]:
             self.assertEqual(self.request("/api/" + route)[0], 403)
         for route in ("hub/summary", "games/mafia/status", "games/junqi/status",

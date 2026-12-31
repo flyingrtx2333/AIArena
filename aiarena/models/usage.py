@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from aiarena.models import router_pricing, usage_audit
-from aiarena.paths import database_path
+from aiarena.paths import RETIRED_ARCHIVES, database_path
 
 _FIELDS = "seq,kind,model,created,seconds,failed,input,output,cached,reasoning,total"
 
@@ -63,18 +63,27 @@ class UsageStore:
             if path.resolve() == legacy.resolve():
                 raise ValueError("平台用量库与旧库不能使用同一路径")
             path.parent.mkdir(parents=True, exist_ok=True)
+        self.retired = []
         self.db = sqlite3.connect(path, uri=True, check_same_thread=False, timeout=15)
         try:
             self.db.execute("PRAGMA journal_mode=WAL")
             if str(path) != ":memory:":
                 copy_usage(legacy, self.db)
+            for game, filename in RETIRED_ARCHIVES.items():
+                if game in self.sources:
+                    continue
+                if db := usage_audit.open_retired(game, database_path(game, filename)):
+                    self.retired.append(db)
+                    self.sources[game] = db, threading.RLock()
         except BaseException:
-            self.db.close()
+            self.close()
             raise
         self.sources["extra"] = self.db, self.lock
         self.snapshots = usage_audit.SnapshotCache(self.sources)
 
     def close(self):
+        for db in self.retired:
+            db.close()
         self.db.close()
 
 

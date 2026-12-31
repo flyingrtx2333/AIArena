@@ -3,7 +3,7 @@ import { english, localPath, t } from './locale.js'
 
 const ticketKey = 'arena.apple.request'
 const titles = { mafia: '狼人杀', junqi: '四国军棋', tank: '坦克大战', starorbit: '星海博弈',
-  bubble: '泡岛突围', tycoon: '海湾大富翁', tiandao: '天道争锋', tetris: '俄罗斯方块', sanguo: '三国烽火' }
+  bubble: '泡岛突围', tycoon: '海湾大富翁', tetris: '俄罗斯方块' }
 
 function element(tag, text, parent) {
   const node = document.createElement(tag)
@@ -85,6 +85,7 @@ export async function mountCloud({ page, content, api, reload, run }) {
     list.replaceChildren()
     for (const item of rows) {
       const { replay: m, position } = item
+      if (!Object.hasOwn(titles, m.game)) continue
       if (saved ? !item.saved : position === null) continue
       const row = element('div', '', list)
       row.className = 'replay-entry'

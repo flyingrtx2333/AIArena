@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aiarena.identity import owner
 from aiarena.identity.member_mail import address
+from aiarena.paths import RETIRED_ARCHIVES
 
 APP = "com.flyingrtx.AIArena"
 ISSUER = "https://appleid.apple.com"
@@ -53,7 +54,7 @@ CREATE TRIGGER IF NOT EXISTS player_cleanup AFTER DELETE ON players BEGIN
  DELETE FROM player_clears WHERE player=OLD.id;
 END;
 """
-GAMES = {"tank", "junqi", "starorbit", "mafia", "bubble", "tycoon", "tiandao", "tetris", "sanguo"}
+GAMES = {"tank", "junqi", "starorbit", "mafia", "bubble", "tycoon", "tetris"}
 ACTIONS = {"me", "sync", "apple-start", "apple", "pass-create", "pass-login", "delete"}
 
 
@@ -323,6 +324,9 @@ def library(store, me, body):
         )[0]
         for entry in changes:
             row = entry["replay"]
+            # An offline queue from a previous release can mix active and retired games.
+            if row["game"] in RETIRED_ARCHIVES:
+                continue
             game, mid, created = (
                 row["game"],
                 number(row["id"], 2147483647),
@@ -398,7 +402,7 @@ def library(store, me, body):
         )
         rows = [
             dict(
-                replay=json.loads(r["meta"]),
+                replay=replay,
                 saved=bool(r["saved"]),
                 position=r["position"] if r["watched_at"] > cleared else None,
             )
@@ -407,6 +411,7 @@ def library(store, me, body):
                      AND (saved OR watched_at>?) ORDER BY watched_at DESC""",
                 (player, cleared),
             )
+            if (replay := json.loads(r["meta"]))["game"] in GAMES
         ]
         return 200, dict(ref=ref, rows=rows), None
 

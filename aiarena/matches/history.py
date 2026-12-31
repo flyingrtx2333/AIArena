@@ -184,7 +184,7 @@ def _row(row, title, prefix, english):
     started = _clock(row.get("started", row["created"]), "start", english)
     ended = _clock(row.get("ended"), "end", english, estimated=row.get("estimated", False))
     turns = row["turns"]
-    unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move"), "sanguo": ("步", "move")}.get(
+    unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move")}.get(
         game, ("回合", "turn")
     )
     suffix = unit[1] + ("s" if turns != 1 else "") if english else unit[0]

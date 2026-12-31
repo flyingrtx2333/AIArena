@@ -55,7 +55,7 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
         with patch.dict(os.environ, {"ORBIT_DB": "test/old.sqlite3"}, clear=True):
             self.assertEqual(database_path("starorbit"), Path("test/old.sqlite3"))
             self.assertEqual(database_path("tetris"), Path("test/tetris.db"))
-            self.assertEqual(database_path("sanguo", "sanguo-identity.db"), Path("test/sanguo-identity.db"))
+            self.assertEqual(database_path("usage", "usage.sqlite3"), Path("test/usage.sqlite3"))
 
     def wait_for_step(self, source):
         deadline = time.monotonic() + 15
@@ -136,7 +136,7 @@ from aiarena.models import usage_audit
 app = Application()
 try:
     app.start()
-    assert len(app.sources) == 9 and "starorbit" not in pages.GAMES
+    assert set(app.sources) == set(pages.PUBLIC_GAMES) and "starorbit" not in pages.GAMES
     assert set(app.lobby_summary()[0]) == set(pages.PUBLIC_GAMES)
     assert not any(name.startswith("games.starorbit") for name in sys.modules)
     usage_audit.record_extra(app.usage.db, app.usage.lock, "test", "x", {}, .1, False)

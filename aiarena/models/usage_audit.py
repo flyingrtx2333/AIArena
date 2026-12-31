@@ -87,6 +87,22 @@ def _has_table(db, table):
     ).fetchone()
 
 
+def open_retired(game, path):
+    """Skip unavailable archives without running migrations or blocking active games."""
+    if not path.is_file():
+        return None
+    db = None
+    try:
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+        db.execute(f"SELECT {_GAME} FROM calls LIMIT 0")
+        return db
+    except sqlite3.Error:
+        if db is not None:
+            db.close()
+        logger.warning("Cannot read historical usage for %s", game)
+        return None
+
+
 def batch(sources, cursor="", replays=None):
     """Read one bounded keyset page. Each source is locked only during its own query."""
     names = list(sources)

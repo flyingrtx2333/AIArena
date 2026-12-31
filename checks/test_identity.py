@@ -128,12 +128,16 @@ class IdentityTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.apply("apple-start", web=True)
 
-    def test_sanguo_replay_sync_and_offline_clear(self):
+    def test_replay_sync_and_offline_clear_with_retired_games(self):
         self.register()
         ref = self.apply("me")["ref"]
-        replay = dict(game="sanguo", id=3, created=123456, players=list("ABCDE"), turns=25)
+        replay = dict(game="tycoon", id=3, created=123456, players=list("ABCD"), turns=25)
         edit = dict(replay=replay, at=10, saved=True, position=9)
-        self.apply("sync", ref=ref, changes=[edit])
+        old = [dict(edit, replay=dict(replay, game=game)) for game in ("sanguo", "tiandao")]
+        with patch.object(identity, "GAMES", identity.GAMES | {"sanguo"}), patch.object(identity, "RETIRED_ARCHIVES", {}):
+            self.apply("sync", ref=ref, changes=old[:1])
+        self.apply("sync", ref=ref, changes=[*old, edit])
+        self.assertEqual(self.api.db.execute("SELECT count(*) FROM player_library").fetchone()[0], 2)
         site = self.client()
         self.apply("login", site, email=test_members.EMAIL, password=test_members.PASS)
         self.assertEqual(self.apply("sync", site, ref=ref)["rows"],

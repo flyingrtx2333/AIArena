@@ -7,8 +7,6 @@ const orbit = game === 'starorbit'
 const base = '/api/games/' + game + '/'
 const requests = new Map()
 export const practiceSeed = Math.floor(100000 + Math.random() * 900000)
-const demo = params.get('demo')
-export const demoSeed = /^\d{1,9}$/.test(demo) ? +demo : Math.floor(Math.random() * 999999999)
 
 function start(path) {
   const url = base + path
@@ -42,8 +40,6 @@ async function warm() {
     for (let turn = 0; turn <= Math.min(5, match.latest); turn++) {
       start('frame?id=' + match.id + '&turn=' + turn)
     }
-  } else if (game === 'tiandao' && (demo !== null || (data.spectator && !data.running && !match.latest))) {
-    start('demo?seed=' + demoSeed)
   } else if (game === 'tycoon' && !data.busy && !data.running && !data.joinedRoom && !sessionStorage.getItem('tycoon.trail')) {
     start('practice?seed=' + practiceSeed + '&moves=')
   }

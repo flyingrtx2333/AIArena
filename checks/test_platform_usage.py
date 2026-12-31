@@ -7,11 +7,35 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from aiarena.matches.database import open_match_database
 from aiarena.models.usage import UsageStore, copy_usage
 from aiarena.models import router_pricing, usage_audit
 
 
 class PlatformUsage(unittest.TestCase):
+    def test_retired_usage_is_read_only_and_does_not_create_archives(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            os.environ, {"ORBIT_DB": str(Path(folder) / "matches.sqlite3")}, clear=True
+        ):
+            path = Path(folder) / "sanguo-identity.db"
+            with closing(open_match_database(path, call_columns={})) as db, db:
+                db.execute("""INSERT INTO calls(match_id,turn,seat,model,created,input_tokens,output_tokens)
+                            VALUES(1,2,'A','fixture',1234,12,3)""")
+            with closing(UsageStore({})) as store:
+                rows = usage_audit.batch(store.sources)["rows"]
+                self.assertEqual([(r[0], r[7], r[8]) for r in rows], [("sanguo", 12, 3)])
+                with self.assertRaises(sqlite3.OperationalError):
+                    store.sources["sanguo"][0].execute("DELETE FROM calls")
+            self.assertFalse((Path(folder) / "tiandao.db").exists())
+
+    def test_invalid_retired_archive_does_not_block_the_audit(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            os.environ, {"ORBIT_DB": str(Path(folder) / "matches.sqlite3")}, clear=True
+        ):
+            (Path(folder) / "tiandao.db").write_bytes(b"unreadable")
+            with self.assertLogs(usage_audit.logger, level="WARNING"), closing(UsageStore({})) as store:
+                self.assertEqual(usage_audit.batch(store.sources)["rows"], [])
+
     def test_migrate_restart_page_and_rollback(self):
         with tempfile.TemporaryDirectory() as folder:
             old = Path(folder) / "old.db"
