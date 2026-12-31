@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>AI 躲猫猫 · AI Arena</title><link rel="icon" href="/mark.svg">
+
+<style>
+:root{color-scheme:dark;--warm:#ffbc4d;--blue:#87e1ff;--red:#ff9574;--glass:#101820dc}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:#0e151b;color:white;margin:0;font:14px system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;overflow:hidden;user-select:none;touch-action:none}
+[hidden],body.clean .ui{display:none!important}
+button,select{border:0;font:inherit;color:inherit;cursor:pointer;letter-spacing:.02em;font-weight:600;border-radius:5px;background:var(--glass);padding:0 16px;min-height:41px;display:inline-flex;gap:7px;align-items:center;justify-content:center;white-space:nowrap}
+button:hover,select:hover{background:#35414bf2}button:focus-visible,select:focus-visible{outline:2px solid var(--warm)}
+button:active{transform:translateY(1px)}svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linejoin:round;stroke-linecap:round;vertical-align:middle}
+canvas{display:block;width:100%;height:100dvh;touch-action:none}
+.ui{position:fixed;inset:0;pointer-events:none;background:linear-gradient(#0510188f,transparent 15%,transparent 70%,#04080cbb)}
+.ui button,.ui input,.ui select,.ui .pad{pointer-events:auto;touch-action:none}
+header,footer,.row,.score,.team,.status,.scrub,.join,.controls,.info{display:flex;align-items:center;gap:8px}
+header,footer{position:absolute;left:3vw;right:3vw;justify-content:space-between}
+header{top:max(env(safe-area-inset-top),3vh)}
+footer{bottom:max(env(safe-area-inset-bottom),3.6vh);align-items:end}
+.brand{display:grid;grid-template-columns:36px auto;align-items:center;column-gap:10px;margin-right:14px;filter:drop-shadow(0 2px 6px #000a)}
+.brand svg{width:36px;height:36px;grid-row:span 2;stroke:none;fill:var(--warm)}
+.brand b{font-size:18px;letter-spacing:.1em}.brand small{font-size:9px;font-weight:800;letter-spacing:.29em}
+#map,#camera{appearance:none;background:var(--glass) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath fill='none' stroke='white' stroke-width='1.8' d='m3 5 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 12px center;padding-right:32px}
+.icon{width:41px;padding:0}
+.score{position:absolute;left:50%;top:0;transform:translateX(-50%);gap:2px;align-items:start;font-weight:700}
+.score>div{background:var(--glass);height:44px}
+.team{gap:13px;min-width:100px;justify-content:center;box-shadow:inset 0 3px currentColor}
+.team b{font-size:21px;color:white}
+.blue{color:var(--blue);border-radius:5px 0 0 5px}.red{color:var(--red);border-radius:0 5px 5px 0}
+#timer{display:grid;place-items:center;position:relative;width:104px;font:bold 26px/1 Arial;letter-spacing:.045em}
+#phase{position:absolute;top:100%;font:700 11px/2 system-ui;letter-spacing:.17em;color:#ffe2a5;background:#0a161dd9;padding:0 12px;border-radius:0 0 5px 5px;white-space:nowrap}
+#tip{position:absolute;top:15%;width:100%;text-align:center;text-shadow:0 1px 8px #000,0 0 2px #000;font-weight:700;font-size:17px;letter-spacing:.08em}
+#reticle,#hit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:28px;height:28px;filter:drop-shadow(0 1px 2px #000)}
+#reticle{color:#ebffff}#hit{width:41px;height:41px;color:#ffa862;stroke-width:3}
+#watch{width:min(60vw,860px);display:grid;gap:12px}
+#watch .scrub{gap:15px;display:flex}
+#watch .row{gap:8px}
+.track{position:relative;flex:1;height:5px;background:#ffffff52;border-radius:5px}
+#timebar{position:absolute;left:0;top:-12px;margin:0;width:100%;height:30px;opacity:0;cursor:pointer}
+#played{height:5px;background:var(--warm);position:relative;border-radius:9px}
+#played:after{content:'';position:absolute;right:-5px;top:-3px;width:11px;height:11px;background:#fff;border-radius:50%}
+#marks i{width:3px;height:10px;position:absolute;top:-3px;background:var(--red)}
+#play,#speed{width:46px;padding:0}
+#speed{font-size:13px}
+.join button,.prime{height:49px;background:var(--warm);color:#121820;font-size:16px;min-width:126px;font-weight:750}.join button:first-child{background:#bce5ee}
+.join button:hover,.prime:hover{filter:brightness(1.14)}
+.status{gap:14px;font-weight:700;letter-spacing:.03em;text-shadow:0 2px 4px #000}
+.status strong{color:white;font:bold 38px/1 Arial}.status span{font-size:15px}
+.info{background:var(--glass);padding:10px 16px;border-radius:5px;margin-bottom:9px}
+#load,#blind,#result{position:fixed;inset:0;display:grid;place-content:center;text-align:center;gap:14px;background:#0d151c;z-index:3}
+#load b,#result strong{font-size:34px;letter-spacing:.12em}
+#load i{margin:auto;width:45px;height:45px;border:3px solid #fff2;border-top-color:var(--warm);border-radius:50%;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#blind{z-index:1;font-weight:650;letter-spacing:.14em;color:#ffdf9e}#blind strong{font:bold 76px Arial;color:white}
+#hud{z-index:2}#result{background:#050f18aa;backdrop-filter:blur(8px);pointer-events:auto}
+#result p{font-size:17px;margin:0 0 9px}#result .row{justify-content:center;flex-wrap:wrap}
+#controls{display:grid;text-align:right;gap:7px;justify-items:end}
+#keys,#caption{font-weight:600;text-shadow:0 2px 5px #000,0 1px 12px #000;color:#fffbf2}
+#caption{margin-left:7px}#keys{background:#091218a6;padding:8px 13px;border-radius:5px}
+#trace{position:absolute;top:18%;left:50%;transform:translate(-50%);background:#061420b0;padding:6px 14px;border-radius:4px;color:#ffdd94}
+.touch{display:none}#pad{width:110px;height:110px;border-radius:50%;border:2px solid #fff6;background:#141b273b;position:absolute;bottom:19%;left:5vw}
+#pad i{display:block;position:absolute;left:32px;top:32px;width:42px;height:42px;background:#ffffff88;border-radius:50%}
+#tools{position:absolute;right:4vw;bottom:19%;align-items:end;gap:7px}
+#tools button{padding:0;width:56px;height:56px;border-radius:50%;border:1px solid #fff8;background:#101820b0}
+#tools #tap{width:72px;height:72px;background:#dda03ec9;color:#080a0e;font-size:17px}
+@media(pointer:coarse),(max-width:760px){.touch{display:flex}#keys{display:none}.brand{display:none}.join button{min-height:42px;height:42px;font-size:14px;min-width:0;padding:0 11px}.team{min-width:62px;font-size:12px;gap:6px}.team b{font-size:16px}#timer{width:76px;font-size:19px}.score>div{height:36px}button,select{font-size:13px;min-height:36px;padding:0 10px}.icon{width:36px}.status strong{font-size:30px}#caption{display:none}#watch{width:54vw;gap:8px}#tip{top:21%;font-size:14px}#trace{top:29%;font-size:12px}}
+@media(max-width:600px){header,footer{left:14px;right:14px}header{top:max(env(safe-area-inset-top),12px)}.score{top:48px}.team{min-width:80px}#watch{width:100%}#replay{width:100%}footer{bottom:max(env(safe-area-inset-bottom),14px);flex-wrap:wrap;gap:14px}.join{width:100%}.join button{flex:1}#watch .row{justify-content:space-between}#tools{bottom:20%;display:grid;grid-template-columns:auto auto;align-items:center}#pad{bottom:20%}#tools #tap{width:62px;height:62px}#tip{top:19%}#trace{top:24%}.status{gap:7px}.info{padding:9px 10px}#result strong{font-size:27px}#result .row{padding:0 9vw}#result{gap:12px}}
+#home{display:grid;place-items:center;background:var(--glass);min-height:41px;border-radius:5px;color:white;pointer-events:auto}
+#home:hover{background:#35414b}
+#load{background:linear-gradient(0deg,#08101be6,#0b131b44 78%),url(/games/prophunt/splash.webp) center/cover;color:white;align-content:end;justify-items:center;padding-bottom:10vh}
+#load i{display:none}
+#load progress{height:5px;width:min(290px,68vw);accent-color:var(--warm)}
+#load a{color:#eee}
+#loading{font-variant-numeric:tabular-nums}
+#retry{background:var(--warm);color:#131519}
+@media(max-width:760px){#home{min-height:36px;width:36px}}
+@media(max-width:430px){#map{padding-left:8px;padding-right:24px;background-position:right 6px center}.row{gap:5px}header .icon{width:33px}#leave{padding:0 5px}#quality{padding:0 7px}}
+@media(max-width:385px){#full{display:none}}
+</style>
+</head><body>
+<canvas id="world" aria-label="AI 躲猫猫"></canvas>
+<div id="blind" style="pointer-events:none" hidden>躲藏方正在就位<strong id="count"></strong></div>
+<div class="ui" id="hud">
+<header>
+<div class="row"><a id="home" class="icon" href="/" title="返回大厅" aria-label="返回大厅"><svg viewBox="0 0 24 24"><path d="M10 5l-7 7 7 7M3 12h18"/></svg></a><div class="brand"><svg viewBox="0 0 40 40"><path d="M1 19 19 2l17 8-8 7-9-4-9 9 9 5 13-12 7 5L20 39 1 29l7-6 11 6 2-2-11-5-5 2Z"/></svg><b>AI 躲猫猫</b><small>PROP HUNT</small></div>
+<select id="map" aria-label="地图"><option value="borgo">石泉小镇</option><option value="port">晴湾集市</option><option value="dock">四号货站</option></select></div>
+<div class="score"><div class="team blue">躲藏<b id="hideN">2</b></div><div id="timer"><span id="clock"></span><span id="phase"></span></div><div class="team red"><b id="seekN">2</b>搜捕</div></div>
+<div class="row"><button id="quality" title="切换画质">精细</button><button class="icon" id="audio" aria-label="音效" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9H7L13 4V20L7 15H3Z"/><path id="soundPath" d="M17 10l5 5m0-5-5 5"/></svg></button><button id="full" aria-label="全屏" class="icon"><svg viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M3 15V21H9M15 21H21V15"/></svg></button><button id="leave" hidden>退出</button></div>
+</header>
+<div id="tip"></div><div id="trace" hidden></div>
+<svg id="reticle" viewBox="0 0 32 32" hidden><path d="M2 16H10M22 16H30M16 2V10M16 22V30M16 16h.1"/></svg>
+<svg id="hit" viewBox="0 0 32 32" hidden><path d="M4 4l7 7m10 10 7 7M4 28l7-7m10-10 7-7"/></svg>
+<footer>
+<div id="watch">
+ <div class="row"><button id="play" aria-label="播放或暂停">Ⅱ</button><button id="speed">1×</button>
+ <select id="camera" aria-label="观战镜头"><option value="auto">导播</option><option value="fps2">搜捕 01 · 第一人称</option><option value="fps3">搜捕 02 · 第一人称</option><option value="2">搜捕 01 · 跟随</option><option value="3">搜捕 02 · 跟随</option><option value="0">躲藏 01 · 跟随</option><option value="1">躲藏 02 · 跟随</option><option value="map">俯瞰全图</option><option value="free">自由镜头</option></select>
+ <button id="save" class="icon" title="保存回放" aria-label="保存回放"><svg viewBox="0 0 24 24"><path d="M12 2v14m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></button>
+ <button id="open" class="icon" title="打开回放" aria-label="打开回放"><svg viewBox="0 0 24 24"><path d="M3 10V5h7l2 3h8v3M3 10v10h16l3-9H6l-3 9"/></svg></button>
+ <input id="file" hidden type="file" accept=".json"><span id="caption"></span></div>
+ <div class="scrub"><b id="elapsed"></b><div class="track"><div id="played"></div><div id="marks"></div><input type="range" min="0" step=".01" id="timebar" aria-label="回放进度"></div><span id="duration"></span></div>
+</div>
+<div id="join" class="join"><button id="hide"><svg viewBox="0 0 24 24"><path d="M12 3 2 8v9l10 5 10-5V8ZM2 8l10 5 10-5M12 13v9M7 5.5l10 5"/></svg>加入躲藏</button><button id="seek"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>加入搜捕</button></div>
+<div id="player" hidden><div class="info" id="identity"></div><div class="status"><strong id="hp"></strong> HP　<span id="detail"></span></div></div>
+<div id="controls" hidden><span id="keys"></span></div>
+</footer>
+<div hidden id="mobile"><div id="pad" class="touch pad"><i></i></div><div id="tools" class="touch"><button id="jump">跳跃</button><button id="alt"></button><button id="tap"></button></div></div>
+</div>
+<div id="result" hidden><strong id="outcome"></strong><p id="reason"></p><div class="row"><button id="review">看回放</button><button id="again">再来一局</button><button class="prime" id="swap">同图换边</button></div></div>
+<div id="load"><b>AI 躲猫猫</b><progress id="progress" max="100" aria-label="载入进度"></progress>
+<span id="loading" role="status">正在准备场景</span><button id="retry" hidden>重新加载</button><a href="/">返回大厅</a></div>
+<script type="module" src="/games/prophunt/entry.js"></script>
+</body></html>

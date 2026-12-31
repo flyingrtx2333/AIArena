@@ -12,7 +12,7 @@ from aiarena.lobby import assets, hant
 from aiarena.matches import history
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC as ROOT
-from aiarena.registry import CATALOG, LOCAL_ROUTES, PLAYER_CATALOG, PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
+from aiarena.registry import CATALOG, LOCAL_ROUTES, OPEN_TRIALS, PLAYER_CATALOG, PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, ROOM_GAMES
 
 ORIGIN = "https://arena.flyingrtx.com"
 EN_BYTES = (ROOT / "shared/en.json").read_bytes()
@@ -381,15 +381,15 @@ def _lobby_games(template, lang, spectator, save_data):
     cards = []
     featured = PLAYER_GAMES if spectator else FEATURED_GAMES
     catalog = {g["id"]: g for g in (PLAYER_CATALOG if spectator else CATALOG)}
-    for key in dict.fromkeys((*featured, *PUBLIC_GAMES, *catalog)):
+    for key in dict.fromkeys((*featured, *sorted(OPEN_TRIALS), *PUBLIC_GAMES, *catalog)):
         if key not in catalog:
             continue
         game = catalog[key]
         title = label(game["title"])
         if key in featured:
             tabs.append(f'<button class="dock-card" data-game="{key}" disabled>{title}</button>')
-        # Only attach the local game's link once the signed-in owner is known.
-        if game["route"] and key in PUBLIC_GAMES:
+        # Open browser games have no match archive and are listed alongside the ranked games.
+        if game["route"] and (key in PUBLIC_GAMES or key in OPEN_TRIALS):
             action = f'href="{LANGUAGES[lang]}{game_path(key)}"'
             badge = ""
         else:

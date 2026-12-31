@@ -9,7 +9,7 @@ from aiarena.lobby import pages as arena_pages
 from aiarena.matches import history_store
 from aiarena.media import gallery
 from aiarena.paths import PUBLIC
-from aiarena.registry import PLAYER_GAMES, REGISTRY
+from aiarena.registry import PLAYER_GAMES, PLAYER_PAGES, REGISTRY
 
 from . import lobby
 from . import rooms as rooms_api
@@ -174,7 +174,7 @@ def _coming_soon(request, page):
 
 
 def serve(request, role, page, url, name):
-    if role != "owner" and page and page[1].startswith("/games/") and page[1][7:] not in PLAYER_GAMES:
+    if role != "owner" and page and page[1].startswith("/games/") and page[1][7:] not in PLAYER_PAGES:
         return _coming_soon(request, page)
     # Packed routes render from a validated in-memory build. Only resolve
     # files for the source fallback, local-only game and static requests.
@@ -195,7 +195,7 @@ def serve(request, role, page, url, name):
             return request.send({}, 404)
         if role != "owner" and path.is_relative_to(root / "games"):
             game = path.relative_to(root / "games").parts[0]
-            if game not in PLAYER_GAMES and (
+            if game not in PLAYER_PAGES and (
                 path.suffix == ".html" or (game in REGISTRY and REGISTRY[game].local and path.suffix in {".js", ".rig"})
             ):
                 return _coming_soon(request, page)

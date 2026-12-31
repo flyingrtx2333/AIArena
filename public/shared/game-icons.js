@@ -2,6 +2,7 @@ export const cupIcon = '<path fill="none" stroke="#ffd173" stroke-linecap="round
 
 export const games = {
   newworld: '<g fill="none" stroke="#ffcf89" stroke-width="1.4"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="12" ry="3.7" transform="rotate(-35 12 12)"/></g><path fill="#fff1be" d="M12 6Q13 11 18 12Q13 13 12 18Q11 13 6 12Q11 11 12 6"/>',
+  prophunt: '<path fill="#ffbc4d" d="m12 1 10 5.5V17l-10 6L2 17V6.5z"/><path fill="none" stroke="#54331b" stroke-width="1.7" d="m3 7 9 5 9-5M12 12v10M7 4.5l10 5v5"/>',
   life: '<path fill="#36d6ac" d="M3 11 12 3l9 8v10H3z"/><path fill="#fff" d="M12 18c-9-6-2-10 0-6 2-4 9 0 0 6"/>',
   mystery: '<path fill="#edc187" d="M2 4h9v16H2zm11 0h9v16h-9z"/><circle cx="13" cy="10" r="4" stroke="#512d26" stroke-width="2" fill="none"/><path d="m16 13 4 4" stroke="#512d26" stroke-width="2"/>',
   junqi: '<path d="M4 22V3" stroke="#f3d991" stroke-width="2"/><path d="M5 3h16l-4 6 4 6H5z" fill="#ca4840"/><path fill="#ffdf8a" d="m11 5 1 3h3l-2.5 2 1 3L11 11l-2.5 2 1-3L7 8h3z"/>',

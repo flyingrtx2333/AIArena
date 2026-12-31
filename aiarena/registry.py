@@ -162,6 +162,22 @@ _GAMES = [
     ),
     Game(
         {
+            "id": "prophunt",
+            "title": "AI 躲猫猫",
+            "en_title": "PROP HUNT",
+            "genre": "3D 拟物 · 藏身与搜捕",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/prophunt",
+            "accent": "#ffbc4d",
+            "cover": "/game-previews/prophunt.webp",
+            "desc": "化身街角的酒桶或花盆，在钟楼和拱巷间躲过搜捕。也可加入搜捕队，识破移动的道具。",
+            "players": "2v2 · 支持单机试玩",
+        },
+        local=True,
+    ),
+    Game(
+        {
             "id": "life",
             "title": "AI 模拟人生",
             "en_title": "SUNNY BAY",
@@ -301,8 +317,11 @@ PUBLIC_GAMES = tuple(g.key for g in REGISTRY.values() if g.public)
 LOCAL_ROUTES = frozenset(g.card["route"] for g in REGISTRY.values() if g.local)
 # Keep the full engine registry for owner testing. New games start closed to players.
 PLAYER_GAMES = tuple(key for key in ("junqi", "mafia", "tank", "tetris") if key in PUBLIC_GAMES)
+# Browser-only trials need a playable page, never a match store, ranking or game API.
+OPEN_TRIALS = frozenset(key for key in ("prophunt",) if key in REGISTRY and REGISTRY[key].local)
+PLAYER_PAGES = frozenset(PLAYER_GAMES) | OPEN_TRIALS
 PLAYER_CATALOG = [
-    card if card["id"] in PLAYER_GAMES else dict(card, status="soon", route="", badge="SOON")
+    card if card["id"] in PLAYER_PAGES else dict(card, status="soon", route="", badge="SOON")
     for card in CATALOG
 ]
 ROOM_GAMES = tuple(g.key for g in REGISTRY.values() if g.rooms)
