@@ -207,6 +207,8 @@ def wake(s, c):
         if not visible(s, c, event):
             continue
         kind = event["kind"]
+        if kind == "race" and event.get("mode") == "array":
+            return event["text"]
         if (
             rolling
             and kind == "battle"

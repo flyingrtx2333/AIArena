@@ -7,6 +7,7 @@ from math import ceil
 from games.starorbit.simulation import frontier
 from games.starorbit.simulation.world import (
     active,
+    array_unlocked,
     can_address,
     cost,
     emit,
@@ -331,6 +332,17 @@ def recent_races(s, c):
     }
 
 
+def array_holder(s, levels):
+    """Only the bloc supplying the central star can operate the array."""
+    center = s["stars"][0]
+    if center["owner"] and center["linked"]:
+        for bloc, level in levels.items():
+            if level == len(BRANCHES) and center["owner"] in bloc:
+                if sum(len(frontier.mines(s, c)) for c in bloc) >= 2:
+                    return bloc
+    return ""
+
+
 def science_race(s):
     levels = research_levels(s)
     ranked = sorted(levels, key=levels.get, reverse=True)
@@ -341,16 +353,35 @@ def science_race(s):
     if len(ranked) < 2:
         return "", ""
     best, second = ranked[:2]
-    if levels[best] < len(BRANCHES) or levels[best] - levels[second] < 2:
+    array = array_unlocked(s, levels)
+    if array:
+        if not array_unlocked(s, old.get("levels", {})):
+            emit(s, "race", "两个阵营科技达到5项，银心阵列开放", mode="array", phase="unlocked")
+        best = array_holder(s, levels)
+    elif levels[best] < len(BRANCHES) or levels[best] - levels[second] < 2:
+        best = ""
+    continuing = old.get("bloc") == best and (old.get("mode") == "array") == array
+    if old.get("mode") == "array" and not continuing:
+        previous = old["bloc"]
+        emit(s, "race", f"{previous} 银心阵列中断 · {old['days']}/3 归零", previous[0],
+             mode="array", phase="broken", bloc=previous)
+    if not best:
         return "", ""
-    days = 1 + (old["days"] if old.get("bloc") == best else 0)
+    days = 1 + (old["days"] if continuing else 0)
     race.update(bloc=best, days=days)
     # One public countdown per country, including a two-commander federation.
     lead = max(best, key=lambda c: len(s["nations"][c].get("branches", [])))
     s["nations"][lead]["progress"] = {"科技胜利": days}
+    if array:
+        race["mode"] = "array"
+        phase = "complete" if days >= 3 else "progress"
+        action = "启动" if days == 1 else "建成" if days >= 3 else "运转"
+        emit(s, "race", f"{best} 银心阵列{action} · {days}/3", lead,
+             mode="array", phase=phase, bloc=best)
     if days >= 3:
         return best, "科技胜利"
-    emit(s, "race", f"{best} 科技领先 {levels[best]} 比 {levels[second]} · {days}/3", lead)
+    if not array:
+        emit(s, "race", f"{best} 科技领先 {levels[best]} 比 {levels[second]} · {days}/3", lead)
     return "", ""
 
 
@@ -477,7 +508,8 @@ def military_brief(s, c):
             else ""
         )
         + RULES
-        + "联 其他成员字母(至少三国非全场，同日互选)。建造须在今日开始时的己星进行。\n"
+        + ("" if federation_rules(s) else "联 其他成员字母(至少三国非全场，同日互选)。")
+        + "建造须在今日开始时的己星进行。\n"
     )
 
 

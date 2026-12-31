@@ -1,7 +1,7 @@
 import { tokenHTML } from '../../shared/token-format.js'
 import { estimate, charge, costLabel, costNote, usdCny, reviewed } from '../../shared/pricing.js'
 import { historyUsage, tokens } from '../../shared/usage-data.js'
-import { territoryTarget, finalOutcome } from './director.js'
+import { arrayRace, territoryTarget, finalOutcome } from './director.js'
 
 function diagnostic(r, info) {
   const d = r.diagnostics
@@ -220,6 +220,7 @@ function victoryReason(s, winners) {
     case '平局':
       return s.turn >= s.deadline ? '第 ' + s.turn + ' 天结束，无人实现军事统一或科技胜利。' : '所有国家均已覆灭。'
     case '科技胜利':
+      if (arrayRace(s)) return '银心阵列完成。点满 6 项科技后，连续 3 天保持银心连通、至少 2 处晶脉运转。'
       if (s.ruleset >= 17) {
         const rival = Math.max(0, ...Object.entries(s.science.levels).filter(([k]) => k !== s.result.winners).map(([, v]) => v))
         return '已点满 6 项科技，连续 3 天领先至少 2 项。最强对手掌握 ' + rival + ' 项。' +

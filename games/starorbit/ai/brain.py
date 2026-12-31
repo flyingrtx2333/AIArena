@@ -11,7 +11,6 @@ from games.starorbit.simulation.engine import resolve, visible
 from games.starorbit.simulation.founding import adopt, opening
 from games.starorbit.simulation.world import (
     TREATIES,
-    VICTORY,
     active,
     alliance,
     alliance_brief,
@@ -24,6 +23,7 @@ from games.starorbit.simulation.world import (
     order_limit,
     owned,
     stardate,
+    victory_rule,
 )
 
 PHASES = {
@@ -39,7 +39,7 @@ PHASES = {
 def brief(s, c):
     n = s["nations"][c]
     peers = contact_brief(s, c) or "其他国家" + "".join(diplomatic_peers(s, c)) + "。"
-    victory = VICTORY if federation_rules(s) else (
+    victory = victory_rule(s) if federation_rules(s) else (
         f"{'单独或正式联盟' if len(s['nations']) > 2 and not s.get('joint') else '单独'}占{s.get('target', 17)}星连续3天即胜。"
     )
     return (

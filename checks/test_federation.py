@@ -109,7 +109,8 @@ class Federation(unittest.TestCase):
         s = engine.resolve(s, {})
         self.assertIsNone(s["result"])
         self.assertEqual(s["science"]["days"], 0)
-        self.assertIn("优先军事统一", cabinet.countdown(s, "A"))
+        self.assertIn("银心阵列已开放", cabinet.countdown(s, "A"))
+        self.assertIn("优先军事统一", cabinet.countdown(dict(s, ruleset=20), "A"))
         self.assertFalse(s["nations"]["A"]["progress"])
         s = eliminate(s, "B", "C")
         self.assertEqual(s["science"]["days"], 1)
@@ -144,6 +145,15 @@ class Federation(unittest.TestCase):
             s = engine.resolve(s, {})
         self.assertGreater(s["influence"]["A"], s["influence"]["B"])
         self.assertEqual(s["result"], {"winners": "", "reason": "平局"})
+
+    def test_military_brief_only_offers_multi_party_leagues_before_federations(self):
+        s = game("ABCD")
+        self.assertIn("联 其他成员字母", campaign.military_brief(dict(s, ruleset=16), "B"))
+        for version in (17, 20, world.RULESET):
+            with self.subTest(version=version):
+                text = campaign.military_brief(dict(s, ruleset=version), "B")
+                self.assertNotIn("联 其他成员字母", text)
+                self.assertIn("建造须在今日开始时的己星进行", text)
 
     def test_every_decision_path_teaches_the_same_rules(self):
         s = engine.resolve(game(), JOIN)

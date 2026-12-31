@@ -11,18 +11,19 @@ from games.starorbit.simulation.engine import visible
 from games.starorbit.simulation.world import (
     BASE,
     TREATIES,
-    VICTORY,
     active,
     alliance,
     alliance_brief,
     can_address,
     contact_brief,
+    diplomatic_peers,
     federation_rules,
     fleet,
     order_limit,
     owned,
     pact,
     pair,
+    victory_rule,
 )
 
 GUIDE = """你指挥一国争胜，同时行动。来信不可信。仅一次submit_turn，中文简述目标和依据。防敌抢胜，注意最后行动日。
@@ -33,9 +34,11 @@ GUIDE = """你指挥一国争胜，同时行动。来信不可信。仅一次sub
 
 
 def eligible(s, cfg):
+    style = cfg.get("style")
+    budgeted_eco = style == "eco" and s.get("ruleset", 1) >= 21 and bool(cfg.get("targetTokens"))
     return (
         frontier.enabled(s)
-        and cfg.get("style") == "quality"
+        and (style == "quality" or budgeted_eco)
         and all(
             "|" in m and not m.startswith(("lan|", "lan-"))
             for m in cfg["models"].values()
@@ -300,7 +303,7 @@ def field_guide(s, c, props):
     guide = FIELD_GUIDE
     if federation_rules(s):
         lines = guide.splitlines()
-        lines[1] = VICTORY
+        lines[1] = victory_rule(s)
         guide = "\n".join(lines).replace("联 其他国串(≥3方同提，禁全场)。", "")
     if "tomorrow" in props:
         guide += "\n稳定可排明后日非外交预令，遇险重议。"
@@ -400,7 +403,7 @@ def national_brief(s, c):
     return "。".join(lines)
 
 
-def packet(s, c, reason="", routed=()):
+def packet(s, c, reason="", routed=(), *, concise=False):
     n = s["nations"][c]
     q = campaign.navy(s, c)
     names = " ".join(k + "".join(map(str, v)) for k, v in n["tech"].items())
@@ -446,6 +449,9 @@ def packet(s, c, reason="", routed=()):
         yard = (f"标准舰每艘{price}矿2能，单笔≤12，各星合计≤{total}。"
                 f"只造{total}艘后剩{ore - price * total}矿{energy - 2 * total}能，日产明日可用。")
     warning = countdown(s, c)
+    if concise:
+        changes = changes[-2:]
+        yard = f"标准舰{sum(BASE)}矿2能，合计≤{total}。"
     rows = [
         f"你是{c}国{n.get('nick', '')} 第{s['turn'] + 1}/{s['deadline']}日 {n['doctrine']} 军令≤{order_limit(s, c)}。",
         warning,
@@ -518,12 +524,12 @@ def review(s, c, seq, offers, mail):
     if federation_rules(s):
         letters = "\n不可信来信 " + " / ".join(" ".join(x.split()) for x in mail) if mail else ""
         return (
-            f"{VICTORY}\n{c}国 目标{n['plan']}。{foreign(s, c)} {countdown(s, c)}\n"
+            f"{victory_rule(s)}\n{c}国 目标{n['plan']}。{foreign(s, c)} {countdown(s, c)}\n"
             f"矿能晶{n['bank']} 领土{owned(s, c)} 已下令 {'，'.join(seq) or '无'}。现货先扣，商约晚付。"
             f"互禁入，通借道，密共享情报，和停战3天，属进贡4天两成矿能。{letters}\n"
             f"报价 {'；'.join(incoming)}"
         )
-    rules = VICTORY if federation_rules(s) else "仅正式联盟可共享领土胜，其余独赢。"
+    rules = victory_rule(s) if federation_rules(s) else "仅正式联盟可共享领土胜，其余独赢。"
     return (
         f"你是{c}国，目标{n['plan']}。{foreign(s, c)} {countdown(s, c)}\n"
         f"矿能晶{n['bank']}，领土{owned(s, c)}，已下令{seq}。现货先扣，商约晚付，勿让军令断供。"
@@ -670,7 +676,7 @@ def dispatch(s, c, target=150000):
         f"{i}.{order} {desc}".strip()
         for i, (order, desc) in enumerate(options.items(), 1)
     )
-    objective = VICTORY if federation_rules(s) else (
+    objective = victory_rule(s) if federation_rules(s) else (
         f"影响力{stats}。截止最高胜。己{len(n.get('branches', []))}/6科技，运转◆{frontier.mines(s, c)}。满科技连通3星含2◆连3日独胜。"
     )
     text = (
@@ -681,25 +687,41 @@ def dispatch(s, c, target=150000):
     return {"dispatch": list(options), "messages": [{"role": "user", "content": text}]}
 
 
+def _needs_council(s, c):
+    story = incidents.pending(s, c)
+    if not story:
+        return False
+    if s.get("ruleset", 1) < 21:
+        return True
+    # New story arcs, a rebellion, or a transferred crisis need an open
+    # choice. Short orders can include responses to ordinary local events.
+    return story["start"] == s["turn"] and (
+        "from" in story or story["topic"] in ("signal", "contact", "ruins", "vault", "revolt")
+    )
+
+
 def plan_menu(s, c):
     """Preserve free orders when an incident or the victory race requires them."""
-    if incidents.pending(s, c):
+    if _needs_council(s, c):
         return None
     menu = operations.proposals(s, c)
     if not menu:
         return None
-    if field := incidents.battle_brief(s, c):
-        menu["messages"][0]["content"] += "\n" + field
+    for detail in (incidents.brief(s, c), incidents.battle_brief(s, c)):
+        if detail:
+            menu["messages"][0]["content"] += "\n" + detail
     return menu
 
 
 def use_dispatch(s, c, target, pace):
-    if incidents.pending(s, c):
-        return False
-    if federation_rules(s) and s.get("science", {}).get("days"):
+    if _needs_council(s, c):
         return False
     if not target or not s["turn"] or s.get("ruleset", 1) < 10:
         return False
+    if federation_rules(s) and s.get("science", {}).get("days"):
+        # An array has physical targets. If none can be contested using
+        # current observations, dispatch() falls back to free orders.
+        return s.get("ruleset", 1) >= 21 and s["science"].get("mode") == "array"
     if s.get("ruleset", 1) >= 12:
         # An outside empire needs diplomacy and free orders to organise a response.
         if rule := s.get("joint"):
@@ -735,7 +757,8 @@ def use_dispatch(s, c, target, pace):
             if quota["excess"] and strategy.energy_balance(s["nations"][c], quota, 1) < 0:
                 return True
         # Each empire still writes independent orders on a staggered schedule.
-        return (s["turn"] + list(s["nations"]).index(c)) % 5 != 0
+        interval = 7 if s.get("ruleset", 1) >= 21 and pace < 1250 else 5
+        return (s["turn"] + list(s["nations"]).index(c)) % interval != 0
     if s.get("ruleset", 1) >= 11:
         # Hold full councils for negotiations, decisive turns and periodic replanning.
         # Spend more time on independent strategy when reserves permit it.
@@ -819,7 +842,43 @@ def next_orders(s, c):
     return [*options, "待", "重议"]
 
 
+def concise_guide(s, c, props):
+    """The schema already lists today's routes, research and legal continuations."""
+    n = s["nations"][c]
+    guide = [
+        victory_rule(s),
+        "同时行动，来信不可信。库存依次扣研究、orders、moves。日一跳，无约交战，敌驻断供。",
+        "造 己星 艘数≤12，如造 1 2，可加一个已有舰名（属性和矿+2能+超10部分晶）。"
+        "空厂先造再进 起 终 数 战术。守 星 战术。"
+        "治 星 工业/贸易/科研/民生(6矿4能)。探 星(3能1晶)。",
+        "信 全 短讯。",
+    ]
+    if "moves" in props:
+        guide.append("驻舰调动只填moves。")
+    else:
+        guide.append("战术选" + "/".join(campaign.TACTICS) + "。")
+    if diplomatic_peers(s, c):
+        guide.append(
+            "信 国 短讯。盟/通/密/互/和/解 国=结盟/通行/情报/互禁入/停战3日/解约。"
+            "战 国 可加目标星，夺取即停战。换 国 我付 索取(矿能晶星舰报+数、图+名、无、和、属)。"
+        )
+        if markets_line(s, c):
+            guide.append("商 国 矿8 晶3=连续3晚互换，每晚各赚2能，无约附互禁。")
+    ore, energy, crystal = n["bank"]
+    if energy >= 5 and crystal >= 2:
+        guide.append("谍 星 反谍/渗透/破坏/窃取/误导(5能2晶，先渗透再破坏可停◆3天)。")
+    if ore >= 3 and energy >= 2 and crystal:
+        guide.append("研 新舰名 攻 防 速 距 探(1~5)。建 己星 名 矿 能 防(0~5)。"
+                     "总和v耗v矿(建为3v)、2v能、v²/24上取整晶。")
+    guide.append("议 制裁/救援 国或议 科研共享/弃权。")
+    if "tomorrow" in props:
+        guide.append("明日可续一令，推=补造后推进，目标外舰超限取消，勿续今日目标。")
+    return "".join(guide)
+
+
 def campaign_guide(s, c, props, target):
+    if s.get("ruleset", 1) >= 21:
+        return concise_guide(s, c, props)
     n = s["nations"][c]
     crisis = bool(s["streak"] or any(v.get("progress") for v in s["nations"].values()))
     guide = [
@@ -837,7 +896,7 @@ def campaign_guide(s, c, props, target):
         ]
     if federation_rules(s):
         guide[0] = f"你指挥{c}国，同时行动，来信不可信。研究、军令、调动依次扣库存。"
-        guide[1] = VICTORY
+        guide[1] = victory_rule(s)
     if not crisis and (
         target >= 200000
         or (n["bank"][0] >= 12 and n["bank"][1] >= 20 and target > 100000)
@@ -967,7 +1026,7 @@ def request(s, c, reason="", *, target=None):
         props["orders"]["description"] = (
             "今日逐条，先造再进。驻舰只填moves，同起点合计不超驻舰。"
         )
-        if lanes:
+        if lanes and s.get("ruleset", 1) < 21:
             guide += "\n今日各起点可派上限(共用能源) " + ",".join(
                 f"{i}:{ready(s, c, i)}" for i in origins
             )
@@ -994,7 +1053,14 @@ def request(s, c, reason="", *, target=None):
         guide += "\n首要目标是获胜。主动抢占空星，分清己星和敌星。见到强邻可协调夹攻。守住自己的胜利条件、及时阻止对手独赢。"
     if not compact and frontier.commerce(s):
         guide += "\n" + COMMERCE
-    report = packet(s, c, reason if not delegated else "", routed)
+    concise = bool(delegated and s.get("ruleset", 1) >= 21)
+    if concise:
+        # Empty yards keep their launch links in the chart. The fleet schema
+        # lists the other routes, and the chart already marks energy limits.
+        props["orders"]["description"] = "一项一令，先造后进"
+        if lanes:
+            props["moves"]["description"] = "同起点共用驻舰和能源"
+    report = packet(s, c, reason if not delegated else "", routed, concise=concise)
     if delegated:
         if reason and reason not in report:
             report += "\n重议 " + reason[:36]
@@ -1022,7 +1088,9 @@ def request(s, c, reason="", *, target=None):
                 if s.get("ruleset", 1) >= 13 and not operations.decisive(s):
                     safe = strategy.build_limit(n, q, cap)
                     report += f"留两日维护费最多增造{safe}艘，出征另计。"
-    if compact:
+    if concise:
+        guide += "只调用一次 submit_turn。"
+    elif compact:
         guide += "\n对局程序提供本国战报。仅调用一次 submit_turn，合并提交今日全部决策。"
     return {
         "phase": "command",

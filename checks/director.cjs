@@ -165,6 +165,54 @@ test('a federation has one research lead, unrelated to supply, and a single outc
   s.result = { winners: '', reason: '平局' }
   assert.equal(headline(shot, s, name).title, '平局')
 })
+test('the array links both members’ sites only under omniscient viewing', async () => {
+  const { campaignAt, headline, finalOutcome, arraySites } = await director
+  const frames = [snapshot(0), snapshot(1)]
+  const s = frames[1].state
+  s.ruleset = 21
+  s.allies = ['AB']
+  s.stars[2].owner = 'B'
+  s.nations.C = { home: 4 }
+  s.nations.B.progress = { 科技胜利: 2 }
+  s.science = { levels: { AB: 6, C: 6 }, days: 2, bloc: 'AB', mode: 'array' }
+  const view = fog => campaignAt(frames, 1, show, fog)
+  const name = c => ({ A: '星澜', B: '苍穹' })[c]
+  assert.deepEqual(view('').critical, [0, 1, 2])
+  assert.deepEqual(view('').supply, [[0, 1], [3, 2]])
+  assert.deepEqual(view('A').critical, [0, 1])
+  assert.deepEqual(view('B').supply, [[3, 2]])
+  assert.deepEqual([view('C').critical, view('C').supply], [[], []])
+  const news = headline(view('C'), s, name)
+  assert.match(news.title, /星澜苍穹联邦 · 银心阵列 2\/3/)
+  assert.match(news.detail, /银心.*晶脉.*1 天/)
+  assert.doesNotMatch(news.detail, /星[012]|领先|6 比 6/)
+  s.result = { winners: 'AB', reason: '科技胜利' }
+  assert.match(finalOutcome(s, name).detail, /科技胜利 · 银心阵列/)
+  s.stars[1].offline = 1
+  s.stars[0].linked = false
+  assert.deepEqual(arraySites(s, 'AB', '').map(x => x.id), [2])
+  assert.deepEqual(arraySites(s, 'AB', 'A'), [])
+})
+test('public array news covers unlocking, contested battles and interrupted supply', async () => {
+  const { campaignAt, headline, arrayUnlocked } = await director
+  const frames = [snapshot(0), snapshot(1)]
+  const s = frames[1].state
+  s.science = { levels: { A: 5, B: 6 }, days: 0 }
+  s.ruleset = 20
+  assert.equal(arrayUnlocked(s), false)
+  s.ruleset = 21
+  assert.equal(arrayUnlocked(s), true)
+  const view = () => campaignAt(frames, 1, show, '')
+  const news = () => headline(view(), s, c => c)
+  s.events = [{ kind: 'race', mode: 'array', phase: 'unlocked' }]
+  assert.equal(news().title, '银心阵列解锁')
+  s.events = [fight, { ...capture, at: 0 }]
+  assert.equal(view().main.at, 0)
+  assert.equal(news().tag, '银心争夺')
+  s.events = [{ kind: 'race', mode: 'array', phase: 'broken', c: 'B', bloc: 'B' }]
+  assert.equal(news().title, 'B · 银心阵列中断')
+  assert.equal(view().moment, true)
+})
 test('a decisive capture keeps the camera on the supply lines', async () => {
   const { campaignAt, headline } = await director
   const frames = [snapshot(0), snapshot(1, [fight, capture])]

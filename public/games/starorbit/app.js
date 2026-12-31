@@ -10,7 +10,7 @@ import { routingControls, limitButton, editLimits, providerButton, editProviders
 import { localPath, english } from '../../shared/locale.js'
 import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from '../../shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '../../shared/speed-menu.js'
-import { campaignAt, headline, countryTitle, finalOutcome, firstContacts } from './director.js'
+import { arrayRace, arraySites, arrayUnlocked, campaignAt, headline, countryTitle, finalOutcome, firstContacts } from './director.js'
 import { metrics, historyMetrics, leaderboard, recap, seasons, settlement } from './reports.js'
 import { createUsageFilters } from '../../shared/usage-filters.js'
 import { fillHistoryCosts, historySummaries } from '../../shared/history-costs.js'
@@ -872,11 +872,12 @@ function turningPoints(day) {
     ['race', 'end', 'fall', 'cede'].includes(e.kind) ||
     (e.phase === 'resolved' && ['meteor', 'revolt', 'contact', 'vault'].includes(e.topic)) ||
     (e.kind === 'battle' && Object.values(e.lost).reduce((a,b) => a+b, 0) >= 4) ||
-    (e.kind === 'claim' && e.old && (s.stars[e.at].vein || previous.nations[e.old]?.home === e.at)) ||
+    (e.kind === 'claim' && e.old && (s.stars[e.at].vein || previous.nations[e.old]?.home === e.at || (e.at === 0 && arrayUnlocked(s)))) ||
     (e.kind === 'intel' && (e.text.includes('停产') || e.text.includes('摧毁')))
   )).map(e => ({ ...e, turn: day }))
   for (const [c,n] of Object.entries(previous.nations)) {
     for (const [name,count] of Object.entries(n.progress || {})) {
+      if (arrayRace(previous) && points.some(e => e.mode === 'array' && e.phase === 'broken')) continue
       if (!s.result && !s.nations[c].progress?.[name])
         points.unshift({ kind: 'reversal', turn: day, at: null, c, text: c + ' 的' + name + '倒计时中断 · ' + count + '/3' })
     }
@@ -897,9 +898,9 @@ function renderObjective(s) {
     .map(([k, v]) => winners(k) + (k.length > 1 ? ' 联合称霸' : ' 独立称霸') + remaining(v))
     .concat(ready.map(k => winners(k) + ' · 明日可启动联合称霸倒计时'))
     .concat(ids.flatMap((c) => Object.entries(s.nations[c].progress || {})
-      .map(([name, count]) => winners(countryOf(s, c)) + '　' + name + remaining(count))))
+      .map(([name, count]) => winners(countryOf(s, c)) + '　' + (arrayRace(s) ? '银心阵列' : name) + remaining(count))))
     .join(' · ')
-  const reversal = turningPoints(at).find(e => e.kind === 'reversal')
+  const reversal = turningPoints(at).find(e => e.kind === 'reversal' || (e.mode === 'array' && e.phase === 'broken'))
   const headline = text || (reversal ? displayEvent(reversal) : '')
   el.hidden = !headline
   const races = ready.length + Object.keys(s.streak).length + Object.values(s.nations).reduce((sum,n) => sum + Object.keys(n.progress || {}).length,0)
@@ -989,7 +990,7 @@ function broadcast(s, shot) {
   }
   const title=headline(shot,s,empireName)
   const meetings = meetingsToday()
-  if (meetings.length && !shot.count && !skirmish) {
+  if (meetings.length && !shot.count && !shot.arrayNotice && !skirmish) {
     const { seat, other, via, at: site } = meetings[0]
     const pair = fog ? empireName(other) : empireName(seat) + ' × ' + empireName(other)
     const details = site == null ? via : s.stars[site].name + ' · ' + via
@@ -1004,8 +1005,9 @@ function broadcast(s, shot) {
   box.hidden=!title
   if(!title){box.replaceChildren();return}
   const {main,second}=shot
-  const result=!!(shot.count||s.joint?.ready.length)
-  const focus=result?shot.critical.at(-1)??main?.at:main?.at
+  const result = !!(shot.count || s.joint?.ready.length || shot.arrayNotice)
+  const objective = arrayRace(s) && shot.critical.includes(0) ? 0 : shot.critical.at(-1)
+  const focus = result ? objective : main?.at
   const target=result && !shot.critical.length?'data-open="rules"':
     focus!=null?'data-act="news" data-key="'+focus+'"':'data-open="rank"'
   const side=second && (second.fight || (!result && second.claim?.old))
@@ -1258,6 +1260,8 @@ function chronicle() {
           add(97,name+' 光复故都',x.name+'　'+old+' → '+name,c,e.at,fight)
         else if (!fog && prev.nations[e.old].home === e.at)
           add(96,old+' 首都失守',name+' 占领'+x.name,c,e.at,fight)
+        else if (e.at === 0 && arrayUnlocked(s))
+          add(90,'银心易主',old+' → '+name,c,e.at,fight)
         else if (x.vein) add(73,x.name+' · '+change,old+' → '+name,c,e.at,fight)
         else if (!fog && x.focus==='贸易' && x.population>=3)
           add(72,x.name+' · 商港易主',old+' → '+name,c,e.at,fight)
@@ -1267,7 +1271,11 @@ function chronicle() {
       if (e.kind === 'intel' && e.text.includes('停产'))
         add(78, x.name+' · 晶脉遇袭',displayEvent(e),c,e.at)
       if (e.kind === 'fall') add(98,name+' 覆灭',displayEvent(e),c)
-      if (e.kind === 'race') add(80,name+' 进入倒计时',displayEvent(e),c)
+      if (e.kind === 'race' && e.mode === 'array') {
+        const title = e.phase === 'unlocked' ? '银心阵列解锁' :
+          e.phase === 'broken' ? '银心阵列中断' : '银心阵列 · ' + s.science.days + '/3'
+        add(e.phase === 'broken' ? 94 : e.phase === 'unlocked' ? 85 : 89, title, displayEvent(e), c)
+      } else if (e.kind === 'race') add(80,name+' 进入倒计时',displayEvent(e),c)
       if (e.kind === 'attrition' && !fog) add(76,name+' 缺能退役',displayEvent(e),c)
     }
     if (!s.result) {
@@ -1278,7 +1286,8 @@ function chronicle() {
     }
     if (s.result) {
       const win = [...s.result.winners]
-      add(100,s.result.reason,win.length?win.map(c=>label(c)).join(' × '):s.ruleset >= 17 ? '未决出胜负' : '并列第一',win[0])
+      const reason = s.result.reason === '科技胜利' && arrayRace(s) ? '科技胜利 · 银心阵列' : s.result.reason
+      add(100,reason,win.length?win.map(c=>label(c)).join(' × '):s.ruleset >= 17 ? '未决出胜负' : '并列第一',win[0])
     }
     if (candidates.length) chapters.push(candidates.sort((a,b)=>b.score-a.score)[0])
   }
@@ -1414,9 +1423,18 @@ function victoryProgress(s, c) {
   const level = key => Math.max(...[...key].map(d => s.nations[d].branches?.length || 0))
   const best = Math.max(0, ...others.map(level))
   const days = s.science?.bloc === bloc ? s.science.days : 0
+  let progress = days ? row('领先至少两项', days + ' / 3 天', c) : ''
+  if (arrayUnlocked(s)) {
+    const sites = arraySites(s, bloc, fog)
+    const partial = fog && bloc.length > 1
+    const core = sites.some(x => x.id === 0)
+    const mines = sites.filter(x => x.vein).length
+    progress = row('银心阵列', days + ' / 3 天', c) +
+      row(partial ? '本国补给' : '阵列补给', (core ? '银心连通' : '未连通银心') + ' · 运转晶脉 ' + mines + ' 处', c)
+  }
   return row('军事统一', others.length ? '剩余 ' + others.length + ' 个对手' : '已统一', c) +
     row('科技胜利', level(bloc) + ' / 6 项' + (others.length ? ' · 最强对手 ' + best + ' 项' : ''), c) +
-    (days ? row('领先至少两项', days + ' / 3 天', c) : '')
+    progress
 }
 
 function empirePaths(s, c) {
@@ -2893,6 +2911,7 @@ function mapOptions(count, width) {
   }).join('')
 }
 function mapGoal(count, width) {
+  if (status.ruleset >= 21) return '军事统一 · 成为唯一幸存国\n科技胜利 · 满 6 项，连续 3 天领先至少 2 项\n对手达 5 项后，改为满科技并连续 3 天连通银心、维持至少 2 处晶脉运转'
   if (status.ruleset >= 17) return '军事统一 · 成为唯一幸存国\n科技胜利 · 点满 6 项，连续 3 天领先至少 2 项'
   const total = count * width + 1
   const solo = `连续 3 天控制 ${Math.ceil(total * 2 / 3)} / ${total} 星系`
@@ -3165,6 +3184,7 @@ function drawPanel() {
       (state().ruleset >= 17 ?
         '<p><b>军事统一</b>　夺取其他国家的全部星系，成为唯一幸存国。</p>' +
         '<p><b>科技胜利</b>　点满 6 项科技，连续 3 天领先最强对手至少 2 项。每天最多研究 1 项。</p>' +
+        (state().ruleset >= 21 ? '<p><b>银心阵列</b>　最强对手达到 5 项后，满科技的国家改为争夺银心（0 号星系）。连续 3 天保持银心连通、至少 2 处晶脉运转，即获科技胜利。联邦成员可分头控制银心和晶脉。切换途径或条件中断后重新计时。</p>' : '') +
         '<p>双方同意结盟后组成一个联邦，共享视野、分别指挥、共同获胜。科技取两方较高值，成员变更后重新计时。联邦限两名成员，最后两国不能合并。</p>' +
         '<p>第 ' + state().deadline + ' 天结束仍未分出胜负则平局。</p>' :
       '<p>' +

@@ -258,6 +258,7 @@ class Archive:
                     "result",
                     "streak",
                     "ruleset",
+                    "science",
                     "joint",
                     "target",
                     "influence",

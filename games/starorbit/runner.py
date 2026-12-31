@@ -197,6 +197,8 @@ class StarOrbitManager(Supervisor):
             self.ai.phase = PHASES.get(stage, "talk")
 
     def configure_inference(self, mid, match, s):
+        from games.starorbit.ai import cabinet
+
         active = {}
 
         def publish(c, thought):
@@ -253,6 +255,12 @@ class StarOrbitManager(Supervisor):
                 ensure_active()
 
         self.ai.pace = 2000
+        # Scope the default reply allowance to budgeted campaigns. An explicit
+        # per-game setting, including provider default, still takes precedence.
+        self.ai.budgeted_campaign = bool(
+            match["config"].get("targetTokens") and s.get("ruleset", 1) >= 21
+            and cabinet.eligible(s, match["config"])
+        )
         if match["config"].get("targetTokens") and s.get("deadline"):
             seats = sum(not n["dead"] for n in s["nations"].values())
             remaining = match["config"]["targetTokens"] - match["usage"]["tokens"]
@@ -326,10 +334,9 @@ class StarOrbitManager(Supervisor):
                         for c, n in s["nations"].items()
                     )
                 ):
-                    saved = {
-                        p: self.archive.pending_phase(mid, s, match["config"], p)
-                        for p in ("action", "retry")
-                    }
+                    # Preserve any paid confirmations or retries from a day
+                    # on standing orders, even when no main request was sent.
+                    saved["action"] = self.archive.pending_phase(mid, s, match["config"], "action")
                 self.status.update(busy=True, phase="准备情报")
             try:
                 begin = time.monotonic()

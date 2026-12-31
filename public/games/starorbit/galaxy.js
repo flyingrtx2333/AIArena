@@ -456,7 +456,8 @@ export function createGalaxy(onSelect, onDrag) {
       const tag = document.createElement('button')
       tag.className = 'tag' + (core ? ' nucleus' : '') + (home ? ' capital' : '') + (old ? ' shadow' : '')
       tag.style.setProperty('--c', color)
-      tag.textContent = unknown ? '?' : (home ? '✦ ' : old ? '◷ ' : '') + x.name
+      const label = core && s.ruleset >= 21 ? '银心' : x.name
+      tag.textContent = unknown ? '?' : (home ? '✦ ' : old ? '◷ ' : '') + label
       tag.classList.toggle('unexplored', !!unknown)
       if (!unknown && x.vein && s.deadline) {
         const resource = document.createElement('span')
@@ -510,9 +511,9 @@ export function createGalaxy(onSelect, onDrag) {
               : qty
                 ? 2
                 : 1,
-        halfWidth: unknown ? 12 : core
+        halfWidth: unknown ? 12 : core && !(s.ruleset >= 21)
           ? 78
-          : 12 + (x.name.length + (home ? 1 : 0) + (x.vein ? 2 : 0) + (port ? 2 : 0)) * 8 + (qty ? 16 : 0),
+          : 12 + (label.length + (home ? 1 : 0) + (x.vein ? 2 : 0) + (port ? 2 : 0)) * 8 + (qty ? 16 : 0),
       }
     })
     labelOrder = nodes.slice().sort((a, b) => b.priority - a.priority)
