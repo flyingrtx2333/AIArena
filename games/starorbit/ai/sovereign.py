@@ -42,15 +42,63 @@ def rows(text):
             yield parts
 
 
-def decision(text):
-    for parts in rows(text):
-        if (
-            parts[0] == "国策"
-            and len(parts) > 2
-            and parts[1] in civilization.POLICIES
-            and parts[2] in technology.TREE
+def charter(text):
+    """The opener may have a fixed keyword, an empire title, or just a name."""
+    for fields in rows(text):
+        head, *args = fields
+        if head in ("国名", "国号", "国家名", "建国"):
+            if not args:
+                continue
+            name = args[0]
+        elif (
+            len(fields) in (3, 4)
+            and fields[-2] in civilization.SPECIES
+            and fields[-1] in civilization.IDEALS
+            and head not in ("国策", "使命", "计划", "信", "外交", "造舰", "议")
         ):
-            return parts[1:]
+            name = fields[-3]
+        else:
+            continue
+        name = "".join(re.findall("[一-龥]", name))[:6]
+        if (
+            len(name) < 2
+            or name in ("帝国", "国名", "国号", "中文国号", "独特中文国号")
+            or any(t in name for t in ("基米", "奇米", "国度"))
+        ):
+            name = ""
+        kind = next((v for v in fields[-2:] if v in civilization.SPECIES), None)
+        ideal = next((v for v in fields[-2:] if v in civilization.IDEALS), None)
+        return name, kind, ideal
+    return "", None, None
+
+
+def unique_name(c, name, used):
+    if name and name not in used:
+        return name
+    default = ("苍岚", "曜川", "赤翎", "星槎", "云帆", "玄钟", "青宸", "流光")[
+        ord(c) - ord("A")
+    ]
+    while default in used:
+        default += "邦"
+    return default
+
+
+def decision(text):
+    """Require an explicit policy and research line. Ignore decorative field labels."""
+    for parts in rows(text):
+        if parts[0] == "国策":
+            parts = parts[1:]
+            if parts[:1] == ["方针"]:
+                parts = parts[1:]
+            if len(parts) > 1 and parts[1] in ("科技", "科技方向", "研究方向"):
+                parts.pop(1)
+        elif len(parts) < 5 or not any(v in WEAPONS for v in parts[3:]):
+            continue
+        if len(parts) < 2 or parts[0] not in civilization.POLICIES:
+            continue
+        path = re.sub(r"[0-6]级?$", "", parts[1])
+        if path in technology.TREE:
+            return [parts[0], path, *parts[2:]]
     return None
 
 
@@ -159,7 +207,7 @@ def brief(s, c, reason):
             fields.append("已收复旧疆")
     if not s["turn"]:
         fields.append(
-            "首行写 国名 独特中文国号 文明 思潮。文明选机械/蜂群/商业/虚空/意识，思潮选自治/秩序/共生/自由/集体。禁止模型名。可另写 使命 20字内长期立国目标。"
+            "首行固定以“国名”开头，依次空格分隔写自创中文名称、文明、思潮。文明选机械/蜂群/商业/虚空/意识，思潮选自治/秩序/共生/自由/集体。禁止模型名。可另写 使命 20字内长期立国目标。"
         )
     else:
         fields.append(
@@ -215,7 +263,7 @@ def brief(s, c, reason):
             )
         )
     fields.append(
-        "仅输出指令。必写一行 国策 方针 科技方向 目标星号或自动 武器 防具 甲或乙。方针选"
+        "仅输出指令。必写一行「国策 方针 科技方向 目标星号或自动 武器 防具 甲或乙」，首词固定国策，方向取上方科技名且不带等级。方针选"
         + "/".join(civilization.POLICIES)
         + "。武器光束克装甲、动能克力场、鱼雷克重舰。另写 计划 30字内目标及判断。可加 造舰 舰级 或 议 科研共享/救援 国/弃权。"
     )
@@ -260,29 +308,20 @@ def apply(s, c, text, cause, events):
         menu = n["choices"]
         adopt(n, c, [name, menu["colors"][0], *menu.get("marks", [])[:1]])
 
+    if not s["turn"] and "choices" in n:
+        name, kind, ideal = charter(text)
+        used = {other.get("nick") for other in s["nations"].values()}
+        found(unique_name(c, name, used))
+        # Earlier campaigns ignored alternate labels. Preserve their actual traits
+        # when reproducing the first turn in a counterfactual.
+        if s["age"].get("charters") or any(r[0] == "国名" for r in rows(text)):
+            civilization.found(
+                n, kind or n["civil"]["kind"], ideal or n["civil"]["ideal"]
+            )
     for op, *values in rows(text):
         if not values:
             continue
-        if op == "国名" and s["turn"] == 0 and "choices" in n:
-            name = "".join(re.findall("[一-龥]", values[0]))[:6]
-            used = {other.get("nick") for other in s["nations"].values()}
-            if (
-                len(name) < 2
-                or name in used
-                or name in ("国名", "帝国", "中文国号", "独特中文国号")
-                or "基米" in name
-                or "奇米" in name
-            ):
-                name = "国度" + c
-            found(name)
-            kind = next(
-                (v for v in values[1:] if v in civilization.SPECIES), n["civil"]["kind"]
-            )
-            ideal = next(
-                (v for v in values[1:] if v in civilization.IDEALS), n["civil"]["ideal"]
-            )
-            civilization.found(n, kind, ideal)
-        elif op == "使命" and not s["turn"]:
+        if op == "使命" and not s["turn"]:
             a["vision"] = "".join(values)[:32]
         elif op == "造舰" and values[0] in technology.available(n):
             a["ship"] = values[0]
@@ -312,8 +351,6 @@ def apply(s, c, text, cause, events):
                 flags=re.I,
             )
             sent = letter(s, c, "信 " + dest + " " + words[:70], events)
-    if not s["turn"] and "choices" in n:
-        found("国度" + c)
     a.setdefault("vision", a["goal"])
     n["plan"] = a["goal"]
     a["diary"] = (

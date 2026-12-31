@@ -33,6 +33,7 @@ def initialize(s):
         deadline=DEADLINE,
         age={
             "arrayDay": ARRAY_DAY,
+            "charters": True,
             "tree": TREE,
             "crisis": None,
             "history": [],

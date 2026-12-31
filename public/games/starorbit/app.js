@@ -515,6 +515,7 @@ const resolveStars = text => String(text).replace(/天狼星A|人马座 A\*|南�
 const resolveNames = (text, n = nations()) => {
   if (!text) return ''
   return resolveStars(text)
+    .replace(/国度([A-H])(?![a-zA-Z_])/g, '$1')
     .replace(/(?<![a-zA-Z0-9_])([A-H]{1,8})(\d+)?(?![a-zA-Z_])/g, (raw, seats, id) => {
       const keys = [...seats]
       if (!keys.every((key) => n[key])) return raw
