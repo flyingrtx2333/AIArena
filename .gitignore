@@ -52,6 +52,8 @@
 !/games/moto/
 !/games/moto/*.py
 !/games/moto/rider.js
+!/games/moto/rig.cjs
+!/games/moto/crumple.cjs
 !/games/moto/exhibition.json.gz
 !/checks/moto-browser.mjs
 !/checks/moto-combat.mjs

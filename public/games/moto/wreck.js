@@ -59,7 +59,7 @@ export function wreck(c, t) {
     rise + (c.rest === 'back' ? 0.52 : c.rest && c.rest !== 'front' ? 0.23 : 0.07),
     run - 0.36,
   )
-  const stand = ease(age, run - 0.54, run + 0.03)
+  const stand = ease(age, run - 0.54, run)
   const reach = ease(age, lift - 0.23, lift + 0.26)
   const pull = ease(age, lift + 0.23, mount - 0.04)
   const seated = (c.ignition?.[0] ?? c.end) - contact

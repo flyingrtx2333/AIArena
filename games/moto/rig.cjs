@@ -1,6 +1,7 @@
 // Private, stage-local worker. Only numeric engine state enters this process.
 // The strategy sandbox and the replay browser never load the physics runtime.
 const R = require('../../tools/web/node_modules/@dimforge/rapier3d-deterministic-compat')
+const { solveShell } = require('./crumple.cjs')
 const { createInterface } = require('node:readline')
 const V = (x = 0, y = 0, z = 0) => ({ x, y, z })
 const sub = (a, b) => V(a.x - b.x, a.y - b.y, a.z - b.z)
@@ -58,17 +59,36 @@ function highway(world, req) {
     req.car.swerve
       ? x + req.car.swerve * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - req.car.brake) / 1.6))) ** 2
       : x
-  const car = world.createRigidBody(D.kinematicPositionBased().setTranslation(lane(req.contact), 0, -3.15))
-  const box = (y, z, h, l) =>
+  const gap = req.gap ?? 3.15
+  const car = world.createRigidBody(D.kinematicPositionBased().setTranslation(lane(req.contact), 0, -gap))
+  const box = (y, z, h, l, x = 0, width = 0.89) =>
     world.createCollider(
-      C.cuboid(0.89, h, l)
-        .setTranslation(0, y, z)
+      C.cuboid(width, h, l)
+        .setTranslation(x, y, z)
         .setFriction(0.31)
         .setRestitution(0.16)
         .setCollisionGroups(groups(GROUP.car)),
       car,
     )
-  box(0.5, 0, 0.39, 2.22)
+  let flex
+  if (req.nose) {
+    box(0.5, -0.33, 0.39, 1.89)
+    const strips = Array.from({ length: 7 }, (_, i) => box(0.5, 1.88, 0.39, 0.34, (i - 3) * 0.27, 0.135))
+    let key = 0
+    flex = (t) => {
+      const rows = req.nose
+      if (key === rows.length) return
+      while (key + 1 < rows.length && t >= rows[key + 1][0]) key++
+      const a = rows[key],
+        b = rows[key + 1]
+      const u = b ? Math.max(0, (t - a[0]) / (b[0] - a[0])) : 0
+      strips.forEach((piece, i) => {
+        const z = a[i + 1] + (b ? u * (b[i + 1] - a[i + 1]) : 0)
+        piece.setTranslationWrtParent(V((i - 3) * 0.27, 0.5, 1.88 + z))
+      })
+      if (!b) key++
+    }
+  } else box(0.5, 0, 0.39, 2.22)
   box(1.14 + model * 0.046, -0.25, 0.25 + model * 0.046, 1.27)
   function travel(t) {
     let s = v * t
@@ -84,10 +104,12 @@ function highway(world, req) {
     }
     return s
   }
-  return (t) =>
+  return (t) => {
+    flex?.(req.contact + t)
     car.setNextKinematicTranslation(
-      V(lane(req.contact + t), 0, -3.15 - travel(req.contact + t) + travel(req.contact)),
+      V(lane(req.contact + t), 0, -gap - travel(req.contact + t) + travel(req.contact)),
     )
+  }
 }
 
 function motorcycle(world, req) {
@@ -109,7 +131,10 @@ function motorcycle(world, req) {
         .setFriction(friction)
         .setRestitution(0.22)
         .setCollisionGroups(groups(GROUP.bike))
-        .setActiveEvents(R.ActiveEvents.COLLISION_EVENTS),
+        .setActiveEvents(
+          R.ActiveEvents.COLLISION_EVENTS | (req.soft ? R.ActiveEvents.CONTACT_FORCE_EVENTS : 0),
+        )
+        .setContactForceEventThreshold(6500),
       bike,
     )
   for (const z of [-0.75, 0.75])
@@ -299,7 +324,8 @@ function solve(world, queue, req) {
   const rider = ragdoll(world, req)
   const others = req.bodies.map((b) => fallenPilot(world, req.s, b))
   const frames = [],
-    strikes = []
+    strikes = [],
+    impacts = []
   let land,
     rest,
     onBike,
@@ -376,6 +402,42 @@ function solve(world, queue, req) {
       )
         strikes.push(rounded(t))
     })
+    // Resolve actual contact patches in the tumbling bike's coordinates.
+    // Coalesce adjacent substeps from one landing into the strongest impulse.
+    if (req.soft)
+      queue.drainContactForceEvents((e) => {
+        const a = world.getCollider(e.collider1()),
+          b = world.getCollider(e.collider2())
+        if ((a.collisionGroups() | b.collisionGroups()) >>> 16 !== (GROUP.bike | GROUP.road)) return
+        const speed = rounded(e.totalForceMagnitude() / HZ / 52)
+        if (speed < 1.5) return
+        const prev = impacts.at(-1)
+        const same = prev && t - prev.t < 0.105
+        if (same && prev.speed >= speed) return
+        const [part, surface] = a.parent() === bike ? [a, b] : [b, a]
+        world.contactPair(part, surface, (m, flipped) => {
+          const at = m.solverContactPoint(0)
+          if (!at) return
+          const q = bike.rotation()
+          q.w = -q.w
+          const p = rotate(q, sub(at, bike.translation()))
+          const n = rotate(q, m.normal())
+          const d = flipped ? -1 : 1
+          const hit = {
+            t: rounded(t),
+            speed,
+            ground: true,
+            x: rounded(p.x),
+            y: rounded(p.y),
+            z: rounded(p.z),
+            nx: n.x * d,
+            ny: n.y * d,
+            nz: n.z * d,
+          }
+          if (same) impacts[impacts.length - 1] = hit
+          else impacts.push(hit)
+        })
+      })
     const resting = [bike, rider.pelvis, rider.chest].every(
       (b) => norm(b.linvel()) < 0.27 && norm(b.angvel()) < 0.77,
     )
@@ -385,16 +447,21 @@ function solve(world, queue, req) {
   }
   if (!land && onBike) land = onBike
   if (!land || !frames.every((row) => row.every(Number.isFinite))) throw Error('Unresolved collision')
-  return { frames, land, strikes, rest }
+  return { frames, land, strikes, rest, impacts: req.soft ? impacts : undefined }
 }
 
 async function main() {
   await R.init()
   for await (const line of createInterface({ input: process.stdin })) {
+    const req = JSON.parse(line)
+    if (req.deform) {
+      process.stdout.write(JSON.stringify(solveShell(req.deform)) + '\n')
+      continue
+    }
     const world = new R.World(V(0, -9.81))
     const queue = new R.EventQueue(true)
     try {
-      process.stdout.write(JSON.stringify(solve(world, queue, JSON.parse(line))) + '\n')
+      process.stdout.write(JSON.stringify(solve(world, queue, req)) + '\n')
     } finally {
       queue.free()
       world.free()

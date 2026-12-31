@@ -1,5 +1,6 @@
 import * as T from '/three.module.min.js'
 import { paint, seeded } from './textures.js'
+import { attachment, flexMesh, shellAt } from './flex.js'
 import { damageUpdates, dentBike, forkBend, fragment } from './damage.js'
 
 const { PI, sin, cos } = Math
@@ -484,28 +485,52 @@ export function chassis(lean, color, number, scene) {
     attach(w, parts.tires[i], parts.rubber)
     return w
   })
-  let damaged
-  const update = damageUpdates((hits) => {
-    // The showroom mesh remains shared until the first hit on this bike.
+  let damaged, previous
+  function alignFront(x, y, z) {
+    const front = wheels[1]
+    // The fork follows the frame. A rigid tyre cannot sink below the asphalt.
+    front.position.set(x, Math.max(0.326, y), z)
+    front.rotation.order = 'YXZ'
+    front.userData.skew = -x * 1.42
+    front.rotation.z = -x * 0.77
+  }
+  const update = damageUpdates((hits, field) => {
     if (hits.length) {
       damaged ??= parts.frame.body.clone()
       const { position, uv } = damaged.attributes
-      position.copyArray(parts.frame.body.attributes.position.array)
+      if (!field) {
+        flexMesh(damaged, null)
+        position.copyArray(parts.frame.body.attributes.position.array)
+      }
       uv.copyArray(parts.frame.body.attributes.uv.array)
-      dentBike(position, uv, hits, keys)
-      damaged.computeVertexNormals()
+      dentBike(field ? parts.frame.body.attributes.position : position, uv, hits, keys, !!field)
+      if (!field) damaged.computeVertexNormals()
     }
     frame.geometry = hits.length ? damaged : parts.frame.body
-    const { skew, bend } = forkBend(hits)
-    const front = wheels[1]
-    front.position.set(skew, 0.328, -0.74 + bend)
-    front.rotation.order = 'YXZ'
-    front.userData.skew = -skew * 1.42
-    front.rotation.z = -skew * 0.77
+    if (!field) {
+      const { skew, bend } = forkBend(hits)
+      alignFront(skew, 0.328, -0.74 + bend)
+    }
     for (const m of mirrors)
       m.hit = hits.find((h) => h.power > 0.55 && (h.side === m.d || (h.nose && h.power > 0.87)))
   })
   function damage(hits, t, path, life) {
+    update(hits, t)
+    const pose = shellAt(hits?.field, t)
+    if (pose !== previous) {
+      previous = pose
+      if (pose && !damaged) damaged = parts.frame.body.clone()
+      if (pose || hits?.field) {
+        if (damaged) flexMesh(damaged, pose, parts.frame.body)
+        frame.geometry = pose ? damaged : parts.frame.body
+        alignFront(...attachment(pose, 0, 0.328, -0.74))
+      }
+      const [x, y, z] = attachment(pose, 0, 0.328, 0.72)
+      wheels[0].position.set(x, Math.max(0.326, y), z)
+      sign.position.set(...attachment(pose, 0, 0.787, 0.878))
+      const grip = attachment(pose, 0, 1, -0.46)
+      bars.position.set(grip[0], grip[1] - 1, grip[2])
+    }
     wear.fromArray(life.damage)
     bars.rotation.y = life.wobble * 0.28
     fixtures.forEach(({ pipe, lamp }, i) => {
@@ -514,11 +539,10 @@ export function chassis(lean, color, number, scene) {
       pipe.rotation.x = 0.19 * life.damage[i]
       pipe.position.y = 0.072 * life.damage[i]
     })
-    update(hits, t)
     for (const { mesh, d, hit, home } of mirrors) {
       if (!hit) {
         if (mesh.parent !== lean) lean.add(mesh)
-        mesh.position.copy(home)
+        mesh.position.set(...attachment(pose, home.x, home.y, home.z))
         mesh.rotation.set(0, 0, 0)
         continue
       }

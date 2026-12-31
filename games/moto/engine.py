@@ -42,7 +42,7 @@ def course(seed, stage):
     return dict(kind=kind, length=length, bends=bends, traffic=traffic, sun=rng.randrange(10000))
 
 
-def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True):
+def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True):
     riders = {k: dict(points=0, wins=0, time=0, hits=0, alive=True) for k in seats}
     state = dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
                  course=course(seed, 1), standings=list(seats), scores=[])
@@ -51,6 +51,8 @@ def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, r
             state["collisions"] = True
             if ragdoll:
                 state["ragdoll"] = True
+                if soft:
+                    state["soft"] = True
             physics.add_rails(state["course"])
             if reactions:
                 state["reactions"] = True
@@ -312,7 +314,7 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
 
 def run(state, decide):
     """One frame per stage. Replay never re-executes JS or contacts a provider."""
-    with rig.Solver() as solver:
+    with rig.Solver(soft=bool(state.get("soft"))) as solver:
         return _run(state, decide, solver if state.get("ragdoll") else None)
 
 
@@ -401,6 +403,8 @@ def _run(state, decide, solver):
     result = ("总积分冠军" if stage > 1 else "率先冲线") if winner else "并列"
     if duels:
         state = dict(state, rivals=rivals)
+    if solver and solver.soft:
+        state = dict(state, deformation=solver.deformation(events))
     return dict(state, turn=stage, course=track, samples=samples, dt=DT, riders=total,
                 standings=standings, scores=state["scores"] + [results],
                 winner=winner if done else "", result=result if done else ""), events
