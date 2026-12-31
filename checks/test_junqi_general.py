@@ -82,9 +82,9 @@ class GeneralTests(unittest.TestCase):
                 np.testing.assert_array_equal(first[key], second[key], err_msg=key)
 
     def test_version_in_replay_and_policy_error(self):
-        self.assertEqual(general.MODEL, "local|junqizero-general-1.2")
-        self.assertEqual(general.LABEL, "军长1.2")
-        self.assertEqual(room.pause_reason(g.create(0), "A", "policy"), "南军军长1.2 暂不可用，棋局已保留")
+        self.assertEqual(general.MODEL, "local|junqizero-general-1.3")
+        self.assertEqual(general.LABEL, "军长1.3")
+        self.assertEqual(room.pause_reason(g.create(0), "A", "policy"), "南军军长1.3 暂不可用，棋局已保留")
         with patch.object(general, "choose", return_value=1):
             row = ai.decide_turn(g.create(0), {"models": MODELS})["A"]
         self.assertEqual(row["audit"]["effort"], general.LABEL)

@@ -4,15 +4,16 @@ import XCTest
 
 @MainActor final class FlagLocalizationTests: XCTestCase {
   func testGeneralOnlyLabelsRecordedPolicyMoves() {
-    XCTAssertEqual(FlagText.policyLabel("军长1.2"), tr("军长 1.2", "General 1.2"))
-    let current = "北军军长1.2 暂不可用，棋局已保留"
-    XCTAssertEqual(FlagText.pause(current), tr(current, "North · General 1.2 is unavailable. Your game was saved."))
-    XCTAssertEqual(FlagText.policyLabel("军长1.0"), tr("军长 1.0", "General 1.0"))
+    XCTAssertEqual(FlagText.general, tr("军长 1.3", "General 1.3"))
+    for version in ["1.0", "1.2", "1.3"] {
+      let label = tr("军长 " + version, "General " + version)
+      XCTAssertEqual(FlagText.policyLabel("军长" + version), label)
+      let reason = "北军军长" + version + " 暂不可用，棋局已保留"
+      XCTAssertEqual(FlagText.pause(reason), tr(reason, "North · " + label + " is unavailable. Your game was saved."))
+    }
     for effort in ["", "local", "medium", "forced"] {
       XCTAssertNil(FlagText.policyLabel(effort))
     }
-    let reason = "北军军长1.0 暂不可用，棋局已保留"
-    XCTAssertEqual(FlagText.pause(reason), tr(reason, "North · General 1.0 is unavailable. Your game was saved."))
   }
 
   func testTileSymbolsAreUniqueAndConsistentWithPrivateNotes() {

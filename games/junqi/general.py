@@ -1,4 +1,4 @@
-"""Frozen 军长 1.2 policy. The private model is installed separately from the site."""
+"""Frozen 军长 1.3 policy. The private model is installed separately from the site."""
 
 import hashlib
 import os
@@ -10,10 +10,10 @@ from statistics import median
 
 from games.junqi import engine as g, intelligence, tactics
 
-VERSION = "1.2"
+VERSION = "1.3"
 MODEL = f"local|junqizero-general-{VERSION}"
 LABEL = f"军长{VERSION}"
-WEIGHTS = "89c4c669453f178c15d0d282492ff8416e491513cf4280e17e32e5fdfcebdb26"
+WEIGHTS = "ddf9b42809e98018ffa5579af386042d8c45d3b4253885b700ac2b6d8204b907"
 _lock = threading.Lock()
 _session = None
 _rank = {name: i + 1 for i, name in enumerate(g.ARMY)}
