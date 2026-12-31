@@ -319,6 +319,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
     start, now = tick * DT, round((tick + 1) * DT, 1)
     elapsed = 0.
     touched = set()
+    deformable = solver and solver.soft
 
     def fall(m, cause, side, strength, car=None):
         b = m.bike
@@ -362,6 +363,9 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             for i, car in enumerate(track.get("traffic", ())):
                 position, velocity = traffic_at(car, start + elapsed)
                 gap = position - b.s - 3.15
+                crushed = deformable and i in solver.noses
+                if crushed and -.65 <= gap <= left * (m.vs - car["v"]) + .08:
+                    gap -= solver.front_delta(i, start + elapsed, b.x - lane_at(car, start + elapsed))
                 if gap < -EPS or gap > left * (m.vs - car["v"]):
                     continue
                 time = max(0, gap) / (m.vs - velocity)
@@ -369,7 +373,11 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                     # Re-solve against the recovering car if another rider follows.
                     for _ in range(3):
                         pos, v = traffic_at(car, start + elapsed + time)
-                        time = max(0, time + (pos - b.s - time * m.vs - 3.15) / (m.vs - v))
+                        separation = pos - b.s - time * m.vs - 3.15
+                        if crushed:
+                            at = start + elapsed + time
+                            separation -= solver.front_delta(i, at, b.x + time * m.vx - lane_at(car, at))
+                        time = max(0, time + separation / (m.vs - v))
                 lane = lane_at(car, start + elapsed + time)
                 if time <= left and abs(b.x + time * m.vx - lane) <= 1.31 and (k, "car", i) not in touched:
                     choices.append((time, "traffic", k, i))
@@ -414,6 +422,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             touched.add((k, other))
             side = -1 if nx > 0 else 1
             down = wrecks[other]
+            if solver.soft:
+                point["normal"] = [ns, nx]
             event(kind, k, **point, other=other, side=side, strength=round(closing, 3))
             # Loaded bike versus a loose 205 kg chassis, restitution .16.
             impulse = min(3800., 1.16 * closing / (1 / 285 + 1 / 205))
@@ -437,7 +447,9 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             force = closing * clamp((1.42 - abs(offset)) / .74, .14, 1)
             # 285 kg loaded motorcycle, 1.6–2 t car. Bound repeated impulses
             # from the same pile-up so a car cannot reverse into the next one.
-            delta = min(-velocity * .68, 1.13 * 285 / (1885 + 200 * car.get("model", 0)) * force)
+            model = car.get("model", 0)
+            bounce = solver.car_contact(index, model, when, offset, force) if solver and solver.soft else .13
+            delta = min(-velocity * .68, (1 + bounce) * 285 / (1885 + 200 * model) * force)
             car.setdefault("impulses", []).append([when, round(delta, 5)])
             event(kind, k, **point, side=side, strength=round(force, 3), car=index)
             b.flags |= HIT
@@ -461,6 +473,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             impulse = .62 * closing
             side = 1 if nx >= 0 else -1
             if closing > 5:
+                if solver and solver.soft:
+                    point["normal"] = [ns, nx]
                 event(kind, k, **point, other=other, side=side, strength=round(closing, 3))
             for obj, direction in ((m, -1), (n, 1)):
                 bike = obj.bike

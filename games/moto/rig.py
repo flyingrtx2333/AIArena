@@ -17,9 +17,13 @@ class SimulationError(RuntimeError):
 
 
 class Solver:
-    def __init__(self):
+    def __init__(self, *, soft=False):
         self.worker = None
         self.launches = {}
+        self.soft = soft
+        self.car_hits = {}
+        self.cars = {}
+        self.noses = {}
 
     def __enter__(self):
         return self
@@ -54,6 +58,61 @@ class Solver:
             raise SimulationError("碰撞模拟器启动或计算失败") from exc
         raise SimulationError("碰撞模拟器中断或超时")
 
+    def car_contact(self, index, model, when, offset, speed):
+        hits = self.car_hits.setdefault(index, [])
+        hits.append(dict(t=when, x=physics.clamp(offset, -.88, .88), y=.62 + .04 * model,
+                         z=2.35, nx=0, ny=0, nz=1, speed=speed))
+        shell = self._compute(dict(deform=dict(model=model, hits=hits)))
+        self.noses[index] = shell.pop("nose")
+        self.cars[str(index)] = shell
+        return physics.clamp(shell["contacts"][-1]["rebound"], 0., .45)
+
+    def front_delta(self, index, t, offset):
+        rows = self.noses.get(index)
+        if not rows or t <= rows[0][0]:
+            return 0.
+        x = physics.clamp(offset / .32 + 3, 0., 6.)
+        i = min(5, int(x))
+
+        def depth(row):
+            return row[1 + i] + (row[2 + i] - row[1 + i]) * (x - i)
+
+        for k in range(len(rows) - 1, -1, -1):
+            a = rows[k]
+            if a[0] <= t:
+                if k == len(rows) - 1:
+                    return depth(a)
+                b = rows[k + 1]
+                return depth(a) + (depth(b) - depth(a)) * (t - a[0]) / (b[0] - a[0])
+
+    def deformation(self, events):
+        # Wait until chain collisions have settled before sampling each bike.
+        # A later crash can change which part of the bike hits the ground.
+        by_seat = {}
+
+        def hit(seat, x, y, z, nx, nz):
+            by_seat.setdefault(seat, []).append(dict(t=e["contact"], x=x, y=y, z=z,
+                                                      nx=nx, ny=0, nz=nz, speed=e["strength"]))
+
+        for e in events:
+            seat, kind = e["seat"], e["kind"]
+            if kind == "fall":
+                for patch in e.pop("impacts", ()):
+                    patch["t"] += e["contact"]
+                    by_seat.setdefault(seat, []).append(patch)
+            elif kind == "traffic":
+                hit(seat, -.13 * e["side"], .57, -1.04, 0, -1)
+            elif kind == "rail":
+                side = -e["side"]
+                hit(seat, .32 * side, .56, -.22, side, 0)
+            elif kind in ("bump", "pileup"):
+                ns, nx = e["normal"]
+                hit(seat, .32 * nx, .54, -1.04 * ns, nx, -ns)
+                hit(e["other"], -.32 * nx, .54, 1.01 * ns, -nx, ns)
+        bikes = {seat: self._compute(dict(deform=dict(hits=sorted(hits, key=lambda h: h["t"]))))
+                 for seat, hits in by_seat.items()}
+        return dict(cars=self.cars, bikes=bikes)
+
     def launch(self, track, m, cause, side, strength, contact, car=None, fallen=()):
         b = m.bike
         motion = physics.launch(m, cause, side, strength)
@@ -71,6 +130,12 @@ class Solver:
                        car=dict(car, impulses=list(car["impulses"])) if car else None, **motion)
         if track.get("reactions"):
             request["length"] = track["length"]
+        if self.soft:
+            request["soft"] = True
+            if car:
+                index = track["traffic"].index(car)
+                request["nose"] = self.noses[index]
+                request["gap"] = 3.15 + self.front_delta(index, contact, b.x - physics.lane_at(car, contact))
         self.launches[b.seat] = request
         return self._schedule(request, cause, strength)
 

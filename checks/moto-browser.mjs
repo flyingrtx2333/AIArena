@@ -162,6 +162,11 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   const { state, events } = await replay.json()
   const crash = events.find((e) => e.cause === 'traffic')
   assert.ok(crash && state.collisions && state.ragdoll)
+  const vehicle = events.find(
+    (e) => e.kind === 'traffic' && e.seat === crash.seat && e.contact === crash.contact,
+  )
+  assert.ok(state.soft && state.deformation.cars[vehicle.car].cells === 990)
+  assert.ok(state.deformation.bikes[crash.seat].keys.length > 1)
   const chain = events.find((e) => e.cause === 'pileup')
   assert.ok(chain && chain.rest && chain.frames[0].length === 56)
   await seek(p, chain.contact + 0.15)

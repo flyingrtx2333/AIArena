@@ -1,8 +1,10 @@
 """Real SQLite and isolated QuickJS. The provider transport is replaced before every model test."""
 
+import base64
 import importlib.util
 import json
 import math
+import struct
 import sys
 import tempfile
 import time
@@ -198,6 +200,51 @@ class Race(unittest.TestCase):
 
 
 class CollisionPhysics(unittest.TestCase):
+    def test_soft_shell_yields_rebounds_and_remembers_the_previous_impact(self):
+        def displacements(key):
+            return {i: math.hypot(x, y, z)
+                    for i, x, y, z in struct.iter_unpack("<Hhhh", base64.b64decode(key[1]))}
+
+        with rig.Solver(soft=True) as solver:
+            light = solver.car_contact(0, 0, 1, .67, 6)
+            hard = solver.car_contact(1, 0, 1, .67, 42)
+            self.assertGreater(light, hard)
+            first = solver.cars["1"]
+            self.assertEqual(first["cells"], 990)
+            self.assertEqual(first["keys"][0], [1, ""])
+            peak = max(max(displacements(k).values(), default=0) for k in first["keys"])
+            rest = max(displacements(first["keys"][-1]).values())
+            self.assertGreater(peak, rest)
+            self.assertGreater(rest, 160)
+            self.assertLess(max(displacements(solver.cars["0"]["keys"][-1]).values()), 40)
+            self.assertEqual(solver.front_delta(1, .9, .67), 0)
+            self.assertLess(solver.front_delta(1, 1.3, .67), -.15)
+            self.assertGreater(solver.front_delta(1, 1.3, -.67), -.03)
+            solver.car_contact(1, 0, 1.7, .67, 36)
+            keys = solver.cars["1"]["keys"]
+            self.assertEqual(keys[:len(first["keys"])], first["keys"])
+            self.assertEqual(keys[len(first["keys"])][1], first["keys"][-1][1])
+            self.assertGreater(max(displacements(keys[-1]).values()), rest)
+
+    def test_soft_contacts_contribute_to_vehicle_recoil_and_record_ground_strikes(self):
+        car = dict(s=17, v=-26, x=-1.64, model=1)
+        road = dict(bends=[], length=550, traffic=[car], rails=[])
+        events = []
+        with rig.Solver(soft=True) as solver:
+            engine.advance(road, 0, {"A": engine.Bike("A", -1.64, v=61)}, {"A": dict(GO, x=-1.64)},
+                           events, duels=True, collisions=True, solver=solver)
+            result = solver.deformation(events)
+        impact = result["cars"]["0"]["contacts"][0]
+        self.assertAlmostEqual(car["impulses"][0][1],
+                               (1 + impact["rebound"]) * 285 / 2085 * events[0]["strength"], places=3)
+        bike = result["bikes"]["A"]
+        self.assertEqual(bike["cells"], 120)
+        self.assertGreater(len(bike["contacts"]), 1)
+        self.assertEqual(bike["keys"][0][0], events[0]["contact"])
+        legacy = MotoManager.new_state(100, ["A", "B"], 1, duels=True, collisions=True,
+                                       reactions=True, ragdoll=True)
+        self.assertNotIn("soft", legacy)
+
     @staticmethod
     def crash(x, speed=61):
         car = dict(s=17, v=-26, x=-1.64)

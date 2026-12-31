@@ -49,7 +49,8 @@ class Championships:
         config = dict(config, seats=list(models), models=models)
         start = m.new_state(info["seed"], config["seats"], config["max_turns"],
                             duels=config.get("duels"), collisions=config.get("collisions"),
-                            ragdoll=config.get("ragdoll"), reactions=config.get("reactions"))
+                            ragdoll=config.get("ragdoll"), reactions=config.get("reactions"),
+                            soft=config.get("soft"))
         with m.db:
             m.db.execute("UPDATE moto_cups SET skipped=?, started=1 WHERE match_id=?", (json.dumps(skipped), mid))
             m.db.execute("UPDATE matches SET config=? WHERE id=?", (json.dumps(config), mid))
@@ -139,7 +140,7 @@ class Championships:
     def _practice(self, state, codes):
         practice = engine.initial(state["seed"] ^ 0x51E77A, state["seats"], 1, duels="rivals" in state,
                                   collisions=bool(state.get("collisions")), ragdoll=bool(state.get("ragdoll")),
-                                  reactions=bool(state.get("reactions")))
+                                  reactions=bool(state.get("reactions")), soft=bool(state.get("soft")))
         result, _ = self.manager.simulate(practice, codes)
         return result["scores"][0]
 

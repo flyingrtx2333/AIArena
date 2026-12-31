@@ -13,6 +13,7 @@ import {
   fragment,
 } from '../public/games/moto/damage.js'
 import { trajectory, wreck } from '../public/games/moto/wreck.js'
+import { attachment, flexMesh, shellAt } from '../public/games/moto/flex.js'
 import { raceLife } from '../public/games/moto/story.js'
 
 const path = (s, x, y) => ({ pos: { s, x, y } })
@@ -245,6 +246,42 @@ test('deformation persists on the struck vehicle and resets during reverse seeks
   assert.ok(fork.getZ(0) > -0.69)
   assert.equal(fork.getZ(1), 0.84)
   assert.equal(uv.getX(0), 0.75)
+})
+
+test('soft-body samples move attached parts, rebound and restore an untouched pooled vehicle', () => {
+  const hit = events.find((e) => e.kind === 'traffic')
+  const log = damageLog(frame, events)
+  const field = log.cars[hit.car].field
+  assert.equal(field.cells, 990)
+  assert.equal(log.bikes[hit.seat].field.cells, 120)
+  assert.equal(shellAt(field, hit.contact - 0.001), null)
+  const delta = (pose) => attachment(pose, 0.64, 0.58, 2.35)[2]
+  assert.equal(delta(shellAt(field, hit.contact)), 2.35)
+  const peak = shellAt(field, hit.contact + 0.0333)
+  const settled = shellAt(field, hit.contact + 2)
+  assert.ok(delta(peak) < delta(settled) && delta(settled) < 2.2)
+  assert.ok(attachment(settled, -0.64, 0.58, 2.35)[2] > 2.3)
+  assert.equal(shellAt(field, hit.contact + 6), settled)
+  const position = {
+    array: new Float32Array([0.64, 0.58, 2.35, 0, 0.58, -2.35]),
+    copyArray(a) {
+      this.array.set(a)
+    },
+  }
+  const geometry = { attributes: { position } }
+  const original = position.array.slice()
+  flexMesh(geometry, peak)
+  const bent = position.array.slice()
+  assert.ok(Math.abs(bent[2] - delta(peak)) < 0.00001)
+  // The pressure wave reaches the rear briefly, without permanent collapse.
+  assert.ok(Math.abs(bent[5] - original[5]) < 0.01)
+  flexMesh(geometry, settled)
+  assert.ok(Math.abs(position.array[5] - original[5]) < 0.003)
+  assert.notDeepEqual(position.array, bent)
+  flexMesh(geometry, null)
+  assert.deepEqual(position.array, original)
+  flexMesh(geometry, shellAt(field, hit.contact + 0.0333))
+  assert.deepEqual(position.array, bent)
 })
 
 test('a secondary impact redirects a running rider without teleporting or anticipating the hit', () => {

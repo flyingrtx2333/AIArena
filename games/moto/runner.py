@@ -31,7 +31,8 @@ class MotoManager(ArcadeManager):
                 WHERE json_extract(config,'$.demo')=1 AND (json_extract(config,'$.traffic') IS NULL
                     OR json_extract(config,'$.duels') IS NULL OR json_extract(config,'$.collisions') IS NULL
                     OR json_extract(config,'$.ragdoll') IS NULL
-                    OR json_extract(config,'$.reactions') IS NULL)""").fetchall():
+                    OR json_extract(config,'$.reactions') IS NULL
+                    OR json_extract(config,'$.soft') IS NULL)""").fetchall():
             self._load_exhibition(mid)
         with self.db:
             if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
@@ -57,7 +58,7 @@ class MotoManager(ArcadeManager):
         with self.db:
             self.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0", (json.dumps(start), mid))
             self.db.execute("""UPDATE matches SET config=json_set(config,'$.traffic',1,'$.duels',1,
-                             '$.collisions',1,'$.ragdoll',1,'$.reactions',1) WHERE id=?""", (mid,))
+                             '$.collisions',1,'$.ragdoll',1,'$.reactions',1,'$.soft',1) WHERE id=?""", (mid,))
             self.db.execute("INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,1,?,?)",
                             (mid, json.dumps(state), json.dumps(events)))
             self.db.execute("UPDATE matches SET latest=1,winner=?,result=?,seed=? WHERE id=?",
@@ -85,7 +86,7 @@ class MotoManager(ArcadeManager):
             except BadStrategy as exc:
                 raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
         mid = super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
-                             rounds=stages, traffic=True, duels=True, collisions=True, ragdoll=True, reactions=True,
+                             rounds=stages, traffic=True, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True,
                              budget=strategy.common_budget("moto", models))
         if cup_name is not None:
             with self.db:
@@ -96,7 +97,7 @@ class MotoManager(ArcadeManager):
     def new_state(seed, seats, max_turns, **kwargs):
         return engine.initial(seed, seats, max_turns, duels=bool(kwargs.get("duels")),
                               collisions=bool(kwargs.get("collisions")), ragdoll=bool(kwargs.get("ragdoll")),
-                              reactions=bool(kwargs.get("reactions")))
+                              reactions=bool(kwargs.get("reactions")), soft=bool(kwargs.get("soft")))
 
     def control(self, body):
         with self.lock:

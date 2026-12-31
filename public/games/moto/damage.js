@@ -12,6 +12,8 @@ export function damageLog(frame, events) {
   const bikes = Object.fromEntries(frame.seats.map((k) => [k, []]))
   const cars = frame.course.traffic?.map(() => []) || []
   if (!frame.ragdoll) return { bikes, cars }
+  for (const [key, field] of Object.entries(frame.deformation?.bikes || {})) bikes[key].field = field
+  for (const [key, field] of Object.entries(frame.deformation?.cars || {})) cars[key].field = field
   for (const e of events) {
     const { kind, seat, other, contact: t, side, s, x, strength } = e
     if (kind === 'traffic') {
@@ -50,7 +52,7 @@ export function damageUpdates(apply) {
     const hit = list?.findLast((h) => h.t <= t)
     if (hit === latest) return
     latest = hit
-    apply(hit ? list.slice(0, list.indexOf(hit) + 1) : [])
+    apply(hit ? list.slice(0, list.indexOf(hit) + 1) : [], list?.field)
   }
 }
 
@@ -64,7 +66,7 @@ export function forkBend(hits) {
   return { skew: clamp(skew, -0.12, 0.12), bend: Math.min(0.148, bend) }
 }
 
-export function dentBike(position, uv, hits, finishes) {
+export function dentBike(position, uv, hits, finishes, flex = false) {
   const { skew, bend } = forkBend(hits)
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i),
@@ -88,17 +90,19 @@ export function dentBike(position, uv, hits, finishes) {
       dz += stress * (nose ? 0.164 : 0.036)
       wear += stress
     }
-    position.setXYZ(i, x + clamp(dx, -0.139, 0.139), y + clamp(dy, -0.055, 0.083), z + Math.min(0.205, dz))
+    if (!flex)
+      position.setXYZ(i, x + clamp(dx, -0.139, 0.139), y + clamp(dy, -0.055, 0.083), z + Math.min(0.205, dz))
     const finish = Math.floor(uv.getX(i) * finishes.length)
     if (finishes[finish] === 'lamp' && bend > 0.069)
       uv.setX(i, (finishes.indexOf('housing') + 0.5) / finishes.length)
     else if (wear > 0.13 && Math.sin(328 * y + 11 * z + 6 * x) > 1 - Math.min(0.8, wear * 0.95))
       uv.setX(i, (finishes.indexOf('alloy') + 0.5) / finishes.length)
   }
-  uv.needsUpdate = position.needsUpdate = true
+  uv.needsUpdate = true
+  if (!flex) position.needsUpdate = true
 }
 
-export function dentCar(position, colors, hits, lamp) {
+export function dentCar(position, colors, hits, lamp, flex = false) {
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i),
       y = position.getY(i),
@@ -116,18 +120,20 @@ export function dentCar(position, colors, hits, lamp) {
     depth = unit(depth)
     const fold = Math.sin(19 * x + 12 * y + 14 * z)
     const crease = depth * (0.055 + 0.036 * fold)
-    position.setXYZ(
-      i,
-      x + clamp(shift, -0.084, 0.084),
-      y + crease * (y > 0.68 ? 1.7 : -0.78),
-      z - depth * (0.379 + 0.057 * fold),
-    )
+    if (!flex)
+      position.setXYZ(
+        i,
+        x + clamp(shift, -0.084, 0.084),
+        y + crease * (y > 0.68 ? 1.7 : -0.78),
+        z - depth * (0.379 + 0.057 * fold),
+      )
     if (!lamp && depth > 0.24) {
       const scuff = fold > 0.62 ? 0.21 : 1 - depth * 0.55
       colors.setXYZ(i, colors.getX(i) * scuff, colors.getY(i) * scuff, colors.getZ(i) * scuff)
     }
   }
-  position.needsUpdate = colors.needsUpdate = true
+  colors.needsUpdate = true
+  if (!flex) position.needsUpdate = true
 }
 
 // Ballistic flight, a damped bounce and a friction-limited skid. All offsets

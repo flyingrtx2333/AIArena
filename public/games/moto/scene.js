@@ -1,6 +1,7 @@
 import { damageLog } from './damage.js'
 import { raceLife } from './story.js'
 import { roadside } from './roadside.js'
+import { roadProbe } from './coachwork.js'
 import { traffic } from './traffic.js'
 import { shutter } from './lens.js'
 import * as T from '/three.module.min.js'
@@ -47,7 +48,8 @@ export async function venue(canvas) {
   plate.wrapS = T.MirroredRepeatWrapping
   atlas.anisotropy = 4
   const light = daylight(scene, renderer, plate, lightweight, hdr)
-  const cars = traffic(scene, light)
+  const probe = hdr && !lightweight ? roadProbe(renderer, scene, light) : null
+  const cars = traffic(scene, light, probe)
   const garage = new Map(),
     puff = tyreSmoke(scene),
     chips = debris(scene)
@@ -64,6 +66,11 @@ export async function venue(canvas) {
       road = buildRoad(scene, data.course, path, atlas.clone(), asphalt.clone(), normal.clone(), scans)
       light.set(data.course.kind)
       light.prepare(road)
+      if (probe) {
+        const point = path(174, -2.58, 1.25).pos
+        road.userData.cullPlants(point)
+        probe.capture(road, point)
+      }
     }
     fight = combat(data, events, path)
     damage = damageLog(data, events)
