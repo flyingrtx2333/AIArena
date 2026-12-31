@@ -28,7 +28,8 @@ class ArenaServer(ThreadingHTTPServer):
         super().__init__(addr, HTTP)
 
     def background(self):
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        self.worker = threading.Thread(target=self.serve_forever, daemon=True)
+        self.worker.start()
 
 
 def _share(listen, stop):
@@ -66,31 +67,33 @@ def main():
         bundles = delivery.Bundles(background=True, release=release)
     access = owner.Access(account, port, "" if edge_port else host)
     with ExitStack() as resources:
-        app = Application()
+        app = Application(defer_games=True)
         resources.callback(app.close)
 
-        def listen(ip, listener_port, audience, *, background=False):
+        def listen(ip, listener_port, audience):
             server = resources.enter_context(ArenaServer((ip, listener_port), audience, app, bundles))
-            if background:
-                server.background()
-                resources.callback(server.shutdown)
+            server.background()
+            resources.callback(server.shutdown)
             return server
 
         server = listen("127.0.0.1", port, access)
-        app.start()
         if edge_port:
             edge_key = owner.private_key(os.environ["ORBIT_EDGE_FILE"])
             edge = owner.Access(account, int(edge_port), host, edge_key=edge_key)
-            listen("127.0.0.1", int(edge_port), edge, background=True)
+            listen("127.0.0.1", int(edge_port), edge)
         sharing = None
         if not access.host and port == 8770 and os.getenv("ORBIT_SHARE") == "1":
             stop = threading.Event()
-            bind = partial(listen, listener_port=port, audience=access, background=True)
+            bind = partial(listen, listener_port=port, audience=access)
             sharing = threading.Thread(target=_share, args=(bind, stop), daemon=True)
             sharing.start()
-        print(f"http://127.0.0.1:{port}", flush=True)
         try:
-            server.serve_forever()
+            # Keep SQLite initialization off the HTTP workers. Preserve the
+            # existing ready signal for launchers waiting for the URL.
+            print(f"Lobby listening on port {port}, loading games", flush=True)
+            app.start()
+            print(f"http://127.0.0.1:{port}", flush=True)
+            server.worker.join()
         finally:
             if sharing:
                 # Stop registering listeners before unwinding the shared ExitStack.

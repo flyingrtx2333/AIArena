@@ -185,6 +185,7 @@ class Epochs(TestCase):
         self.assertEqual(db.frame(child, 1)["state"], db.frame(parent, 1)["state"])
         self.assertFalse(db.frame(child, 1)["trace"])
         self.assertFalse(db.calls(child))
+        self.assertFalse(db.db.execute("SELECT 1 FROM pending_traces").fetchone())
         self.assertEqual(len(db.timeline(child)), 2)
         db.conclude(child, 1)
         self.assertIsNone(db.frame(parent, 1)["state"]["result"])

@@ -105,6 +105,8 @@ class ResponseHandler(BaseHTTPRequestHandler):
         self.send_header(
             "Cache-Control", cache or ("no-store" if mime.startswith("application/json") else "no-cache")
         )
+        if code == 503:
+            self.send_header("Retry-After", "2")
         if code == 429:
             self.send_header("Retry-After", "60")
         if cookie:
