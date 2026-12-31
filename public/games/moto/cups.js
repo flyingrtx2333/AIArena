@@ -93,8 +93,11 @@ function controls(c) {
         (c.trial ? '' : button('trial', tr('本地试跑 · 0 Token', 'Trial · 0 tokens'), false)) +
         button('start', tr('正式开赛', 'Start championship'))
       )
-    case 'failed':
-      return button('retry', tr('重试未交卷模型', 'Retry missing strategies'))
+    case 'writing':
+    case 'failed': {
+      const count = c.players.filter((p) => p.can_retry).length
+      return count ? button('retry', tr(`重写全部失败项（${count}）`, `Rewrite all failed (${count})`)) : ''
+    }
     case 'racing':
       return button('pause', tr('本站后暂停', 'Pause after stage'), false)
     case 'paused':
@@ -112,23 +115,26 @@ function controls(c) {
 function submissions(c) {
   const row = (p, i) => {
     const shared = p.seat !== p.author
-    const retry = p.error ? `<small class="mc-error">${esc(p.error)}</small>` : ''
+    const error = p.error ? `<small class="mc-error">${esc(p.error)}</small>` : ''
     let note = ''
     if (shared) note = tr('复用', 'Same as') + ' ' + p.author
     else if (p.revision === 'adopted') note = tr('已修改 · 已复测', 'Revised · retested')
     else if (p.revision === 'kept') note = tr('保留初稿', 'Kept draft')
+    const retry = p.can_retry
+      ? `<button data-do="retry" data-rider="${p.seat}" aria-label="${tr('重写', 'Rewrite')} ${esc(rider(c, p.seat))}">${tr('重写', 'Rewrite')}</button>`
+      : '—'
     const edit = p.can_revise
       ? `<button data-do="revise" data-rider="${p.seat}" ${c.busy ? 'disabled' : ''}>${tr('修改', 'Revise')}</button>`
       : ''
     return [
-      player(c, p.seat) + retry,
+      player(c, p.seat) + error,
       badge(p.phase) + (note ? `<small>${note}</small>` : ''),
       shared || !p.attempts ? '—' : p.seconds.toFixed(1) + ' s',
       shared ? '—' : p.attempts,
       shared || p.tokens == null ? '—' : p.tokens.toLocaleString(),
       ['ready', 'local'].includes(p.phase)
         ? `<button data-source="${i}">${tr('代码', 'Code')}</button> ${edit}`
-        : '—',
+        : retry,
     ]
   }
   return table(
@@ -197,6 +203,50 @@ function detail(c) {
       <aside><h2>${tr('分站赛程', 'Stage schedule')}</h2>${schedule(c.config.max_turns, c)}</aside>
     </div>
   </div>`
+}
+
+// Keep confirmation outside the polling table so timers cannot reset the
+// selection or change the list of chargeable requests under the user's finger.
+function confirmRetry(root, cup, seat) {
+  const authors = cup.players.filter((p) => p.can_retry && (!seat || p.seat === seat))
+  const attempts = Object.fromEntries(authors.map((p) => [p.seat, p.attempts]))
+  const count = authors.length
+  const fixed = authors.filter((p) => p.retry_limit).length
+  const limitLabel = fixed
+    ? tr('未设上限的模型', 'Models without a limit')
+    : tr('本次输出上限', 'Output limit per request')
+  const dialog = document.createElement('dialog')
+  dialog.id = 'mc-rewrite'
+  dialog.setAttribute('aria-labelledby', 'mc-rewrite-title')
+  dialog.innerHTML = `<form method="dialog">
+    <h2 id="mc-rewrite-title">${tr('重写策略', 'Rewrite strategies')}</h2>
+    <div class="mc-authors">${authors.map((p) => `<div>${player(cup, p.seat)}${p.retry_limit ? `<small>${p.retry_limit.toLocaleString()} Token</small>` : ''}</div>`).join('')}</div>
+    ${
+      fixed === count
+        ? ''
+        : `<label>${limitLabel}
+      <select name="limit">
+        <option value="0">${tr('沿用设置', 'Use current settings')}</option>
+        <option value="8192">8,192 Token</option>
+        <option value="16384" selected>16,384 Token</option>
+        <option value="32768">32,768 Token</option>
+      </select></label>`
+    }
+    <small>${tr(`将新增 ${count} 次模型请求，已就绪策略保持不变。`, `${count} additional model ${count === 1 ? 'request' : 'requests'}. Ready strategies stay unchanged.`)}</small>
+    <div class="mc-actions">
+      <button value="cancel" autofocus>${tr('取消', 'Cancel')}</button>
+      <button value="retry" class="mc-go">${tr('确认重写', 'Confirm rewrite')}</button>
+    </div>
+  </form>`
+  root.append(dialog)
+  return new Promise((resolve) => {
+    dialog.onclose = () => {
+      const limit = Number(dialog.querySelector('select')?.value || 0)
+      dialog.remove()
+      resolve(dialog.returnValue === 'retry' ? { attempts, limit } : null)
+    }
+    dialog.showModal()
+  })
 }
 
 export async function openCups(app, route) {
@@ -274,7 +324,11 @@ export async function openCups(app, route) {
     if (b.dataset.source != null) return menu.strategy(+b.dataset.source)
     if (!b.dataset.do) return
     const seat = b.dataset.rider
-    if (seat) {
+    let retry
+    if (b.dataset.do === 'retry') {
+      retry = await confirmRetry(root, app.match, seat)
+      if (!retry) return
+    } else if (seat) {
       const who = rider(app.match, seat)
       if (
         !confirm(
@@ -294,7 +348,7 @@ export async function openCups(app, route) {
     sending = true
     b.disabled = true
     try {
-      await api('control', { action: 'cup_' + b.dataset.do, target: id, seat })
+      await api('control', { action: 'cup_' + b.dataset.do, target: id, seat, ...retry })
       sending = false
       await refresh()
     } catch (error) {

@@ -311,6 +311,58 @@
   font-size: 13px;
   padding: 5px 10px;
 }
+#mc td button[data-do='retry'] {
+  color: #ffcd43;
+  border-color: #ffca285e;
+}
+#mc-rewrite {
+  width: min(400px, 92vw);
+  padding: 22px;
+  margin: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  color: inherit;
+  background: #141b26;
+}
+#mc-rewrite::backdrop {
+  background: #06090ebd;
+}
+#mc #mc-rewrite h2 {
+  margin: 0;
+}
+#mc-rewrite form,
+#mc-rewrite .mc-authors {
+  display: grid;
+  gap: 17px;
+}
+#mc-rewrite .mc-authors {
+  gap: 8px;
+  max-height: 38dvh;
+  overflow: auto;
+  font-size: 14px;
+}
+#mc-rewrite .mc-authors > div,
+#mc-rewrite label {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+#mc-rewrite .mc-authors small {
+  white-space: nowrap;
+}
+#mc-rewrite select {
+  background: #1d2633;
+  color: inherit;
+  border: 1px solid var(--line);
+  padding: 8px;
+  border-radius: 6px;
+}
+#mc-rewrite .mc-actions {
+  justify-content: flex-end;
+}
 #mc .mc-leg {
   display: flex;
   align-items: center;

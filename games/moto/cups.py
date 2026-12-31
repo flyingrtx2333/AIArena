@@ -3,6 +3,7 @@
 import json
 import time
 
+from aiarena.matches import strategy
 from aiarena.matches.arcade import TurnPaused
 from aiarena.matches.strategy_sandbox import BadStrategy
 from aiarena.models.model_names import route_key
@@ -14,6 +15,9 @@ class Championships:
         self.manager = manager
         self.job = None
         self.revising = None
+        # None requests all missing drafts on the first pass. Later passes
+        # carry only the author seats explicitly selected by the owner.
+        self.pending = None
         self.writing = {}
         with manager.db as db:
             db.execute("""CREATE TABLE IF NOT EXISTS moto_cups (
@@ -27,6 +31,34 @@ class Championships:
             "SELECT name, started, trial FROM moto_cups WHERE match_id=?", (mid,)
         ).fetchone()
 
+    def _retry(self, mid, body):
+        detail = self.detail(mid)
+        eligible = {p["seat"]: p["attempts"] for p in detail["players"] if p["can_retry"]}
+        if "seat" in body:
+            seat = body["seat"]
+            if not isinstance(seat, str) or seat not in eligible:
+                raise ValueError("该车手当前无法重写")
+            eligible = {seat: eligible[seat]}
+        # A confirmation must not pick up newly failed riders or charge a
+        # second time if another tab has already retried the same draft.
+        if not eligible or body.get("attempts", eligible) != eligible:
+            raise ValueError("策略状态已变化，请刷新后重试")
+        limit = body.get("limit", 0)
+        if type(limit) is not int or limit not in (0, 8192, 16384, 32768):
+            raise ValueError("重写输出上限无效")
+        budget = detail["config"].get("budget", 0)
+        if budget and limit > budget:
+            raise ValueError("不能超过赛事输出上限")
+        queued = {p["seat"]: p["retry_limit"] or limit for p in detail["players"] if p["seat"] in eligible}
+        if detail["busy"]:
+            # The same cup's active writer pool owns this queue under m.lock.
+            self.pending.update(queued)
+            self.manager.lock.notify_all()
+            return None
+        self.job = "prepare"
+        self.pending = queued
+        return {"action": "resume", "target": mid}
+
     def command(self, body):
         """Called under manager.lock. All writes go through the existing worker."""
         m = self.manager
@@ -35,6 +67,11 @@ class Championships:
             if body.get("target") != m.active_id() or self.job != "race":
                 raise ValueError("赛事状态已变化，请刷新")
             return {"action": "pause"}
+        mid = body.get("target")
+        if action != "cup_new" and (type(mid) is not int or not 0 < mid < 2**63):
+            raise ValueError("赛事编号无效")
+        if action == "cup_retry":
+            return self._retry(mid, body)
         if m.status["running"] or m.status["busy"]:
             raise ValueError("已有赛事进行中，请等当前任务结束")
         if action == "cup_new":
@@ -44,21 +81,15 @@ class Championships:
             if body.get("stages") not in (3, 6):
                 raise ValueError("锦标赛请选择三站或六站")
             self.job = "prepare"
-            self.writing.clear()
+            self.pending = None
             return dict(body, action="new", cup_name=name.strip())
-        mid = body.get("target")
-        if type(mid) is not int or not 0 < mid < 2**63:
-            raise ValueError("赛事编号无效")
         info = m.match_info(mid)
         if info["result"] or info["config"]["max_turns"] < 2:
             raise ValueError("该赛事不可操作")
         entry = self._entry(mid)
         if entry and not entry[1]:
             missing = not all(m.strategies(mid).values())
-            if action == "cup_retry" and missing:
-                self.job = "prepare"
-                self.writing.clear()
-            elif action == "cup_trial" and not missing and not entry[2]:
+            if action == "cup_trial" and not missing and not entry[2]:
                 self.job = "trial"
             elif action == "cup_revise" and not missing and entry[2]:
                 seat = body.get("seat")
@@ -166,6 +197,9 @@ class Championships:
             active = m.active_id() == mid
             codes = m.strategies(mid)
             phase = self._phase(info, started, all(codes.values()))
+            busy = bool(m.status["busy"] or m.status["running"])
+            preparing = phase == "writing" and self.job == "prepare" and bool(self.pending or self.writing)
+            accepting = not started and not info["result"] and (not busy or preparing)
             writers, players = {}, []
             for seat, key in info["config"]["models"].items():
                 local = key == "local"
@@ -187,22 +221,31 @@ class Championships:
                     status = "revising"
                 elif codes[seat]:
                     status = "local" if local else "ready"
-                elif phase == "writing" and author not in self.writing:
+                elif phase == "writing" and (self.pending is None or author in self.pending):
                     status = "pending"
-                elif phase == "writing" and self.writing[author] is not None:
+                elif phase == "writing" and author in self.writing:
                     status = "writing"
                     attempts += 1
                     seconds += time.monotonic() - self.writing[author]
                 else:
                     status = "failed"
+                can_retry = accepting and status == "failed" and seat == author and not local
+                retry_limit = 0
+                if can_retry:
+                    # Model settings may have changed since this cup was created.
+                    configured = strategy.common_budget("moto", {seat: key})
+                    retry_limit = min(filter(None, (configured, info["config"].get("budget"))), default=0)
                 players.append(dict(seat=seat, author=author, phase=status, attempts=attempts,
                                     seconds=round(seconds, 2), tokens=tokens,
+                                    can_retry=can_retry, retry_limit=retry_limit,
                                     revision=revision, can_revise=bool(trial and phase == "ready"
                                         and not local and author == seat and not revision),
                                     error=error if status == "failed" else ""))
             frame = m.frame(mid, info["latest"])["state"]
+            error = m.status["error"] if active else ""
+            if phase == "failed" and all(p["error"] for p in players if p["phase"] == "failed"):
+                error = ""  # The rows already contain the failure details.
             return dict(info, name=name, phase=phase, players=players, scores=frame["scores"],
                         standings=frame["standings"], riders=frame["riders"],
                         trial=json.loads(trial) if trial else None,
-                        error=m.status["error"] if active else "",
-                        busy=bool(m.status["busy"] or m.status["running"]))
+                        error=error, busy=busy)

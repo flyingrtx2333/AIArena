@@ -97,6 +97,8 @@ class MotoManager(ArcadeManager):
             cup = isinstance(action, str) and action.startswith("cup_")
             if cup:
                 body = self.cups.command(body)
+                if body is None:  # A retry joined the existing preparation pass.
+                    return self.active_id()
             elif action == "new":
                 body = dict(body, cup_name=None)
             elif action in ("play", "step", "resume"):
@@ -115,7 +117,7 @@ class MotoManager(ArcadeManager):
                 return self.active_id()
             if body.get("action") in ("new", "play", "step", "resume"):
                 self.cups.job = "race"
-                self.cups.writing.clear()
+                self.cups.pending = None
 
     def strategies(self, mid):
         """Private owner view. Never include source in match headers, frames or audit rows."""
@@ -153,28 +155,44 @@ class MotoManager(ArcadeManager):
             bikes = engine.grid(state["seats"], 1)
             views = {k: b.view() for k, b in bikes.items()}
 
-            def submit(seat):
-                with self.lock:
-                    self.cups.writing[seat] = time.monotonic()
-                view = engine.observation(state["course"], 1, 0, views, seat)
+            errors = {}
 
+            def submit(seat, limit):
                 def save(row, code, trace):
                     self.save_submission(mid, seat, row, code, trace)
 
                 try:
-                    policies.generate(models[seat], view, config["max_turns"], save, config.get("budget", 0))
+                    view = engine.observation(state["course"], 1, 0, views, seat)
+                    policies.generate(models[seat], view, config["max_turns"], save, limit)
                 except BadStrategy as exc:
-                    return f"{seat} · {exc}"
+                    with self.lock:
+                        errors[seat] = str(exc)
                 finally:
                     with self.lock:
-                        self.cups.writing[seat] = None
-                return None
+                        del self.cups.writing[seat]
+                        self.lock.notify_all()
 
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                errors = list(filter(None, pool.map(submit, writers.values())))
-            if errors:
-                raise TurnPaused(" / ".join(errors), public_error="有车手未交卷，等待重试")
+            # Register pending and running seats atomically with the retry
+            # endpoint. Wait releases the manager lock during provider I/O.
+            parallel = 4
+            with ThreadPoolExecutor(max_workers=parallel) as pool, self.lock:
+                if self.cups.job != "prepare" or self.cups.pending is None:
+                    self.cups.pending = dict.fromkeys(writers.values(), config.get("budget", 0))
+                jobs = []
+                while self.cups.pending or self.cups.writing:
+                    while self.cups.pending and len(self.cups.writing) < parallel:
+                        seat = next(iter(self.cups.pending))
+                        limit = self.cups.pending.pop(seat)
+                        errors.pop(seat, None)
+                        self.cups.writing[seat] = time.monotonic()
+                        jobs.append(pool.submit(submit, seat, limit))
+                    self.lock.wait()
+                for job in jobs:
+                    job.result()
             codes = self.strategies(mid)
+            if not all(codes.values()):
+                message = " / ".join(f"{k} · {v}" for k, v in errors.items())
+                raise TurnPaused(message or "仍有车手未交卷", public_error="有车手未交卷，等待重试")
         if not state["turn"]:
             self.cups.before_grid(mid, state, codes, config)
         return codes, {}

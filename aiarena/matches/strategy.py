@@ -58,6 +58,9 @@ def generate(game, model, number, context, run, save, review, budget):
                 if not receipt["validation"]["adopted"]:
                     code = context[1]["content"]
                     decision = run(code)
+        except connections.EmptyReply as exc:
+            usage = exc.usage
+            problem = "策略被截断，请检查输出上限" if exc.finish in ("length", "max_tokens") else "未返回策略正文"
         except BadStrategy as exc:
             problem = str(exc)
         except Exception as exc:

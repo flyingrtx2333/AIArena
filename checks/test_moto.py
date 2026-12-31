@@ -292,6 +292,109 @@ class Tournament(unittest.TestCase):
             self.assertTrue(all(bool(r["deleted"]) == deleted for r in audit))
 
     @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_cup_rewrite_during_other_requests_and_after_restart(self):
+        import threading
+        slow, release, retrying, complete = (threading.Event() for _ in range(4))
+        models = {**self.keys, "D": "openai|three", "E": "local"}
+        self.enterContext(patch.dict(MODELS, {"openai|three": "openai|three"}))
+        self.enterContext(patch.object(connections, "game_options", return_value={}))
+        sent = []
+
+        def offline(provider, token, request, *_):
+            model = request["model"]
+            limit = request.get("max_completion_tokens")
+            sent.append((model, limit))
+            if model == "three":
+                slow.set()
+                release.wait(10)
+            elif model == "one" and limit:
+                retrying.set()
+                complete.wait(10)
+            elif not limit:
+                return {"choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 512}}
+            return {"choices": [{"finish_reason": "stop", "message": {"content": CODE}}],
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 6}}
+
+        self.wire.side_effect = offline
+        with closing(MotoManager(self.path)) as m:
+            m.start()
+            mid = m.control(dict(action="cup_new", stages=3, models=models))
+            try:
+                self.assertTrue(slow.wait(5))
+                with m.lock:
+                    self.assertTrue(m.lock.wait_for(lambda: list(m.cups.writing) == ["D"], timeout=5))
+                detail = m.cups.detail(mid)
+                self.assertEqual([p["can_retry"] for p in detail["players"]], [True, True, False, False, False])
+                self.assertIn("截断", detail["players"][0]["error"])
+                retry = dict(action="cup_retry", target=mid, seat="A", limit=16384, attempts={"A": 1})
+                for invalid in [dict(seat=k) for k in ("C", "D", "E", "Z", None)] + [
+                    dict(limit=True), dict(limit=99999), dict(attempts={"A": 0})]:
+                    with self.assertRaises(ValueError):
+                        m.control({**retry, **invalid})
+                self.assertEqual(m.control(retry), mid)
+                self.assertTrue(retrying.wait(5))
+                with self.assertRaises(ValueError):
+                    m.control(retry)
+                detail = m.cups.detail(mid)
+                self.assertEqual([p["phase"] for p in detail["players"]],
+                                 ["writing", "failed", "writing", "writing", "local"])
+                self.assertEqual(detail["players"][0]["attempts"], 2)
+                self.assertTrue(detail["players"][1]["can_retry"])
+            finally:
+                complete.set()
+                release.set()
+            self.wait(m)
+            self.assertEqual(m.cups.detail(mid)["phase"], "failed")
+            self.assertIsNone(m.strategies(mid)["B"])
+        m = self.manager()
+        m.start()
+        for request in (retry, dict(action="cup_retry", target=mid, attempts={"A": 1, "B": 1})):
+            with self.assertRaises(ValueError):
+                m.control(request)
+        m.control(dict(action="cup_retry", target=mid, attempts={"B": 1}, limit=32768))
+        self.wait(m)
+        self.assertCountEqual(sent, [("one", None), ("two", None), ("three", None),
+                                     ("one", 16384), ("two", 32768)])
+        self.assertEqual(m.cups.detail(mid)["phase"], "ready")
+        self.assertEqual(m.match_info(mid)["latest"], 0)
+        self.assertEqual(m.match_info(mid)["config"]["budget"], 0)
+        self.assertEqual(m.strategies(mid)["C"], CODE)
+        self.assertEqual(m.cups.detail(mid)["players"][0]["tokens"], 539)
+        with self.assertRaises(ValueError):
+            m.control(dict(action="cup_retry", target=mid))
+        audit = self.audit(m)
+        self.assertEqual(len(audit), 5)
+        self.assertEqual(sum(r["failed"] for r in audit), 2)
+        self.assertEqual(sum(r["input"] + r["output"] for r in audit), 1095)
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_cup_single_rewrite_does_not_resume_other_failed_models(self):
+        success = False
+
+        def offline(provider, token, request, *_):
+            return {"choices": [{"finish_reason": "stop", "message": {"content": CODE if success else "bad"}}],
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 6}}
+
+        self.wire.side_effect = offline
+        m = self.manager()
+        m.start()
+        mid = m.control(dict(action="cup_new", stages=3, models=self.keys))
+        self.wait(m)
+        success = True
+        with self.assertRaises(ValueError):
+            m.control(dict(action="cup_retry", target=mid, seat="A", limit=16384))
+        with patch.object(connections, "game_options", return_value={"moto": {"openai|two": {"budget": 4096}}}):
+            self.assertEqual(m.cups.detail(mid)["players"][1]["retry_limit"], 4096)
+            m.control(dict(action="cup_retry", target=mid, seat="B"))
+            self.wait(m)
+        self.assertEqual(m.strategies(mid), {"A": None, "B": CODE, "C": None})
+        self.assertEqual(m.cups.detail(mid)["phase"], "failed")
+        self.assertEqual(self.wire.call_count, 3)
+        self.assertEqual(self.wire.call_args.args[2]["max_completion_tokens"], 4096)
+        self.assertEqual(m.match_info(mid)["latest"], 0)
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
     def test_cup_writing_retry_trial_freeze_and_start(self):
         import threading
         entered, release = threading.Event(), threading.Event()
