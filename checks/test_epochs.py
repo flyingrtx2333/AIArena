@@ -78,12 +78,17 @@ class Epochs(TestCase):
         s = world.start(17, config())
         s["turn"] = 60
         n = s["nations"]["B"]
+        s["nations"]["A"]["agent"]["letters"] = {"B": {}, "C": {}}
+        n["agent"]["letters"] = {"A": {}}
         n.update(dead=True, exile=12)
         s["ships"] = [f for f in s["ships"] if f["of"] != "B"]
         star = s["stars"][n["home"]]
         star.update(owner="", enclave="原始文明", culture="B")
         epochs.succession(s)
         self.assertFalse(n["dead"])
+        self.assertNotIn("letters", n["agent"])
+        self.assertEqual(n["governmentSince"], 60)
+        self.assertEqual(s["nations"]["A"]["agent"]["letters"], {"C": {}})
         self.assertEqual(len(world.fleet(s, "B")), 5)
         self.assertEqual(sovereign.cause(s, "B"), "新政权")
         self.assertTrue(sovereign.brief(s, "B", "新政权"))

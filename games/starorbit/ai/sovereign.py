@@ -28,7 +28,7 @@ from games.starorbit.simulation.world import (
     pact,
     pair,
 )
-from games.starorbit.ai import directives, admiralty, fronts
+from games.starorbit.ai import directives, admiralty, envoys, fronts
 from games.starorbit.ai.strategy import route
 
 WEAPONS = ("光束", "动能", "鱼雷")
@@ -360,7 +360,20 @@ def _send(s, c, d, body, events):
             return "" if words.startswith(value, m.end()) else value
 
         words = re.sub(r"(?<![A-Za-z])[A-ZΓΔΘΛΣΩ](?![A-Za-z])", reference, words)
-    return letter(s, c, "信 " + d + " " + words[:70], events)
+    if s["ruleset"] < 33:
+        return letter(s, c, "信 " + d + " " + words[:70], events)
+    a = s["nations"][c]["agent"]
+    words = words[:envoys.MAX_CHARS]
+    prior = a.get("letters", {}).get(d, {}).get("sent")
+    if not words or (prior and words == prior["body"]):
+        return False
+    before = len(events)
+    if not letter(s, c, "信 " + d + " " + words, events):
+        return False
+    if len(events) > before and (day := envoys.pending(a, d)) is not None:
+        events[-1]["replyTo"] = day
+        envoys.read(a, d)
+    return True
 
 
 def repair_brief(prompt, feedback):
@@ -371,12 +384,14 @@ def repair_brief(prompt, feedback):
             for line in prompt.splitlines()
             if not line.startswith(("星图", "国风", "复盘", "可造", "军备", "外交可选"))
         ]
+        letter = short[-1].partition("必填私信")[1:]
         short[-1] = (
             "【对局程序】"
             + feedback
             + '只回JSON {"策":"方针"}，方针限'
             + "/".join(civilization.POLICIES)
             + "。可附救、补、交。"
+            + "".join(letter)
         )
         return "\n".join(short)
     ignored = ("国风", "已观测外舰配装", "立国使命", "人口", "旧疆", "已收复旧疆")
@@ -437,6 +452,7 @@ def apply(s, c, text, cause, events):
         if item in ("甲", "乙"):
             a["fork"] = item
     peers = diplomatic_peers(s, c)
+    discussion = envoys.focus(s, c) if s["ruleset"] >= 33 else None
     a["goal"] = policy + " · " + school
     sent = False
     modern = s["ruleset"] >= 24
@@ -530,6 +546,8 @@ def apply(s, c, text, cause, events):
             else:a["strategy"].pop("target",None)
     if attached and not sent:
         _send(s, c, a["mandate"][1], attached, events)
+    if discussion:
+        envoys.read(a, discussion[0])
     a.setdefault("vision", a["goal"])
     n["plan"] = a["goal"]
     a["diary"] = (
@@ -747,6 +765,10 @@ def execute(s, c, seq):
         if a.get("relieve") is not None:
             dest = target
             if i == target:
+                if s["ruleset"] >= 33 and any(
+                    f.get("tactic") != "防御" for f in ships if f["at"] == i
+                ):
+                    seq.append(f"守 {i} 防御")
                 continue
         if muster:
             if i == target:
@@ -801,6 +823,8 @@ def execute(s, c, seq):
         if muster:
             reserve = fronts.reserve(s, c, i)
         amount = min(count - reserve, fuel // 3)
+        if s["ruleset"] >= 33 and a.get("relieve") is not None and i == home:
+            amount = min(amount, count - 2)
         if j in neutral and not muster:
             amount = min(amount, 3)
         if amount < 1:
@@ -821,6 +845,8 @@ def review(before, s, c):
     a = n["agent"]
     day = s["turn"]
     alerts = []
+    if s["ruleset"] >= 33:
+        envoys.review(s, c)
     for e in s["events"]:
         if not visible(s, c, e):
             continue
@@ -834,6 +860,8 @@ def review(before, s, c):
                 galaxy_age.remember(n, e["c"], 0, "拒绝提案", day)
                 continue
             elif kind == "mail":
+                if s["ruleset"] >= 33:
+                    continue  # Discuss private correspondence at the next scheduled review.
                 # Keep the latest unread note from each sender until this seat actually reviews.
                 sender = e["c"]
                 unread = [

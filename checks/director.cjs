@@ -306,3 +306,23 @@ test('a lane clash is distinct from its endpoints and hidden when out of sight',
   assert.equal(filtered.actions.has(-6), false)
   assert.equal(filtered.second, undefined)
 })
+
+test('private talks keep agreements in order and separate successor governments', async () => {
+  const text = readFileSync(join(__dirname, '../public/games/starorbit/conversations.js')).toString('base64')
+  const { conversations } = await import('data:text/javascript;base64,' + text)
+  const events = [
+    {turn:8, kind:'pact', c:'A', other:'B', relation:'结盟'},
+    {turn:8, kind:'mail', c:'A', to:'B', body:'同意', replyTo:7},
+    {turn:7, kind:'offer', c:'B', to:'A'},
+    {turn:7, kind:'mail', c:'B', to:'A', body:'共同防御'},
+    {turn:6, kind:'council', c:'B', birth:'边疆独立'},
+    {turn:5, kind:'mail', c:'A', to:'B', body:'旧国密信'},
+    {turn:4, kind:'mail', c:'C', to:'D', body:'第三方'},
+  ]
+  const chats = conversations(events)
+  assert.deepEqual(chats.map(t => t.key), ['AB-6', 'AB-0', 'CD-0'])
+  assert.deepEqual(chats[0].messages.map(m => m.kind), ['mail', 'offer', 'mail', 'pact'])
+  assert.equal(chats[0].count, 2)
+  assert.deepEqual(conversations(events, 'B').map(t => t.key), ['AB-6'])
+  assert.deepEqual(conversations(events.slice(3), 'A').map(t => t.last.turn), [7, 5])
+})

@@ -350,6 +350,7 @@ class Archive:
                         "branches",
                         "dead",
                         "first_contacts",
+                        "governmentSince",
                         "civil",
                     ),
                 )
