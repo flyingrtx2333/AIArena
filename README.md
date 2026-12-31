@@ -290,6 +290,15 @@ python3 server.py
 - 对局数据库分别保存在 `runs/matches.sqlite3`（星海，可用 `ORBIT_DB` 修改）、`runs/tetris.db`（方块，可用 `ORBIT_TETRIS_DB` 修改）与 `runs/tank.db`（坦克，可用 `ORBIT_TANK_DB` 修改）。
 - macOS 共享模式下执行 `ORBIT_SHARE=1 python3 server.py`。本机及同账号 Tailscale 设备可登录，其他局域网设备通过 `http://macmini.local:8770/` 只读观战。共享模式仅用于可信网络。
 
+## 站长素材库
+
+在站长个人中心的「内容管理 → 素材库」中搜索、预览、导入和下载素材。原件、预览与 SQLite 索引默认放在仓库下的 `asset-library/`，可用 `ARENA_LIBRARY_DIR` 指定私有存储目录。备份时请保留整个目录。原件不进入 Git 或公开静态目录。
+
+- 本机 8770 已经运行旧版 Arena 时，可在仓库根目录用 `.venv/bin/python -m aiarena.media.library_local` 启动独立入口。在同一浏览器登录 [本机 Arena](http://127.0.0.1:8770/) 后打开 [本机素材库](http://127.0.0.1:18771/api/library/)。它只监听回环地址，每次请求都向 8770 核验站长会话。
+- 点击扫描或运行 `.venv/bin/python -m aiarena.media.library_scan`，收录游戏网页资源、已发布集锦、已校验的中世纪素材包以及 `asset-library/inbox/` 内支持的文件。重复扫描保留旧版本和手动标签。游戏引用依据所属目录和代码中显式的路径，动态引用可在详情中补充。修改库内文件不会自动替换现有游戏里的资源。
+- 网页支持拖放、文件选择及允许浏览器跨域读取的 HTTPS 文件地址，每个文件最多 512 MB。更大的文件请使用收件箱。上传条目从详情添加新版本。游戏目录与收件箱的文件更新后原路径再扫描即可。多文件 glTF、PBR 和动作包可用「整组下载」保留配套目录。
+- 本地工具可运行 `.venv/bin/python -m aiarena.media.library 骑士 --license "CC0 1.0"`，获得符合条件的素材 ID、版本、许可与文件路径。检索仅查本地索引。原始来源与署名见详情，待核实条目使用前需确认授权。
+
 ## 公开观赛与集锦
 
 - 在[历史对局](https://arena.flyingrtx.com/history)按游戏找比赛。想直接看某一手，可以从[实战回放导览](docs/replays.md)进入，或按文中的示例分享指定回合。回放进度只影响当前标签页。

@@ -17,6 +17,7 @@ const pages = {
   cast: ['模型形象', 'M3 8V4h4M17 4h4v4M3 16v4h4M17 20h4v-4M8 18a4 4 0 0 1 8 0M9 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
   slang: [english ? 'Chat vocabulary' : '聊天词库', 'M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3zM7 9h10M7 13h6'],
   usage: ['AI 用量审计', 'M4 20v-9m5 9V4m6 16v-6m5 6V7'],
+  library: [english ? 'Asset library' : '素材库', 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10'],
   films: ['精彩集锦', 'M2 4h20v16H2zM10 9l5 3-5 3z'],
   rooms: ['我的房间', 'M3 10l9-7 9 7v11H3zM9 21v-8h6v8'],
   smtp: ['邮件服务', 'M3 5h18v14H3zM3 6l9 7 9-7'],
@@ -29,7 +30,7 @@ const groups = [
   ['', ['home']],
   [english ? 'Operations' : '运营管理', ['users', 'reports', 'costs', 'usage']],
   [english ? 'AI models' : '模型管理', ['models', 'gameOptions', 'cast', 'slang']],
-  [english ? 'Content' : '内容管理', ['films', 'rooms']],
+  [english ? 'Content' : '内容管理', ['library', 'films', 'rooms']],
   [english ? 'System' : '系统设置', ['smtp', 'owner']],
 ]
 const tr = (zh, en) => english ? en : zh
@@ -378,7 +379,10 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
         <div class="smtp-activity">${loading.rows(4)}</div></div>`
       else panel.innerHTML = loading.rows(5)
     }
-    if (page === 'films') {
+    if (page === 'library') {
+      panel.style.cssText = 'display:flex;flex:1;min-height:0;padding:0'
+      panel.innerHTML = '<iframe title="素材库" style="border:0;width:100%;flex:1" src="/api/library/"></iframe>'
+    } else if (page === 'films') {
       const [{ mountFilms }, data] = await Promise.all([import('./owner-films.js'), api('films/manage')])
       if (panel.isConnected) await mountFilms(panel, api, data, view)
     } else if (page === 'usage') {

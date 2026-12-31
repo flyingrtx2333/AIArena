@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>素材库 · AIArena</title>
+<link rel="stylesheet" href="style.css">
+<script src="assets.js" defer></script></head>
+<body>
+<main>
+<header>
+  <div class="brand"><svg viewBox="0 0 24 24"><path d="M2 7 12 2l10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg>AIArena <span>/</span> 素材库</div>
+  <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="搜索名称、动作、标签、作者" autocomplete="off" aria-label="搜索素材"></label>
+  <button id="scan" title="重新扫描素材目录" aria-label="重新扫描素材目录"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 .2 4M20 4v6h-6"/></svg></button>
+  <button id="import" class="primary"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>导入素材</button>
+</header>
+<nav aria-label="分类"></nav>
+<div class="filters">
+ <select aria-label="来源" id="collection"></select><select aria-label="游戏" id="game"></select>
+ <select aria-label="许可" id="license"></select>
+ <button aria-pressed="false" id="models">3D 预览</button>
+ <button id="reset" hidden>重置</button>
+ <span id="count"></span>
+</div>
+<section class="grid"></section>
+<div id="empty" hidden>没有匹配的素材</div>
+<button id="more" hidden>加载更多</button>
+<footer><button id="root" title="复制素材库路径"></button><a href="./" target="_blank" rel="noopener">独立窗口 ↗</a></footer>
+</main>
+<dialog id="pop"><button id="close" aria-label="关闭">×</button><div id="inner"></div><div id="error" role="alert"></div></dialog>
+<div id="notice" role="status"></div>
+</body></html>

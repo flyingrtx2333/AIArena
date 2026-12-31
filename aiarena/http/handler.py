@@ -8,7 +8,7 @@ from aiarena.media import gallery
 from aiarena.models import connections
 from aiarena.registry import DISABLED, PLAYER_GAMES
 
-from . import auth, games, lobby, media, members, models, rooms, static
+from . import auth, games, library, lobby, media, members, models, rooms, static
 from .response import ResponseHandler
 
 
@@ -25,6 +25,8 @@ class HTTP(ResponseHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
+        if raw_path.startswith("/api/library/"):
+            return library.handle(self, role)
         if raw_path == "/api/rooms/index":
             if self.headers.get("Sec-Fetch-Site") == "cross-site" or (
                 "Origin" in self.headers and not access.same_origin(self)
@@ -88,6 +90,8 @@ class HTTP(ResponseHandler):
         return static.serve(self, role, page, url, name)
 
     def do_POST(self):
+        if self.path.startswith("/api/library/"):
+            return library.handle(self, self.server.access.role(self))
         if self.path == "/api/member/apple-return":
             return members.apple_return(self)
         control = "/" + games.LEGACY.get(self.path[1:], self.path[1:])
