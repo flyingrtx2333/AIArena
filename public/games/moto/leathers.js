@@ -138,6 +138,37 @@ function pattern(c, color, number, linear) {
     c.restore()
   }
   const rng = seeded(378)
+  // Compression creases gather at the waist and the insides of bent
+  // elbows and knees. Pair a dark trough with a raised, glossier lip.
+  for (const [x, y, w, h] of [
+    [155, 351, 234, 96],
+    [610, 347, 269, 111],
+    [11, 760, 220, 85],
+    [264, 624, 199, 68],
+    [537, 873, 195, 105],
+    [770, 787, 238, 94],
+  ]) {
+    for (let j = 0; j < 13; j++) {
+      const a = x + rng() * w * 0.56,
+        b = y + rng() * h
+      const span = (0.18 + rng() * 0.27) * w,
+        slope = (rng() - 0.5) * 0.58
+      c.save()
+      c.translate(a, b)
+      c.rotate(slope)
+      c.scale(span, 3 + rng() * 6)
+      const edge = c.createLinearGradient(0, -1, 0, 1)
+      edge.addColorStop(0, '#00000000')
+      edge.addColorStop(0.38, linear ? '#267600ca' : '#05070b75')
+      edge.addColorStop(0.65, linear ? '#b07a00b0' : '#b4af9d24')
+      edge.addColorStop(1, '#00000000')
+      c.beginPath()
+      c.ellipse(0.5, 0, 0.5, 1, 0, 0, Math.PI * 2)
+      c.fillStyle = edge
+      c.fill()
+      c.restore()
+    }
+  }
   const data = c.getImageData(0, 0, 1024, 1024)
   for (let i = 0; i < 1024 * 1024; i++) {
     const x = i % 1024,
@@ -147,10 +178,10 @@ function pattern(c, color, number, linear) {
     const grain = rng() - 0.5
     const a = data.data
     if (linear) {
-      a[j] += grain * 31 - (hole ? 34 : 0)
+      a[j] += grain * 38 - (hole ? 34 : 0)
       a[j + 1] += grain * 20
     } else {
-      const value = 1 + grain * 0.18 - (hole ? 0.31 : 0)
+      const value = 1 + grain * 0.29 - (hole ? 0.31 : 0)
       for (let k = 0; k < 3; k++) a[j + k] = a[j + k] * value
     }
   }
@@ -170,6 +201,6 @@ export function leathers(color, number) {
     roughness: 1,
     roughnessMap: surface,
     bumpMap: surface,
-    bumpScale: 0.0024,
+    bumpScale: 0.0038,
   })
 }

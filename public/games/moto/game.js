@@ -50,7 +50,7 @@ function render() {
   const riders = stage.draw(t, app.follow, camera)
   display(riders, t)
   const r = riders[app.follow]
-  updateAudio(r[2], r[5], playing, t)
+  updateAudio(r[2], r[5], playing, t, r.sound)
 }
 
 function pause() {
@@ -95,7 +95,7 @@ async function load(turn, auto = true) {
     $('position').hidden = $('timing').hidden = $('meters').hidden = $('map-wrap').hidden = false
     $('score').disabled = false
     app.frame = state
-    const path = stage.load(state)
+    const path = stage.load(state, events)
     app.duration = (state.samples.length - 1) * state.dt
     $('seek').max = app.duration
     $('loading').hidden = true
