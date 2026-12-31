@@ -1,7 +1,7 @@
 """Road-coordinate collision solver. Distances in metres, velocities in m/s.
 
 Decisions stay at 5 Hz. Solve moving contacts in time order between decisions,
-then integrate the two bodies of a wreck at 120 Hz. Only the replay samples
+then integrate the rider and chassis of a wreck at 120 Hz. Only the replay samples
 and recovery schedule leave the engine, never browser-dependent physics state.
 """
 
@@ -102,7 +102,7 @@ class Body:
         return not ground
 
 
-def tumble(track, m, cause, side, strength, contact):
+def launch(m, cause, side, strength):
     """Launch a motorcycle and rider with distinct momentum, restitution and drag."""
     b = m.bike
     frontal = cause == "traffic" and strength >= 33
@@ -120,8 +120,19 @@ def tumble(track, m, cause, side, strength, contact):
         launch = .85 + 2.5 * energy
         forward = speed * .82
         across = side * (2.55 + 2.36 * energy)
+    return dict(frontal=frontal, energy=energy, speed=speed, drift=drift, lift=lift,
+                launch=launch, forward=forward, across=across)
+
+
+def tumble(track, m, cause, side, strength, contact):
+    """Keep the original two-point solver for races created before articulated wrecks."""
+    b = m.bike
+    motion = launch(m, cause, side, strength)
+    energy = motion["energy"]
+    speed, drift, lift = motion["speed"], motion["drift"], motion["lift"]
+    forward, across, up = motion["forward"], motion["across"], motion["launch"]
     machine = Body(b.s, b.x, 0., speed, drift, lift, .86, .27)
-    rider = Body(b.s - .19, b.x, .71, forward, across, launch, .72, .19)
+    rider = Body(b.s - .19, b.x, .71, forward, across, up, .72, .19)
     yaw, spin = 0., side * (.52 + energy * .78)
     roll, rate = 0., 2.1 + 3.4 * energy
     frames = []
@@ -182,9 +193,13 @@ def recover(b, now):
 
 
 def touch(a, b, left):
+    return sweep(b.bike.s - a.bike.s, b.bike.x - a.bike.x, b.vs - a.vs, b.vx - a.vx, left, 1.93, .86)
+
+
+def sweep(ds, dx, vs, vx, left, length, width):
     """Sweep an elliptical footprint. Return the impact time and separation normal."""
-    ds, dx = (b.bike.s - a.bike.s) / 1.93, (b.bike.x - a.bike.x) / .86
-    vs, vx = (b.vs - a.vs) / 1.93, (b.vx - a.vx) / .86
+    ds, dx = ds / length, dx / width
+    vs, vx = vs / length, vx / width
     gap, approach, speed2 = ds * ds + dx * dx - 1, ds * vs + dx * vx, vs * vs + vx * vx
     if gap > 0:
         disc = approach * approach - speed2 * gap
@@ -195,22 +210,53 @@ def touch(a, b, left):
             return
     else:
         t = 0.
-    ns, nx = (ds + vs * t) / 1.93, (dx + vx * t) / .86
+    ns, nx = (ds + vs * t) / length, (dx + vx * t) / width
     length = math.hypot(ns, nx)
     return (t, ns / length, nx / length) if length else (t, 0., 1.)
 
 
-def resolve(track, tick, moving, event):
+def wreck_contact(m, c, t, left):
+    """Sweep each recorded segment. A bike on its side blocks a wider strip."""
+    age = max(0., t - c["contact"])
+    limit = min(left, c["lift"] - age)
+    dt = 0.
+    rows = c["frames"]
+    while dt < limit - EPS:
+        frame = (age + dt) * FPS
+        i = min(int(frame + EPS), len(rows) - 1)
+        a, b = rows[i], rows[min(i + 1, len(rows) - 1)]
+        u = min(1., frame - i)
+        span = min(limit - dt, (1 - u) / FPS) if i < len(rows) - 1 else limit - dt
+        if min(a[2], b[2]) < 1.14:
+            s, x = (a[j] + (b[j] - a[j]) * u for j in (0, 1))
+            vs, vx = (b[0] - a[0]) * FPS, (b[1] - a[1]) * FPS
+            ds, dx = s - m.bike.s - m.vs * dt, x - m.bike.x - m.vx * dt
+            cross = abs(math.sin(a[3]))
+            hit = sweep(ds, dx, vs - m.vs, vx - m.vx, span, 1.99 - .51 * cross,
+                        .79 + .52 * cross + .17 * abs(math.sin(a[4])))
+            if hit:
+                delay, ns, nx = hit
+                closing = (m.vs - vs) * ns + (m.vx - vx) * nx
+                if closing > 1.2:
+                    return dt + delay, ns, nx, closing
+        dt += span
+
+
+def resolve(track, tick, moving, event, solver=None, wrecks=None):
     """Advance up to the next contact, apply its impulses, re-sweep the remaining time."""
     start, now = tick * DT, round((tick + 1) * DT, 1)
     elapsed = 0.
     touched = set()
 
-    def fall(m, cause, side, strength):
+    def fall(m, cause, side, strength, car=None):
         b = m.bike
-        b.crash = tumble(track, m, cause, side, strength, start + elapsed)
+        if solver:
+            crash = solver.launch(track, m, cause, side, strength, start + elapsed, car, wrecks.values())
+            wrecks[b.seat] = b
+        else:
+            crash = tumble(track, m, cause, side, strength, start + elapsed)
         b.flags, b.hp, b.recoil = FALL | HIT, 0, 0.
-        event("fall", b.seat, **b.crash)
+        b.crash = event("fall", b.seat, **crash)
         del moving[b.seat]
         recover(b, now)
 
@@ -231,6 +277,13 @@ def resolve(track, tick, moving, event):
                 time = max(0, (side * EDGE - b.x) / m.vx)
                 if time <= left and (k, side) not in touched:
                     choices.append((time, "edge", k, side))
+            if solver:
+                for other, down in wrecks.items():
+                    if (k, other) in touched or (other, k) in touched or not down.crash:
+                        continue
+                    hit = wreck_contact(m, down.crash, start + elapsed, left)
+                    if hit:
+                        choices.append((hit[0], "pileup", k, other, *hit[1:]))
             for i, car in enumerate(track.get("traffic", ())):
                 position, velocity = traffic_at(car, start + elapsed)
                 gap = position - b.s - 3.15
@@ -280,6 +333,23 @@ def resolve(track, tick, moving, event):
             m.vx *= -.44 if hard else -.12
             b.recoil = m.vx * .6
             b.v = m.vs = max(0, b.v - normal * (.82 if hard else .46))
+        elif kind == "pileup":
+            other, ns, nx, closing = args
+            touched.add((k, other))
+            side = -1 if nx > 0 else 1
+            down = wrecks[other]
+            event(kind, k, **point, other=other, side=side, strength=round(closing, 3))
+            # Loaded bike versus a loose 205 kg chassis, restitution .16.
+            impulse = min(3800., 1.16 * closing / (1 / 285 + 1 / 205))
+            solver.hit(down, when, impulse, ns, nx)
+            recover(down, now)
+            b.v = m.vs = clamp(m.vs - impulse * ns / 285, 0, 78)
+            m.vx -= impulse * nx / 285
+            b.recoil = m.vx * .42
+            b.flags |= HIT
+            b.hp -= round(closing * 1.32)
+            if closing >= 12 or b.hp <= 0:
+                fall(m, kind, side, closing)
         elif kind == "traffic":
             index = args[0]
             touched.add((k, "car", index))
@@ -299,7 +369,7 @@ def resolve(track, tick, moving, event):
             if b.hp <= 0 or force >= 33:
                 direct = clamp((1.13 - abs(offset)) / .92, 0, 1)
                 m.vs = min(-2.5, velocity + delta - 1.8) * direct - 3 * (1 - direct)
-                fall(m, kind, side, force)
+                fall(m, kind, side, force, car)
                 continue
             b.v = m.vs = max(0, b.v - force * .52)
             b.recoil = side * min(3.4, force * .13)

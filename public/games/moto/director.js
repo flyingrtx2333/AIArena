@@ -26,6 +26,11 @@ export function direct(frame, events) {
   const last = new Map()
   for (const { kind, seat: a, other: b, t, cause, contact, end } of events) {
     if (kind === 'fall' && cause) {
+      if (cause === 'pileup') {
+        const hit = events.find((e) => e.kind === 'pileup' && e.contact === contact && e.seat === a)
+        moment('pileup', contact, a, hit?.other, 10.5, true, end + 0.64)
+        continue
+      }
       const title = { traffic: 'eject', rail: 'rail', bump: 'crash', kick: 'knockdown' }[cause] || 'fall'
       moment(title, contact, a, undefined, cause === 'traffic' ? 11 : 10, true, end + 0.64)
     } else if (kind === 'fall') {

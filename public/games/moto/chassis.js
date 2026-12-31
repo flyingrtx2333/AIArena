@@ -1,5 +1,6 @@
 import * as T from '/three.module.min.js'
 import { paint, seeded } from './textures.js'
+import { damageUpdates, dentBike, forkBend, fragment } from './damage.js'
 
 const { PI, sin, cos } = Math
 const axis = new T.Vector3(0, 1, 0)
@@ -340,9 +341,6 @@ function fairing() {
     f.box('bronze', [d * 0.078, 0.41, -0.61], [0.079, 0.145, 0.073], [0.46, 0, 0])
     f.bar('housing', [d * 0.078, 0.99, -0.46], [d * 0.385, 1.008, -0.36], 0.025)
     f.bar('steel', [d * 0.382, 1.008, -0.36], [d * 0.4, 1.008, -0.36], 0.024)
-    f.bar('rim', [d * 0.2, 0.973, -0.68], [d * 0.38, 1.093, -0.74], 0.017)
-    f.oval('housing', [d * 0.381, 1.091, -0.74], [0.089, 0.046, 0.054])
-    f.oval('shield', [d * 0.381, 1.091, -0.709], [0.072, 0.037, 0.031])
     f.bar('rim', [d * 0.12, 0.49, -0.05], [d * 0.17, 0.82, 0.519], 0.043)
     f.bar('steel', [d * 0.211, 0.53, 0.05], [d * 0.276, 0.43, 0.27], 0.023)
     f.bar('steel', [d * 0.21, 0.395, 0.13], [d * 0.339, 0.395, 0.13], 0.025)
@@ -384,6 +382,14 @@ function fairing() {
   return f.finish()
 }
 
+function mirror(d) {
+  const f = sculpt()
+  f.bar('rim', [d * 0.2, 0.973, -0.68], [d * 0.38, 1.093, -0.74], 0.017)
+  f.oval('housing', [d * 0.381, 1.091, -0.74], [0.089, 0.046, 0.054])
+  f.oval('shield', [d * 0.381, 1.091, -0.709], [0.072, 0.037, 0.031])
+  return f.finish().translate(-d * 0.38, -1.09, 0.74)
+}
+
 function attach(parent, geometry, material) {
   const mesh = new T.Mesh(geometry, material)
   mesh.castShadow = mesh.receiveShadow = true
@@ -392,9 +398,10 @@ function attach(parent, geometry, material) {
 }
 
 let parts
-export function chassis(lean, color, number) {
+export function chassis(lean, color, number, scene) {
   parts ??= {
     frame: fairing(),
+    mirrors: [mirror(-1), mirror(1)],
     rims: [wheel(true), wheel(false)],
     tires: [tire(true), tire(false)],
     rubber: rubber(),
@@ -409,7 +416,13 @@ export function chassis(lean, color, number) {
     emissive: 0xffffff,
     emissiveMap: lights,
   })
-  attach(lean, parts.frame, material)
+  const frame = attach(lean, parts.frame, material)
+  const mirrors = parts.mirrors.map((geometry, i) => {
+    const d = i ? 1 : -1
+    const mesh = attach(lean, geometry, material)
+    const home = new T.Vector3(d * 0.38, 1.09, -0.74)
+    return { d, mesh, home }
+  })
   const plate = paint(256, 144, (c, w, h) => {
     c.fillStyle = '#0e1015'
     c.fillRect(0, 0, w, h)
@@ -430,10 +443,55 @@ export function chassis(lean, color, number) {
   )
   sign.position.set(0, 0.787, 0.878)
   sign.rotation.x = -0.34
-  return parts.rims.map((rim, i) => {
+  const wheels = parts.rims.map((rim, i) => {
     const w = attach(lean, rim, material)
     w.position.set(0, 0.328, i ? -0.74 : 0.72)
     attach(w, parts.tires[i], parts.rubber)
     return w
   })
+  let damaged
+  const update = damageUpdates((hits) => {
+    // The showroom mesh remains shared until the first hit on this bike.
+    if (hits.length) {
+      damaged ??= parts.frame.clone()
+      const { position, uv } = damaged.attributes
+      position.copyArray(parts.frame.attributes.position.array)
+      uv.copyArray(parts.frame.attributes.uv.array)
+      dentBike(position, uv, hits, keys)
+      damaged.computeVertexNormals()
+    }
+    frame.geometry = hits.length ? damaged : parts.frame
+    const { skew, bend } = forkBend(hits)
+    const front = wheels[1]
+    front.position.set(skew, 0.328, -0.74 + bend)
+    front.rotation.order = 'YXZ'
+    front.rotation.y = -skew * 1.42
+    front.rotation.z = -skew * 0.77
+    for (const m of mirrors)
+      m.hit = hits.find((h) => h.power > 0.55 && (h.side === m.d || (h.nose && h.power > 0.87)))
+  })
+  function damage(hits, t, path) {
+    update(hits, t)
+    for (const { mesh, d, hit, home } of mirrors) {
+      if (!hit) {
+        if (mesh.parent !== lean) lean.add(mesh)
+        mesh.position.copy(home)
+        mesh.rotation.set(0, 0, 0)
+        continue
+      }
+      if (mesh.parent !== scene) scene.add(mesh)
+      const piece = fragment({ ...hit, side: d }, t)
+      const p = path(piece.s, piece.x, piece.h)
+      mesh.position.copy(p.pos)
+      mesh.rotation.set(
+        p.slope + piece.spin * 8.7 * (1 - piece.rest),
+        piece.spin * d * 4.3,
+        d * piece.spin * 6.7 * (1 - piece.rest),
+      )
+    }
+  }
+  function reset() {
+    for (const { mesh } of mirrors) if (mesh.parent !== lean) lean.add(mesh)
+  }
+  return { wheels, damage, reset }
 }

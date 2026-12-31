@@ -1,4 +1,5 @@
 import * as T from '/three.module.min.js'
+import { damageUpdates, dentCar, fragment } from './damage.js'
 import { halo } from './textures.js'
 
 const paint = ['#efeae0', '#2c4758', '#992e1c', '#b7c3c7', '#d8e5e7', '#303238', '#b78e5c', '#156484']
@@ -78,6 +79,72 @@ function shell(rings) {
   return g
 }
 
+function bumper() {
+  const bar = new T.Mesh(
+    new T.BoxGeometry(1.61, 0.077, 0.071, 12, 1, 1),
+    new T.MeshStandardMaterial({ color: 0x14181b, roughness: 0.42, metalness: 0.46 }),
+  )
+  bar.castShadow = true
+  return bar
+}
+
+// Fracture lines lie on the sloping windscreen, between the A pillars.
+function windshield(root, belt, roof, base, front) {
+  const cracks = new T.LineSegments(
+    new T.BufferGeometry(),
+    new T.LineBasicMaterial({ color: 0xd3efff, transparent: true, opacity: 0.78, depthWrite: false }),
+  )
+  cracks.visible = false
+  root.add(cracks)
+  return (hits) => {
+    const vertices = []
+    const point = (x, u) => [
+      T.MathUtils.clamp(x, -0.63, 0.63),
+      belt + 0.021 + (roof - 0.067 - belt) * u,
+      base + 0.015 + (front - base) * u,
+    ]
+    for (const hit of hits) {
+      if (hit.power < 0.54) continue
+      const x = hit.offset * 0.57
+      const ray = (a, r) =>
+        point(x + cos(a) * r, T.MathUtils.clamp(0.33 + (sin(a) * r) / (roof - belt), 0.05, 0.9))
+      for (let k = 0; k < 15; k++) {
+        const a = (k * 2 * PI) / 15 + 0.11 * sin(k * 131)
+        const radius = (0.21 + 0.086 * cos(k * 38)) * hit.power
+        vertices.push(
+          ...ray(a, 0),
+          ...ray(a, radius * 0.45),
+          ...ray(a, radius * 0.45),
+          ...ray(a + 0.11, radius),
+          ...ray(a, radius * 0.43),
+          ...ray(a + 0.34, radius * 0.69),
+          ...ray(a, radius * 0.26),
+          ...ray(a + 0.4, radius * 0.28),
+        )
+      }
+    }
+    cracks.visible = vertices.length > 0
+    if (!cracks.visible) return
+    cracks.geometry.dispose()
+    cracks.geometry = new T.BufferGeometry()
+    cracks.geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  }
+}
+
+function panel(mesh, lamp = false) {
+  const { position, color, normal } = mesh.geometry.attributes
+  const initial = [position, color, normal].map((a) => a.array.slice())
+  return (hits) => {
+    for (const [i, attr] of [position, color, normal].entries()) {
+      attr.copyArray(initial[i])
+      attr.needsUpdate = true
+    }
+    if (!hits.length) return
+    dentCar(position, color, hits, lamp)
+    mesh.geometry.computeVertexNormals()
+  }
+}
+
 function vehicle(model) {
   const suv = model === 1,
     pickup = model === 2
@@ -105,7 +172,10 @@ function vehicle(model) {
       [-0.67, 0.923, 0.18, belt, 0.94],
       [0.87, 0.925, 0.18, belt - 0.022, 0.92],
       [1.53, 0.944, 0.178, belt - 0.031, 0.91],
+      [1.78, 0.932, 0.182, belt - 0.046, 0.9],
+      [1.93, 0.926, 0.187, belt - 0.068, 0.89],
       [2.06, 0.916, 0.19, belt - 0.09, 0.88],
+      [2.19, 0.884, 0.198, belt - 0.118, 0.89],
       [2.28, 0.77, 0.216, belt - 0.134, 0.91],
       [2.31, 0.02, 0.25, belt - 0.16, 0.89],
     ]),
@@ -214,7 +284,8 @@ function vehicle(model) {
   trim.block(0, belt - 0.325, 2.297, 0.872, 0.302, 0.046, black)
   for (let i = 0; i < 6; i++)
     trim.block(0, belt - 0.2 - i * 0.05, 2.327, 0.856, 0.013, 0.017, i === 0 ? bright : 0x556069)
-  trim.block(0, 0.243, 2.282, 1.61, 0.077, 0.071, black)
+  const bar = bumper()
+  bar.position.set(0, 0.243, 2.282)
   for (const d of [-1, 1]) {
     trim.block(0, 0.426, d * 2.348, 0.433, 0.116, 0.02, 0xeee5cb)
     for (let j = 0; j < 7; j++) trim.block(0.045 * (j - 3), 0.426, d * 2.362, 0.023, 0.053, 0.006, 0x383536)
@@ -227,7 +298,8 @@ function vehicle(model) {
       'totalEmissiveRadiance += diffuseColor.rgb * (diffuseColor.b > .25 ? 4.3 : 1.25);',
     )
   }
-  root.add(shellMesh, glass, trim.mesh({ roughness: 0.47, metalness: 0.37 }), lightMesh)
+  const grille = trim.mesh({ roughness: 0.47, metalness: 0.37 })
+  root.add(shellMesh, glass, grille, lightMesh, bar)
   const axle = wheels.mesh({ roughness: 0.56, metalness: 0.31 })
   const axles = [axle, axle.clone()]
   axles.forEach((a, i) => {
@@ -255,15 +327,30 @@ function vehicle(model) {
     depthWrite: false,
     color: 0xe1edff,
   })
+  const beams = []
   for (const d of [-1, 1]) {
     const g = new T.Sprite(glow)
+    beams.push(g)
     g.position.set(d * 0.63, belt - 0.23, 2.37)
     g.scale.set(0.87, 0.38, 1)
     root.add(g)
   }
+  const panels = [
+    panel(shellMesh),
+    panel(grille),
+    panel(lightMesh, true),
+    windshield(root, belt, roof, base, front),
+  ]
+  const updateDamage = damageUpdates((hits) => {
+    for (const update of panels) update(hits)
+    bar.visible = !hits.some((h) => h.power > 0.57)
+    for (const beam of beams)
+      beam.visible = !hits.some((h) => h.power > 0.37 && Math.abs(beam.position.x * 0.8 - h.offset) < 0.64)
+  })
   return {
     root,
-    update(car, p, t, facing, s) {
+    update(car, p, t, facing, s, hits) {
+      updateDamage(hits, t)
       root.position.copy(p.pos)
       root.rotation.set(p.slope, -p.yaw, 0, 'YXZ')
       if (car.angle) root.rotateY(car.angle)
@@ -281,9 +368,28 @@ function vehicle(model) {
 
 export function traffic(scene, light) {
   const pool = [[], [], []]
-  return (vehicles, length, path, t, follow, mode, eye) => {
+  const loose = []
+  return (vehicles, length, path, t, follow, mode, eye, damage) => {
+    let count = 0
+    for (const hits of damage) {
+      const hit = hits.find((h) => h.power > 0.57)
+      if (!hit || t < hit.t || Math.abs(hit.s - follow[0]) > 100) continue
+      if (!loose[count]) {
+        const mesh = bumper()
+        loose.push(mesh)
+        scene.add(mesh)
+        light.prepare(mesh)
+      }
+      const mesh = loose[count++]
+      mesh.visible = true
+      const piece = fragment(hit, t, true)
+      const p = path(piece.s, piece.x, piece.h)
+      mesh.position.copy(p.pos)
+      mesh.rotation.set(p.slope + piece.spin * 8, hit.side * piece.spin * 2.9, 0, 'YXZ')
+    }
+    for (let i = count; i < loose.length; i++) loose[i].visible = false
     const used = [0, 0, 0]
-    for (const car of vehicles) {
+    for (const [id, car] of vehicles.entries()) {
       const s = carDistance(car, t)
       const ahead = s - follow[0]
       if (s < -72 || s > length + 235 || ahead < (mode === 2 ? -245 : -35) || ahead > 260) continue
@@ -301,7 +407,7 @@ export function traffic(scene, light) {
       v.root.visible =
         eye.distanceToSquared(p.pos) > 7 &&
         !(mode === 0 && ahead < 0 && ahead > -7 && Math.abs(follow[1] - car.x) < 1.27)
-      if (v.root.visible) v.update(car, p, t, facing, s)
+      if (v.root.visible) v.update(car, p, t, facing, s, damage[id])
     }
     pool.forEach((type, m) => {
       for (let i = used[m]; i < type.length; i++) type[i].root.visible = false

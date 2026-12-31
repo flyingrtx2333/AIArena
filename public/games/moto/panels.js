@@ -151,6 +151,14 @@ export function bindModals(app) {
           'g.rails lists rail segments within 320 m by start, end and side (−1 left, 1 right). The bike reaches the rail or shoulder at ±6.86 m. Oncoming cars regain speed within 2 s of a hit.',
         ),
       ])
+    if (!app?.match || app.match.config.ragdoll)
+      rows.push([
+        tr('连环碰撞', 'Pile-ups'),
+        tr(
+          '倒地摩托在扶起前仍会绊倒后车。g.wrecks 给出附近倒地摩托的席位 seat、位置 s、x 和距离扶车的秒数 remaining。',
+          'A downed bike can cause another crash until pickup. g.wrecks lists the seat, s, x and seconds remaining until pickup for nearby bikes.',
+        ),
+      ])
     if (duels)
       rows.push([
         tr('交手记忆', 'Race memory'),
@@ -181,6 +189,7 @@ function recap({ clips, rivals }, label) {
       counter: '还击',
       fall: '倒地',
       eject: '迎面撞飞',
+      pileup: '连环摔车',
       rail: '撞栏摔车',
       crash: '碰撞甩脱',
       knockdown: '侧踢摔车',
@@ -195,6 +204,7 @@ function recap({ clips, rivals }, label) {
       counter: 'Counter',
       fall: 'Crash',
       eject: 'Head-on impact',
+      pileup: 'Pile-up',
       rail: 'Rail crash',
       crash: 'Collision',
       knockdown: 'Knockdown',

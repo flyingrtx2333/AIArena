@@ -46,7 +46,7 @@ export function motorcycle(scene, index) {
   root.add(lean, pilot)
   scene.add(root)
   const number = String(index + 1).padStart(2, '0')
-  const wheels = chassis(lean, paints[index], number)
+  const { wheels, damage, reset } = chassis(lean, paints[index], number, scene)
   const rider = racer(pilot, paints[index], number)
   const soft = halo()
 
@@ -66,6 +66,7 @@ export function motorcycle(scene, index) {
   const foot = contact(1.05, 1.75, 0, 0.67)
   const inverse = new T.Matrix4()
   const road = new T.Quaternion()
+  const attitude = new T.Quaternion()
   const street = new T.Euler(0, 0, 0, 'YXZ')
   function glow(color, x, y, z, w, h) {
     const sprite = new T.Sprite(
@@ -84,13 +85,15 @@ export function motorcycle(scene, index) {
   }
   const brake = glow('#ff2713', 0, 0.94, 0.98, 0.59, 0.28)
   const jets = afterburners(lean)
-  function pose(sample, frame, t, steer, motion, path) {
+  function pose(sample, frame, t, steer, motion, path, damageList) {
+    damage(damageList, t, path)
     const [distance, , speed, , , flags] = sample
     const { accel, spill, roll, yaw, jolt, pitch, wreck: w } = motion
     root.position.copy(frame.pos)
     root.rotation.set(Math.atan(frame.slope), -frame.yaw + (w ? w.yaw : -steer * 0.05 + yaw), 0, 'YXZ')
     const bank = T.MathUtils.clamp(-frame.turn * speed * 1.12 - steer * 0.15, -0.66, 0.66)
     const angle = T.MathUtils.clamp(bank + roll, -0.85, 0.85)
+    lean.rotation.y = 0
     lean.rotation.z = T.MathUtils.lerp(angle, -1.22 * Math.sign(spill), Math.abs(spill))
     // Pivot around the tyre patch, keeping the tyres planted during compression.
     lean.position.y = 0.069 * (1 - Math.cos(lean.rotation.z)) + Math.abs(spill) * 0.13
@@ -113,6 +116,16 @@ export function motorcycle(scene, index) {
         0.28 * flat - 0.282 * upright,
       )
       lean.position.y = w.h + support + 0.84 * Math.abs(Math.sin(w.pitch))
+      if (w.rig && w.pull < 1) {
+        const { row } = w.rig
+        // Apply the recorded orientation in the local tangent plane.
+        road.setFromEuler(street.set(Math.atan(frame.slope), -frame.yaw, 0))
+        attitude.copy(root.quaternion).invert().multiply(road)
+        road.fromArray(row, 9).normalize()
+        attitude.multiply(road)
+        lean.quaternion.slerp(attitude, 1 - w.pull)
+        lean.position.y = T.MathUtils.lerp(row[8], lean.position.y, w.pull)
+      }
       root.updateMatrix()
       lean.updateMatrix()
       const surface = path(w.rs, w.rx)
@@ -141,5 +154,5 @@ export function motorcycle(scene, index) {
       jet.scale.y = 0.29 + 0.065 * Math.sin(t * 56 + i * 2 + index) + 0.058 * Math.sin(t * 105 + i)
     }
   }
-  return { root, pose, setLogo: rider.setLogo }
+  return { root, pose, reset, setLogo: rider.setLogo }
 }

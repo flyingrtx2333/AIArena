@@ -161,7 +161,14 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   const replay = await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')
   const { state, events } = await replay.json()
   const crash = events.find((e) => e.cause === 'traffic')
-  assert.ok(crash && state.collisions)
+  assert.ok(crash && state.collisions && state.ragdoll)
+  const chain = events.find((e) => e.cause === 'pileup')
+  assert.ok(chain && chain.rest && chain.frames[0].length === 56)
+  await seek(p, chain.contact + 0.15)
+  await checkTrack(p)
+  await snap(p, 'pileup')
+  await seek(p, chain.contact + chain.rise + 0.35)
+  await snap(p, 'pileup-recovery')
   const rider = p.locator('.rank').nth(state.seats.indexOf(crash.seat))
   for (const [time, status, file] of [
     [crash.contact + 0.11, '腾空', 'impact'],
@@ -188,8 +195,19 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   await p.click('#score')
   assert.equal(await p.locator('[data-clip]').count(), 3)
   await p.click('.duels summary')
-  assert.match(await p.innerText('.duels tbody'), /1 ∶ 2/)
+  const pairs = await p
+    .locator('.duels tbody tr')
+    .evaluateAll((rows) =>
+      rows.map(({ cells }) => [cells[0].innerText.split(' / ').map((label) => label[0]), cells[1].innerText]),
+    )
+  assert.ok(pairs.length)
+  for (const [[a, b], hits] of pairs) {
+    const n = (from, to) =>
+      events.filter((e) => e.kind === 'kick' && e.seat === from && e.other === to).length
+    assert.equal(hits, n(a, b) + ' ∶ ' + n(b, a))
+  }
   assert.match(await p.innerText('.moments'), /迎面撞飞/)
+  assert.match(await p.innerText('.moments'), /连环摔车/)
   await snap(p, 'highlights')
   await p.setViewportSize({ width: 320, height: 660 })
   assert.ok(

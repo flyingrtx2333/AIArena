@@ -42,6 +42,10 @@ export function combat({ samples, dt, seats, course }, events, path) {
       const point = path(event.s + 0.82, event.x, 0.59).pos
       const power = event.strength ? clamp(event.strength / 45, 0.45, 1.8) : 1.48
       hits.push({ kind, t: event.contact, point, from: to, to, side: event.side, power })
+    } else if (kind === 'pileup') {
+      const point = path(event.s + 0.72, event.x, 0.34).pos
+      const power = clamp(event.strength / 22, 0.38, 1.65)
+      hits.push({ kind, t: event.contact, point, from: seats.indexOf(other), to, side: event.side, power })
     } else if (kind === 'bump') {
       const j = seats.indexOf(other)
       const point = path(event.s, event.x + 0.34 * event.side, 0.59).pos

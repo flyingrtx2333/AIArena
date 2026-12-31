@@ -38,10 +38,13 @@ FALL = """摩托会互相碰撞并传递冲量。重撞、同时被两人同向�
 
 def rules(view):
     physics = "rails" in view
+    fall = FALL if physics else "耐久归零倒地1.6秒后恢复。"
+    if "wrecks" in view:
+        fall += "倒地摩托在扶起前仍可撞击并引发连环摔车。g.wrecks为附近倒地摩托{seat,s,x,remaining}，remaining为距离扶车的秒数。"
     return (TASK.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
             .replace("{traffic}", TRAFFIC if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
             .replace("{minimum}", "0" if physics else "10")
-            .replace("{fall}", FALL if physics else "耐久归零倒地1.6秒后恢复。"))
+            .replace("{fall}", fall))
 
 
 @lru_cache(maxsize=8)

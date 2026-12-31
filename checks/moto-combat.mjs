@@ -4,6 +4,15 @@ import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
 import { combat } from '../public/games/moto/combat.js'
 import { direct } from '../public/games/moto/director.js'
+import {
+  damageLog,
+  damageUpdates,
+  dentBike,
+  dentCar,
+  forkBend,
+  fragment,
+} from '../public/games/moto/damage.js'
+import { trajectory, wreck } from '../public/games/moto/wreck.js'
 
 const path = (s, x, y) => ({ pos: { s, x, y } })
 const exhibition = new URL('../games/moto/exhibition.json.gz', import.meta.url)
@@ -159,4 +168,105 @@ test('oncoming impact respects sub-tick contact and rewinds cleanly', () => {
   assert.ok(replay(0.125).poses[0].pitch > 0.5)
   assert.equal(replay(0.074).impacts.length, 0)
   assert.deepEqual(replay(0.075).impacts[0], hit)
+})
+
+test('pile-up clip, articulated joints, pose-dependent recovery and shortest-arc rotations', () => {
+  const pileup = events.find((e) => e.kind === 'pileup')
+  const clip = direct(frame, events).clips.find((c) => c.kind === 'pileup')
+  assert.deepEqual([clip.a, clip.b, clip.t], [pileup.seat, pileup.other, pileup.contact])
+  const falls = events.filter((e) => e.kind === 'fall')
+  assert.ok(falls.some((c) => c.rest === 'back') && falls.some((c) => c.rest === 'front'))
+  for (const c of falls) {
+    const at = (age) => wreck(c, c.contact + age)
+    const first = at(0.12)
+    assert.equal(first.rig.blend, 0)
+    assert.equal(first.rig.row.length, 56)
+    assert.notDeepEqual(first.rig.row.slice(24), at(0.34).rig.row.slice(24))
+    const rising = at(c.rise + 0.27)
+    assert.ok(rising.rig.blend > 0 && rising.rig.blend < 1)
+    assert.equal(at(c.run).rig.blend, 1)
+    assert.deepEqual(at(0.12), first)
+    for (let k = 0; k < c.frames.length - 1; k++) {
+      const row = trajectory(c, (k + 0.5) / c.fps)
+      for (const i of [9, 16, 20, 36, 52]) assert.ok(Math.hypot(...row.slice(i, i + 4)) > 7000)
+    }
+  }
+})
+
+test('deformation persists on the struck vehicle and resets during reverse seeks and pool reuse', () => {
+  const log = damageLog(frame, events)
+  const impact = events.find((e) => e.kind === 'traffic' && e.strength > 33)
+  const list = log.cars[impact.car]
+  let applied = []
+  const update = damageUpdates((hits) => (applied = hits))
+  update(list, impact.contact - 0.01)
+  assert.deepEqual(applied, [])
+  update(list, impact.contact)
+  const damaged = applied
+  assert.ok(damaged.length)
+  update(list, 75)
+  assert.equal(applied, damaged)
+  update([], 75)
+  assert.deepEqual(applied, [])
+  update(list, impact.contact)
+  assert.deepEqual(applied, damaged)
+  update(list, impact.contact - 0.01)
+  assert.deepEqual(applied, [])
+  const hit = damaged.at(-1)
+  const debris = fragment(hit, hit.t + 0.09, true)
+  assert.ok(debris.h > 0.24)
+  assert.ok(fragment(hit, hit.t + 5, true).h < 0.1)
+  assert.deepEqual(fragment(hit, hit.t + 0.09, true), debris)
+  assert.ok(forkBend(log.bikes[impact.seat]).bend > 0.07)
+  assert.ok(damageLog({ ...frame, ragdoll: false }, events).bikes[impact.seat].length === 0)
+  // Exercise the actual vertex routines without needing a browser or WebGL.
+  const attribute = (...rows) => ({
+    count: rows.length,
+    getX: (i) => rows[i][0],
+    getY: (i) => rows[i][1],
+    getZ: (i) => rows[i][2],
+    setXYZ: (i, ...p) => (rows[i] = p),
+    setX: (i, x) => (rows[i][0] = x),
+  })
+  const p = attribute([hit.offset, 0.9, 2.28], [0, 0.85, -2.1])
+  const color = attribute([1, 1, 1], [1, 1, 1])
+  dentCar(p, color, damaged, false)
+  assert.ok(p.getZ(0) < 2.13 && p.getY(0) > 0.9)
+  assert.equal(p.getZ(1), -2.1)
+  assert.ok(color.getX(0) < 1)
+  const lamp = attribute([hit.side * 0.62, 0.71, 2.302])
+  dentCar(lamp, color, damaged, true)
+  assert.ok(color.getX(0) < 0.04)
+  const fork = attribute([0.112, 0.328, -0.74], [0, 0.77, 0.84])
+  const uv = attribute([0.25, 0], [0.75, 0])
+  const nose = log.bikes[impact.seat].find((h) => h.t === impact.contact && h.nose)
+  dentBike(fork, uv, [nose], ['lamp', 'housing'])
+  assert.ok(fork.getZ(0) > -0.69)
+  assert.equal(fork.getZ(1), 0.84)
+  assert.equal(uv.getX(0), 0.75)
+})
+
+test('a secondary impact redirects a running rider without teleporting or anticipating the hit', () => {
+  const c = events.find((e) => e.cause === 'traffic')
+  const hit = (c.run + c.lift) / 2
+  const [s, x, , yaw] = c.frames.at(-1)
+  const redirected = {
+    ...c,
+    redirects: [{ at: hit, lift: c.lift, side: c.side, s, x, yaw }],
+    frames: [...c.frames, [s - 4, ...c.frames.at(-1).slice(1)]],
+    lift: c.lift + 1,
+    mount: c.mount + 1,
+    end: c.end + 1,
+  }
+  const pos = (crash, age) => {
+    const { rs, rx } = wreck(crash, c.contact + age)
+    return [rs, rx]
+  }
+  assert.deepEqual(pos(redirected, hit - 0.1), pos(c, hit - 0.1))
+  const [rs, rx] = pos(redirected, hit + 0.0001)
+  const [a, b] = pos(c, hit)
+  assert.ok(Math.hypot(rs - a, rx - b) < 0.002)
+  const [newS, newX] = pos(redirected, redirected.lift)
+  const [oldS, oldX] = pos(c, c.lift)
+  assert.ok(Math.hypot(newS - oldS + 4, newX - oldX) < 1e-6)
 })

@@ -1,0 +1,119 @@
+"""Authoritative, fixed-step wrecks. One lazy Rapier worker per race, never per replay."""
+
+import json
+import math
+import os
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from games.moto import physics
+
+
+class SimulationError(RuntimeError):
+    pass
+
+
+class Solver:
+    def __init__(self):
+        self.worker = None
+        self.launches = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.worker:
+            self.worker.stdin.close()
+            self.worker.stdout.close()
+            if self.worker.poll() is None:
+                self.worker.kill()
+            self.worker.wait()
+
+    def _compute(self, request):
+        try:
+            if self.worker is None:
+                node = shutil.which("node") or "/opt/homebrew/bin/node"
+                self.worker = subprocess.Popen([node, str(Path(__file__).with_suffix(".cjs"))],
+                                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.worker.stdin.write(json.dumps(request, allow_nan=False).encode() + b"\n")
+            self.worker.stdin.flush()
+            deadline = time.monotonic() + 10
+            result = bytearray()
+            pipe = self.worker.stdout
+            while select.select([pipe], [], [], max(0, deadline - time.monotonic()))[0]:
+                block = os.read(pipe.fileno(), 65536)
+                if not block:
+                    break
+                result.extend(block)
+                if result.endswith(b"\n"):
+                    return json.loads(result)
+        except (OSError, ValueError) as exc:
+            raise SimulationError("碰撞模拟器启动或计算失败") from exc
+        raise SimulationError("碰撞模拟器中断或超时")
+
+    def launch(self, track, m, cause, side, strength, contact, car=None, fallen=()):
+        b = m.bike
+        motion = physics.launch(m, cause, side, strength)
+        rails = [r for r in track["rails"] if r["start"] < b.s + 100 and r["end"] > b.s - 100]
+        # Earlier riders provide moving collision surfaces until they get up.
+        # Only send their physical pose, never the event or strategy record.
+        bodies = []
+        for other in fallen:
+            c = other.crash
+            if c and contact < c["contact"] + c["rise"] and abs(other.s - b.s) < 45:
+                bodies.append(dict(age=max(0., contact - c["contact"]), rise=c["rise"],
+                                   pose=[row[5:7] + row[13:20] + row[24:36] + row[40:52]
+                                         for row in c["frames"][:round(c["rise"] * physics.FPS) + 1]]))
+        request = dict(s=b.s, x=b.x, rails=rails, side=side, contact=round(contact, 5), hits=[], bodies=bodies,
+                       car=dict(car, impulses=list(car["impulses"])) if car else None, **motion)
+        self.launches[b.seat] = request
+        return self._schedule(request, cause, strength)
+
+    def hit(self, bike, when, impulse, ns, nx):
+        c = bike.crash
+        request = self.launches[bike.seat]
+        # Reintegrate the same initial-value problem, adding the new impulse
+        # only at contact. Previously observed frames cannot change.
+        request["hits"].append(dict(step=math.ceil((when - c["contact"]) * 120),
+                                    x=impulse * nx, s=impulse * ns, up=min(510, .18 * impulse),
+                                    dx=-nx * .36, ds=ns * .56))
+        age = when - c["contact"]
+        if age >= c["rise"]:
+            # Preserve the preceding run up to the impact, then redirect
+            # the runner. The old prone ragdoll is no longer on the road.
+            request["leave"] = round(c["rise"] * 120)
+            if age > c["run"]:
+                s, x, _, yaw = c["frames"][-1][:4]
+                c.setdefault("redirects", []).append(dict(at=round(age, 5), lift=c["lift"],
+                                                           s=s, x=x, yaw=yaw, side=c["side"]))
+        c.update(self._schedule(request, c["cause"], c["strength"], c if "leave" in request else None))
+
+    def _schedule(self, request, cause, strength, previous=None):
+        result = self._compute(request)
+        frames = result["frames"]
+        s, x, _, yaw, _, rs, rx = frames[-1][:7]
+        qx, qy, qz, qw = frames[-1][9:13]
+        side = -1 if qw * qz + qx * qy > 0 else 1
+        if abs(x + side * math.cos(yaw) * 1.24) > 7.08:
+            side *= -1
+        distance = math.hypot(rs - s - math.sin(yaw) * side * 1.24, rx - x - math.cos(yaw) * side * 1.24)
+        stop = (len(frames) - 1) / physics.FPS
+        run = stop + {"front": .96, "back": 1.48}.get(result["rest"], 1.19) + .16 * request["energy"]
+        rise = stop
+        if previous:
+            rise, run, result["rest"] = previous["rise"], previous["run"], previous["rest"]
+        lift = max(stop + .26, run + max(.4, distance / 5.5 + .32))
+        if previous and previous.get("redirects"):
+            last = previous["redirects"][-1]
+            # Bound the extra running time by the displacement of the bike.
+            detour = math.hypot(last["s"] - s, last["x"] - x)
+            lift = max(stop + .26, last["lift"] + detour / 5.5)
+
+        mount = lift + 1.08
+        end = math.ceil((request["contact"] + mount + .84) / physics.DT) * physics.DT
+        return dict(**result, cause=cause, strength=round(strength, 3), contact=request["contact"],
+                    fps=physics.FPS, side=side, rise=round(rise, 4), run=round(run, 4),
+                    lift=round(lift, 4), mount=round(mount, 4), end=round(end, 1))

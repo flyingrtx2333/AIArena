@@ -11,7 +11,7 @@ from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.matches.strategy_sandbox import BadStrategy, DuelSeat
 from aiarena.models.model_names import route_key
 from aiarena.paths import database_path
-from games.moto import engine, policies
+from games.moto import engine, policies, rig
 from games.moto.cups import Championships
 
 
@@ -19,7 +19,7 @@ class MotoManager(ArcadeManager):
     title = "暴力摩托"
     player_key = "riders"
     summary_keys = ("points", "wins", "time", "hits")
-    default_seed = 6318
+    default_seed = 6727
     default_turns = 1
 
     def __init__(self, path=None):
@@ -29,7 +29,8 @@ class MotoManager(ArcadeManager):
         # or rewrite a player's completed race or an unfinished championship.
         for (mid,) in self.db.execute("""SELECT id FROM matches
                 WHERE json_extract(config,'$.demo')=1 AND (json_extract(config,'$.traffic') IS NULL
-                    OR json_extract(config,'$.duels') IS NULL OR json_extract(config,'$.collisions') IS NULL)""").fetchall():
+                    OR json_extract(config,'$.duels') IS NULL OR json_extract(config,'$.collisions') IS NULL
+                    OR json_extract(config,'$.ragdoll') IS NULL)""").fetchall():
             self._load_exhibition(mid)
         with self.db:
             if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
@@ -54,7 +55,7 @@ class MotoManager(ArcadeManager):
         start = engine.initial(state["seed"], state["seats"], state["max_turns"])
         with self.db:
             self.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0", (json.dumps(start), mid))
-            self.db.execute("UPDATE matches SET config=json_set(config,'$.traffic',1,'$.duels',1,'$.collisions',1) WHERE id=?", (mid,))
+            self.db.execute("UPDATE matches SET config=json_set(config,'$.traffic',1,'$.duels',1,'$.collisions',1,'$.ragdoll',1) WHERE id=?", (mid,))
             self.db.execute("INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,1,?,?)",
                             (mid, json.dumps(state), json.dumps(events)))
             self.db.execute("UPDATE matches SET latest=1,winner=?,result=?,seed=? WHERE id=?",
@@ -82,7 +83,8 @@ class MotoManager(ArcadeManager):
             except BadStrategy as exc:
                 raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
         mid = super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
-                             rounds=stages, traffic=True, duels=True, collisions=True, budget=strategy.common_budget("moto", models))
+                             rounds=stages, traffic=True, duels=True, collisions=True, ragdoll=True,
+                             budget=strategy.common_budget("moto", models))
         if cup_name is not None:
             with self.db:
                 self.db.execute("INSERT INTO moto_cups(match_id,name) VALUES(?,?)", (mid, cup_name))
@@ -91,7 +93,7 @@ class MotoManager(ArcadeManager):
     @staticmethod
     def new_state(seed, seats, max_turns, **kwargs):
         return engine.initial(seed, seats, max_turns, duels=bool(kwargs.get("duels")),
-                              collisions=bool(kwargs.get("collisions")))
+                              collisions=bool(kwargs.get("collisions")), ragdoll=bool(kwargs.get("ragdoll")))
 
     def control(self, body):
         with self.lock:
@@ -208,6 +210,8 @@ class MotoManager(ArcadeManager):
 
             try:
                 return engine.run(state, decide)
+            except rig.SimulationError as exc:
+                raise TurnPaused(str(exc), public_error="碰撞模拟中断，请重试本站") from exc
             except BadStrategy as exc:
                 # A host or worker failure is not a lost race. Leave the last committed stage intact.
                 raise TurnPaused(str(exc), public_error="编程沙盒不可用") from exc

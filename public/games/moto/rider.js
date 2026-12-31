@@ -164,7 +164,7 @@ function arm(lean, material, d) {
     const shoulder = v(0.204 * d, 0.494, -0.002).applyMatrix4(body.matrix)
     const hand = free ? free.hand(d) : grip
     const axis = v().subVectors(hand, shoulder)
-    if (free) {
+    if (free && !free.physical) {
       axis.clampLength(0.08, 0.615)
       hand.copy(shoulder).add(axis)
     }
@@ -179,6 +179,7 @@ function arm(lean, material, d) {
       .clone()
       .addScaledVector(axis, reach)
       .addScaledVector(bend, sqrt(0.3 ** 2 - reach ** 2))
+    if (free?.joint) elbow.lerp(free.joint(d, 0), free.weight)
     if (free) elbow.y = Math.max(0.078, elbow.y)
     align(upper, shoulder, elbow, outside, 0.3)
     align(sleeve, elbow, hand, outside, 0.32)
@@ -269,7 +270,7 @@ function leg(lean, material, d) {
     const axis = ankle.clone().sub(hip)
     const span = clamp(axis.length(), 0.23, thighLength + shinLength - 0.004)
     axis.normalize()
-    ankle.copy(hip).addScaledVector(axis, span)
+    if (!free?.physical) ankle.copy(hip).addScaledVector(axis, span)
     const along = (span * span + thighLength ** 2 - shinLength ** 2) / (2 * span)
     const brace = Math.max(guard * 0.37, clamp(-bank * d, 0, 0.66))
     const pole = free
@@ -280,12 +281,14 @@ function leg(lean, material, d) {
       .clone()
       .addScaledVector(axis, along)
       .addScaledVector(pole, sqrt(thighLength ** 2 - along ** 2))
+    if (free?.joint) knee.lerp(free.joint(d, 6), free.weight)
     if (free) knee.y = Math.max(0.097, knee.y)
     align(thigh, hip, knee, out, thighLength)
     align(shin, knee, ankle, out, shinLength)
     boot.position.copy(ankle)
     boot.rotation.set(0.11 - 0.29 * chamber, -0.38 * d * chamber, d * (0.38 * chamber + 1.04 * drive), 'ZXY')
     if (free) boot.rotation.set(free.toe(d), 0, 0)
+    if (free?.shoe) boot.quaternion.slerp(free.shoe(d), free.weight)
   }
 }
 
@@ -378,11 +381,56 @@ export function racer(lean, color, number) {
   }
   function dismount(w, grip) {
     const free = recovery(body, head, w, grip)
+    if (w.rig && w.rig.blend < 1) articulated(body, head, w, free)
     body.updateMatrix()
     for (const pose of arms) pose(body, 0, 0, free)
     for (const pose of legs) pose(body, null, 0, 0, free)
   }
   return { pose, dismount, setLogo }
+}
+
+// Local torso, helmet and limbs share the simulated pelvis origin. The roll
+// onto the supporting shoulder precedes the push up from a supine landing.
+function articulated(body, head, w, free) {
+  const { row, rest, blend } = w.rig
+  const weight = 1 - blend
+  const inverse = new T.Quaternion().setFromAxisAngle(v(0, 1, 0), -w.heading)
+  const q = (i) => new T.Quaternion().fromArray(row, i).normalize()
+  const pos = (i) => v().fromArray(row, i).multiplyScalar(0.001).applyQuaternion(inverse)
+  const index = (d) => (d < 0 ? 24 : 40)
+  const joint = (d, i) => pos(index(d) + i)
+  const support = rest === 'left' ? -1 : rest === 'right' ? 1 : w.side
+  const turn = sin(PI * blend) * (rest === 'back' ? 1 : rest === 'front' ? 0 : 0.53)
+  const chest = inverse.clone().multiply(q(16))
+  const neck = q(16).invert().multiply(q(20))
+  body.position.lerp(pos(13), weight)
+  body.position.x += support * 0.115 * turn
+  body.position.y += 0.128 * turn
+  // Rotate in two arcs via a side pose so the head stays above the asphalt.
+  if (rest === 'back') {
+    const midway = new T.Quaternion().setFromEuler(new T.Euler(-1.44, (support * PI) / 2, 0))
+    if (blend < 0.5) body.quaternion.copy(chest).slerp(midway, 2 * blend)
+    else body.quaternion.slerp(midway, 2 * weight)
+  } else body.quaternion.slerp(chest, weight)
+  head.quaternion.slerp(neck, weight)
+  const hand = free.hand,
+    foot = free.foot
+  Object.assign(free, {
+    weight,
+    physical: blend === 0,
+    joint,
+    shoe: (d) => inverse.clone().multiply(q(index(d) + 12)),
+    hand(d) {
+      const palm = hand(d)
+      if (d === support) palm.lerp(v(d * 0.36, 0.07, -0.34), turn)
+      return palm.lerp(joint(d, 3), weight)
+    },
+    foot(d) {
+      const ankle = foot(d)
+      if (d !== support) ankle.z -= 0.31 * turn
+      return ankle.lerp(joint(d, 9), weight)
+    },
+  })
 }
 
 // The root follows the simulated pelvis trajectory. Shoulder, hip, knee and
