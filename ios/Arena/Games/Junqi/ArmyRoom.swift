@@ -537,7 +537,7 @@ struct ArmyRoom: View {
       }
 
       if keys.contains(where: { !seats[$0]["human"].flag && !seats[$0]["reserved"].flag }) {
-        Label(tr("军长 1.0 走棋 · 所选角色负责聊天", "General 1.0 plays · Selected characters chat"),
+        Label(tr("军长 1.2 走棋 · 所选角色负责聊天", "General 1.2 plays · Selected characters chat"),
               systemImage: "checkerboard.rectangle")
           .font(.footnote.weight(.medium))
           .foregroundStyle(Color(rgb: 0xc4d5f2))

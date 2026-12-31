@@ -22,7 +22,7 @@ def menu_for(view):
 
 def best_move(state):
     if general.enabled():
-        view = g.command_view(state, state["active"])
+        view = general.observe(state)
         board = Board(view)
         moves = list(board.menu().values())
         return moves[general.choose(view, board.legal, moves) - 1][:2]
@@ -282,7 +282,7 @@ def decide_turn(
     assignment = config["models"][seat]
     model = route_key(assignment)
     neural = general.enabled()
-    view = g.command_view(state, seat) if neural else memory.project(state, seat, assignment)
+    view = general.observe(state) if neural else memory.project(state, seat, assignment)
     view["allow_study"] = allow_study
     position = Board(view)
     menu = position.menu()
@@ -307,7 +307,7 @@ def decide_turn(
             chosen = general.choose(view, position.legal, moves)
         except Exception as exc:
             _log_error("general", state, exc)
-            row.update(failure_kind="policy", failed="军长1.0 暂不可用", seconds=_timing(row, start))
+            row.update(failure_kind="policy", failed=f"{general.LABEL} 暂不可用", seconds=_timing(row, start))
             return {seat: row}
         row["response"] = str(chosen)
     elif model == "local":

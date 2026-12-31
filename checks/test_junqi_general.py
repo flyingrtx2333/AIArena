@@ -27,6 +27,69 @@ class GeneralTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 general.inputs(view, legal, moves)
 
+    def test_private_evidence_and_reverse_follow_the_actual_menu(self):
+        state = g.create(17)
+        seat = state["active"]
+        legal = g.moves(state)
+        moves = [(a, b) for a, paths in legal.items() for b in paths]
+        src, dst = moves[-1]
+        # Old rooms may have partial journals. Do not feed speech or other losses.
+        state["_journal"] = [[1, seat, dst, src, "", "行军", "测试发言"]]
+        state["_losses"] = {who: [[1, "工兵" if who == seat else "司令"]] for who in g.SEATS}
+        view = general.observe(state)
+        self.assertEqual(view["journal"], [[1, seat, dst, src, "", "行军"]])
+        self.assertEqual(view["losses"], [[1, "工兵"]])
+        data = general.inputs(view, legal, moves)
+        self.assertEqual(data["reverse"].tolist(), [[0] * (len(moves) - 1) + [1]])
+        self.assertEqual(data["ranks"].shape, (1, 129))
+        self.assertEqual(data["lines"].shape[:3], (1, len(moves), 2))
+        self.assertNotIn("ranks", view)
+        state.pop("_journal")
+        old = general.inputs(general.observe(state), legal, moves)
+        self.assertFalse(old["reverse"].any())
+
+    def test_lines_distinguish_blockers_turns_and_vacated_origin(self):
+        board = [""] * 129
+        for i in (0, 1, 2, 6, 121):
+            board[i] = "B?"
+        rot = list(range(129))
+        contacts = general._contacts(board, 0, 0, rot)
+        self.assertIn(1 + 1, contacts)
+        self.assertNotIn(2 + 1, contacts)
+        self.assertIn(6 + 1, contacts)
+        self.assertIn(121 + 1 + 129, contacts)
+        self.assertNotIn(121 + 1, contacts)
+        opened = general._contacts(board, 0, 1, rot)
+        self.assertIn(2 + 1, opened)
+        self.assertNotIn(1 + 1, opened)
+
+    def test_hidden_deployments_do_not_change_inputs(self):
+        import numpy as np
+
+        for seat in g.SEATS:
+            state = g.create(12)
+            state["active"] = seat
+            other = g.create(105)["board"]
+            view = general.observe(state)
+            legal = g.moves(view)
+            moves = list(ai.menu_for(view).values())
+            first = general.inputs(view, legal, moves)
+            state["board"] = [
+                p if p.startswith(seat) else other[i] for i, p in enumerate(state["board"])
+            ]
+            second = general.inputs(general.observe(state), legal, moves)
+            for key in first:
+                np.testing.assert_array_equal(first[key], second[key], err_msg=key)
+
+    def test_version_in_replay_and_policy_error(self):
+        self.assertEqual(general.MODEL, "local|junqizero-general-1.2")
+        self.assertEqual(general.LABEL, "军长1.2")
+        self.assertEqual(room.pause_reason(g.create(0), "A", "policy"), "南军军长1.2 暂不可用，棋局已保留")
+        with patch.object(general, "choose", return_value=1):
+            row = ai.decide_turn(g.create(0), {"models": MODELS})["A"]
+        self.assertEqual(row["audit"]["effort"], general.LABEL)
+        self.assertTrue(row["reason"].startswith(general.LABEL))
+
     def test_no_llm_for_setup_moves_or_study(self):
         with patch.object(ai, "agent_chat", side_effect=AssertionError), patch.object(
             general, "choose", return_value=2

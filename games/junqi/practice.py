@@ -5,7 +5,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from games.junqi import engine, marks, room
+from games.junqi import engine, general, marks, room
 
 _sessions = OrderedDict()
 _lock = threading.Lock()
@@ -59,7 +59,7 @@ def play(body, *, meter=None):
                     if row and row.get("decision_model") and meter:
                         meter("junqi", row["decision_model"], row)
                     if answer is None:
-                        raise ValueError("军长1.0 暂不可用，请稍后重试")
+                        raise ValueError(f"{general.LABEL} 暂不可用，请稍后重试")
                     st = room.resolve(st, {seat: answer})
                 frames.append(room.view(st, "A"))
                 if st["result"] or st["active"] == "A":

@@ -113,7 +113,7 @@ def bot(state, task, models, *, correction=False, allow_study=False):
 def pause_reason(state, seat, failure):
     """Never substitute a local move for a failed model decision."""
     reason = {
-        "policy": "军长1.0 暂不可用，棋局已保留",
+        "policy": f"{general.LABEL} 暂不可用，棋局已保留",
         "auth": "模型鉴权失败，请检查密钥或访问权限",
         "credit": "模型额度不足，请检查余额",
         "config": "模型配置无效，请检查模型和接口设置",

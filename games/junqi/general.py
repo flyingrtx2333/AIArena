@@ -1,15 +1,16 @@
-"""Frozen 军长 1.0 policy. The private model is installed separately from the site."""
+"""Frozen 军长 1.2 policy. The private model is installed separately from the site."""
 
 import hashlib
 import os
 import threading
 from pathlib import Path
 
-from games.junqi import engine as g, tactics
+from games.junqi import engine as g, intelligence, tactics
 
-MODEL = "local|junqizero-general-1.0"
-LABEL = "军长1.0"
-WEIGHTS = "e5a9da1a3c4d98ed4fce977cbfe3df4a1635419b136f42614f18ea7d0fe2e8c7"
+VERSION = "1.2"
+MODEL = f"local|junqizero-general-{VERSION}"
+LABEL = f"军长{VERSION}"
+WEIGHTS = "89c4c669453f178c15d0d282492ff8416e491513cf4280e17e32e5fdfcebdb26"
 _lock = threading.Lock()
 _session = None
 _rank = {name: i + 1 for i, name in enumerate(g.ARMY)}
@@ -29,6 +30,60 @@ def _rotation(side):
 
 
 _rotations = tuple(_rotation(k) for k in range(4))
+
+
+def observe(state):
+    """Use only public moves and this seat's losses for historical deductions."""
+    seat = state["active"]
+    view = g.command_view(state, seat)
+    view["journal"] = [row[:6] for row in state.get("_journal", ())]
+    view["losses"] = state.get("_losses", {}).get(seat, ())
+    return view
+
+
+def _contacts(board, at, vacated, rot):
+    """First blockers in both movement modes, including friendly pieces and camps."""
+    ordinary = {j for j in g.ROAD[at] if j != vacated and board[j]}
+    for ray in g.RAYS[at]:
+        for j in ray:
+            if j != vacated and board[j]:
+                ordinary.add(j)
+                break
+
+    seen = {at}
+    pending = [at]
+    turning = set()
+    while pending:
+        for j in g.RAIL[pending.pop()]:
+            if j in seen:
+                continue
+            seen.add(j)
+            if j != vacated and board[j]:
+                turning.add(j)
+            else:
+                pending.append(j)
+
+    # Zero pads a variable-length row. The second block is engineer-only.
+    return [rot[j] + 1 for j in ordinary] + [
+        len(rot) + rot[j] + 1 for j in turning - ordinary
+    ]
+
+
+def _lines(board, moves, rot):
+    import numpy as np
+
+    cache = {}
+    pairs = []
+    for src, dst, *_ in moves:
+        if src not in cache:
+            cache[src] = _contacts(board, src, src, rot)
+        pairs.append((cache[src], _contacts(board, dst, src, rot)))
+    width = max(1, max(len(row) for pair in pairs for row in pair))
+    lines = np.zeros((1, len(moves), 2, width), dtype=np.int16)
+    for k, pair in enumerate(pairs):
+        for end, row in enumerate(pair):
+            lines[0, k, end, :len(row)] = row
+    return lines
 
 
 def inputs(view, legal, moves):
@@ -66,8 +121,25 @@ def inputs(view, legal, moves):
         p = view["players"][g.SEATS[(seat + i) % 4]]
         meta.extend((p["alive"], p["count"], p["revealed"]))
     pairs = [(rot[a], rot[b], len(legal[a][b]) - 1) for a, b, *_ in moves]
-    return dict(board=board, meta=np.asarray([meta], dtype=np.int16),
-                moves=np.asarray([pairs], dtype=np.uint8))
+
+    # The original encoder uses the per-piece bounds above. Keep the stronger
+    # inventory constraints separate, just as they were during training.
+    journal = view.get("journal", ())
+    refined = view.copy()
+    intelligence.attach(refined, journal, view.get("losses", ()), me)
+    ranks = board[:, :, 2].astype(np.int32) + 256 * board[:, :, 3].astype(np.int32)
+    for i, candidates in refined.get("ranks", {}).items():
+        ranks[0, rot[i]] = sum(1 << (_rank[r] - 1) for r in candidates)
+    previous = next((r for r in reversed(journal) if r[1] == me), None)
+    back = (previous[3], previous[2]) if previous else None
+    return dict(
+        board=board,
+        meta=np.asarray([meta], dtype=np.int16),
+        moves=np.asarray([pairs], dtype=np.uint8),
+        ranks=ranks,
+        lines=_lines(view["board"], moves, rot),
+        reverse=np.asarray([[(a, b) == back for a, b, *_ in moves]], dtype=np.uint8),
+    )
 
 
 def session():
@@ -78,7 +150,7 @@ def session():
 
             data = Path(os.environ["ORBIT_JUNQI_POLICY"]).read_bytes()
             if hashlib.sha256(data).hexdigest() != WEIGHTS:
-                raise ValueError("军长1.0 权重校验失败")
+                raise ValueError(f"{LABEL} 权重校验失败")
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = opts.inter_op_num_threads = 1
             _session = ort.InferenceSession(data, opts, providers=["CPUExecutionProvider"])
@@ -91,5 +163,5 @@ def choose(view, legal, moves):
     features = inputs(view, legal, moves)
     scores, = session().run(["scores"], features)
     if scores.shape != (1, len(moves)) or not np.isfinite(scores).all():
-        raise ValueError("军长1.0 未返回有效评分")
+        raise ValueError(f"{LABEL} 未返回有效评分")
     return int(scores[0].argmax()) + 1

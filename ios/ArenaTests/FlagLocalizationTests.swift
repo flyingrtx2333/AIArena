@@ -4,6 +4,9 @@ import XCTest
 
 @MainActor final class FlagLocalizationTests: XCTestCase {
   func testGeneralOnlyLabelsRecordedPolicyMoves() {
+    XCTAssertEqual(FlagText.policyLabel("军长1.2"), tr("军长 1.2", "General 1.2"))
+    let current = "北军军长1.2 暂不可用，棋局已保留"
+    XCTAssertEqual(FlagText.pause(current), tr(current, "North · General 1.2 is unavailable. Your game was saved."))
     XCTAssertEqual(FlagText.policyLabel("军长1.0"), tr("军长 1.0", "General 1.0"))
     for effort in ["", "local", "medium", "forced"] {
       XCTAssertNil(FlagText.policyLabel(effort))

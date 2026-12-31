@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id)
 const seats = Object.keys(names)
 
 function effortText(model, profiles, saved) {
-  if (saved === '军长1.0') return saved
+  if (/^军长[0-9]+[.][0-9]+$/.test(saved)) return saved
   if (saved === 'forced') return '唯一走法'
   if (model === 'local') return '本地策略'
   const level = thinkingLabel(model, profiles, saved)

@@ -3,10 +3,14 @@ import Foundation
 // Protocol values (including ranks, commands and event outcomes) stay in Simplified
 // Chinese. Translate only when rendering a board, a hint or an event.
 enum FlagText {
-  static var general: String { tr("军长 1.0", "General 1.0") }
+  static var general: String { tr("军长 1.2", "General 1.2") }
 
   static func policyLabel(_ effort: String) -> String? {
-    effort == "军长1.0" ? general : nil
+    switch effort {
+    case "军长1.2": general
+    case "军长1.0": tr("军长 1.0", "General 1.0")
+    default: nil
+    }
   }
 
   static let symbols = [
@@ -86,6 +90,7 @@ enum FlagText {
       let retry = "，请重试布阵"
       let key = detail.hasSuffix(retry) ? String(detail.dropLast(retry.count)) : detail
       let reason = switch key {
+      case "军长1.2 暂不可用，棋局已保留": "General 1.2 is unavailable. Your game was saved."
       case "军长1.0 暂不可用，棋局已保留": "General 1.0 is unavailable. Your game was saved."
       case "模型鉴权失败，请检查密钥或访问权限", "模型鉴权失败": "Model access denied"
       case "模型额度不足，请检查余额", "模型额度不足": "Model quota exhausted"
