@@ -35,7 +35,10 @@ def settings(room):
 
 def live_view(room, seat, tasks, names):
     # Preserve tickers and player-authored references to seats verbatim.
-    return engine.view(room["state"], seat)
+    data = engine.view(room["state"], seat)
+    # Only identify outstanding AI seats, never their sealed messages or orders.
+    data["thinking"] = [] if room["paused"] else [s for s, _, _ in tasks.values() if s not in room["members"]]
+    return data
 
 
 def public_events(room, names, label):

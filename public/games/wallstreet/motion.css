@@ -1,0 +1,115 @@
+/* The trading desk and the camera render the same animated actor. */
+#wire #mode { margin-left:auto }
+#wire #btn-camera {
+  flex:none; display:grid; place-items:center; width:32px; height:32px;
+  margin:-6px -5px; border-radius:6px; color:var(--secondary);
+}
+#wire #btn-camera[aria-pressed=true] { color:var(--tint) }
+#btn-camera svg { width:18px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linejoin:round }
+#traders [data-seat] { transition:box-shadow .18s,background-color .18s }
+#traders .on-air { box-shadow:inset 0 -3px var(--actor),inset 0 -20px 28px -20px var(--actor) }
+#traders .thinking { display:none; color:var(--tint); font:12px var(--font) }
+#traders .is-thinking .thinking { display:flex; gap:2px; align-items:baseline }
+#traders .is-thinking .rank { display:none }
+.thinking i,.pensive i {
+  display:inline-block; width:3px; height:3px; border-radius:50%; background:currentColor;
+  animation:ws-think 1.15s ease-in-out infinite;
+}
+.thinking i:nth-child(2),.pensive i:nth-child(2) { animation-delay:.15s }
+.thinking i:nth-child(3),.pensive i:nth-child(3) { animation-delay:.3s }
+#broadcast {
+  --shot-h:clamp(142px,19vh,194px);
+  position:relative; margin:10px 0 0; border:1px solid color-mix(in srgb,var(--actor) 34%,var(--rule));
+  border-radius:8px; isolation:isolate; overflow:hidden;
+  background:radial-gradient(ellipse at 12% 75%,color-mix(in srgb,var(--actor) 50%,transparent),transparent 62%),#101c1c;
+}
+#broadcast::before {
+  content:""; position:absolute; inset:0; z-index:-1; opacity:.35;
+  background:repeating-linear-gradient(0deg,transparent 0 16px,#ffffff1a 16px 17px),
+    repeating-linear-gradient(90deg,transparent 0 24px,#ffffff1a 24px 25px);
+}
+#broadcast #shot { min-height:var(--shot-h); display:grid; align-content:center; padding:12px 12px 38px 37% }
+#shot .lens { position:absolute; left:-4%; width:44%; top:0; bottom:0; pointer-events:none }
+.lens canvas {
+  width:100%; max-width:calc(var(--shot-h)*1.24); height:auto; aspect-ratio:540/732; position:absolute;
+  left:50%; top:3%; transform:translateX(-50%); transform-origin:center 32%;
+  animation:ws-focus var(--hold) ease-out both;
+}
+#shot .lens .portrait { position:absolute; width:84%; height:auto; aspect-ratio:1; top:10%; left:10% }
+#shot .statement { position:relative; min-width:0; animation:ws-rise .25s ease-out }
+.statement>div { display:flex; align-items:center; gap:5px 10px; flex-wrap:wrap; margin-bottom:8px }
+.statement b { color:#fff8e7; font-size:15px }
+.statement span { font-size:12px; color:var(--secondary) }
+.statement .private { color:var(--tint) }
+#shot .bubble {
+  position:relative; background:#f2efdf; color:#1c2c29; font:600 15px/1.55 var(--font);
+  padding:10px 12px; border-radius:4px 10px 10px; text-wrap:pretty;
+}
+#shot .bubble::before {
+  content:""; position:absolute; right:100%; top:11px;
+  border:7px solid transparent; border-right:10px solid #f2efdf; border-top:1px solid transparent;
+}
+#broadcast[data-kind=dm] .bubble { background:#ffe4ac }
+#broadcast[data-kind=dm] .bubble::before { border-right-color:#ffe4ac }
+#shot .pensive { width:fit-content; padding-inline:17px; border-radius:24px }
+#shot .pensive::before { background:#f2efdf; width:8px; height:8px; top:60%; right:103%; border:0; border-radius:50%; box-shadow:-9px 6px #f2efdf }
+#shot .pensive i { margin-left:3px }
+.camera-controls { display:flex; gap:4px; align-items:center; position:absolute; bottom:3px; right:7px; color:#c6d1ce }
+#shell .camera-controls button { font:500 22px/32px var(--font); min-width:32px; border-radius:6px }
+#shell .camera-controls button:hover { background:var(--hover) }
+#shell .camera-controls #shot-skip { font-size:12px; padding-inline:8px }
+#shot-number { font:12px var(--mono) }
+#shot .shot-progress { position:absolute; height:2px; bottom:0; left:0; width:100%; background:var(--actor); transform-origin:left; animation:ws-tape var(--hold) linear both }
+#broadcast[data-kind=thinking] .shot-progress { display:none }
+#shell [data-recite] { margin-left:5px; color:var(--secondary); padding:4px 7px; border-radius:5px; font-size:11px }
+#shell [data-recite]:hover { background:var(--hover); color:var(--tint) }
+#traders .trader-data:has(.seat-change) :is(small,.thinking) { display:none }
+#traders .seat-change {
+  font:650 clamp(11px,1vw,14px) var(--mono); letter-spacing:-.03em;
+  animation:ws-payout 1.65s ease-out both; pointer-events:none;
+}
+#market,#pocket { position:relative }
+#fill-flash {
+  position:absolute; z-index:3; top:50%; left:50%; transform:translate(-50%,-50%);
+  display:flex; align-items:center; justify-content:center; gap:10px; padding:9px 14px;
+  white-space:nowrap; max-width:99%; font-size:13px; background:#0b1a18f7; box-shadow:0 6px 22px #0006;
+  overflow:hidden; border-radius:7px; border:1px solid currentColor; pointer-events:none; animation:ws-flash 2.8s ease-out both;
+}
+#fill-flash::after {
+  content:""; position:absolute; inset:0; background:linear-gradient(115deg,transparent 35%,#ffffff30,transparent 65%);
+  animation:ws-sweep .72s ease-out both;
+}
+#fill-flash[data-outcome=win] { color:#ffdb8e; box-shadow:0 0 32px #ffce6b66 }
+#fill-flash span { color:var(--text) }
+#fill-flash strong { font-family:var(--mono) }
+#fill-flash.margin, #traders .margin { color:#ffe1ac; background:#762f23 }
+#chart g:last-of-type { transform-box:fill-box; transform-origin:center bottom }
+#chart g.bear:last-of-type { transform-origin:center top }
+#action.sending { position:relative }
+#action.sending::before { content:""; position:absolute; inset:0 0 auto; height:2px; background:var(--tint); transform-origin:left; animation:ws-tape .8s ease-out both }
+@keyframes ws-think { 0%,55%,100% { opacity:.42 } 25% { transform:translateY(-4px); opacity:1 } }
+@keyframes ws-tape { from { transform:scaleX(0) } }
+@keyframes ws-rise { from { opacity:0; transform:translateY(7px) } }
+@keyframes ws-focus { from { transform:translateX(-50%) scale(.94) } to { transform:translateX(-50%) scale(1.07) } }
+@keyframes ws-payout { 0% { opacity:0; transform:translateY(6px) } 14%,88% { opacity:1 } 100% { opacity:0 } }
+@keyframes ws-sweep { from { transform:translateX(-100%) } to { transform:translateX(100%) } }
+@keyframes ws-flash { 0% { transform:translate(-50%,-20%); opacity:0 } 9%,84% { opacity:1 } 100% { opacity:0; transform:translate(-50%,-80%) } }
+@media(max-width:850px) {
+  #broadcast { --shot-h:128px }
+  #shot .lens { width:34%; left:0 }
+  #broadcast #shot { padding-left:34% }
+}
+@media(max-width:600px) {
+  #wire:has(#broadcast:not([hidden])) { min-height:220px }
+  #wire:has(#broadcast:not([hidden])):has(#tip:not([hidden])) { min-height:282px }
+  #traders .is-thinking small { display:none }
+  #traders .is-thinking .thinking { font-size:11px }
+  #broadcast { --shot-h:122px; margin-top:7px }
+  #shot .lens { width:40%; left:-5% }
+  #broadcast #shot { padding:8px 8px 34px 34% }
+  #shot .bubble { font-size:13px; padding:7px 9px; line-height:1.45 }
+  .statement>div { margin-bottom:4px; gap:3px 7px }
+  .statement b { font-size:13px }
+  .statement span { font-size:11px }
+  #fill-flash { gap:6px; font-size:12px; padding:7px; flex-wrap:wrap; width:max-content }
+}

@@ -6,12 +6,17 @@ import { escHtml as esc } from '/shared/model-text.js'
 import { money, signed, tone } from './market.js'
 
 const strip = document.getElementById('traders')
-const animate = createAnimatedSeats(strip)
+const animate = createAnimatedSeats(document.getElementById('floor'))
+let actors = [], state, moment, take = 0, thinking = [], subject
 export function rank(st, seat) {
   return 1 + Object.values(st.players).filter(p => p.equity > st.players[seat].equity).length
 }
 
-export function drawSeats(st, people, me, key, pending) {
+export function drawSeats(st, people, me, key) {
+  state = st
+  moment = key+':'+st.turn
+  subject = null
+  thinking = st.thinking || []
   const traders = st.seats.filter(s => s !== me)
   strip.innerHTML = traders.map(s => {
     const p = people[s], {equity,alive} = st.players[s], profit = (equity/st.capital-1)*100
@@ -26,23 +31,51 @@ export function drawSeats(st, people, me, key, pending) {
         <strong>${Math.round(equity).toLocaleString('en-US')}</strong>
         <small class="${tone(profit)}">${alive ? signed(profit)+'%' : '爆仓'}</small>
         <span class="rank">#${rank(st,s)}</span>
+        <span class="thinking">思考中<i></i><i></i><i></i></span>
       </span>
     </button>`
   }).join('')
-  const actors = traders.map((seat,i) => {
+  actors = traders.map((seat,i) => {
     const panel = strip.children[i].querySelector('canvas')
-    return {seat, name:panel?.dataset.actor, panel, side:i>2 ? 1 : 0, thinking:pending && st.players[seat].alive}
+    return {seat, name:panel?.dataset.actor, panel, side:i>2 ? 1 : 0, node:strip.children[i]}
   })
-  animate(actors,key+':'+st.turn,(seat,now) => {
-    const player = st.players[seat]
-    const text = st.phase === 'trade' && st.log.find(r => r.day===st.day && r.kind==='news' && r.seat===seat)?.text
-    const gain = st.phase === 'trade' ? 0 : player.change
+  paint()
+}
+
+export function attention(pending) {
+  thinking = pending
+  paint()
+}
+
+export function closeup(shot, canvas) {
+  subject = shot && {...shot, canvas}
+  take++
+  paint()
+}
+
+function paint() {
+  const speaker = subject?.seat
+  const line = dialogue(subject?.speech || '',5)
+  const cast = actors.map(a => {
+    const featured = speaker===a.seat
+    const waiting = thinking.includes(a.seat) && !(featured && line.text)
+    a.node.classList.toggle('is-thinking',waiting)
+    a.node.classList.toggle('on-air',featured)
+    return {...a, thinking:waiting, feature:featured ? subject.canvas : null, cueKey:moment+':'+take}
+  })
+  animate(cast,moment,(seat,now) => {
+    const player = state.players[seat]
+    const gain = state.phase === 'trade' ? 0 : player.change
+    const speaking = seat===speaker && !!line.text
+    const listening = !speaking && subject?.kind==='news'
+    const effect = gain>0 ? 'clear' : gain<0 ? 'hit' : ''
     return {
-      turn:st.turn, start:now, rate:1, impact:0, power:.65,
-      line:dialogue(text || ''), reply:dialogue(),
-      effect:gain>0 ? 'clear' : gain<0 ? 'hit' : '',
-      outcome:st.winner===seat ? 'win' : !player.alive ? 'loss' : '',
-      reaction:gain>0 ? 'smug' : gain<0 ? 'wary' : '',
+      turn:state.turn, start:now, rate:1, impact:0, power:.65,
+      line:speaking ? line : dialogue(), reply:listening ? line : dialogue(),
+      sight:listening ? [.6*Math.sign(state.seats.indexOf(speaker)-state.seats.indexOf(seat)),0] : undefined,
+      effect:speaking ? subject.side==='bear' ? 'attack' : '' : subject?.kind==='thinking' ? '' : effect,
+      outcome:state.winner===seat ? 'win' : !player.alive ? 'loss' : '',
+      reaction:speaking ? subject.side==='bull' ? 'smug' : 'wary' : gain>0 ? 'smug' : gain<0 ? 'wary' : '',
     }
   })
 }

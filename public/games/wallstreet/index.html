@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/shared/room-table.css">
   <link rel="stylesheet" href="/shared/game-loading.css">
+  <link rel="stylesheet" href="/games/wallstreet/motion.css">
   <link rel="stylesheet" href="/games/wallstreet/game.css">
 </head>
 <body>
@@ -67,8 +68,20 @@
           <button data-tab="dm">私聊 <em id="unread"></em></button>
           <button data-tab="report">收盘记录</button>
         </div>
-        <div id="feed" tabindex="0"></div>
+        <div id="feed" tabindex="0">
+          <section id="broadcast" hidden aria-label="交易员特写">
+            <div id="shot"></div>
+            <div class="camera-controls">
+              <button id="shot-prev" aria-label="上一条发言">‹</button>
+              <span id="shot-number"></span>
+              <button id="shot-next" aria-label="下一条发言">›</button>
+              <button id="shot-skip" aria-label="跳过特写">跳过</button>
+            </div>
+          </section>
+          <div id="tape"></div>
+        </div>
       </aside>
+      <div id="fill-flash" hidden role="status"></div>
     </main>
     <dialog id="new-modal" aria-labelledby="new-title">
       <header><h2 id="new-title">新对局</h2><button aria-label="关闭">×</button></header>

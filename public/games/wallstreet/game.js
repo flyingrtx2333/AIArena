@@ -5,6 +5,7 @@ import { mountRoom } from '/shared/room-table.js'
 import { roomPlayers, portrait } from '/shared/room-players.js'
 import { chart, quoteButtons, money, signed, tone } from './market.js'
 import { rank, drawSeats } from './seats.js'
+import { cancelShots, replayLine, stageTurn, waitingFor } from './motion.js'
 import { rememberClose, showHistory, showUsage } from './records.js'
 
 const $ = id => document.getElementById(id)
@@ -52,6 +53,7 @@ const room = mountRoom({
     $('btn-rooms').hidden = !!next.state
     $('restart').hidden = true
     if (!next.state) {
+      cancelShots()
       state = null
       const count = Object.values(next.models || {}).filter(m => m && m !== 'local').length
       $('cost').textContent = count ? `已选 ${count} 个模型席位，每席每天决策 2 次，整局至多 ${count*24} 次，失败重试另计。` : '当前全员使用本地策略'
@@ -108,14 +110,18 @@ async function submit(order) {
   if (busy || !ticket) return
   busy = true
   $('action').inert = true
+  $('action').classList.add('sending')
+  if (!room.active) waitingFor(state.seats.filter(s=>s!==me && state.players[s].alive))
   try {
     if (room.active) await room.act('submit',JSON.stringify(order))
     else await practice('move',order)
   } catch (e) {
+    if (!room.active) waitingFor([])
     notice(e.message)
   } finally {
     busy = false
     $('action').inert = false
+    $('action').classList.remove('sending')
   }
 }
 
@@ -159,6 +165,7 @@ function message(r) {
     <button aria-label="${author}" data-seat="${other || me}">${portrait(people[other || me])}</button>
     <div><b translate="no">${author}</b>${dm?'<em>私聊</em>':''}
     ${dm?`<button data-stock="${r.stock}" class="tag">${esc(state.stocks[r.stock].name)}</button>`:tag(r)}
+    ${r.seat===me ? '' : `<button data-recite="${state.log.indexOf(r)}" title="重看发言" aria-label="重看${author}的发言">▶</button>`}
     <p translate="no">${esc(r.text)}</p></div>
   </article>`
 }
@@ -185,7 +192,7 @@ function feed() {
     html += rows.filter(r => r.kind==='dm' || r.kind==='news').map(message).join('')
   }
   const empty = {all:'暂无消息',news:'各席发言后同时公开',dm:'还没有私聊记录',report:'收盘后显示公告和成交记录'}
-  $('feed').innerHTML = html || `<p class="empty">${empty[tab]}</p>`
+  $('tape').innerHTML = html || `<p class="empty">${empty[tab]}</p>`
   $('feed').scrollTop = 0
 }
 
@@ -301,7 +308,12 @@ function selectStock(k) {
 }
 function render(next, cast, human, key, prompt) {
   const changed = !state || key!==match || next.turn!==state.turn
-  if (!changed && ticket===prompt && !paused && !state.result && !!$('action').querySelector('form')) return
+  const previous = key===match && human===me ? state : null
+  if (!changed && ticket===prompt && !paused && !state.result && ($('action').querySelector('form') || $('action').querySelector('.waiting:not(.paused)'))) {
+    state = next
+    waitingFor(next.thinking || [])
+    return
+  }
   if (changed) {
     if ($('details').querySelector('[data-recipient]')) $('sheet').close()
     if (!state || key!==match) selected = 'NVA'
@@ -316,15 +328,16 @@ function render(next, cast, human, key, prompt) {
   ticket = prompt
   $('floor').hidden = false
   $('mode').textContent = room.active ? '真人房间' : '本地模拟'
-  drawSeats(state,people,me,key,!prompt && !state.result && !paused)
+  drawSeats(state,people,me,key)
   balance()
   feed()
   if (state.result) finish()
   else if (paused || !prompt) {
-    $('action').innerHTML = `<p class="waiting" role="status">${esc(paused || (!state.mine.alive?'已爆仓，等待终局':state.phase==='news'?'等待 AI 发布消息…':'等待 AI 下单…'))}</p>`
+    $('action').innerHTML = `<p class="waiting ${paused?'paused':''}" role="status">${esc(paused || (!state.mine.alive?'已爆仓，等待终局':state.phase==='news'?'等待 AI 发布消息…':'等待 AI 下单…'))}</p>`
   } else if (state.phase==='news') newsForm()
   else tradeForm()
   selectStock(selected)
+  stageTurn(previous,state,people,me)
   if (changed && state.turn>0 && matchMedia('(max-width: 850px)').matches) {
     window.scrollTo(0,0)
   }
@@ -336,7 +349,8 @@ $('floor').onclick = e => {
   if (!button) return
   const {stock,seat,tab:filter} = button.dataset
   if (stock && stock!==selected) selectStock(stock)
-  if (filter) { tab = filter; feed() }
+  if (filter) { cancelShots(); tab = filter; feed() }
+  if (button.hasAttribute('data-recite')) replayLine(state.log[button.dataset.recite])
   if (seat) {
     if (seat!==me && state.players[seat].alive && $('news-form')) selectRecipient(seat)
     else {
