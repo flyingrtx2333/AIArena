@@ -22,6 +22,9 @@ const lobbyShared = sharedPaths([
 const gameShared = sharedPaths([
   'locale', 'dialog', 'model-text', 'model-names', 'pricing', 'game-loading',
   'providers-modal', 'replay', 'portraits', 'history-costs', 'usage-data', 'usage-filters', 'token-format',
+  // The new arenas share lineup and match dialogs but have no voice track.
+  // Keep the game shell together across these different import combinations.
+  'lineup', 'match-history', 'usage-modal', 'voice',
 ])
 const perGame = sharedPaths(['animated-seats', 'seat-cues', 'speed-menu'])
 const commonEntry = 'shared:common'

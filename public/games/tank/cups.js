@@ -1,3 +1,4 @@
+import { confirmAction } from '/shared/dialog.js'
 import {
   describeModel, escHtml as esc, modelLogoSvg, pickerIdentity, pickerSearchKey, pickerSeries, providerIconSvg, shortModelName, showModelPrices,
 } from '/shared/providers-modal.js'
@@ -832,7 +833,13 @@ async function showCup(id, modal) {
         if (b.id === 'cup-usage') await showUsage(c,modal)
         else {
           const body = {action:c.status === 'running' ? 'cup_pause' : 'cup_resume', cup:c.id}
+          const ask = message => confirmAction({
+            title: english ? 'Tank tournament' : '坦克锦标赛',
+            message, action: b.textContent.trim() || (english ? 'Confirm' : '确认'),
+            danger: b.hasAttribute('data-skip-player') || b.id === 'cup-skip',
+          })
           if (b.hasAttribute('data-skip-player')) {
+            body.version = c.preparation.version
             const p = c.players[Number(b.dataset.skipPlayer)]
             const size = entrants(c).length - 1
             const total = size * (size - 1) * c.seeds.length
@@ -841,14 +848,14 @@ async function showCup(id, modal) {
             const message = english ? `Skip ${who} for this tournament? ${size} entrants, ${total} games. This cannot be undone.` :
               `本届跳过 ${who}？剩余 ${size} 人，将重排为 ${total} 局。本届无法撤销。`
             const warning = english ? 'An existing request may still incur usage.' : '已发出的请求仍可能产生用量。'
-            if (!confirm(message + (pending ? '\n' + warning : ''))) return
-            Object.assign(body, {action:'cup_skip', player:p.id, version:c.preparation.version})
+            if (!await ask(message + (pending ? '\n' + warning : ''))) return
+            Object.assign(body, {action:'cup_skip', player:p.id})
           } else if (c.status === 'waiting') {
             body.version = c.preparation.version
             if (b.id === 'cup-trial') body.action = 'cup_trial'
             else if (b.id === 'cup-validate') {
               const n = entrants(c).filter(p=>p.trial?.retest && !p.trial.validation).length * 2 * c.preparation.validationCount
-              if (!confirm(english ? `Compare both versions on unseen maps? ${n} local games, no model requests.` :
+              if (!await ask(english ? `Compare both versions on unseen maps? ${n} local games, no model requests.` :
                 `让初稿和修改稿在 ${c.preparation.validationCount} 张新地图上各打一遍？共 ${n} 局本地验证，不请求模型。`)) return
               Object.assign(body,{action:'cup_trial',mode:'validation'})
             }
@@ -858,21 +865,21 @@ async function showCup(id, modal) {
               const n = body.players.length
               const names = body.players.map(i => name(c.players[i])).join('、')
               const extra = c.preparation.retest ? (english ? ' Changed strategies replay all six maps locally for free.' : '改动过的策略将自动在原 6 张图上免费复测。') : ''
-              if (!n || !confirm((english ? `Revise ${names}? ${n} model requests, one per entrant. Failed revisions keep the draft. No automatic retries.` :
+              if (!n || !await ask((english ? `Revise ${names}? ${n} model requests, one per entrant. Failed revisions keep the draft. No automatic retries.` :
                 `让 ${names} 根据试跑结果修改策略？将新增 ${n} 次模型请求，每人仅一次。失败保留初稿，不自动重试。`) + extra)) return
             } else if (b.id === 'cup-start') {
               body.action = 'cup_start'
               const drafts = entrants(c).filter(p=>p.trial?.retest?.length === trialCount(c) && chosen(p,filter)==='draft')
               if (drafts.length) body.drafts = drafts.map(p=>p.id)
               const versions = drafts.length ? (english ? 'Use drafts for ' : '以下选手沿用初稿：') + drafts.map(p=>name(p)+' #'+(p.id+1)).join('、') + '\n' : ''
-              if (!confirm(versions + (english ? 'Freeze the selected strategies and start the tournament?' :
+              if (!await ask(versions + (english ? 'Freeze the selected strategies and start the tournament?' :
                 (c.preparation.stage === 'draft' ? '跳过试跑，' : '') + '冻结所选策略并正式开赛？开赛后无法再修改。'))) return
             } else return
           } else if (b.id === 'cup-skip') {
             const failed = failures(c)
             const size = entrants(c).length - failed.length
             const total = size * (size - 1) * c.seeds.length
-            if (!confirm(`跳过 ${failed.length} 个失败模型，用 ${size} 个就绪模型重排 ${total} 局${c.preparation ? '' : '并开赛'}？本届无法再加入已跳过的模型。`)) return
+            if (!await ask(`跳过 ${failed.length} 个失败模型，用 ${size} 个就绪模型重排 ${total} 局${c.preparation ? '' : '并开赛'}？本届无法再加入已跳过的模型。`)) return
             body.action = 'cup_skip'
             body.failed = failed.map(p => p.id)
           } else if (b.hasAttribute('data-retry')) {

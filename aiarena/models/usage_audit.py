@@ -152,6 +152,14 @@ def batch(sources, cursor="", replays=None):
             records = db.execute(stmt + " ORDER BY seq DESC LIMIT ?", args).fetchall()
             if not extra:
                 records = [(name, *r) for r in records]
+            # Optional per-call experiment markers survive a match deletion.
+            # Keep the existing indexed cursor scan independent of this projection.
+            experiments = {}
+            if records and not extra and _has_table(db, "call_experiments"):
+                experiments = {seq: (phase, total) for seq, phase, total in db.execute(
+                    "SELECT seq,phase,total FROM call_experiments WHERE seq IN (SELECT value FROM json_each(?))",
+                    (json.dumps([r[1] for r in records]),),
+                )}
             amounts = router_pricing.lookup(
                 db, [r[1] for r in records if (r[6] or "").startswith("openrouter|")], extra=extra
             )
@@ -159,8 +167,12 @@ def batch(sources, cursor="", replays=None):
             last = records.pop()
             before = last[1]
         for row in records:
-            # Only the extra ledger has debug markers. Append after billing to keep existing indexes stable.
+            # Attach debug metadata without reading game or transport contents.
             debug, category = 0, "arena"
+            if row[1] in experiments:
+                phase, total = experiments[row[1]]
+                debug, category = 1, "debug"
+                row = (*row[:5], phase, *row[6:14], total, row[15])
             if extra:
                 row, debug, key = row[:-2], row[-2], row[-1]
                 # Before match keys were stored, these games only used the extra ledger for rooms.

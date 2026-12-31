@@ -89,7 +89,7 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
                         self.assertIsInstance(manager, Timeline)
                     if REGISTRY[key].counterplay:
                         self.assertIsInstance(manager, Counterplay)
-                    if key == "moto":
+                    if key in ("moto", "hideseek", "island"):
                         # Their opening exhibition is a finished replay. Step a fresh local match.
                         demo = manager.match_info(manager.active_id())
                         self.assertTrue(demo["config"]["demo"] and demo["result"])

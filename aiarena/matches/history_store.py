@@ -145,7 +145,8 @@ def headers(game, db):
     for mid, created, turns, models, mode, rounds, selected, finished, ended, estimate in rows:
         if models:
             row = header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)))
-            if game == "moto" and type(rounds) is int:
+            if mode == "program" and type(rounds) is int and rounds > 1:
+                # A series has one continuous replay. Only Tank Cups use the separate cup URL.
                 row["rounds"] = rounds
             row.update(selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
                        estimated=estimate is not None)

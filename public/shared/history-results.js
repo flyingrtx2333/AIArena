@@ -9,12 +9,15 @@ function stats(game, p, rank, culprit) {
   switch (game) {
     case 'mafia': return [t(p.role_name), p.alive ? tr('存活', 'Alive') : tr('出局', 'Out')]
     case 'moto': return [tr('积分 ', 'Points ') + p.points, tr('分站冠军 ', 'Wins ') + p.wins]
+    case 'hideseek':
+    case 'island': return [tr('积分 ', 'Points ') + p.points]
     case 'tank': return [tr('击杀 ', 'KOs ') + p.kills, 'HP ' + p.hp + '/' + p.max_hp]
     case 'tetris': return ['#' + rank, p.score + tr(' 分', ' pts'), p.lines + tr(' 行', ' lines')]
     case 'junqi': return [tr('夺旗 ', 'Flags ') + p.flags, tr('余子 ', 'Pieces ') + p.count]
     case 'mystery': return [p.name, culprit ? tr('真凶', 'Culprit') : tr('调查者', 'Investigator')]
     case 'bubble': return [tr('击倒 ', 'KOs ') + p.kills, tr('破箱 ', 'Crates ') + p.crates]
     case 'tycoon': return [tr('地产 ', 'Plots ') + p.plots, tr('租金 ', 'Rent ') + p.income]
+    case 'windbell': return [p.place, tr('发言 ', 'Spoke ') + (p.spoken || 0) + tr(' 次', '')]
     case 'wilds': return [tr('建造 ', 'Built ') + (p.built || 0) + tr(' 块', '')]
     default: return []
   }
@@ -30,6 +33,8 @@ function reveal(lineup, game, match) {
     return winners.has(b) - winners.has(a) || y.alive - x.alive || y.score - x.score || y.lines - x.lines || a.localeCompare(b)
   }) : []
   const box = document.createDocumentFragment()
+  const series = lineup.querySelector('.series-label')
+  if (series) box.append(series)
   const title = document.createElement('strong')
   title.className = 'result-title'
   box.append(title)
@@ -52,7 +57,8 @@ function reveal(lineup, game, match) {
       const detail = document.createElement('small')
       detail.textContent = stats(game, p, ranked.indexOf(seat) + 1, winners.size === 1 ? winners.has(seat) : !winners.has(seat)).join(' · ')
       node.append(detail)
-      if (p.alive === false) node.classList.add('eliminated')
+      // A team's final-round elimination says nothing about its overall placing.
+      if (p.alive === false && game !== 'island' && game !== 'hideseek') node.classList.add('eliminated')
     }
     box.append(node)
   }
@@ -98,7 +104,8 @@ export function setupResults(root, modelIcons) {
     pending = new AbortController()
     const { signal } = pending
     try {
-      const response = await fetch('/api/hub/history?' + query, { credentials: 'omit', signal })
+      // The owner can see preview games in history. Their scorecards require the same session.
+      const response = await fetch('/api/hub/history?' + query, { signal })
       if (!response.ok) throw Error('Results unavailable')
       const { games } = await response.json()
       if (signal.aborted) return

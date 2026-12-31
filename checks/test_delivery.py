@@ -88,7 +88,7 @@ class Hints(unittest.TestCase):
             html = pages.render("zh-CN", route, "", lambda *args, **kwargs: []).decode()
             api = "/api" + route
             self.assertEqual(html.count(f'href="{api}/status"'), 1, game)
-            if game in ("junqi", "mystery"):
+            if game in ("junqi", "mystery", "hideseek", "island"):
                 path = "map" if game == "junqi" else "rules"
                 self.assertIn(f'href="{api}/{path}"', html)
         self.assertIn("compact/openai.webp", self.render("match=7&replay"))
@@ -297,7 +297,9 @@ class Packed(unittest.TestCase):
     def test_game_scripts_share_boot_code_and_watch_physical_sources(self):
         shared = None
         shell = set()
-        for game in ("junqi", "mafia", "tank", "tetris"):
+        for game in ("junqi", "mafia", "tank", "tetris", "hideseek", "island"):
+            if game not in pages.PUBLIC_GAMES:
+                continue
             html, hints = self.bundle.prepare("/games/" + game)
             urls = set(re.findall(r'(?:src|href)="(/_assets/[^"]+\.js)"', html + hints))
             shell.add(delivery.STYLE.findall(html)[0])

@@ -112,10 +112,9 @@ class PublicArchive:
         # Project only public standings fields, never frames or transcripts.
         game = schema(self.game)
         winner = "NULL" if game.json_result else "winner"
-        mode = "json_extract(config, '$.decision_mode')" if self.game == "tank" else "NULL"
         rows = self.db.execute(
             f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
-            f"json_extract(config, '$.demo'), {mode} FROM matches ORDER BY id DESC"
+            "json_extract(config, '$.demo'), json_extract(config, '$.decision_mode') FROM matches ORDER BY id DESC"
         )
         matches = [
             dict(id=mid, created=created, latest=latest, result=json.loads(result) if game.json_result else result,

@@ -192,11 +192,11 @@ def token_for(p, value):
 
 EFFORT_OPTIONS = ("low", "medium", "high", "max")
 # Zero defers to the provider. Missing game fields inherit the model setting.
-PROGRAM_GAMES = frozenset(("tank-program", "moto"))
 MODEL_BUDGETS = (0, 256, 512, 1024, 2048, 4096, 8192, 16384)
 GAME_BUDGETS = (*MODEL_BUDGETS, 32768, 65536)
 # A reservation estimate only. Never use it as an implicit wire limit.
 UNCAPPED_RESERVE = max(GAME_BUDGETS)
+PROGRAM_GAMES = frozenset(("tank-program", "moto", "hideseek", "island"))
 PROGRAM_DEFAULTS = {"budget": 0, "mode": "on", "effort": "low"}
 
 

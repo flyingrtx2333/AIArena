@@ -155,6 +155,7 @@ if (menu && button) {
 // records. Translate only known labels and bounded UI patterns in the view.
 // Never touch the engine's JSON, form values, calls, dialogue or canvas state.
 const labels = [
+  [/^([A-H、]+) 队同积 (\d+) 分，并列第一$/, (_, teams, n) => teams.replaceAll('、', ', ') + ' tied for first with ' + n + ' points'],
   [/^筛选全部 (\d+) 个模型…$/, 'Search all $1 models…'],
   [/^已启用 (\d+)$/, '$1 enabled'],
   [/^已获取 (\d+) 个模型$/, '$1 models loaded'],
@@ -268,6 +269,76 @@ const labels = [
     t(action) + ' #' + id + (suffix || '')],
   [/^(.+) · 种子 (\d+)$/, (_, result, n) => label(result) + ' · Seed ' + n],
 ]
+
+// Translate whole events before the game marks up the team letters.
+export const strategyEvent = text => english ? label(text) : t(text)
+
+if (english && document.body.matches('.hideseek,.island')) {
+  if (document.body.matches('.island')) messages['采集'] = 'Gather'
+  const bearings = {北:'N', 东北:'NE', 东:'E', 东南:'SE', 南:'S', 西南:'SW', 西:'W', 西北:'NW'}
+  const places = {渔滩:'beach', 椰林:'palm grove', 果林:'orchard', 绿洲:'oasis', 沉船:'wreck'}
+  labels.unshift(
+    [/^锦标赛 · (\d+) \/ (\d+) 轮$/, 'Round $1 / $2'],
+    [/^单局 #(\d+)$/, 'Game #$1'],
+    [/^准备期 · (\d+) 步$/, 'Setup · $1 left'],
+    [/^(\d+) 队存活$/, 'Surviving teams · $1'],
+    [/^种子 (-?\d+)$/, 'Seed $1'],
+    [/^(\d+)( \/ \d+)? 天$/, 'Day $1$2'],
+    [/^(\d+)步$/, 'Step $1'],
+    [/^(\d+)天$/, 'Day $1'],
+    [/^(搬箱|移坡|越障) (\d+)$/, (_, key, n) => t(key) + ' ' + n],
+    [/^闭眼 · 还剩 (\d+) 步$/, 'Waiting · $1 left'],
+    [/^搜索 · 已抓 (\d+)\/2$/, 'Caught $1/2'],
+    [/^躲藏 · 存活 (\d+)\/2$/, 'Hiding $1/2'],
+    [/^搜索 · 抓获 (\d+) 人$/, 'Caught $1/2'],
+    [/^躲藏 · 剩余 (\d+) 人$/, 'Hiding $1/2'],
+    [/^(\d+) 人 · 粮 (\d+) · 木 (\d+)( · 营)?$/, (_, n, food, wood, camp) =>
+      n + ' crew · ' + food + ' food · ' + wood + ' wood' + (camp ? ' ⛺' : '')],
+    [/^第 (\d+) 天淘汰$/, 'Out on day $1'],
+    [/^([A-H]) 藏 · ([A-H]) 搜$/, '$1 hides · $2 seeks'],
+    [/^([A-H]) 队起顺排$/, '$1 starts'],
+    [/^第 (\d+) 轮开局$/, 'Round $1 starts'],
+    [/^(\d+) 分$/, '$1 pts'],
+    [/^为 ([A-H]) 队选择模型$/, 'Choose a model for team $1'],
+    [/^(\d+) 轮 · (赛后改版|固定策略)$/, (_, n, key) => n + ' rounds · ' + t(key)],
+    [/^(双循环 · )?(\d+) 轮 · (?:预计 (\d+) 次模型请求，重试另计|本地策略 · 0 次模型请求)$/,
+      (_, league, n, calls) => (league ? 'Double round robin · ' : '') + n + (n === '1' ? ' round · ' : ' rounds · ') +
+        (calls ? '~' + calls + ' calls plus retries' : 'Local · 0 calls')],
+    [/^([A-H]) 队藏住 (\d+) 人，躲藏方胜$/, '$1 wins · $2 hidden'],
+    [/^([A-H]) 队抓获全部目标，搜索方胜$/, '$1 wins · All caught'],
+    [/^([A-H]) 队躲藏成功，(\d+) 人未被抓$/, '$1 wins · $2 escaped'],
+    [/^([A-H]) 队抓获全部躲藏者$/, '$1 wins · Both hiders caught'],
+    [/^([A-H]) 队成为唯一幸存者$/, '$1 is the last survivor'],
+    [/^([A-H]) 队以积分优势获救$/, '$1 wins on points'],
+    [/^([A-H]) 队以 (\d+) 分夺冠$/, '$1 wins with $2 points'],
+    [/^([A-H]) 队采用新策略$/, '$1 switched to revised code'],
+    [/^([A-H]) 队保留原策略$/, '$1 kept the original code'],
+    [/^([A-H]) 队策略运行出错，本步待命$/, '$1 skipped this turn after a code error'],
+    [/^([A-H][12]) (推动|拉动)(木箱|斜坡)$/, (_, id, action, item) =>
+      id + (action === '推动' ? ' pushed a ' : ' pulled a ') + (item === '木箱' ? 'crate' : 'ramp')],
+    [/^([A-H][12]) 借斜坡跃过障碍$/, '$1 jumped an obstacle using a ramp'],
+    [/^([A-H][12]) (搬起|锁定|解锁)(木箱|斜坡) ([CR]\d+)$/, (_, id, action, item, target) =>
+      [id, {搬起: 'grabbed', 锁定: 'locked', 解锁: 'unlocked'}[action], item === '木箱' ? 'crate' : 'ramp', target].join(' ')],
+    [/^([A-H][12]) 借斜坡越上高处$/, '$1 climbed a ramp to higher ground'],
+    [/^([A-H][12]) 抓获 ([A-H][12])$/, '$1 caught $2'],
+    [/^([A-H]) 队发现 ([A-H][12])$/, 'Team $1 spotted $2'],
+    [/^([A-H][12]) 被贴身抓获$/, '$1 caught at close range'],
+    [/^([A-H][12]) 连续暴露，被抓获$/, '$1 caught after two sightings'],
+    [/^([A-H][12]) 暴露在视野中$/, '$1 spotted'],
+    [/^([A-H][12]) 脱离视[野线]$/, '$1 slipped out of sight'],
+    [/^([A-H]) 用 2 木向 ([A-H]) 换了 3 粮$/, '$1 traded 2 wood for 3 food with $2'],
+    [/^([A-H]) 断粮，损失 1 人$/, '$1 lost one member to hunger'],
+    [/^([A-H]) 未能避开风暴，损失 1 人$/, '$1 lost one member in the storm'],
+    [/^([A-H]) 队第 (\d+) 天淘汰$/, '$1 eliminated on day $2'],
+    [/^([A-H]) 挂单用 2 木换 3 粮$/, '$1 offered 2 wood for 3 food'],
+    [/^([A-H]) 挂单用 3 粮换 2 木$/, '$1 offered 3 food for 2 wood'],
+    [/^([A-H]) 守住了 ([A-H]) 的袭击$/, '$1 blocked a raid by $2'],
+    [/^([A-H]) 从 ([A-H]) 抢走 (\d+) 粮、(\d+) 木$/, '$1 stole $3 food and $4 wood from $2'],
+    [/^([A-H、]+) 在([东西]?[南北]?)(渔滩|椰林|果林|绿洲|沉船)(扎营|争采)$/, (_, teams, dir, place, action) =>
+      teams.replaceAll('、', ', ') + (action === '扎营' ? ' set up camp at the ' : ' contested supplies at the ') +
+      (dir ? bearings[dir] + ' ' : '') + places[place]],
+  )
+}
 
 function label(value) {
   if (traditional) return toTraditional(value)

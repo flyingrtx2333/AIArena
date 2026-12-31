@@ -6,7 +6,7 @@ import { games as icons } from './game-icons.js'
 const text = (zh, en) => english ? en : zh
 const platformDefault = text('平台默认','Provider default')
 const program = 'tank-program'
-const codeGames = [program, 'moto']
+const codeGames = [program, 'moto', 'hideseek', 'island']
 const fields = {
   budget: text('输出上限 · Token','Max tokens'),
   mode: text('推理模式','Reasoning'),
@@ -53,9 +53,10 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
     const source = !base && upstreamSource(model)
     const channel = source ? provider + ' · ' + (upstreamVendors.get(source)?.[1] || source) : provider
     const name = base ? defaults : shortModelName(model)
-    const initial = codeGames.includes(game) ? data.programDefaults : data.routes[route]
+    const coding = codeGames.includes(game)
+    const initial = coding ? data.programDefaults : data.routes[route]
     const inherited = base ? initial || {} : {...initial, ...settings['*']}
-    const limitedLan = lan && !codeGames.includes(game)
+    const limitedLan = lan && !coding
     if (limitedLan) inherited.budget = Math.min(4096, inherited.budget || 4096)
     const own = settings[route] || {}
     const mode = own.mode || inherited.mode
@@ -63,7 +64,7 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
       const singleEffort = game === 'junqi' && field === 'effort'
       const title = fields[field]
       const fallback = inherited[field]
-      const from = !base ? text('继承','Inherit') : codeGames.includes(game) ? text('默认','Default') : text('模型中心','Models')
+      const from = !base ? text('继承','Inherit') : coding ? text('默认','Default') : text('模型中心','Models')
       const usePolicy = field==='budget' && settings['*']?.budget==null && !['mafia','junqi','tank',...codeGames].includes(game)
       const hint = singleEffort
         ? (base ? platformDefault : from+' · '+label(settings['*']?.effort || 0))

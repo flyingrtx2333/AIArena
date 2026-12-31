@@ -178,7 +178,7 @@ def get(request, role, game, action, url):
         except (ValueError, OverflowError):
             return request.send({}, 404)
         return request.send(data, compress=True, cache="private, no-store")
-    if game in ("tank", "moto") and action == "traces":
+    if game in ("tank", "moto", "hideseek", "island") and action == "traces":
         if role != "owner":
             return request.send({}, 403, cache="private, no-store")
         try:

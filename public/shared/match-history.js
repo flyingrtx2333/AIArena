@@ -56,6 +56,14 @@ function standings(matches) {
     .map((row, i) => ({ ...row, place: i + 1 }))
 }
 
+function seriesLabel(m) {
+  const { demo, rounds, evolve } = m.config
+  if (demo) return english ? 'Local demo' : '本地演示'
+  if (rounds === 1) return t('编程赛')
+  if (english) return `${rounds} rounds · ${evolve ? 'Revised code' : 'Fixed code'}`
+  return `${rounds} 轮锦标赛 · ${evolve ? '逐轮改写' : '固定策略'}`
+}
+
 export function createMatchHistory({ game, colors, status, act }) {
   bindGameDialogs()
   const modal = document.getElementById('matches-modal')
@@ -63,6 +71,8 @@ export function createMatchHistory({ game, colors, status, act }) {
   const body = document.getElementById('matches-body')
   const close = modal.querySelector('.ar-modal-close')
   close.setAttribute('aria-label', '关闭历史对局')
+  const windbell = game === 'windbell'
+  const strategy = game === 'hideseek' || game === 'island'
   const blocks = game === 'tetris'
   const isMafia = game === 'mafia'
   const mystery = game === 'mystery'
@@ -84,6 +94,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     Object.entries({ all: '全部', done: '已完赛', live: '未完赛' })
       .map(([id, name]) => `<button data-filter="${id}">${name}<span></span></button>`)
       .join('') + `<button data-filter="rank">${icon('trophy')}战绩榜</button>`
+  if (windbell) bar.querySelector('[data-filter=rank]').remove()
   const searchBox = document.createElement('label')
   searchBox.className = 'mh-search'
   searchBox.innerHTML = `${icon('search')}<input type="search" placeholder="搜索模型、局号或种子" aria-label="搜索模型、局号或种子">`
@@ -152,14 +163,14 @@ export function createMatchHistory({ game, colors, status, act }) {
     const progress = isMafia ? Math.min(m.day, max) : m.latest
     const result = m.result || (playing ? '进行中' : m.latest ? '已暂停' : '未开始')
     const canReplay = m.latest > 0
-    const locked = (isMafia || mystery || game === 'bubble' || tycoon || junqi) && (running || deciding)
+    const locked = (strategy || windbell || isMafia || mystery || game === 'bubble' || tycoon || junqi) && (running || deciding)
     const resume = !spectator && !m.result && !playing && !locked
-    const primary = resume ? 'resume' : canReplay ? 'replay' : ''
+    const primary = resume ? (windbell ? 'select' : 'resume') : canReplay ? 'replay' : ''
     const button = (action, text) =>
       `<button data-${action}="${m.id}" class="mh-${action}" aria-label="${text}对局 ${title}">${action === 'replay' ? icon('play') : ''}${text}</button>`
     const failed = m.usage?.failed || 0
     const missing = m.usage?.missing || 0
-    const warning = failed ? `降级 ${failed} 次` : missing ? '用量不全' : ''
+    const warning = failed ? `${strategy || windbell ? '失败' : '降级'} ${failed} 次` : missing ? '用量不全' : ''
     const winners = new Set(String(m.winner || '').split(',').filter(Boolean))
     const people = m.roomSeats ? roomPlayers(m.roomSeats) : null
     const outcomeTone = !m.result
@@ -181,19 +192,24 @@ export function createMatchHistory({ game, colors, status, act }) {
             : isMafia
               ? [p.role_name || '未知', p.alive ? '存活' : '出局']
               : junqi ? [p.count, p.flags] : tycoon ? [p.plots, p.income] : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
-        const ko = p && !p.alive
+        const out = !strategy && p && !p.alive
+        const ko = out
           ? isMafia
             ? `<small class="mh-ko">${p.death_cause ? escHtml(p.death_cause) + ' · ' : ''}第 ${p.ko_turn || m.latest} 阶段出局</small>`
             : `<small class="mh-ko">淘汰于第 ${p.ko_turn || m.latest} 回合</small>`
           : ''
-        const figs = mystery && p
+        const figs = strategy
+          ? `<span class="mh-metric mh-primary" title="${escHtml(p?.stat || '')}"><small>${t('积分')}</small><strong>${p?.points ?? 0}</strong></span>`
+          : windbell && p
+          ? `<span class="mh-role">${escHtml(p.place)} · 发言 ${p.spoken} 次</span>`
+          : mystery && p
           ? `<span class="mh-role">${escHtml(p.name)} · ${escHtml(p.job)}</span>`
           : isMafia
           ? p
             ? `<span class="mh-role ${p.role ? 'is-' + escHtml(p.role) : ''}">${escHtml(p.role_name || '未知')}</span><span class="mh-state ${p.alive ? 'is-alive' : 'is-out'}">${p.alive ? '存活' : '出局'}</span>`
             : `<span class="mh-state">—</span>`
           : `<span class="mh-metric mh-primary"><small>${scoreLabel}</small><strong>${p?.score ?? '—'}</strong></span>${stats.map((v, i) => `<span class="mh-metric"><small>${metrics[i]}</small><b>${v}</b></span>`).join('')}`
-        return `<div class="mh-stats ${winner ? 'mh-winner' : ''} ${p && !p.alive ? 'is-dead' : ''}">
+        return `<div class="mh-stats ${winner ? 'mh-winner' : ''} ${out ? 'is-dead' : ''}">
         <div class="mh-player">
           ${m.names?.[seat] ? '' : `<span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>`}
           ${model(modelKey, m.names?.[seat], person, isHuman)}
@@ -209,11 +225,14 @@ export function createMatchHistory({ game, colors, status, act }) {
         <div class="mh-meta">
           <strong class="mh-id">${title}</strong>
           ${game === 'tank' ? `<span>${t(m.config.decision_mode === 'program' ? '编程赛' : '实时决策赛')}${m.config.team_mode ? ' · 4v4' : seats.length === 8 ? ' · ' + t('八人混战') : ''}</span>` : ''}
+          ${windbell ? `<span>${m.config.scene==='campus'?'清水河校园':'风铃海港'} · ${seats.length} 人</span>` : ''}
           ${mystery ? `<span>${escHtml(m.title)}</span>` : ''}
           ${active && !room ? '<span class="mh-badge is-current">当前</span>' : ''}
           ${room ? '<span class="mh-badge is-room">真人</span>' : ''}
           <time>${timeLabel(m.created)}</time>
-          <span class="mh-progress">${progress}<small> / ${max}</small> ${unit}</span>
+          ${strategy
+            ? `<span class="mh-progress">${seriesLabel(m)}</span>`
+            : `<span class="mh-progress">${progress}<small> / ${max}</small> ${unit}</span>`}
           ${result ? `<span class="mh-outcome ${outcomeTone}" title="${escHtml(result)}">${escHtml(result)}</span>` : ''}
         </div>
         <div class="mh-side">
@@ -225,7 +244,7 @@ export function createMatchHistory({ game, colors, status, act }) {
                  ${warning ? `<span class="mh-warn">${warning}</span>` : ''}`}
           </div>
           <div class="mh-actions">
-            ${primary ? button(primary, resume ? (m.latest ? '继续' : '开始') : '回放') : ''}
+            ${primary ? button(primary, resume ? (windbell ? '进入' : m.latest ? '继续' : '开始') : '回放') : ''}
             <button class="mh-expand" title="详情与操作" aria-label="对局 ${title} 详情与操作" aria-controls="mh-detail-${m.id}" aria-expanded="false">${icon('open')}</button>
           </div>
         </div>
@@ -233,9 +252,9 @@ export function createMatchHistory({ game, colors, status, act }) {
       <div class="mh-players ${isMafia ? 'is-mafia' : ''}" data-count="${seats.length}">${players}</div>
       <div class="mh-detail" id="mh-detail-${m.id}" hidden>
         <span>${escHtml(result)} · ${room ? (m.start ? `仅保留第 ${m.start + 1}–${m.latest} 步` : '仅参与者可见') : '种子 ' + m.seed}${missing ? ` · ${missing} 次未返回用量` : ''}</span>
-        ${failed ? `<span class="mh-fallback" data-match="${m.id}"></span>` : ''}
+        ${failed && !windbell && !strategy ? `<span class="mh-fallback" data-match="${m.id}"></span>` : ''}
         <div>${canReplay && resume ? button('replay', '回放') : ''}
-          ${!room && !active && !spectator && !locked ? button('select', '查看') : ''}
+          ${!room && !active && !spectator && !locked && primary !== 'select' ? button('select', '查看') : ''}
           ${!room && !spectator && !playing && !locked ? button('del', '删除') : ''}</div>
       </div>
     </article>`
@@ -266,11 +285,12 @@ export function createMatchHistory({ game, colors, status, act }) {
       return hits.get(key)
     }
     const rows = rank
-      ? standings(done.filter((m) => !m.roomSeats)).filter((r) => matches(r.key))
+      ? standings(done.filter((m) => !m.roomSeats && !(strategy && m.config.demo))).filter((r) => matches(r.key))
       : groups[filter].filter(m => {
           if (byId) return `#${Math.abs(m.id)}` === q
           return (m.roomSeats ? `真人局 ${Math.abs(m.id)}` : String(m.seed)).includes(q) ||
             (mystery && m.title?.includes(q)) ||
+            (windbell && Object.keys(m.config.models).some(s => s.includes(q))) ||
             Object.values(m.config.models).some(matches) ||
             Object.values(m.names || {}).some(name => name.toLowerCase().includes(q))
         })
