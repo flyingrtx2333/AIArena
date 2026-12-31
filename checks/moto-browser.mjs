@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
+import { BRAND_SVGS } from '../public/logos.js'
 import signIn from './owner.cjs'
 
 let host, browser, url, dir, session
@@ -38,6 +39,7 @@ before(async () => {
       `
 from aiarena.models import connections
 connections.profiles['openai']={'token':'','models':['offline-1','offline-2',
+    'offline-deepseek','offline-gpt-6',
     'offline-rewrite-alpha','offline-rewrite-beta','offline-rewrite-gamma']}
 connections.token_for=lambda *_:''
 def offline(provider,token,payload,*_):
@@ -465,10 +467,10 @@ test('compact eight-rider grid skips failures and replays the retained seat numb
   p.setDefaultTimeout(15000)
   p.on('pageerror', (e) => errors.push(e.message))
   const models = {
-    A: 'openai|offline-1',
+    A: 'openai|offline-deepseek',
     B: 'openai|offline-rewrite-beta',
     C: 'local',
-    D: 'openai|offline-2',
+    D: 'openai|offline-gpt-6',
     E: 'local',
     F: 'openai|offline-rewrite-gamma',
     G: 'local',
@@ -523,10 +525,29 @@ test('compact eight-rider grid skips failures and replays the retained seat numb
   await p.click('[data-um="tab-calls"]')
   assert.equal(await p.locator('#shared-usage-modal .um-item').count(), 4)
   await p.keyboard.press('Escape')
+  // Inspect the actual prints before the suit canvases are uploaded to WebGL.
+  await p.addInitScript(() => {
+    const ctx = CanvasRenderingContext2D.prototype
+    const { drawImage, fillText } = ctx
+    const printed = new WeakMap()
+    window.suitPrints = {}
+    ctx.drawImage = function (img, ...args) {
+      drawImage.call(this, img, ...args)
+      if (img.src?.startsWith('data:image/svg+xml,')) printed.set(this, decodeURIComponent(img.src))
+    }
+    ctx.fillText = function (text, ...args) {
+      fillText.call(this, text, ...args)
+      if (printed.has(this) && /^\d{2}$/.test(text)) window.suitPrints[text] = printed.get(this)
+    }
+  })
   await p.click('a.mc-leg')
   await p.waitForSelector('.rank')
   await seek(p, 0.7)
   await checkTrack(p)
+  const prints = await p.evaluate(() => window.suitPrints)
+  assert.deepEqual(Object.keys(prints).sort(), ['01', '04'])
+  assert.ok(prints['01'].includes(BRAND_SVGS.deepseek.body))
+  assert.ok(prints['04'].includes(BRAND_SVGS.openai.body))
   assert.equal(await p.locator('.rank').count(), 6)
   assert.deepEqual(
     await p.locator('.rank').evaluateAll((rows) => rows.map((r) => r.style.getPropertyValue('--bike'))),
