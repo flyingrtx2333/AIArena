@@ -2208,13 +2208,19 @@
 .sound-toggle svg { width: 17px; height: 17px; fill: none }
 .local-top .sound-toggle { flex: none; padding: 0 6px }
 #sound-panel {
-  position: fixed; z-index: 200; width: 224px; padding: 10px 14px;
+  position: fixed; z-index: 200; width: min(252px, calc(100vw - 16px)); padding: 10px 14px;
+  max-height: calc(100dvh - 16px); overflow: auto; box-sizing: border-box;
   border-radius: 10px; border: 1px solid #7396b464;
   background: #0b1826f7; color: #dbeafa; box-shadow: 0 8px 36px #0009;
   font-size: 13px;
 }
 #sound-panel label { display: flex; align-items: center; gap: 12px; height: 36px }
 #sound-panel input { flex: 1; min-width: 0; width: 0; cursor: pointer; accent-color: #efcd91 }
+#sound-panel output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; color: #efcd91 }
+#sound-track { min-width: 0; flex: 1; height: 30px; font: inherit; color: #dbeafa; background: #13263a; border: 1px solid #7396b464; border-radius: 5px; padding: 0 8px }
+#sound-now { width: 100%; height: 27px; justify-content: start; padding: 0 0 0 38px; font-size: 12px; color: #efcd91; border: none; background: transparent }
+#sound-now:disabled { opacity: 1; color: #93bbd9; cursor: default }
+#sound-now:disabled::before { content: '♫'; margin-right: 6px; color: #efcd91 }
 #sound-mute { width: 100%; margin-top: 5px; justify-content: center; color: #efcd91; background: #efcd9114 }
 
 /* Keep the chart legible over the illuminated dust arms. */

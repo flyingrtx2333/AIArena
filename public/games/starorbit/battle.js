@@ -593,7 +593,8 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
       }
     }
   }
-  const sound = authentic && combatSound(battle.action)
+  const sound = authentic && combatSound(battle.action, (id, tick) =>
+    ships.get(id)?.sample(tick).clone().project(camera).x)
   function show(age, moving = false) {
     const t = age / stepTime
     if (sound) sound(t, moving)

@@ -16,7 +16,7 @@ import { createUsageFilters } from '../../shared/usage-filters.js'
 import { fillHistoryCosts, historySummaries } from '../../shared/history-costs.js'
 import { researchViewer } from './research.js'
 import { modelPlanets } from './system.js'
-import { bindSound, soundDay } from './audio.js'
+import { bindSound, soundDay, soundView } from './audio.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
 import { BRAND_SVGS, matchModelBrand, brandSvg } from '../../logos.js'
 const $ = (id) => document.getElementById(id)
@@ -526,6 +526,7 @@ const setRailCollapsed = (collapsed, persist = false) => {
   }
 }
 const syncActiveUi = () => {
+  soundView(panel, galaxy.params.diplomacy)
   $('map-tab').classList.toggle('active', !['rank', 'mail', 'log', 'archive'].includes(panel))
   document.querySelectorAll('header [data-open]').forEach((btn) => {
     btn.classList.toggle('active', !!panel && btn.dataset.open === panel)
@@ -1092,7 +1093,7 @@ function render(animate = true) {
   const n = s.nations,
     events = s.events.filter((e) => visible(s, e))
   document.querySelector('#nav [data-open="mail"]').classList.toggle('has-letter', events.some(e => e.kind === 'mail'))
-  soundDay(mid, s, events, animate)
+  soundDay(mid, s, events, animate, fog)
   if (panel === 'star' && arg < 0 && !events.some(e => e.at === arg && e.lane)) close()
   ids = Object.keys(n)
   $('tech-tab').hidden = !s.age || !frame().shipyard
@@ -3947,6 +3948,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'diplomacy') {
     galaxy.params.diplomacy = !galaxy.params.diplomacy
+    soundView(panel, galaxy.params.diplomacy)
     document.body.classList.toggle('political',galaxy.params.diplomacy)
     renderLegend()
     return
