@@ -123,7 +123,17 @@ class Solver:
                 continue
             if abs(physics.traffic_at(car, when)[0] - distance) > 60:
                 continue
-            request.setdefault("queue", {}).setdefault(i, dict(step=step, car=deepcopy(car)))
+            queue = request.setdefault("queue", {})
+            if i not in queue:
+                queue[i] = dict(step=step, car=deepcopy(car))
+            elif car.get("handling"):
+                # A secondary crash can prolong a hold. Change only the future
+                # release of the same stop, preserving the original spawn step
+                # and every motion already observed by the rigid-body solver.
+                hold = queue[i]["car"]["waits"][-1]
+                latest = car["waits"][-1]
+                if hold[:4] == latest[:4] and when <= hold[4] < latest[4]:
+                    hold[4] = latest[4]
 
     def launch(self, track, m, cause, side, strength, contact, car=None, fallen=()):
         b = m.bike

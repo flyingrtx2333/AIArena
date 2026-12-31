@@ -286,7 +286,7 @@ async function poll() {
 
 function animate(now) {
   requestAnimationFrame(animate)
-  const elapsed = Math.min(0.16, Math.max(0, now - stamp) / 1000)
+  const elapsed = Math.min(0.05, Math.max(0, now - stamp) / 1000)
   stamp = now
   if (driver) {
     if (!driver.done && !document.hidden) {

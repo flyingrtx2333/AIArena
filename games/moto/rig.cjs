@@ -3,6 +3,7 @@
 const R = require('../../tools/web/node_modules/@dimforge/rapier3d-deterministic-compat')
 const { solveShell } = require('./crumple.cjs')
 const { createInterface } = require('node:readline')
+const { carDirection, carDistance, carLane } = require('../../public/games/moto/damage.js')
 const V = (x = 0, y = 0, z = 0) => ({ x, y, z })
 const sub = (a, b) => V(a.x - b.x, a.y - b.y, a.z - b.z)
 const along = (a, b, t) => V(a.x + b.x * t, a.y + b.y * t, a.z + b.z * t)
@@ -26,6 +27,13 @@ const GROUP = { road: 1, rider: 2, bike: 4, car: 8, fallen: 16 }
 const groups = (member, mask = 15) => (member << 16) | mask
 const C = R.ColliderDesc
 const D = R.RigidBodyDesc
+
+// The wreck simulation unfolds road bends into a straight local frame.
+// Only rotation relative to that road belongs on a traffic collider.
+function trafficYaw(car, t) {
+  const half = carDirection(car, t).heading / 2
+  return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
+}
 
 function highway(world, req) {
   const ground = world.createRigidBody(D.fixed())
@@ -55,10 +63,11 @@ function highway(world, req) {
   }
   if (!req.car || req.car.v > 0) return
   const { model = 0 } = req.car
-  const { carLane, carDistance } = require('../../public/games/moto/damage.js')
   const lane = (t) => carLane(req.car, t)
-  const gap = req.gap ?? 3.15
+  // Side impacts can happen anywhere along the passing body.
+  const gap = req.car.handling ? carDistance(req.car, req.contact) - req.s : req.gap ?? 3.15
   const car = world.createRigidBody(D.kinematicPositionBased().setTranslation(lane(req.contact), 0, -gap))
+  if (req.car.handling) car.setRotation(trafficYaw(req.car, req.contact), true)
   const box = (y, z, h, l, x = 0, width = 0.89) =>
     world.createCollider(
       C.cuboid(width, h, l)
@@ -93,6 +102,7 @@ function highway(world, req) {
   const travel = (t) => carDistance(localCar, t)
   return (t) => {
     flex?.(req.contact + t)
+    if (req.car.handling) car.setNextKinematicRotation(trafficYaw(req.car, req.contact + t))
     car.setNextKinematicTranslation(
       V(lane(req.contact + t), 0, -gap - travel(req.contact + t) + travel(req.contact)),
     )
@@ -100,10 +110,10 @@ function highway(world, req) {
 }
 
 function waitingCar(world, req, car, age) {
-  const { carDistance, carLane } = require('../../public/games/moto/damage.js')
   const position = (t) => V(carLane(car, t), 0, req.s - carDistance(car, t))
   const p = position(req.contact + age)
   const body = world.createRigidBody(D.kinematicPositionBased().setTranslation(p.x, 0, p.z))
+  if (car.handling) body.setRotation(trafficYaw(car, req.contact + age), true)
   function part(width, h, l, y, z) {
     world.createCollider(
       C.roundCuboid(width, h, l, 0.055)
@@ -116,8 +126,18 @@ function waitingCar(world, req, car, age) {
   }
   part(0.927, 0.382, car.half ? car.half - 0.055 : 2.306, 0.51, 0)
   if (car.half > 3) part(0.91, 1.05, 3.8, 1.9, 0)
-  else part(0.756, car.model ? 0.416 : 0.259, 1.318, car.model ? 1.32 : 1.15, -0.254)
-  return (t) => body.setNextKinematicTranslation(position(req.contact + t))
+  else
+    part(
+      0.756,
+      car.model ? 0.416 : 0.259,
+      1.318,
+      car.model ? 1.32 : 1.15,
+      car.handling && car.v > 0 ? 0.254 : -0.254,
+    )
+  return (t) => {
+    body.setNextKinematicTranslation(position(req.contact + t))
+    if (car.handling) body.setNextKinematicRotation(trafficYaw(car, req.contact + t))
+  }
 }
 
 function motorcycle(world, req) {

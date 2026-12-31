@@ -47,7 +47,7 @@ function guard(fn) {
   }
 }
 
-const rules = (duels, collisions, reactions, limit) =>
+const rules = (duels, collisions, reactions, limit, handling) =>
   english
     ? [
         [
@@ -68,7 +68,10 @@ const rules = (duels, collisions, reactions, limit) =>
           'Contact',
           'Kick within 2.25 m laterally and 2.8 m longitudinally. Cooldown is 1.2 s. ' +
             (duels
-              ? 'A hit costs 15 durability and 3.5 m/s, pushing the target 0.9 m. A successful guard has a 2 s cooldown.'
+              ? (handling
+                  ? 'A hit pushes the rider sideways and costs 15 durability and 3.5 m/s.'
+                  : 'A hit costs 15 durability and 3.5 m/s, pushing the target 0.9 m.') +
+                ' A successful guard has a 2 s cooldown.'
               : 'A hit costs 34 durability and speed.') +
             ' Guarding slows you down.' +
             (collisions
@@ -88,7 +91,8 @@ const rules = (duels, collisions, reactions, limit) =>
         ],
         [
           'Orders',
-          'Target x is −6 to 6. Gas is −1 (brake) to 1 (full). Kick is −1, 0 or 1. Guard, kick and boost have descending priority.',
+          (handling ? 'vx is lateral speed in m/s. Grip limits steering and braking. ' : '') +
+            'Target x is −6 to 6. Gas is −1 (brake) to 1 (full). Kick is −1, 0 or 1. Guard, kick and boost have descending priority.',
         ],
       ]
     : [
@@ -110,7 +114,9 @@ const rules = (duels, collisions, reactions, limit) =>
           '交锋',
           '向左或向右踢击横距 2.25 米内、前后相差不超过 2.8 米的最近车手，冷却 1.2 秒。' +
             (duels
-              ? '命中扣 15 点耐久，横推 0.9 米，减速 3.5 米/秒。成功格挡后冷却 2 秒。'
+              ? '命中扣 15 点耐久，' +
+                (handling ? '受到横向冲击' : '横推 0.9 米') +
+                '，减速 3.5 米/秒。成功格挡后冷却 2 秒。'
               : '命中扣 34 点耐久，推开对手并减速。') +
             '格挡免踢但会减速。' +
             (collisions
@@ -130,7 +136,8 @@ const rules = (duels, collisions, reactions, limit) =>
         ],
         [
           '指令',
-          'x 为目标横坐标，范围 −6 到 6 米，向右为正。gas 从 −1 刹车到 1 满油门。kick 为 −1 左踢、0 不踢或 1 右踢。格挡、侧踢、氮气依次优先。',
+          (handling ? 'vx 为横向速度（米/秒），转向和制动受抓地力限制。' : '') +
+            'x 为目标横坐标，范围 −6 到 6 米，向右为正。gas 从 −1 刹车到 1 满油门。kick 为 −1 左踢、0 不踢或 1 右踢。格挡、侧踢、氮气依次优先。',
         ],
       ]
 
@@ -152,7 +159,13 @@ export function bindModals(app) {
     const reactions = !app?.match || !!app.match.config.reactions
     const extended = !app?.match || app.match.config.extended
     const series = app?.match?.config.series || ($('tour-mode') ? tourSettings() : null)
-    const rows = rules(duels, collisions, reactions, series?.mode === 'endurance' ? 360 : extended ? 120 : 75)
+    const rows = rules(
+      duels,
+      collisions,
+      reactions,
+      series?.mode === 'endurance' ? 360 : extended ? 120 : 75,
+      !app?.match || !!app.match.config.handling,
+    )
     if (series || !app?.match)
       rows.push(
         [

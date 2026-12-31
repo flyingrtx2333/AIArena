@@ -66,7 +66,7 @@ function curve(n, f) {
   return Array.from({ length: n + 1 }, (_, i) => f(i / n))
 }
 
-function wheel(r, truck) {
+export function wheel(r, truck) {
   const parts = batch()
   const rim = r * (truck ? 0.62 : 0.714)
   // Revolve a rounded tyre profile and leave the centre open for the rotor.
@@ -82,52 +82,89 @@ function wheel(r, truck) {
     [0.127, rim + 0.022],
     [0.117, rim],
   ]
-  const outer = 0.835
-  for (const d of [-1, 1]) {
-    function disc(x, radius, width, c) {
-      parts.add(new T.CylinderGeometry(radius, radius, width, 28).rotateZ(PI / 2).translate(x * d, 0, 0), c)
+  function disc(x, radius, width, c) {
+    parts.add(new T.CylinderGeometry(radius, radius, width, 28).rotateZ(PI / 2).translate(x, 0, 0), c)
+  }
+  function ring(x, radius, width, c) {
+    parts.add(new T.TorusGeometry(radius, width, 6, 32).rotateY(PI / 2).translate(x, 0, 0), c)
+  }
+  parts.patch(
+    36,
+    profile.length - 1,
+    (u, v) => {
+      const [x, radius] = profile[Math.round(v * (profile.length - 1))]
+      return [x, radius * cos(2 * PI * u), radius * sin(2 * PI * u)]
+    },
+    0x1e2023,
+  )
+  disc(0.005, rim, 0.138, seal)
+  disc(0.081, rim * 0.81, 0.014, steel)
+  disc(0.118, 0.062, 0.047, 0x33383d)
+  disc(0.146, 0.035, 0.009, chrome)
+  ring(0.119, rim, 0.015, chrome)
+  ring(0.121, rim + 0.033, 0.004, 0x323238)
+  ring(0.092, rim * 0.65, 0.004, 0x393c42)
+  const count = truck ? 6 : 5
+  for (let k = 0; k < count; k++) {
+    const a = (k * 2 * PI) / count
+    for (const s of [-1, 1]) {
+      const b = a + s * (truck ? 0.095 : 0.215)
+      const spoke = new T.BoxGeometry(0.031, rim * 0.81, truck ? 0.038 : 0.025)
+      spoke
+        .translate(0, rim * 0.385, 0)
+        .rotateX(b)
+        .translate(0.124, 0.041 * cos(a), 0.041 * sin(a))
+      parts.add(spoke, truck ? steel : chrome)
     }
-    function ring(x, radius, width, c) {
-      parts.add(new T.TorusGeometry(radius, width, 6, 32).rotateY(PI / 2).translate(x * d, 0, 0), c)
-    }
-    parts.patch(
-      36,
-      profile.length - 1,
-      (u, v) => {
-        const [x, radius] = profile[Math.round(v * (profile.length - 1))]
-        return [d * (outer + x), radius * cos(2 * PI * u), radius * sin(2 * PI * u)]
-      },
-      0x1e2023,
-      d < 0,
+    parts.add(
+      new T.CylinderGeometry(0.009, 0.009, 0.017, 6)
+        .rotateZ(PI / 2)
+        .translate(0.143, 0.047 * cos(a), 0.047 * sin(a)),
+      seal,
     )
-    disc(0.84, rim, 0.138, seal)
-    disc(0.916, rim * 0.81, 0.014, steel)
-    disc(0.953, 0.062, 0.047, 0x33383d)
-    disc(0.981, 0.035, 0.009, chrome)
-    ring(0.954, rim, 0.015, chrome)
-    ring(0.956, rim + 0.033, 0.004, 0x323238)
-    ring(0.927, rim * 0.65, 0.004, 0x393c42)
-    const count = truck ? 6 : 5
-    for (let k = 0; k < count; k++) {
-      const a = (k * 2 * PI) / count
-      for (const s of [-1, 1]) {
-        const b = a + s * (truck ? 0.095 : 0.215)
-        const spoke = new T.BoxGeometry(0.031, rim * 0.81, truck ? 0.038 : 0.025)
-        spoke
-          .translate(0, rim * 0.385, 0)
-          .rotateX(b)
-          .translate(d * 0.959, 0.041 * cos(a), 0.041 * sin(a))
-        parts.add(spoke, truck ? steel : chrome)
-      }
-      parts.add(
-        new T.CylinderGeometry(0.009, 0.009, 0.017, 6)
-          .rotateZ(PI / 2)
-          .translate(0.978 * d, 0.047 * cos(a), 0.047 * sin(a)),
-        seal,
-      )
-    }
   }
   return parts.finish()
+}
+
+// One draw per vehicle. Each tyre spins about its own hub, with the steering
+// axis outside the spin transform. Cars face +Z, commercial vehicles face -Z.
+export function chassis(root, geometry, radius, halfTrack, axles) {
+  const body = new T.Group()
+  root.add(body)
+  const facing = Math.sign(axles[0])
+  const base = Math.abs(axles[0] - (axles[1] + axles.at(-1)) / 2)
+  const front = new T.Vector3(0, radius, axles[0])
+  const mesh = new T.InstancedMesh(geometry, hardware(), axles.length * 2)
+  mesh.castShadow = mesh.receiveShadow = true
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  root.add(mesh)
+  const hub = new T.Object3D()
+  function update({ travel, curvature, heading, pitch, roll }, yaw) {
+    // Let the sprung mass pivot at wheel height. Limit bump travel at the
+    // arches so that hard braking cannot force the tyres through the wings.
+    const deflection = Math.abs(roll) * halfTrack + Math.abs(pitch) * Math.abs(axles.at(-1))
+    const load = facing * Math.min(1, (facing > 0 ? 0.044 : 0.084) / (deflection || 1e-6))
+    body.rotation.set(load * pitch, 0, load * roll)
+    body.position.set(0, -radius, 0).applyQuaternion(body.quaternion)
+    body.position.y += radius
+
+    let index = 0
+    for (let i = 0; i < axles.length; i++) {
+      for (const side of [-1, 1]) {
+        const x = side * halfTrack
+        if (i === 0) hub.position.set(x + front.x, front.y, front.z)
+        else hub.position.set(x, radius, axles[i])
+        // Inside wheels turn more sharply and cover less ground.
+        const steer = i === 0 ? Math.atan2(base * curvature, 1 - facing * x * curvature) : 0
+        const spin = (facing * travel + x * (yaw - heading)) / radius
+        hub.rotation.set(side * spin, steer + (side < 0 ? PI : 0), 0, 'YXZ')
+        hub.updateMatrix()
+        mesh.setMatrixAt(index++, hub.matrix)
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true
+  }
+  return { body, front, update }
 }
 
 export function coachwork(model) {

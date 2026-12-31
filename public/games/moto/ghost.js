@@ -52,12 +52,12 @@ export function challenge(frame, shell, tr, leave) {
   listen(document, 'visibilitychange', clear)
   q('[data-exit]').onclick = leave
   q('[data-restart]').onclick = reset
-  const hits = new Set()
-  let s, x, v, fuel, steer, time, hit, impact, done, reason, boost, brake
+  const contacts = new Set()
+  let s, x, v, fuel, steer, ax, pending, time, hit, impact, done, reason, boost, brake
   function reset() {
     clear()
-    hits.clear()
-    s = steer = time = 0
+    contacts.clear()
+    s = steer = time = ax = pending = 0
     x = 1.65
     v = 32
     fuel = 65
@@ -70,8 +70,8 @@ export function challenge(frame, shell, tr, leave) {
     impact = cue
     hit = time
     reason = what
-    v = Math.max(8, v * loss)
-    steer = side * 4
+    v *= loss
+    steer = side * Math.max(2, Math.min(4.5, Math.abs(steer) * 0.55))
   }
   function step(dt) {
     time += dt
@@ -83,28 +83,68 @@ export function challenge(frame, shell, tr, leave) {
     brake = held('brake')
     boost = !brake && held('boost') && fuel >= 0.5
     fuel = clamp(fuel + (boost ? -20 : 1.9) * dt, 0, 100)
-    steer += ((Number(held('right')) - Number(held('left'))) * 5.5 * grip - steer) * (1 - Math.exp(-9 * dt))
-    v = clamp(
-      v + ((brake ? -23 * grip : 12) + 11 * boost - 10 * (v / 60) ** 2 - 0.44 * Math.abs(steer)) * dt,
-      8,
-      78,
-    )
     const bend = course.bends.find((b) => s >= b.start && s < b.end)
-    const slip = bend ? -Math.sign(bend.angle) * Math.max(0, v - bend.safe * grip) * 0.23 : 0
-    x += (steer + (wind * v) / 60 + slip) * dt
-    s += v * dt
-    if (Math.abs(x) > 6.07) {
-      if (time - hit > 0.55) collide(-Math.sign(x), 0.68, tr('擦碰护栏', 'Rail contact'), 'rail')
-      x = clamp(x, -5.88, 5.88)
+    const pulse = bend ? Math.sin((Math.PI * (s - bend.start)) / (bend.end - bend.start)) : 0
+    const curvature = bend ? (Math.PI * bend.angle * pulse) / (2 * (bend.end - bend.start)) : 0
+    const excess = bend ? Math.max(0, v - bend.safe * grip - 18 * (1 - pulse)) : 0
+    const demand = Number(held('right')) - Number(held('left'))
+    const limit = 10.5 * grip * (1 - 0.53 * Math.min(1, (Math.abs(curvature) * v * v) / (17 * grip)))
+    const target = demand * Math.min(5.5 * grip, 0.38 * Math.abs(v))
+    const force = clamp(7 * (target - steer), -limit, limit)
+    const slip = clamp(-curvature * excess * (2 * v - excess), -8, 8)
+    const lateral = force + slip + (wind * v) / 32
+    const traction = Math.sqrt((15 * grip) ** 2 - force * force)
+    const thrust =
+      (brake ? -traction : 12 + 11 * boost) - 10 * (v / 60) ** 2 - 0.44 * Math.abs(steer) - 1.65 * excess
+    const old = v,
+      start = s,
+      lane = x
+    // Replayed traffic can briefly push the ghost backwards.
+    v = old < 0 ? Math.min(0, old + traction * dt) : clamp(v + clamp(thrust, -traction, traction) * dt, 0, 78)
+    ax += (lateral - ax) * (1 - Math.exp(-7 * dt))
+    x += (steer + 0.5 * lateral * dt) * dt
+    steer += lateral * dt
+    const forward = (old + v) * 0.5
+    s +=
+      (Math.sign(forward) * Math.sqrt(Math.max(0, forward ** 2 - steer ** 2)) * dt) / (1 - curvature * lane)
+    if (Math.abs(x) >= 6.86) {
+      const side = -Math.sign(x)
+      x = -side * 6.86
+      if (time - hit > 0.55) collide(side, 0.68, tr('擦碰护栏', 'Rail contact'), 'rail')
+      else steer = side * Math.abs(steer) * 0.25
     }
     for (const car of course.traffic || []) {
-      if (hits.has(car) || Math.abs(carDistance(car, time) - s) > (car.half || 2.35) + 0.86) continue
-      const dx = x - carLane(car, time)
-      if (Math.abs(dx) > 1.34) continue
-      hits.add(car)
-      const side = Math.abs(car.x) > 4 ? -Math.sign(car.x) : Math.sign(dx) || 1
-      collide(side, car.v > 0 ? 0.42 : 0.18, tr('碰撞减速', 'Traffic impact'), 'crash')
-      x = clamp(carLane(car, time) + side * 1.55, -6, 6)
+      const z = carDistance(car, time)
+      const half = (car.half || 2.35) + 0.81
+      if (Math.abs(z - s) > half + 0.06) {
+        contacts.delete(car)
+        continue
+      }
+      const cx = carLane(car, time)
+      const dx = x - cx
+      const width = car.v > 0 ? 1.39 : 1.31
+      if (Math.abs(dx) > width + 0.05) contacts.delete(car)
+      if (Math.abs(dx) > width || Math.abs(z - s) > half) continue
+      const previous = carDistance(car, time - dt)
+      const bumper = Math.abs(start - previous) >= half - 0.00001
+      const side =
+        bumper && Math.abs(cx) + width > 6.86
+          ? -Math.sign(cx)
+          : Math.sign(lane - carLane(car, time - dt)) || 1
+      if (!contacts.has(car)) {
+        contacts.add(car)
+        collide(side, car.v > 0 ? 0.42 : 0.18, tr('碰撞减速', 'Traffic impact'), 'crash')
+      }
+      // Resolve the face crossed during this fixed step. A bumper can
+      // transfer its velocity but never relocate the bike to another lane.
+      if (bumper) {
+        s = z + Math.sign(start - previous) * half
+        v = (z - previous) / dt
+        if (steer * side < 2.4) steer = side * 2.4
+      } else {
+        x = clamp(cx + side * width, -6.86, 6.86)
+        steer = side * Math.max(0, steer * side)
+      }
     }
     if (s >= course.length) {
       time -= (s - course.length) / v
@@ -120,14 +160,17 @@ export function challenge(frame, shell, tr, leave) {
       return time
     },
     advance(delta) {
-      while (delta > 0 && !done) {
-        const dt = Math.min(1 / 60, delta)
+      pending += delta
+      const dt = 1 / 120
+      while (pending + 1e-10 >= dt && !done) {
         step(dt)
-        delta -= dt
+        pending -= dt
       }
     },
     sample() {
       const r = [s, x, v, 100, fuel, brake ? 8 : boost ? 2 : 0, 0]
+      r.vx = steer
+      r.ax = ax
       r.steer = steer * 0.16
       r.impact = impact
       r.hit = Math.max(0, 1 - (time - hit) * 2.8)
@@ -144,7 +187,7 @@ export function challenge(frame, shell, tr, leave) {
         `${tr('影子计时', 'Ghost race')}  P${ahead + 1}/${riders.length + 1} · ${time.toFixed(2)} s`
       q('strong').textContent = done
         ? tr('冲线', 'Finished') + '  ' + time.toFixed(3) + ' s'
-        : Math.round(v * 3.6) + ' km/h'
+        : Math.round(Math.abs(v) * 3.6) + ' km/h'
       q('output').textContent = done
         ? 'P' + (ahead + 1) + ' / ' + (riders.length + 1)
         : time - hit < 1

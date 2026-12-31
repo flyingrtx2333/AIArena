@@ -1,10 +1,11 @@
 import * as T from '/three.module.min.js'
-import { carLane } from './damage.js'
+import { chassis, wheel } from './coachwork.js'
 
 // Commercial vehicles face down-track (-Z). Chassis length and roof agree
 // with the collision hull. Share geometry and batch repeating fittings.
 export function freight(type, probe) {
   const root = new T.Group()
+  const suspension = chassis(root, wheel(0.465, true), 0.465, 0.93, [-2.85, 1.92, 3.06])
   const coach = type === 'bus',
     tanker = type === 'tanker'
   const metal = new T.MeshStandardMaterial({ metalness: 0.74, roughness: 0.28, color: '#adb9be' })
@@ -35,15 +36,13 @@ export function freight(type, probe) {
     if (!groups.has(mat)) groups.set(mat, [])
     groups.get(mat).push(o.matrix.clone())
   }
-  function round(mat, r, l, x, y, z, axle = false) {
+  function round(mat, r, l, x, y, z) {
     const geo = new T.CylinderGeometry(r, r, l, 24)
     const mesh = new T.Mesh(geo, mat)
     mesh.castShadow = mesh.receiveShadow = true
     mesh.position.set(x, y, z)
-    if (axle) mesh.rotation.z = Math.PI / 2
-    else mesh.rotation.x = Math.PI / 2
-    root.add(mesh)
-    return mesh
+    mesh.rotation.x = Math.PI / 2
+    suspension.body.add(mesh)
   }
   part(rubber, 0, 0.69, 0, 1.82, 0.62, 7.95)
   part(shell, 0, 1.77, coach ? 0 : -3, 2, 2.19, coach ? 8 : 2.04)
@@ -78,11 +77,6 @@ export function freight(type, probe) {
     part(rear, side * 0.85, 0.94, 4.045, 0.22, 0.4, 0.061)
     part(rear, side * 0.85, coach ? 2.79 : 2.93, 4.04, 0.16, 0.067, 0.067)
     for (let i = 0; i < 5; i++) part(plate, side * 0.87, 0.59, 4.08 - i * 0.13, 0.19, 0.067, 0.021)
-    for (const z of [-2.85, 1.92, 3.06]) {
-      round(rubber, 0.465, 0.34, side * 0.886, 0.464, z, true)
-      round(metal, 0.26, 0.064, side * 1.05, 0.464, z, true)
-      round(rubber, 0.092, 0.069, side * 1.06, 0.464, z, true)
-    }
   }
   part(metal, 0, 0.53, 4.01, 2.08, 0.27, 0.12)
   part(plate, 0, 0.65, 4.084, 0.49, 0.152, 0.03)
@@ -90,15 +84,13 @@ export function freight(type, probe) {
     const batch = new T.InstancedMesh(block, mat, matrices.length)
     matrices.forEach((m, i) => batch.setMatrixAt(i, m))
     batch.castShadow = batch.receiveShadow = true
-    root.add(batch)
+    suspension.body.add(batch)
   }
   return {
     root,
-    update(car, p, t) {
-      root.position.copy(p.pos)
-      const turn = (carLane(car, t + 0.03) - carLane(car, t - 0.03)) / 0.06
-      root.rotation.set(Math.atan(p.slope), -p.yaw - Math.atan2(turn, car.v), -0.028 * turn, 'YXZ')
-      rear.emissiveIntensity = car.waits?.some((row) => t >= row[0] && t < row[4]) ? 4 : 0.7
+    update(car, p, t, facing, motion) {
+      suspension.update(motion, p.yaw)
+      rear.emissiveIntensity = motion.braking ? 4 : 0.7
     },
   }
 }

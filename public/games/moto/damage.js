@@ -2,11 +2,44 @@
 // separate from the mesh pool so a reverse seek can restore pristine paint.
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n))
 const unit = (n) => clamp(n, 0, 1)
+
+// Match the distance-based manoeuvres in physics.lane_at during queueing
+// and braking. Keep the time-based path for old recordings.
+function progress(car, t) {
+  const start = car.change ?? car.brake
+  if (t <= start || (car.handling && !car.v)) return 0
+  const elapsed =
+    car.handling ? Math.abs((carDistance(car, t) - carDistance(car, start)) / car.v) : t - start
+  return unit(elapsed / (car.change != null ? 9 : 1.6))
+}
+
 export function carLane(car, t) {
-  if (car.change != null) return car.x - 3.2 * Math.sin(Math.PI * unit((t - car.change) / 9)) ** 2
-  if (!car.swerve) return car.x
-  const u = clamp((t - car.brake) / 1.6, 0, 1)
-  return car.x + car.swerve * Math.sin(Math.PI * u) ** 2
+  if (car.change == null && !car.swerve) return car.x
+  const width = car.change != null ? -3.2 : car.swerve
+  return car.x + width * Math.sin(Math.PI * progress(car, t)) ** 2
+}
+
+// Differentiate the lane excursion against metres travelled. This keeps
+// the heading defined right down to zero speed, including in Rapier's
+// straightened local road frame (turn = 0).
+export function carDirection(car, t, turn = 0, lane = car.x) {
+  const dir = Math.sign(car.v)
+  const ratio = 1 - turn * lane
+  let dx = 0,
+    ddx = 0
+  if (dir && (car.change != null || car.swerve)) {
+    const u = progress(car, t)
+    if (0 < u && u < 1) {
+      const width = car.change != null ? -3.2 : car.swerve
+      const k = Math.PI / ((car.change != null ? 9 : 1.6) * Math.abs(car.v))
+      dx = width * k * Math.sin(2 * Math.PI * u)
+      ddx = width * 2 * k * k * Math.cos(2 * Math.PI * u) * Math.min(1, u * 12, (1 - u) * 12)
+    }
+  }
+  const scale = Math.hypot(ratio, dx)
+  const heading = -dir * Math.atan2(dx, ratio)
+  const curvature = (-dir * (turn + (ratio * ddx + turn * dx * dx) / (scale * scale))) / scale
+  return { heading, curvature }
 }
 
 // Match the stage solver through braking, waiting and acceleration.
@@ -39,6 +72,31 @@ export function carDistance(car, t) {
   return s
 }
 
+// Sample suspension loads in race time so pause, slow motion and seeking
+// all give the same pose. Never pitch or roll the tyre contact plane.
+export function carMotion(car, t, s, lane, p) {
+  const { heading, curvature } = carDirection(car, t, p.turn, lane)
+  const dir = Math.sign(car.v)
+  const travel = dir * (s - car.s - car.x * p.yaw)
+  let speed = car.v,
+    pitch = 0
+  if (car.waits || car.brake != null || car.impulses) {
+    const dt = 0.12
+    const before = carDistance(car, t - dt),
+      earlier = carDistance(car, t - 2 * dt)
+    speed = (s - before) / dt
+    pitch = clamp(((dir * (2 * before - earlier - s)) / (dt * dt)) * 0.0034, -0.024, 0.032)
+    for (const [start, dv] of car.impulses || []) {
+      const age = t - start
+      if (age >= 0 && age < 1) pitch -= dir * 0.004 * dv * Math.sin(age * 21) * Math.exp(-age * 5)
+    }
+  }
+  const roll = clamp(curvature * speed * speed * 0.006, -0.04, 0.04)
+  const age = t - car.brake
+  const braking = (age >= 0 && age < 0.6) || !!car.waits?.some((row) => row[0] <= t && t < row[4])
+  return { heading, curvature, travel, pitch: clamp(pitch, -0.04, 0.05), roll, braking }
+}
+
 export function damageLog(frame, events) {
   const bikes = Object.fromEntries(frame.seats.map((k) => [k, []]))
   const cars = frame.course.traffic?.map(() => []) || []
@@ -50,9 +108,10 @@ export function damageLog(frame, events) {
     if (kind === 'traffic') {
       const car = frame.course.traffic[e.car]
       const lane = carLane(car, t)
-      const offset = clamp(x - lane, -0.88, 0.88)
+      const rear = car.v > 0
+      const offset = clamp((rear ? -1 : 1) * (x - lane), -0.88, 0.88)
       const power = unit(strength / 68)
-      cars[e.car].push({ t, power, offset, s: s + 0.87, x: lane, side })
+      cars[e.car].push({ t, power, offset, s: s + 0.87, x: lane, side, rear })
       bikes[seat].push({ t, power, side: -side, s, x, nose: true })
     } else if (kind === 'pileup' || kind === 'bump') {
       const power = unit(strength / 29)
@@ -138,12 +197,14 @@ export function dentCar(position, colors, hits, lamp, flex = false) {
     const x = position.getX(i),
       y = position.getY(i),
       z = position.getZ(i)
-    if (z < 1.21) continue
+    if (Math.abs(z) < 1.21) continue
+    const back = z < 0
     let depth = 0,
       shift = 0
-    for (const { power, offset } of hits) {
+    for (const { power, offset, rear } of hits) {
+      if (!!rear !== back) continue
       const r = (x - offset) / (0.46 + 0.32 * power)
-      const load = power * Math.exp(-r * r * 1.47) * unit((z - 1.21) / 0.98)
+      const load = power * Math.exp(-r * r * 1.47) * unit((Math.abs(z) - 1.21) / 0.98)
       depth += load
       shift += load * r * 0.15
       if (lamp && power > 0.37 && Math.abs(x * 0.8 - offset) < 0.64) colors.setXYZ(i, 0.009, 0.011, 0.013)
@@ -156,7 +217,7 @@ export function dentCar(position, colors, hits, lamp, flex = false) {
         i,
         x + clamp(shift, -0.084, 0.084),
         y + crease * (y > 0.68 ? 1.7 : -0.78),
-        z - depth * (0.379 + 0.057 * fold),
+        z - Math.sign(z) * depth * (0.379 + 0.057 * fold),
       )
     if (!lamp && depth > 0.24) {
       const scuff = fold > 0.62 ? 0.21 : 1 - depth * 0.55
