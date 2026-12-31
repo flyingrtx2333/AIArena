@@ -46,7 +46,7 @@ def interval(s, c):
     return 24
 
 
-def mandate(n, day, orders):
+def mandate(n, day, orders, ruleset):
     a = n["agent"]
     plan = a["strategy"]
     for op, *values in orders:
@@ -68,6 +68,9 @@ def mandate(n, day, orders):
             a["commission"] = dict(hull=values[0], until=day + 24)
         elif op == "专项" and values[0] == "取消":
             a.pop("project", None)
+    if ruleset >= 31:
+        # An explicit branch in 装 still wins over the doctrine default.
+        plan["preferredFork"] = {"巨舰大炮": "甲", "蜂群战争": "乙"}.get(plan["doctrine"])
     if a.get("target") is not None:
         plan["target"] = a["target"]
 

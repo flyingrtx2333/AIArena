@@ -339,7 +339,7 @@ export function headline(shot, s, name) {
     tag = m.fight.lane ? '航道遭遇' : field?.hits.length ? field.title : m.capital ? '首都会战' : shot.cut ? '舰队会战' : '前线交火'
     title = m.fight.lane ? x : x + (rec?.fights > 1 ? '争夺战' : '之战')
     detail =
-      m.fight.participants.map((k) => name(k) + ' ' + m.fight.forces[k]).join('  ×  ') +
+      m.fight.participants.map((k) => name(k) + ' ' + (m.fight.forces[k] ?? 0)).join('  ×  ') +
       '   ·   ' +
       (timeline ? timeline + '  ·  累计损失 ' + rec.lost + ' 艘' : '战损 ' + loss(m.fight) + ' 艘')
   } else {

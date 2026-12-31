@@ -993,7 +993,7 @@ function broadcast(s, shot) {
   if (skirmish) {
     encounter.dataset.key = skirmish.at
     const sides = skirmish.participants.map((seat) =>
-      '<span style="--c:' + color(seat) + '">' + crest(seat) + esc(empireName(seat)) + ' <b>' + skirmish.forces[seat] + '</b></span>'
+      '<span style="--c:' + color(seat) + '">' + crest(seat) + esc(empireName(seat)) + ' <b>' + (skirmish.forces[seat] ?? 0) + '</b></span>'
     ).join(icon('clash'))
     encounter.innerHTML = '<strong>' + esc(battleSite(s, skirmish.at).name) + (skirmish.lane ? ' · 遭遇' : ' · 交战') + '</strong><span class="sides">' + sides + '</span>' + icon('play')
     encounter.title = '进入' + battleSite(s, skirmish.at).name + '战场'
@@ -1024,7 +1024,7 @@ function broadcast(s, shot) {
   const race=shot.count
   const meter=race ? '<span class="race-steps" aria-hidden="true">'+[1,2,3].map(i=>'<i class="'+(i<=shot.count?'won':'')+'"></i>').join('')+'</span>' : ''
   const duel=side && second.fight ? second.fight.participants.slice(0,3).map(c=>
-    '<span class="duelist" style="--c:'+color(c)+'">'+crest(c)+esc(empireName(c))+' <b>'+second.fight.forces[c]+'</b></span>').join('') : ''
+    '<span class="duelist" style="--c:'+color(c)+'">'+crest(c)+esc(empireName(c))+' <b>'+(second.fight.forces[c] ?? 0)+'</b></span>').join('') : ''
   const rec=main?.record
   const before=rec?.dates.filter(i=>i<at).at(-1)
   const heading = esc(title.title)
