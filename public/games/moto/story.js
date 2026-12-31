@@ -193,7 +193,6 @@ export function raceLife(frame, events) {
       stand: 0,
       shake: 0,
       damage: [0, 0],
-      broken: [0, 0],
       wave: 0,
       twist: 0,
     }
@@ -202,7 +201,6 @@ export function raceLife(frame, events) {
       if (a < 0) break
       if (kind === 'damage') {
         const side = d > 0 ? 1 : 0
-        if (p.damage[side] < 0.66 && p.damage[side] + power >= 0.66) p.broken[side] = a
         p.damage[side] = min(1, p.damage[side] + power)
       }
       if (a > 2) continue

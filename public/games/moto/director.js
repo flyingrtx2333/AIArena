@@ -26,6 +26,11 @@ export function direct(frame, events) {
   const last = new Map()
   for (const { kind, seat: a, other: b, t, cause, contact, end } of events) {
     if (kind === 'fall' && cause) {
+      if (cause === 'pileup') {
+        const hit = events.find((e) => e.kind === 'pileup' && e.contact === contact && e.seat === a)
+        moment('pileup', contact, a, hit?.other, 10.5, true, end + 0.3)
+        continue
+      }
       const title = { traffic: 'eject', rail: 'rail', bump: 'crash', kick: 'knockdown' }[cause] || 'fall'
       moment(title, contact, a, undefined, cause === 'traffic' ? 11 : 10, true, end + 0.64)
     } else if (kind === 'fall') {
@@ -80,7 +85,7 @@ export function direct(frame, events) {
   const ranked = moments.sort((a, b) => b.score - a.score || b.t - a.t)
   const cuts = []
   for (const m of ranked) {
-    if (!cuts.some((c) => m.start < c.end + 0.7 && m.end + 0.7 > c.start)) cuts.push(m)
+    if (!cuts.some((c) => m.start < c.end + 0.3 && m.end + 0.3 > c.start)) cuts.push(m)
   }
   const clips = cuts.slice(0, 3).sort((a, b) => a.t - b.t)
   const rivals = [...pairs.values()].filter((p) => p.weight).sort((a, b) => b.weight - a.weight)

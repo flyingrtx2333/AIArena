@@ -23,6 +23,7 @@ const labels = {
   barrier: tr('撞路障', 'hit a barrier'),
   rail: tr('擦碰护栏', 'hit the rail'),
   bump: tr('撞车', 'collided with'),
+  pileup: tr('连环碰撞', 'pile-up with'),
   shoulder: tr('滑出路肩', 'ran wide'),
   finish: tr('冲线', 'finished'),
   fault: tr('策略异常 · 退赛', 'script error · retired'),

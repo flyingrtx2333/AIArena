@@ -12,7 +12,34 @@ function ease(t, a, b) {
 export function trajectory(c, age) {
   const index = Math.max(0, Math.min(age * c.fps, c.frames.length - 1))
   const k = Math.min(Math.floor(index), c.frames.length - 2)
-  return c.frames[k].map((n, i) => mix(n, c.frames[k + 1][i], index - k))
+  const a = c.frames[k],
+    b = c.frames[k + 1]
+  const row = a.map((n, i) => mix(n, b[i], index - k))
+  // q and -q represent the same orientation. Use the nearer endpoint so
+  // a spinning wheel or helmet takes the short arc across 180 degrees.
+  if (c.rest)
+    for (const offset of [9, 16, 20, 36, 52]) {
+      let dot = 0
+      for (let j = offset; j < offset + 4; j++) dot += a[j] * b[j]
+      if (dot < 0) for (let j = offset; j < offset + 4; j++) row[j] = mix(a[j], -b[j], index - k)
+    }
+  return row
+}
+
+// Approach from the accessible side, with short acceleration and braking
+// ramps. If the bike is hit again, split the path at that exact instant.
+function approach(target, begin, age, s, x) {
+  const ds = target.s + sin(target.yaw) * target.side * 1.24 - s
+  const dx = target.x + cos(target.yaw) * target.side * 1.24 - x
+  const metres = hypot(ds, dx)
+  const duration = Math.max(0.001, target.lift - begin)
+  const u = unit((age - begin) / duration)
+  const ramp = Math.min(0.27, 0.26 / duration)
+  const travel =
+    (u < ramp ? (u * u) / (2 * ramp) : u > 1 - ramp ? 1 - (1 - u) ** 2 / (2 * ramp) - ramp : u - ramp / 2) /
+    (1 - ramp)
+  const running = ease(u, 0, ramp) * (1 - ease(u, 1 - ramp, 1)) * unit(metres / 1.1)
+  return { ds, dx, metres, travel, running }
 }
 
 export function wreck(c, t) {
@@ -20,10 +47,18 @@ export function wreck(c, t) {
   const age = t - contact
   const end = c.end - contact
   const stop = (frames.length - 1) / fps
-  let [s, x, h, spin, roll, bodyS, bodyX, height] = trajectory(c, age)
+  const row = trajectory(c, age)
+  let [s, x, h, spin, roll, bodyS, bodyX, height] = row
+  const rise = c.rise ?? stop
+  const blend = ease(age, rise, run - 0.38)
+  const rig = c.rest ? { row, rest: c.rest, blend } : null
   const air = unit(age / land)
   const frontal = c.cause === 'traffic' && c.strength >= 33
-  const brace = ease(age, stop + 0.07, run - 0.36)
+  const brace = ease(
+    age,
+    rise + (c.rest === 'back' ? 0.52 : c.rest && c.rest !== 'front' ? 0.23 : 0.07),
+    run - 0.36,
+  )
   const stand = ease(age, run - 0.54, run + 0.03)
   const reach = ease(age, lift - 0.23, lift + 0.26)
   const pull = ease(age, lift + 0.23, mount - 0.04)
@@ -42,37 +77,53 @@ export function wreck(c, t) {
   }, 0)
   const stagger =
     (c.severity || 0) ** 2 * ease(age, run - 0.74, run - 0.27) * (1 - ease(age, run, run + 0.52))
-  const yaw = spin * (1 - ease(age, lift + 0.43, mount + 0.39))
+  const yaw = (rig ? atan2(sin(spin), cos(spin)) : spin) * (1 - ease(age, lift + 0.43, mount + 0.39))
   const bank = -side * roll * (1 - pull)
   // Run along the actual separation vector. Keep a planted foot near
   // the fallen side as the frame rotates back onto its tyres.
   const [parkS, parkX, , parkedYaw, , restS, restX] = frames.at(-1)
-  const ds = parkS + sin(parkedYaw) * side * 1.24 - restS
-  const dx = parkX + cos(parkedYaw) * side * 1.24 - restX
-  const metres = hypot(ds, dx)
-  const u = unit((age - run) / (lift - run))
-  // Short acceleration and braking ramps, constant speed between them.
-  const ramp = Math.min(0.27, 0.26 / (lift - run))
-  const travel =
-    (u < ramp ? (u * u) / (2 * ramp) : u > 1 - ramp ? 1 - ramp - (1 - u) ** 2 / (2 * ramp) : u - ramp / 2) /
-    (1 - ramp)
-  const stride = (travel * metres * PI) / 1.36 + (pushDistance * PI) / 0.88
-  const running =
-    ease(u, 0, ramp) * (1 - ease(u, 1 - ramp, 1)) * unit(metres / 1.1) +
-    (walking * 0.63) / (1 + pastLine * 0.32) ** 2
+  let fromS = restS,
+    fromX = restX,
+    begin = run,
+    covered = 0
+  let target = { s: parkS, x: parkX, yaw: parkedYaw, side, lift }
+  for (const leg of c.redirects || []) {
+    if (age < leg.at) {
+      target = leg
+      break
+    }
+    const prev = approach(leg, begin, leg.at, fromS, fromX)
+    fromS += prev.ds * prev.travel
+    fromX += prev.dx * prev.travel
+    covered += prev.metres * prev.travel
+    begin = leg.at
+  }
+  const { ds, dx, metres, travel, running: runSpeed } = approach(target, begin, age, fromS, fromX)
+  const stride = ((covered + travel * metres) * PI) / 1.36 + (pushDistance * PI) / 0.88
+  const running = runSpeed + (walking * 0.63) / (1 + pastLine * 0.32) ** 2
   const lateral = side * (mix(1.24, 0.54, pull) + 0.24 * sin(PI * pull)) * (1 - step)
-  const rs = age < lift ? bodyS + ds * travel : s + sin(yaw) * lateral
-  const rx = age < lift ? bodyX + dx * travel : x + cos(yaw) * lateral
+  const rs = age < run ? bodyS : age < lift ? fromS + ds * travel : s + sin(yaw) * lateral
+  const rx = age < run ? bodyX : age < lift ? fromX + dx * travel : x + cos(yaw) * lateral
+  let restYaw = 0
+  if (rig) {
+    const [qx, qy, qz, qw] = frames.at(-1).slice(16, 20)
+    // Project the head-to-hips axis into the road plane.
+    restYaw = atan2(qz * qw - qx * qy, -qy * qz - qx * qw)
+  }
   const heading = angle(
-    angle(0, atan2(-dx, ds), ease(age, land + 0.05, run - 0.42)),
+    angle(
+      restYaw,
+      atan2(-dx, ds),
+      rig ? ease(age, run - 0.55, run + 0.16) : ease(age, land + 0.05, run - 0.42),
+    ),
     yaw + side * (PI / 2) * (1 - step) * (1 - walking),
     ease(age, lift - 0.34, lift + 0.09),
   )
-  const pitch = frontal ? -0.34 * sin(PI * unit(age / c.strikes[0])) : -0.09 * sin(PI * air)
+  const pitch = rig ? 0 : frontal ? -0.34 * sin(PI * unit(age / c.strikes[0])) : -0.09 * sin(PI * air)
   const phase =
     age < land
       ? 'air'
-      : age < stop
+      : age < rise
         ? 'slide'
         : age < run
           ? 'rise'
@@ -81,7 +132,12 @@ export function wreck(c, t) {
             : age < mount
               ? 'lift'
               : 'mount'
-  const followRun = frontal && metres > 6 && age > land + 0.13 && age < lift - 0.49
+  const followRun =
+    frontal &&
+    metres > 6 &&
+    age > (rig ? Math.max(0.57, land * 0.59) : land + 0.13) &&
+    age < lift - 0.49 &&
+    (!rig || ds < 0)
   return {
     walking,
     pastLine,
@@ -90,6 +146,7 @@ export function wreck(c, t) {
     spinDistance: frames[0][0],
     ignition: c.ignition,
     age,
+    rig,
     end,
     land,
     stop,
@@ -105,7 +162,7 @@ export function wreck(c, t) {
     pitch,
     rs,
     rx,
-    height,
+    height: rig ? height * (1 - stand) : height,
     heading,
     air,
     brace,

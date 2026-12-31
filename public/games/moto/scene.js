@@ -1,3 +1,4 @@
+import { damageLog } from './damage.js'
 import { raceLife } from './story.js'
 import { roadside } from './roadside.js'
 import { traffic } from './traffic.js'
@@ -50,7 +51,7 @@ export async function venue(canvas) {
   const garage = new Map(),
     puff = tyreSmoke(scene),
     chips = debris(scene)
-  let path, road, frame, signature, fight, bikes, life, crowd
+  let path, road, frame, signature, fight, bikes, life, crowd, damage
   const pin = new T.Vector3()
   function load(data, events, logos) {
     frame = data
@@ -65,11 +66,15 @@ export async function venue(canvas) {
       light.prepare(road)
     }
     fight = combat(data, events, path)
+    damage = damageLog(data, events)
     life = raceLife(frame, events)
     crowd = roadside(road, path, frame, life, events)
     light.prepare(crowd.root)
     // The starting grid can have gaps after a failed submission is skipped.
-    for (const bike of garage.values()) bike.root.visible = false
+    for (const bike of garage.values()) {
+      bike.reset()
+      bike.root.visible = false
+    }
     bikes = frame.seats.map((seat) => {
       if (!garage.has(seat)) {
         const bike = motorcycle(scene, bikeIndex(seat))
@@ -116,7 +121,7 @@ export async function venue(canvas) {
       r.visualX = x + (contact ? 0 : poses[i].lunge)
       r.visualS = r[0] + (contact ? 0 : poses[i].surge)
       r.point = path(r.visualS, r.visualX)
-      bikes[i].pose(r, r.point, t, direction, poses[i], path)
+      bikes[i].pose(r, r.point, t, direction, poses[i], path, damage.bikes[frame.seats[i]])
       if (p.scrape) {
         r.scraping = true
         for (let j = 0; j < 3; j++) {
@@ -188,11 +193,25 @@ export async function venue(canvas) {
       eye = path(Math.min(w.rs, s) - distance, clamp(mid + offset, -6.4, 6.4), 1.44 + gap * 0.21 + lift).pos
       aim = path(center, mid, 0.68 + 0.7 * lift).pos
       if (!gentle && w.followRun) {
-        // After a long throw cut behind the rider, with the bike ahead.
+        // Track the descent, then follow the run with the bike ahead.
+        const flight = w.rig ? w.height : 0
+        const wide = w.rig ? 1 - T.MathUtils.smoothstep(w.age, w.land - 0.11, w.land + 0.47) : 0
         eye = narrow
-          ? path(w.rs + 3.96, clamp(w.rx + (w.rx - x) * 0.26 - w.side * 0.86, -6.5, 6.5), 2.08).pos
-          : path(w.rs + 2.29, clamp(w.rx * 0.76 - w.side * 1.17, -6.5, 6.5), 1.47 + w.stand * 0.5).pos
-        aim = path(w.rs - 0.94, narrow ? lerp(w.rx, x, 0.27) : w.rx * 0.93, 0.42 + 0.43 * w.stand).pos
+          ? path(
+              w.rs + 3.96 + wide,
+              clamp(w.rx + (w.rx - x) * 0.26 - w.side * 0.86, -6.5, 6.5),
+              2.08 + 0.55 * flight,
+            ).pos
+          : path(
+              w.rs + 2.29 + 1.28 * wide,
+              clamp(w.rx * 0.76 - w.side * 1.17, -6.5, 6.5),
+              1.47 + w.stand * 0.5 + 0.56 * flight,
+            ).pos
+        aim = path(
+          w.rs - 0.94,
+          narrow ? lerp(w.rx, x, 0.27) : w.rx * 0.93,
+          0.42 + 0.43 * w.stand + flight * 0.97,
+        ).pos
       }
       const out = w.walking ? 0 : T.MathUtils.smoothstep(w.age, w.end - 0.42, w.end)
       if (out) {
@@ -242,7 +261,7 @@ export async function venue(canvas) {
     camera.updateMatrixWorld()
     road.userData.cullPlants(eye)
     light.move(eye, race.pos)
-    cars(road.userData.vehicles, course.length, path, t, primary, mode, eye)
+    cars(road.userData.vehicles, course.length, path, t, primary, mode, eye, damage.cars)
     for (const [i, r] of riders.entries()) {
       // Avoid driving the lens through a trailing rider or hiding the selected bike.
       const offset = (mode === 2 ? 1 : -1) * (r.visualS - primary.visualS)

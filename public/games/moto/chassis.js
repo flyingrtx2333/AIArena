@@ -1,5 +1,6 @@
 import * as T from '/three.module.min.js'
 import { paint, seeded } from './textures.js'
+import { damageUpdates, dentBike, forkBend, fragment } from './damage.js'
 
 const { PI, sin, cos } = Math
 const axis = new T.Vector3(0, 1, 0)
@@ -332,8 +333,7 @@ function fairing() {
   ])
   f.box('rim', [0, 0.783, 0.862], [0.208, 0.126, 0.018], [-0.34, 0, 0])
   for (const d of [-1, 1]) {
-    const mirror = sculpt(),
-      pipe = sculpt(),
+    const pipe = sculpt(),
       lamp = sculpt()
     // Swingarm and fork, trailing brake caliper and axle ends.
     f.bar('alloy', [d * 0.137, 0.32, 0.72], [d * 0.191, 0.46, 0.02], 0.046, 0.075, 7)
@@ -345,9 +345,6 @@ function fairing() {
     f.box('bronze', [d * 0.078, 0.41, -0.61], [0.079, 0.145, 0.073], [0.46, 0, 0])
     bars.bar('housing', [d * 0.078, 0.99, -0.46], [d * 0.385, 1.008, -0.36], 0.025)
     bars.bar('steel', [d * 0.382, 1.008, -0.36], [d * 0.4, 1.008, -0.36], 0.024)
-    mirror.bar('rim', [d * 0.2, 0.973, -0.68], [d * 0.38, 1.093, -0.74], 0.017)
-    mirror.oval('housing', [d * 0.381, 1.091, -0.74], [0.089, 0.046, 0.054])
-    mirror.oval('shield', [d * 0.381, 1.091, -0.709], [0.072, 0.037, 0.031])
     f.bar('rim', [d * 0.12, 0.49, -0.05], [d * 0.17, 0.82, 0.519], 0.043)
     f.bar('steel', [d * 0.211, 0.53, 0.05], [d * 0.276, 0.43, 0.27], 0.023)
     f.bar('steel', [d * 0.21, 0.395, 0.13], [d * 0.339, 0.395, 0.13], 0.025)
@@ -385,9 +382,17 @@ function fairing() {
     f.bar('titanium', [d * 0.188, 0.859, 0.82], [d * 0.242, 0.851, 0.826], 0.005)
     f.bar('rim', [d * 0.076, 0.82, 0.858], [d * 0.076, 0.862, 0.817], 0.012)
     f.bar('steel', [d * 0.085, 0.811, 0.87], [d * 0.085, 0.813, 0.878], 0.006)
-    sides.push({ mirror: mirror.finish(), pipe: pipe.finish(), lamp: lamp.finish() })
+    sides.push({ pipe: pipe.finish(), lamp: lamp.finish() })
   }
   return { body: f.finish(), bars: bars.finish().translate(0, 0, 0.46), sides }
+}
+
+function mirror(d) {
+  const f = sculpt()
+  f.bar('rim', [d * 0.2, 0.973, -0.68], [d * 0.38, 1.093, -0.74], 0.017)
+  f.oval('housing', [d * 0.381, 1.091, -0.74], [0.089, 0.046, 0.054])
+  f.oval('shield', [d * 0.381, 1.091, -0.709], [0.072, 0.037, 0.031])
+  return f.finish().translate(-d * 0.38, -1.09, 0.74)
 }
 
 function attach(parent, geometry, material) {
@@ -398,9 +403,10 @@ function attach(parent, geometry, material) {
 }
 
 let parts
-export function chassis(lean, color, number) {
+export function chassis(lean, color, number, scene) {
   parts ??= {
     frame: fairing(),
+    mirrors: [mirror(-1), mirror(1)],
     rims: [wheel(true), wheel(false)],
     tires: [tire(true), tire(false)],
     rubber: rubber(),
@@ -439,33 +445,19 @@ export function chassis(lean, color, number) {
     `,
       )
   }
-  attach(lean, parts.frame.body, material)
+  const frame = attach(lean, parts.frame.body, material)
+  const mirrors = parts.mirrors.map((geometry, i) => {
+    const d = i ? 1 : -1
+    const mesh = attach(lean, geometry, material)
+    const home = new T.Vector3(d * 0.38, 1.09, -0.74)
+    return { d, mesh, home }
+  })
   const bars = attach(lean, parts.frame.bars, material)
   bars.position.z = -0.46
-  const fixtures = parts.frame.sides.map(({ mirror, pipe, lamp }) => ({
-    mirror: attach(lean, mirror, material),
+  const fixtures = parts.frame.sides.map(({ pipe, lamp }) => ({
     pipe: attach(lean, pipe, material),
     lamp: attach(lean, lamp, material),
   }))
-  function damage({ damage, wobble, broken }) {
-    wear.fromArray(damage)
-    bars.rotation.y = wobble * 0.28
-    fixtures.forEach(({ mirror, pipe, lamp }, i) => {
-      const d = i * 2 - 1,
-        a = Math.min(0.42, broken[i])
-      mirror.visible = a < 0.42
-      mirror.rotation.z = d * a * 7
-      mirror.position.set(
-        d * (0.49 * a + 1.1 * Math.sin(a * 7)),
-        -5 * a * a + 1.1 * (1 - Math.cos(a * 7)),
-        4 * a,
-      )
-      lamp.visible = damage[i] < 0.84
-      pipe.rotation.z = -d * 0.26 * damage[i]
-      pipe.rotation.x = 0.19 * damage[i]
-      pipe.position.y = damage[i] * 0.072
-    })
-  }
   const plate = paint(256, 144, (c, w, h) => {
     c.fillStyle = '#0e1015'
     c.fillRect(0, 0, w, h)
@@ -492,5 +484,57 @@ export function chassis(lean, color, number) {
     attach(w, parts.tires[i], parts.rubber)
     return w
   })
-  return { wheels, damage }
+  let damaged
+  const update = damageUpdates((hits) => {
+    // The showroom mesh remains shared until the first hit on this bike.
+    if (hits.length) {
+      damaged ??= parts.frame.body.clone()
+      const { position, uv } = damaged.attributes
+      position.copyArray(parts.frame.body.attributes.position.array)
+      uv.copyArray(parts.frame.body.attributes.uv.array)
+      dentBike(position, uv, hits, keys)
+      damaged.computeVertexNormals()
+    }
+    frame.geometry = hits.length ? damaged : parts.frame.body
+    const { skew, bend } = forkBend(hits)
+    const front = wheels[1]
+    front.position.set(skew, 0.328, -0.74 + bend)
+    front.rotation.order = 'YXZ'
+    front.userData.skew = -skew * 1.42
+    front.rotation.z = -skew * 0.77
+    for (const m of mirrors)
+      m.hit = hits.find((h) => h.power > 0.55 && (h.side === m.d || (h.nose && h.power > 0.87)))
+  })
+  function damage(hits, t, path, life) {
+    wear.fromArray(life.damage)
+    bars.rotation.y = life.wobble * 0.28
+    fixtures.forEach(({ pipe, lamp }, i) => {
+      lamp.visible = life.damage[i] < 0.84
+      pipe.rotation.z = -(i * 2 - 1) * 0.26 * life.damage[i]
+      pipe.rotation.x = 0.19 * life.damage[i]
+      pipe.position.y = 0.072 * life.damage[i]
+    })
+    update(hits, t)
+    for (const { mesh, d, hit, home } of mirrors) {
+      if (!hit) {
+        if (mesh.parent !== lean) lean.add(mesh)
+        mesh.position.copy(home)
+        mesh.rotation.set(0, 0, 0)
+        continue
+      }
+      if (mesh.parent !== scene) scene.add(mesh)
+      const piece = fragment({ ...hit, side: d }, t)
+      const p = path(piece.s, piece.x, piece.h)
+      mesh.position.copy(p.pos)
+      mesh.rotation.set(
+        p.slope + piece.spin * 8.7 * (1 - piece.rest),
+        piece.spin * d * 4.3,
+        d * piece.spin * 6.7 * (1 - piece.rest),
+      )
+    }
+  }
+  function reset() {
+    for (const { mesh } of mirrors) if (mesh.parent !== lean) lean.add(mesh)
+  }
+  return { wheels, damage, reset }
 }

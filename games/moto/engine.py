@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 
 from aiarena.matches.strategy_sandbox import ScriptError
-from games.moto import physics
+from games.moto import physics, rig
 
 DT = physics.DT
 TIMEOUT = 75
@@ -42,13 +42,15 @@ def course(seed, stage):
     return dict(kind=kind, length=length, bends=bends, traffic=traffic, sun=rng.randrange(10000))
 
 
-def initial(seed, seats, stages, *, duels=True, collisions=True, reactions=True):
+def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True):
     riders = {k: dict(points=0, wins=0, time=0, hits=0, alive=True) for k in seats}
     state = dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
                  course=course(seed, 1), standings=list(seats), scores=[])
     if duels:
         if collisions:
             state["collisions"] = True
+            if ragdoll:
+                state["ragdoll"] = True
             physics.add_rails(state["course"])
             if reactions:
                 state["reactions"] = True
@@ -111,7 +113,7 @@ def pack(bikes):
     return [b.sample() for b in bikes.values()]
 
 
-def observation(track, stage, tick, views, seat, *, rivals=None, points=None, recent=()):
+def observation(track, stage, tick, views, seat, *, rivals=None, points=None, recent=(), wrecks=None):
     me = views[seat]
     traffic = []
     for car in track.get("traffic", ()):
@@ -126,6 +128,8 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
         view["reactions"] = True
     if "rails" in track:
         view["rails"] = [r for r in track["rails"] if me["s"] <= r["end"] and r["start"] <= me["s"] + 320]
+    if wrecks is not None:
+        view["wrecks"] = [w for w in wrecks if me["s"] - 3 <= w["s"] <= me["s"] + 320]
     if rivals is not None:
         view.update(points=points, rivals={k: dict(v) for k, v in rivals[seat].items()},
                     recent=[e for e in recent if seat in (e["seat"], e["other"])][-8:])
@@ -143,20 +147,23 @@ def grid_views(bikes, tick, duels):
 def opening_view(state, seat):
     bikes = grid(state["seats"], 1)
     return observation(state["course"], 1, 0, grid_views(bikes, 0, "rivals" in state), seat,
-                       rivals=state.get("rivals"), points=dict.fromkeys(bikes, 0))
+                       rivals=state.get("rivals"), points=dict.fromkeys(bikes, 0),
+                       wrecks=[] if state.get("ragdoll") else None)
 
 
 def clamp(value, low, high):
     return min(high, max(low, value))
 
 
-def advance(track, tick, riders, actions, events, *, duels=False, collisions=False):
+def advance(track, tick, riders, actions, events, *, duels=False, collisions=False, solver=None):
     """Resolve reach, blocks, pushes and slipstreams first. Then integrate all the bikes."""
     now = round((tick + 1) * DT, 1)
 
     def event(kind, seat, **extra):
         events.append(dict(t=now, kind=kind, seat=seat, **extra))
+        return events[-1]
 
+    wrecks = {k: b for k, b in riders.items() if b.crash}
     impacts = {k: [] for k in riders}
     reach, width = (40, 2.5) if duels else (18, 1.3)
     for k, b in riders.items():
@@ -291,7 +298,7 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
             event("finish", k, time=b.finish)
 
     if collisions:
-        physics.resolve(track, tick, moving, event)
+        physics.resolve(track, tick, moving, event, solver, wrecks)
         return
 
     # Keep riders from occupying the same lateral line while side by side.
@@ -305,6 +312,11 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
 
 def run(state, decide):
     """One frame per stage. Replay never re-executes JS or contacts a provider."""
+    with rig.Solver() as solver:
+        return _run(state, decide, solver if state.get("ragdoll") else None)
+
+
+def _run(state, decide, solver):
     stage = state["turn"] + 1
     track = course(state["seed"], stage)
     bikes = grid(state["seats"], stage)
@@ -326,20 +338,27 @@ def run(state, decide):
         if track.get("reactions"):
             physics.avoid(track, active, tick * DT)
         views = grid_views(active, tick, duels)
+        wrecks = None
+        if solver:
+            wrecks = [dict(seat=k, s=views[k]["s"], x=views[k]["x"],
+                           remaining=round(b.crash["contact"] + b.crash["lift"] - tick * DT, 3))
+                      for k, b in active.items()
+                      if b.crash and b.crash["contact"] + b.crash["lift"] > tick * DT]
         actions = {}
         for k, b in list(active.items()):
             if b.fall:
                 continue
             try:
                 actions[k] = decide(k, observation(track, stage, tick, views, k,
-                                                   rivals=rivals if duels else None, points=points, recent=recent))
+                                                   rivals=rivals if duels else None, points=points, recent=recent,
+                                                   wrecks=wrecks))
             except ScriptError as exc:
                 b.fault = str(exc)
                 b.v = 0
                 del active[k]
                 events.append(dict(t=round(tick * DT, 1), kind="fault", seat=k, reason=b.fault))
         before = len(events)
-        advance(track, tick, active, actions, events, duels=duels, collisions=collisions)
+        advance(track, tick, active, actions, events, duels=duels, collisions=collisions, solver=solver)
         if duels:
             # Update only after the entire tick. A block names the defender first.
             recent = [e for e in recent if tick + 1 - round(e["t"] / DT) <= 30]

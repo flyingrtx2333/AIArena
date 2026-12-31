@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import math
 import sys
 import tempfile
 import time
@@ -20,7 +21,7 @@ from aiarena.matches.strategy_sandbox import BadStrategy, ScriptError
 from aiarena.models import connections, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.paths import ROOT
-from games.moto import engine, physics, policies
+from games.moto import engine, physics, policies, rig
 from games.moto.runner import MotoManager
 
 
@@ -281,6 +282,86 @@ class CollisionPhysics(unittest.TestCase):
         engine.advance(road, count + 1, dict(A=b), dict(A=GO), events, duels=True, collisions=True)
         self.assertEqual(b.finish, events[1]["end"])
 
+    def test_pileup_changes_the_winner_only_for_new_races(self):
+        def race(enabled):
+            start = engine.initial(197, list("ABC"), 1, ragdoll=enabled)
+            grid = dict(A=engine.Bike("A", 2, s=85, v=45, hp=0), B=engine.Bike("B", 2, s=77, v=63),
+                        C=engine.Bike("C", -3, s=50, v=43))
+            seen = []
+
+            def decide(k, view):
+                if view.get("wrecks"):
+                    seen.extend(view["wrecks"])
+                return dict(GO, x=view["me"]["x"])
+
+            with patch.object(engine, "course", return_value=dict(length=400, bends=[], traffic=[])), \
+                    patch.object(engine, "grid", return_value=grid):
+                state, events = engine.run(start, decide)
+            return state["winner"], events, seen
+
+        winner, events, seen = race(True)
+        self.assertEqual(winner, "C")
+        self.assertEqual([e["cause"] for e in events if e["kind"] == "fall"], ["kick", "pileup"])
+        hit = next(e for e in events if e["kind"] == "pileup")
+        self.assertEqual((hit["seat"], hit["other"]), ("B", "A"))
+        self.assertTrue(0 < hit["contact"] < .2)
+        self.assertEqual({w["seat"] for w in seen}, {"A", "B"})
+        self.assertTrue(all(set(w) == {"seat", "s", "x", "remaining"} for w in seen))
+        old, events, seen = race(False)
+        self.assertEqual(old, "B")
+        self.assertFalse(seen)
+        self.assertFalse(any(e["kind"] == "pileup" for e in events))
+
+    def test_rig_resolves_secondary_impulse_without_changing_earlier_samples(self):
+        b = engine.Bike("A", -1.64, v=61)
+        with rig.Solver() as solver:
+            events = []
+            road = dict(bends=[], length=550, traffic=[dict(s=17, v=-26, x=-1.64)], rails=[])
+            engine.advance(road, 0, dict(A=b), dict(A=dict(GO, x=b.x)), events,
+                           duels=True, collisions=True, solver=solver)
+            c = b.crash
+            self.assertIs(c, events[-1])
+            before = c["frames"]
+            self.assertTrue(all(len(r) == 56 for r in before))
+            self.assertGreater(max(r[7] for r in before), 1.6)
+            self.assertTrue(all(abs(math.hypot(*r[i:i+4]) - 10000) < 1.1
+                                for r in before for i in (9, 16, 20, 36, 52)))
+            self.assertGreater(len({tuple(r[24:30]) for r in before}), 20)
+            solver.hit(b, c["contact"] + .6, 1660, .8, .6)
+            self.assertEqual(before[:19], c["frames"][:19])
+            self.assertNotEqual(before[-1][:2], c["frames"][-1][:2])
+            self.assertIsNone(physics.wreck_contact(physics.Motion(b, 50, 0), c,
+                                                    c["contact"] + c["lift"] + .01, .2))
+
+    def test_running_pilot_redirects_to_new_landing_without_a_second_get_up(self):
+        b = engine.Bike("A", 1, s=200, v=46)
+        with rig.Solver() as solver:
+            b.crash = solver.launch(dict(rails=[]), physics.Motion(b, 46, 0), "kick", 1, 8, 1)
+            c = b.crash
+            before = c["frames"]
+            run, lift, rise = c["run"], c["lift"], c["rise"]
+            hit = (run + lift) / 2
+            solver.hit(b, 1 + hit, 1750, 1, 0)
+            self.assertEqual((c["rise"], c["run"]), (rise, run))
+            self.assertEqual(c["redirects"][0]["at"], round(hit, 5))
+            self.assertEqual(c["redirects"][0]["lift"], lift)
+            self.assertGreater(c["lift"], lift)
+            self.assertEqual(c["frames"][:len(before)], before)
+            self.assertNotEqual(c["frames"][-1][:2], before[-1][:2])
+            self.assertEqual(c["frames"][-1][5:7], before[-1][5:7])
+
+    def test_pilot_can_land_on_bike_without_a_ground_contact(self):
+        # Off-centre pickup impact near the landing in course 6603.
+        bike = engine.Bike("A", -.571, s=1208.892387886059)
+        m = physics.Motion(bike, -4.293298469672807, 0)
+        road = dict(rails=[dict(start=1158, end=1326, side=1)])
+        car = dict(v=-26, model=2, x=-1.64, impulses=[[34.38299, 5.19615]])
+        with rig.Solver() as solver:
+            c = solver.launch(road, m, "traffic", 1, 36.8675882181585, 34.38299, car)
+        self.assertTrue(0 < c["land"] < c["rise"] < c["run"] < c["lift"])
+        self.assertGreater(c["frames"][-1][7], .4)
+        self.assertIn(c["rest"], ("left", "right"))
+
     def test_saved_versions_keep_their_rules_and_six_stage_results(self):
         state = MotoManager.new_state(6314, list("ABCDEFGH"), 6, duels=True)
         view = engine.opening_view(state, "A")
@@ -291,6 +372,10 @@ class CollisionPhysics(unittest.TestCase):
             self.assertEqual(sum(e["kind"] == "finish" for e in events), 8)
             self.assertNotIn("collisions", state)
         current = engine.opening_view(engine.initial(6314, ["A", "C"], 1), "A")
+        old = MotoManager.new_state(6314, ["A", "C"], 1, duels=True, collisions=True)
+        self.assertNotIn("wrecks", engine.opening_view(old, "A"))
+        self.assertEqual(current["wrecks"], [])
+        self.assertIn("g.wrecks", policies.rules(current))
         self.assertTrue(current["rails"])
         self.assertIn("g.rails", policies.rules(current))
         self.assertNotIn("1.6秒", policies.rules(current))
@@ -671,6 +756,7 @@ class Tournament(unittest.TestCase):
         for i in range(4):
             frame = m.frame(mid, i)["state"]
             self.assertTrue(frame["collisions"])
+            self.assertTrue(frame["ragdoll"])
             self.assertEqual(frame["seats"], list("BDE"))
             self.assertCountEqual(frame["standings"], list("BDE"))
             if i:
