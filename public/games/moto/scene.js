@@ -1,3 +1,5 @@
+import { raceLife } from './story.js'
+import { roadside } from './roadside.js'
 import { traffic } from './traffic.js'
 import { shutter } from './lens.js'
 import * as T from '/three.module.min.js'
@@ -48,11 +50,12 @@ export async function venue(canvas) {
   const garage = new Map(),
     puff = tyreSmoke(scene),
     chips = debris(scene)
-  let path, road, frame, signature, fight, bikes
+  let path, road, frame, signature, fight, bikes, life, crowd
   const pin = new T.Vector3()
   function load(data, events, logos) {
     frame = data
     const key = JSON.stringify(frame.course)
+    if (crowd) disposeGroup(crowd.root)
     if (key !== signature) {
       if (road) disposeGroup(road)
       signature = key
@@ -62,6 +65,9 @@ export async function venue(canvas) {
       light.prepare(road)
     }
     fight = combat(data, events, path)
+    life = raceLife(frame, events)
+    crowd = roadside(road, path, frame, life, events)
+    light.prepare(crowd.root)
     // The starting grid can have gaps after a failed submission is skipped.
     for (const bike of garage.values()) bike.root.visible = false
     bikes = frame.seats.map((seat) => {
@@ -74,10 +80,10 @@ export async function venue(canvas) {
       bike.setLogo(logos[seat])
       return bike
     })
-    return path
+    return { path, life }
   }
 
-  function draw(t, follow, mode, partner = -1) {
+  function draw(t, follow, mode, partner = -1, phone, after) {
     const { samples, dt, course } = frame
     const tick = clamp(t / dt, 0, samples.length - 1)
     const step = Math.floor(tick),
@@ -100,25 +106,41 @@ export async function venue(canvas) {
         r[3] = 0
         r[5] = 16
       }
-      const x = r[1]
-      const end = frame.scores.at(-1)?.find((row) => row.seat === frame.seats[i])?.time
-      if (end && end < t) {
-        const dt = t - end
-        r[0] = course.length + Math.min(88, dt * r[2] * 0.77)
-        r[5] = 0
+      const p = (poses[i].life = life.pose(i, t, r))
+      if (w?.walking) {
+        r[0] = w.s
+        r[2] = 2.25 / (1 + 0.32 * w.pastLine) ** 2
       }
+      const x = r[1]
       const direction = lerp(next[1] - at(step - 1, i)[1], at(step + 2, i)[1] - start[1], mix) * 0.38
       r.visualX = x + (contact ? 0 : poses[i].lunge)
       r.visualS = r[0] + (contact ? 0 : poses[i].surge)
       r.point = path(r.visualS, r.visualX)
       bikes[i].pose(r, r.point, t, direction, poses[i], path)
+      if (p.scrape) {
+        r.scraping = true
+        for (let j = 0; j < 3; j++) {
+          const at = (Math.floor(t * 36) - j) / 36
+          impacts.push({
+            t: at,
+            age: t - at,
+            kind: 'scrape',
+            from: i,
+            to: i,
+            side: Math.sign(p.scrape.x),
+            point: path(r.visualS - p.scrape.z - (t - at) * r[2], r.visualX + p.scrape.x, 0.054).pos,
+            power: 0.92,
+          })
+        }
+      }
       return r
     })
     const primary = riders[follow]
     const [s, x, speed] = primary
+    const phoneEye = crowd.draw(t, riders, primary, phone)
     const hit = recoil(impacts, follow)
     primary.sound = hit.sound
-    const close = mode === 0 || mode === 2
+    const close = !phone && !after && (mode === 0 || mode === 2)
     const punch = close && !gentle
     const narrow = camera.aspect < 0.93
     let eye, aim
@@ -128,7 +150,32 @@ export async function venue(canvas) {
     let fov = narrow ? 67 : 52
     const other = riders[partner]
     const w = primary.wreck
-    if (w && mode === 0) {
+    if (phone) {
+      const age = t - phone.t
+      const tremor = gentle ? 0 : 0.018 + 0.13 * Math.exp(-Math.abs(age) * 3.6)
+      eye = phoneEye
+      const targetS = w ? lerp(w.rs, s, 0.29) : s
+      const targetX = w ? lerp(w.rx, x, 0.29) : x
+      const span = w ? Math.hypot(w.rs - s, w.rx - x) : 0
+      const distance = Math.max(4, Math.hypot(phone.s - targetS, phone.x - targetX))
+      const angle =
+        (2 * Math.atan((4.6 + 0.64 * span) / (Math.min(0.5625, camera.aspect) * distance)) * 180) / Math.PI
+      fov = clamp(angle, 49, 99)
+      aim = path(
+        targetS + tremor * Math.sin(t * 20),
+        targetX,
+        0.9 + 0.57 * (w?.height || 0) + tremor * Math.sin(t * 14),
+      ).pos
+    } else if (after) {
+      const pair = riders[after.other]
+      const center = pair ? (x + pair[1]) * 0.5 : x
+      const gap = pair ? Math.abs(x - pair[1]) : 0
+      const zoom = (narrow ? 4.25 : 3.05) + gap * (narrow ? 0.82 : 0.31)
+      const front = after.age >= 1.99
+      eye = path(s + (front ? zoom : -zoom * 1.44), center + (front ? -1 : 1) * 1.45, front ? 1.24 : 1.81).pos
+      aim = path(s, center, after.age >= 2 && after.age < 4.7 ? 1.27 : 1.03).pos
+      fov = front ? 46 : 52
+    } else if (w && mode === 0) {
       // Keep the landing and the bike in one shot, then move down to
       // shoulder height to show the hands lifting the bike.
       const gap = Math.hypot(w.rs - s, w.rx - x)
@@ -147,7 +194,7 @@ export async function venue(canvas) {
           : path(w.rs + 2.29, clamp(w.rx * 0.76 - w.side * 1.17, -6.5, 6.5), 1.47 + w.stand * 0.5).pos
         aim = path(w.rs - 0.94, narrow ? lerp(w.rx, x, 0.27) : w.rx * 0.93, 0.42 + 0.43 * w.stand).pos
       }
-      const out = T.MathUtils.smoothstep(w.age, w.end - 0.42, w.end)
+      const out = w.walking ? 0 : T.MathUtils.smoothstep(w.age, w.end - 0.42, w.end)
       if (out) {
         eye.lerp(path(s - (narrow ? 4.34 : 4.58), x * 0.94, 1.73).pos, out)
         aim.lerp(path(s + 9, x * 0.82, narrow ? 0.56 : 0.93).pos, out)
@@ -189,7 +236,8 @@ export async function venue(canvas) {
     camera.position.copy(eye)
     camera.up.set(0, 1, 0)
     camera.lookAt(aim)
-    if (!mode && !gentle) camera.rotateZ(race.turn * 3.75)
+    if (!mode && !gentle && !after && !phone) camera.rotateZ(race.turn * 3.75)
+    if (phone && !gentle) camera.rotateZ(0.018 * Math.sin(13 * t))
     if (punch) camera.rotateZ(hit.roll * 0.033)
     camera.updateMatrixWorld()
     road.userData.cullPlants(eye)
@@ -223,7 +271,7 @@ export async function venue(canvas) {
     }
     puff(frame, path, t)
     chips(impacts, riders)
-    shoot(scene, camera, mode === 3 || gentle ? 0 : speed, light.sun, light.direction)
+    shoot(scene, camera, mode === 3 || gentle || phone ? 0 : speed, light.sun, light.direction)
     return riders
   }
   return { load, draw }

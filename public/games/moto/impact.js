@@ -40,7 +40,7 @@ export function tyreSmoke(scene) {
       if (!next) continue
       const age = t - k / 20
       for (const [i, r] of next.entries()) {
-        if (!(r[5] & 24) || (r[5] & 16 && r[2] < 1)) continue
+        if (!(r[5] & 24) || (r[5] & 16 && r[2] < 3)) continue
         const prev = samples[step][i]
         const seed = k * 17 + i * 47
         const offset = tick - step

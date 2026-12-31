@@ -128,9 +128,12 @@ function vehicle(model) {
     }),
   )
   glass.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `
+    shader.uniforms.beams = { value: intensity }
+    shader.fragmentShader =
+      'uniform vec2 beams;\n' +
+      shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
       vec3 dir=(vec4(reflect(-normalize(vViewPosition),normal),0.)*viewMatrix).xyz;
       float haze=smoothstep(-.18,.45,dir.y);
       vec3 blue=mix(vec3(.016,.022,.027),vec3(.11,.192,.267),haze);
@@ -138,7 +141,7 @@ function vehicle(model) {
       outgoingLight+=blue*(.48+fres)*(.72+.24*sin(dir.y*12.));
       #include <opaque_fragment>
     `,
-    )
+      )
   }
   body.add(
     shell([
@@ -220,12 +223,16 @@ function vehicle(model) {
     for (let j = 0; j < 7; j++) trim.block(0.045 * (j - 3), 0.426, d * 2.362, 0.023, 0.053, 0.006, 0x383536)
   }
   const shellMesh = body.mesh({ roughness: 0.245, metalness: 0.46, envMapIntensity: 1.28 })
+  const intensity = new T.Vector2(4.3, 1.25)
   const lightMesh = lamps.mesh({ roughness: 0.18 })
   lightMesh.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      'totalEmissiveRadiance += diffuseColor.rgb * (diffuseColor.b > .25 ? 4.3 : 1.25);',
-    )
+    shader.uniforms.beams = { value: intensity }
+    shader.fragmentShader =
+      'uniform vec2 beams;\n' +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        'totalEmissiveRadiance += diffuseColor.rgb * (diffuseColor.b > .25 ? beams.x : beams.y);',
+      )
   }
   root.add(shellMesh, glass, trim.mesh({ roughness: 0.47, metalness: 0.37 }), lightMesh)
   const axle = wheels.mesh({ roughness: 0.56, metalness: 0.31 })
@@ -273,7 +280,15 @@ function vehicle(model) {
       }
       lightMesh.visible = car.v !== 0
       shellMesh.material.color.set(paint[car.paint])
-      glow.opacity = facing && car.v !== 0 ? 0.46 : 0
+      const age = t - car.brake
+      const braking = age >= 0 && age < 0.65
+      const flash = braking && car.horn && age % 0.32 < 0.165
+      intensity.set(flash ? 13 : 4.3, braking ? 7.5 : 1.25)
+      glow.opacity = facing && car.v !== 0 ? (flash ? 1 : 0.46) : 0
+      if (age >= 0 && age <= 1.6) {
+        root.rotateY(car.swerve * 0.096 * sin((2 * PI * age) / 1.6))
+        root.rotateX(braking ? 0.032 * sin((PI * age) / 0.65) : 0)
+      }
       for (const a of axles) a.rotation.x = (car.s - s) / tyre
     },
   }
@@ -287,7 +302,8 @@ export function traffic(scene, light) {
       const s = carDistance(car, t)
       const ahead = s - follow[0]
       if (s < -72 || s > length + 235 || ahead < (mode === 2 ? -245 : -35) || ahead > 260) continue
-      const p = path(s, car.x, car.v === 0 ? -0.048 : 0)
+      const lane = carLane(car, t)
+      const p = path(s, lane, car.v === 0 ? -0.048 : 0)
       const type = pool[car.model],
         index = used[car.model]++
       if (!type[index]) {
@@ -300,7 +316,7 @@ export function traffic(scene, light) {
       const facing = (eye.x - p.pos.x) * -sin(p.yaw) + (eye.z - p.pos.z) * cos(p.yaw) > 0
       v.root.visible =
         eye.distanceToSquared(p.pos) > 7 &&
-        !(mode === 0 && ahead < 0 && ahead > -7 && Math.abs(follow[1] - car.x) < 1.27)
+        !(mode === 0 && ahead < 0 && ahead > -7 && Math.abs(follow[1] - lane) < 1.27)
       if (v.root.visible) v.update(car, p, t, facing, s)
     }
     pool.forEach((type, m) => {
@@ -309,8 +325,20 @@ export function traffic(scene, light) {
   }
 }
 
+export function carLane(car, t) {
+  if (!car.swerve) return car.x
+  const u = T.MathUtils.clamp((t - car.brake) / 1.6, 0, 1)
+  return car.x + car.swerve * sin(PI * u) ** 2
+}
+
 export function carDistance(car, t) {
   let s = car.s + car.v * t
+  if (car.brake != null) {
+    const u = T.MathUtils.clamp(t - car.brake, 0, 2.2),
+      a = Math.min(u, 0.6),
+      r = Math.max(0, u - 0.6)
+    s += 4 * a * a + 4.8 * r - 1.5 * r * r
+  }
   for (const [start, delta] of car.impulses || []) {
     const age = T.MathUtils.clamp(t - start, 0, 2)
     s += delta * age * (1 - age * 0.25)

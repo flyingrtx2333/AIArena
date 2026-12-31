@@ -296,6 +296,89 @@ class CollisionPhysics(unittest.TestCase):
         self.assertNotIn("1.6秒", policies.rules(current))
 
 
+class RoadReactions(unittest.TestCase):
+    def test_avoidance_uses_snapshot_and_propagates_to_the_follower(self):
+        lead = dict(s=38, x=-1.64, v=-26)
+        tail = dict(lead, s=70)
+        road = dict(length=300, bends=[], rails=[], traffic=[lead, tail], reactions=True)
+        rider = engine.Bike("H", -1.3, s=0, v=39)
+        physics.avoid(road, {"H": rider}, 0)
+        self.assertEqual(lead["horn"], "H")
+        self.assertNotIn("brake", tail)
+        physics.avoid(road, {}, .4)
+        self.assertEqual(tail["brake"], .4)
+        self.assertNotIn("horn", tail)
+        self.assertEqual(physics.traffic_at(lead, -.1), (40.6, -26))
+        self.assertAlmostEqual(physics.lane_at(lead, .8), -2.18)
+        self.assertAlmostEqual(physics.traffic_at(lead, .6)[1], -21.2)
+        self.assertEqual(physics.traffic_at(lead, 3)[1], -26)
+        self.assertAlmostEqual(physics.lane_at(lead, 3), -1.64)
+        view = engine.observation(road, 1, 4, {"H": rider.view()}, "H")
+        self.assertEqual(view["traffic"][0]["x"], -2.18)
+        self.assertIn("推车", policies.rules(view))
+        self.assertNotIn("horn", view["traffic"][0])
+
+    def test_pre_reaction_policy_and_race_keep_their_original_contract(self):
+        state = MotoManager.new_state(6318, list("AB"), 1, duels=True, collisions=True)
+        self.assertNotIn("reactions", state)
+        self.assertNotIn("推车", policies.rules(engine.opening_view(state, "A")))
+        final, events = engine.run(state, lambda k, g: dict(GO, x=-1.64))
+        self.assertFalse(any("brake" in car for car in final["course"]["traffic"]))
+        self.assertFalse(any("ignition" in e or e["kind"] == "brace" for e in events))
+
+    def test_boot_save_and_unrecoverable_wobble(self):
+        road = dict(length=200, bends=[dict(start=0, end=100, angle=.87, safe=52)],
+                    rails=[], reactions=True)
+        b = engine.Bike("A", 1, s=50, v=64)
+        events = []
+        engine.advance(road, 0, dict(A=b), dict(A=dict(GO, x=1)), events, duels=True, collisions=True)
+        self.assertEqual(events[0]["kind"], "brace")
+        self.assertIsNone(b.crash)
+        self.assertGreater(b.x, -.01)
+        b.shake = 1.5
+        engine.advance(road, 1, dict(A=b), dict(A=dict(GO, x=b.x)), events, duels=True, collisions=True)
+        self.assertEqual(b.crash["cause"], "wobble")
+        self.assertEqual(b.shake, 0)
+
+    def test_late_rail_crash_scores_on_the_push_not_the_unattended_bike(self):
+        state = engine.initial(242, list("AB"), 1)
+        # A recent impact is carrying A towards the right rail near the line.
+        start = dict(A=engine.Bike("A", 6.3, s=1838, v=19, recoil=13.6, brace_until=10),
+                     B=engine.Bike("B", 3.3, s=1816, v=21))
+        with patch.object(engine, "grid", return_value=start):
+            frame, events = engine.run(state, lambda k, g: dict(GO, x=min(6, g["me"]["x"]), gas=0))
+        crash = next(e for e in events if e["kind"] == "fall")
+        self.assertEqual(crash["cause"], "rail")
+        self.assertGreater(crash["cross"], crash["push"])
+        winner, pushed = frame["scores"][0]
+        self.assertEqual((winner["seat"], winner["points"]), ("B", 25))
+        self.assertEqual((pushed["seat"], pushed["points"], pushed["time"]), ("A", 18, crash["cross"]))
+        self.assertEqual(frame["samples"][-1][0][0], frame["course"]["length"])
+        self.assertEqual(frame["samples"][-1][0][3], 0)
+
+    def test_restart_and_unpowered_finish_have_distinct_clocks(self):
+        road = dict(length=500, bends=[], traffic=[], rails=[], reactions=True)
+        b = engine.Bike("A", 1, v=21, s=42)
+        m = physics.Motion(b, 21, 5)
+        light, hard = (physics.tumble(road, m, "rail", -1, n, 0) for n in (6, 15))
+        self.assertLess(light["run"], hard["run"])
+        self.assertEqual([len(c["ignition"]) for c in [light, hard]], [1, 2])
+        self.assertGreater(hard["end"], hard["ignition"][-1])
+        road["length"] = 50
+        c = b.crash = physics.tumble(road, m, "rail", -1, 15, 0)
+        self.assertNotIn("ignition", c)
+        physics.recover(b, 0)
+        events = []
+        for tick in range(round(c["end"] / engine.DT)):
+            engine.advance(road, tick, dict(A=b), {}, events, duels=True, collisions=True)
+            if (tick + 1) * engine.DT < c["cross"]:
+                self.assertIsNone(b.finish)
+        self.assertEqual(b.s, road["length"])
+        self.assertEqual(b.finish, c["cross"])
+        self.assertAlmostEqual(c["cross"] - c["push"], (50-c["frames"][-1][0])/2.25, places=3)
+        self.assertEqual([e["kind"] for e in events], ["finish"])
+
+
 class Tournament(unittest.TestCase):
     def setUp(self):
         folder = ROOT / ".worktrees"
@@ -342,7 +425,8 @@ class Tournament(unittest.TestCase):
         self.assertTrue(start["traffic"])
         track = m.frame(1, 1)["state"]["course"]
         for car in track["traffic"]:
-            car.pop("impulses", None)
+            for field in ("impulses", "brake", "swerve", "horn"):
+                car.pop(field, None)
         self.assertEqual(start, track)
         self.wire.assert_not_called()
 

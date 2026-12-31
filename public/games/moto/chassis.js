@@ -250,7 +250,9 @@ function exhaust(f, d) {
 }
 
 function fairing() {
-  const f = sculpt()
+  const f = sculpt(),
+    bars = sculpt(),
+    sides = []
   f.shell('rim', [
     [-0.52, 0.37, 0.19, 0.13],
     [-0.15, 0.43, 0.235, 0.22],
@@ -330,6 +332,9 @@ function fairing() {
   ])
   f.box('rim', [0, 0.783, 0.862], [0.208, 0.126, 0.018], [-0.34, 0, 0])
   for (const d of [-1, 1]) {
+    const mirror = sculpt(),
+      pipe = sculpt(),
+      lamp = sculpt()
     // Swingarm and fork, trailing brake caliper and axle ends.
     f.bar('alloy', [d * 0.137, 0.32, 0.72], [d * 0.191, 0.46, 0.02], 0.046, 0.075, 7)
     f.bar('steel', [d * 0.14, 0.32, 0.72], [d * 0.173, 0.54, 0.145], 0.016, 0.033)
@@ -338,15 +343,15 @@ function fairing() {
     f.bar('fork', [d * 0.115, 0.341, -0.747], [d * 0.126, 0.951, -0.485], 0.033, 0.042)
     f.bar('steel', [d * 0.115, 0.33, -0.747], [d * 0.115, 0.49, -0.683], 0.042)
     f.box('bronze', [d * 0.078, 0.41, -0.61], [0.079, 0.145, 0.073], [0.46, 0, 0])
-    f.bar('housing', [d * 0.078, 0.99, -0.46], [d * 0.385, 1.008, -0.36], 0.025)
-    f.bar('steel', [d * 0.382, 1.008, -0.36], [d * 0.4, 1.008, -0.36], 0.024)
-    f.bar('rim', [d * 0.2, 0.973, -0.68], [d * 0.38, 1.093, -0.74], 0.017)
-    f.oval('housing', [d * 0.381, 1.091, -0.74], [0.089, 0.046, 0.054])
-    f.oval('shield', [d * 0.381, 1.091, -0.709], [0.072, 0.037, 0.031])
+    bars.bar('housing', [d * 0.078, 0.99, -0.46], [d * 0.385, 1.008, -0.36], 0.025)
+    bars.bar('steel', [d * 0.382, 1.008, -0.36], [d * 0.4, 1.008, -0.36], 0.024)
+    mirror.bar('rim', [d * 0.2, 0.973, -0.68], [d * 0.38, 1.093, -0.74], 0.017)
+    mirror.oval('housing', [d * 0.381, 1.091, -0.74], [0.089, 0.046, 0.054])
+    mirror.oval('shield', [d * 0.381, 1.091, -0.709], [0.072, 0.037, 0.031])
     f.bar('rim', [d * 0.12, 0.49, -0.05], [d * 0.17, 0.82, 0.519], 0.043)
     f.bar('steel', [d * 0.211, 0.53, 0.05], [d * 0.276, 0.43, 0.27], 0.023)
     f.bar('steel', [d * 0.21, 0.395, 0.13], [d * 0.339, 0.395, 0.13], 0.025)
-    exhaust(f, d)
+    exhaust(pipe, d)
     f.bar('alloy', [d * 0.193, 0.437, -0.086], [d * 0.265, 0.437, -0.086], 0.143, 0.127, 16)
     f.bar('rim', [d * 0.264, 0.437, -0.086], [d * 0.278, 0.437, -0.086], 0.106, 0.096, 16)
     for (let i = 0; i < 8; i++) {
@@ -371,17 +376,18 @@ function fairing() {
     f.bar('lamp', [d * 0.062, 0.842, -0.997], [d * 0.223, 0.893, -0.879], 0.012, 0.018)
     // Twin swept light strips below the seat and an exposed undertray.
     f.bar('housing', [-d * 0.014, 0.922, 0.888], [d * 0.165, 0.961, 0.871], 0.052, 0.043)
-    f.bar('glass', [-d * 0.009, 0.924, 0.918], [d * 0.163, 0.957, 0.902], 0.035, 0.026)
+    lamp.bar('glass', [-d * 0.009, 0.924, 0.918], [d * 0.163, 0.957, 0.902], 0.035, 0.026)
     for (const y of [0.916, 0.935]) {
-      f.bar('led', [-d * 0.004, y, 0.952], [d * 0.153, y + 0.032, 0.928], 0.006, 0.006, 8)
+      lamp.bar('led', [-d * 0.004, y, 0.952], [d * 0.153, y + 0.032, 0.928], 0.006, 0.006, 8)
     }
     f.bar('housing', [d * 0.097, 0.86, 0.832], [d * 0.209, 0.853, 0.809], 0.012)
     f.oval('shield', [d * 0.215, 0.854, 0.812], [0.048, 0.018, 0.021])
     f.bar('titanium', [d * 0.188, 0.859, 0.82], [d * 0.242, 0.851, 0.826], 0.005)
     f.bar('rim', [d * 0.076, 0.82, 0.858], [d * 0.076, 0.862, 0.817], 0.012)
     f.bar('steel', [d * 0.085, 0.811, 0.87], [d * 0.085, 0.813, 0.878], 0.006)
+    sides.push({ mirror: mirror.finish(), pipe: pipe.finish(), lamp: lamp.finish() })
   }
-  return f.finish()
+  return { body: f.finish(), bars: bars.finish().translate(0, 0, 0.46), sides }
 }
 
 function attach(parent, geometry, material) {
@@ -409,7 +415,57 @@ export function chassis(lean, color, number) {
     emissive: 0xffffff,
     emissiveMap: lights,
   })
-  attach(lean, parts.frame, material)
+  const wear = new T.Vector2()
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.wear = { value: wear }
+    shader.vertexShader =
+      'varying vec3 panelPos;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\npanelPos=position;')
+    shader.fragmentShader =
+      'varying vec3 panelPos; uniform vec2 wear;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+      #include <map_fragment>
+      float abrasion = panelPos.x < 0. ? wear.x : wear.y;
+      float u = panelPos.z;
+      float v = panelPos.y-.77-.17*u;
+      float pattern = sin(v*462.+4.*sin(v*58.)+sin(u*8.))+.28*sin(u*63.+v*340.);
+      pattern += .45*sin(231.*u + 482.*v)*sin(9.*u-54.*v);
+      float scar = smoothstep(.63,1.,pattern)*smoothstep(.185,.248,abs(panelPos.x))
+          *(1.-smoothstep(.015,.165,abs(v)))*smoothstep(.08,.88,abrasion)
+          *smoothstep(.12,.92,.47+.53*cos(9.*u+48.*v));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.6,.55,.48),scar);
+    `,
+      )
+  }
+  attach(lean, parts.frame.body, material)
+  const bars = attach(lean, parts.frame.bars, material)
+  bars.position.z = -0.46
+  const fixtures = parts.frame.sides.map(({ mirror, pipe, lamp }) => ({
+    mirror: attach(lean, mirror, material),
+    pipe: attach(lean, pipe, material),
+    lamp: attach(lean, lamp, material),
+  }))
+  function damage({ damage, wobble, broken }) {
+    wear.fromArray(damage)
+    bars.rotation.y = wobble * 0.28
+    fixtures.forEach(({ mirror, pipe, lamp }, i) => {
+      const d = i * 2 - 1,
+        a = Math.min(0.42, broken[i])
+      mirror.visible = a < 0.42
+      mirror.rotation.z = d * a * 7
+      mirror.position.set(
+        d * (0.49 * a + 1.1 * Math.sin(a * 7)),
+        -5 * a * a + 1.1 * (1 - Math.cos(a * 7)),
+        4 * a,
+      )
+      lamp.visible = damage[i] < 0.84
+      pipe.rotation.z = -d * 0.26 * damage[i]
+      pipe.rotation.x = 0.19 * damage[i]
+      pipe.position.y = damage[i] * 0.072
+    })
+  }
   const plate = paint(256, 144, (c, w, h) => {
     c.fillStyle = '#0e1015'
     c.fillRect(0, 0, w, h)
@@ -430,10 +486,11 @@ export function chassis(lean, color, number) {
   )
   sign.position.set(0, 0.787, 0.878)
   sign.rotation.x = -0.34
-  return parts.rims.map((rim, i) => {
+  const wheels = parts.rims.map((rim, i) => {
     const w = attach(lean, rim, material)
     w.position.set(0, 0.328, i ? -0.74 : 0.72)
     attach(w, parts.tires[i], parts.rubber)
     return w
   })
+  return { wheels, damage }
 }

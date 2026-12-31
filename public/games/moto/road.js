@@ -142,6 +142,8 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
   const parked = highway(group, path, track, batch, strip, albedo)
   group.userData.vehicles = [...(track.traffic || []), ...parked]
   const metal = new T.MeshStandardMaterial({ color: 0xffffff, metalness: 0.34, roughness: 0.43 })
+  const sections = [],
+    flagPositions = []
   const posts = [],
     rails = [],
     banners = [],
@@ -165,8 +167,9 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
         ? track.rails.some((r) => r.side === side && r.start <= s && s < r.end)
         : bend || s < 64 || s > track.length - 65
       if (guarded) {
+        sections.push({ s, side, post: posts.length, beam: rails.length })
         posts.push([path(s, side * 7.44, 0.346), 0.135, 0.91, 0.135, 0, '#777875'])
-        posts.push([path(s, side * 7.348, 0.589), 0.052, 0.068, 0.068, 0, '#49484a'])
+        posts.push([path(s, side * 7.267, 0.61), 0.055, 0.118, 0.125, 0, '#ff9c32'])
         // Join the posts on the actual offset curve. The outer rail travels
         // farther on a bend, and the left-hand profile faces the other way.
         const start = path(s, side * 7.36, 0.589)
@@ -189,6 +192,7 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
       posts.push([pole, 0.054, 5.06, 0.054, 0, '#393d46'])
       const mount = path(s, side * 7.94, 2.97)
       mount.slope = 0
+      flagPositions.push(s)
       banners.push([mount, 0.89, 3.86, 1, -side * 0.54, s % 36 === 7 ? '#ff391d' : '#ffc228'])
     }
   }
@@ -224,7 +228,7 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
     ].map(([x, y]) => new T.Vector2(x, y)),
   )
   const rail = new T.ExtrudeGeometry(edge, { depth: 1, bevelEnabled: false }).translate(0, 0, -0.5)
-  batch(
+  const beams = batch(
     group,
     rail,
     new T.MeshStandardMaterial({ color: '#acaeb1', metalness: 0.76, roughness: 0.39 }),
@@ -256,7 +260,7 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
     c.fillText('SIERRA', 0, 6, 386)
     for (const x of [-235, 215]) c.fillRect(x, -58, 15, 116)
   })
-  batch(
+  const flags = batch(
     group,
     cloth,
     new T.MeshStandardMaterial({ map: flag, side: T.DoubleSide, roughness: 0.88, emissive: '#200a02' }),
@@ -383,7 +387,11 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
       1,
     )
   }
-  batch(group, box, metal, posts, true)
+  const supports = batch(group, box, metal, posts, true)
+  group.userData.hardware = { sections, beams, supports, flags, flagPositions }
+  for (const mesh of [beams, supports, flags]) {
+    if (mesh) mesh.userData.base = mesh.instanceMatrix.array.slice()
+  }
   batch(
     group,
     box,

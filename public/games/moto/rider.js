@@ -159,6 +159,9 @@ function arm(lean, material, d) {
   )
   glove.position.copy(grip)
   glove.rotation.x = -0.64
+  const index = new T.Mesh(new T.CapsuleGeometry(0.014, 0.067, 3, 6), material)
+  index.visible = false
+  lean.add(index)
   const outside = v(d, 0.04, 0.75)
   return (body, guard, force, free) => {
     const shoulder = v(0.204 * d, 0.494, -0.002).applyMatrix4(body.matrix)
@@ -167,6 +170,12 @@ function arm(lean, material, d) {
     if (free) {
       axis.clampLength(0.08, 0.615)
       hand.copy(shoulder).add(axis)
+    }
+    index.visible = (free?.point || 0) * d > 0.74
+    if (index.visible) {
+      index.position.copy(hand)
+      index.position.x += 0.082 * d
+      index.rotation.z = -d * 1.52
     }
     glove.position.copy(hand)
     glove.rotation.x = free ? lerp(free.wrist, -0.64, free.sit) : -0.64
@@ -251,12 +260,31 @@ function leg(lean, material, d) {
     3,
     20,
   )
-  return (body, strike, guard, bank, free) => {
+  const pad = new T.Mesh(
+    new T.SphereGeometry(1, 10, 7),
+    new T.MeshStandardMaterial({ color: '#373a43', roughness: 0.65 }),
+  )
+  pad.scale.set(0.036, 0.062, 0.071)
+  lean.add(pad)
+  return (body, strike, guard, bank, free, life) => {
     const kick = strike?.side === d ? strike : null
     const chamber = kick?.chamber || 0
     const drive = kick?.drive || 0
     const hip = v(d * 0.135, 0.004, 0.002).applyMatrix4(body.matrix)
     const ankle = free ? free.foot(d) : v(d * 0.282, 0.452, 0.18)
+    const foot = kick ? 0 : Math.max(0, (life?.foot || 0) * d)
+    const kneeOut = kick || free || foot ? 0 : smoothstep(-bank * d, 0.43, 0.62)
+    const park = (life?.park || 0) * (1 - (life?.stand || 0))
+    if (foot || park) {
+      // Transform the contact patch back through the current bank.
+      const roll = lean.rotation.z
+      const x = d * (0.36 + 0.16 * foot)
+      const y = 0.099 - lean.position.y
+      ankle.lerp(
+        v(x * cos(roll) + y * sin(roll), -x * sin(roll) + y * cos(roll), 0.23 + 0.19 * foot),
+        Math.max(park, foot),
+      )
+    }
     if (kick) {
       // Fold the knee before driving the heel at the near side of the
       // opponent's bike. Compensate for the bike leaning into the strike.
@@ -274,18 +302,30 @@ function leg(lean, material, d) {
     const brace = Math.max(guard * 0.37, clamp(-bank * d, 0, 0.66))
     const pole = free
       ? free.knee(d)
-      : v(d * (0.144 + 0.24 * brace), -0.307 + 0.49 * chamber + 0.18 * drive, -0.31)
+      : v(
+          d * (0.144 + 0.24 * brace + 0.44 * kneeOut),
+          -0.307 + 0.49 * chamber + 0.18 * drive,
+          -0.31 + 0.21 * kneeOut,
+        )
     pole.addScaledVector(axis, -pole.dot(axis)).normalize()
     const knee = hip
       .clone()
       .addScaledVector(axis, along)
       .addScaledVector(pole, sqrt(thighLength ** 2 - along ** 2))
     if (free) knee.y = Math.max(0.097, knee.y)
+    pad.position.copy(knee)
+    pad.position.x += d * 0.079
+    pad.position.y -= 0.031
+    if (foot > 0.73 || kneeOut > 0.52) {
+      const contact = (foot ? ankle : pad.position).clone().applyEuler(lean.rotation).add(lean.position)
+      if (contact.y < (foot ? 0.135 : 0.105)) life.scrape = contact
+    }
     align(thigh, hip, knee, out, thighLength)
     align(shin, knee, ankle, out, shinLength)
     boot.position.copy(ankle)
     boot.rotation.set(0.11 - 0.29 * chamber, -0.38 * d * chamber, d * (0.38 * chamber + 1.04 * drive), 'ZXY')
     if (free) boot.rotation.set(free.toe(d), 0, 0)
+    if (foot || park) boot.rotation.set(0.04, 0, -lean.rotation.z * Math.max(foot, park))
   }
 }
 
@@ -343,25 +383,36 @@ export function racer(lean, color, number) {
     48,
   )
   const head = group(body, v(0, 0.745, -0.022))
-  racingHelmet(head, color, number)
+  const visor = racingHelmet(head, color, number)
   const arms = [-1, 1].map((d) => arm(lean, material, d))
   const legs = [-1, 1].map((d) => leg(lean, material, d))
   function pose(bank, steer, motion, distance, speed, t) {
     const { strike, guard, boost, accel, jolt, pitch: impactPitch, shock, spill } = motion
     const { side = 0, twist = 0, thrust = 0, counter = 0, chamber = 0 } = strike || {}
-    const tuck = boost * 0.07 + 0.077 * accel + guard * 0.12 + clamp((speed - 42) * 0.001, -0.04, 0.04)
+    const p = motion.life
+    visor(p.wet)
+    const tuck =
+      p.tuck * 0.15 +
+      Math.abs(p.parry) * 0.13 +
+      boost * 0.07 +
+      0.077 * accel +
+      guard * 0.12 +
+      clamp((speed - 42) * 0.001, -0.04, 0.04)
     const lift = 0.19 * chamber - 0.058 * twist
-    const pitch = clamp(
-      -0.82 - tuck + lift - 0.26 * impactPitch + 0.013 * sin(distance * 0.085),
-      -1.09,
-      -0.46,
-    )
+    const pitch =
+      0.5 * p.stand +
+      0.32 * (p.park || 0) +
+      0.25 * Math.abs(p.look) -
+      0.23 * p.shake +
+      clamp(-0.82 - tuck + lift - 0.26 * impactPitch + 0.013 * sin(distance * 0.085), -1.09, -0.46)
     const swing = side * (0.18 * twist - 0.33 * thrust + 0.15 * counter)
     const slide = side * (0.087 * thrust - 0.023 * twist) - 0.086 * bank + 0.024 * shock
     body.position.set(slide, 0.926 + 0.017 * chamber - 0.026 * jolt + 0.003 * sin(t * 34), 0.192)
+    body.position.y += 0.24 * p.stand - 0.065 * Math.abs(p.foot)
+    body.position.x -= 0.097 * bank + 0.08 * p.parry
     body.rotation.set(
       pitch,
-      -0.17 * bank + swing + 0.14 * shock,
+      -0.17 * bank + swing + 0.14 * shock - 0.395 * p.look + 0.17 * p.parry,
       0.21 * bank + side * (0.24 * thrust - 0.11 * twist) - 0.27 * shock + 0.3 * spill,
       'ZXY',
     )
@@ -373,10 +424,38 @@ export function racer(lean, color, number) {
       0.54 * bank - 0.13 * steer - side * (0.48 * twist + 0.34 * chamber) - 0.24 * shock,
       -0.19 * bank - 0.21 * shock,
     )
-    for (const pose of arms) pose(body, guard, shock)
-    for (const pose of legs) pose(body, strike, guard, bank)
+    head.rotation.y -= p.look + 0.28 * p.parry + 0.41 * p.shake * sin(10 * t)
+    head.rotation.z += 0.34 * p.parry - 0.13 * p.wobble
+    head.rotation.x -= 0.25 * p.shake
+    head.updateMatrix()
+    const free = {
+      sit: 0,
+      wrist: -0.64 - 0.55 * p.tuck,
+      point: p.point,
+      elbow: (d) => v(d * (0.52 + 0.7 * guard - 0.32 * Math.abs(p.parry)), -1 + 0.7 * guard, 1.1),
+      hand(d) {
+        const hand = v(0.326 * d, 1.01, -0.37 - 0.093 * d * p.wobble)
+        if (p.flick * d > 0) hand.lerp(v(0.63 * d, 1.25, 0.02), Math.abs(p.flick))
+        if (p.parry * d > 0) hand.lerp(v(0.26 * d, 1.36, -0.38), Math.abs(p.parry))
+        if (p.wave * d > 0)
+          hand.lerp(v(d * (0.48 + 0.14 * p.twist), 1.55 + 0.14 * p.twist, 0.39), Math.abs(p.wave))
+        if (d < 0 && p.wipe) {
+          const shield = v(lerp(-0.155, 0.116, p.stroke), 0.039, -0.237)
+            .applyMatrix4(head.matrix)
+            .applyMatrix4(body.matrix)
+          hand.lerp(shield, p.wipe)
+        }
+        if (d > 0 && p.fist) hand.lerp(v(0.34, 2.29, -0.1), p.fist)
+        if (d < 0 && p.shake) hand.lerp(v(-0.14, 1.28 - 0.34 * p.slap, -0.17), p.shake)
+        if (p.point * d > 0) hand.lerp(v(0.635 * d, 1.37 + 0.085 * sin(10 * t + d), -0.16), Math.abs(p.point))
+        return hand
+      },
+    }
+    for (const pose of arms) pose(body, guard, shock, free)
+    for (const pose of legs) pose(body, strike, guard, bank, null, p)
   }
   function dismount(w, grip) {
+    visor(0)
     const free = recovery(body, head, w, grip)
     body.updateMatrix()
     for (const pose of arms) pose(body, 0, 0, free)
@@ -415,11 +494,16 @@ function recovery(body, head, w, grip) {
     -0.12 * swing,
   )
 
+  body.rotation.z += w.stagger * 0.31 * sin(age * 13)
+  body.position.x += w.stagger * 0.12 * sin(age * 13)
+  head.rotation.y += w.stagger * 0.56 * sin(age * 21)
+  body.rotation.x -= 0.084 * w.starter
+  head.rotation.x -= 0.12 * w.starter
   const transform = (p) => p.applyEuler(body.rotation).add(body.position)
   const tuck = smoothstep(air, 0.07, 0.34) * (1 - landing)
   return {
     sit,
-    wrist: lerp(-0.2, -1.38, brace * (1 - stand)),
+    wrist: lerp(-0.2, -1.38, brace * (1 - stand)) - 0.46 * w.starter,
     hand(d) {
       const forward = d * swing
       const hand = transform(v(d * (0.34 + 0.19 * flight), 0.38 + 0.27 * tuck, -0.46 + 0.1 * d * flight))
@@ -429,6 +513,7 @@ function recovery(body, head, w, grip) {
       // Grip the near bar and rear subframe until the bike stands up.
       const support = d === side ? v(0.326 * side, 1.01, -0.37) : v(0.18 * side, 0.835, 0.4)
       support.lerp(v(d * 0.326, 1.01, -0.37), step)
+      if (w.walking) support.lerp(v(side * 0.325, 1.01, -0.37 + d * 0.09), w.walking)
       if (reach) hand.lerp(grip(support), reach)
       hand.y = Math.max(0.058, hand.y)
       return hand

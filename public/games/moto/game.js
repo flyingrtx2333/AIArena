@@ -47,7 +47,8 @@ function followRider(i) {
 }
 
 function highlight(index) {
-  const cut = app.director.clips[index]
+  const cut =
+    index === 'phone' ? app.life.phone : index === 'after' ? app.director.after : app.director.clips[index]
   if (!cut) return
   clip = { ...cut, returnTo: clip?.returnTo ?? t, follow: clip?.follow ?? app.follow }
   t = clip.start
@@ -86,14 +87,20 @@ function controls() {
 function render() {
   if (!display) return
   const cut = (automatic || clip) && app.director.at(t, clip)
-  if (cut) app.follow = cut.follow
+  const phone = clip?.kind === 'phone' ? clip : null
+  const after = cut && !phone && app.life.after(t)
+  if (cut) app.follow = after ? after.focus : cut.follow
+  $('shell').classList.toggle('phone', !!phone)
+  $('shell').classList.toggle('podium', !!after)
+  $('shell').classList.toggle('refocus', !!phone && !reduceMotion && Math.abs(t - phone.t - 0.07) < 0.14)
+  if (phone) $('recording').textContent = 'REC  ' + (t - phone.start).toFixed(1) + ' s'
   const slow = playing && cut?.slow && !reduceMotion && speeds[rate] === 1
   const speed = slow ? '0.4×' : speeds[rate] + '×'
   if ($('rate').textContent !== speed) $('rate').textContent = speed
-  const riders = stage.draw(t, app.follow, cut ? 0 : camera, cut?.partner)
+  const riders = stage.draw(t, app.follow, cut ? 0 : camera, cut?.partner, phone, after)
   display(riders, t)
   const r = riders[app.follow]
-  updateAudio(r[2], r[5], playing, t, r.sound)
+  updateAudio(r[2], r[5], playing, t, r.sound, r, app.life.sounds, app.follow, phone)
 }
 
 function pause() {
@@ -143,8 +150,20 @@ async function load(turn, auto = true) {
     $('score').disabled = false
     app.frame = state
     app.director = direct(state, events)
-    const path = stage.load(state, events, logos)
-    app.duration = (state.samples.length - 1) * state.dt
+    const { path, life } = stage.load(state, events, logos)
+    app.life = life
+    app.director.phone = life.phone
+    app.raceTime = (state.samples.length - 1) * state.dt
+    const first = state.scores.at(-1)[0]
+    app.duration = app.raceTime + (first?.time ? 10 : 0)
+    if (first?.time)
+      app.director.after = {
+        kind: 'after',
+        start: app.raceTime,
+        t: app.raceTime,
+        end: app.duration,
+        a: first.seat,
+      }
     $('seek').max = app.duration
     $('loading').hidden = true
     display = hud(app, events, path)
@@ -253,7 +272,7 @@ async function start() {
   const cup = new URLSearchParams(location.search).get('cup')
   if (cup !== null) return openCups(app, cup)
   menu = panels(app)
-  updateAudio = motor()
+  updateAudio = motor(render)
   try {
     stage = await venue($('race'))
   } catch (e) {
@@ -288,11 +307,11 @@ async function start() {
     controls()
   }
   $('seek').oninput = () => {
-    if (clip) {
+    t = +$('seek').value
+    if (clip && (clip.kind !== 'phone' || t < clip.start || t >= clip.end)) {
       clip = null
       controls()
     }
-    t = +$('seek').value
     render()
   }
   if (!document.fullscreenEnabled) $('fullscreen').hidden = true

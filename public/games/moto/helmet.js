@@ -241,7 +241,14 @@ function buildHelmet() {
     }),
   )
   visor.grid(36, 8, (u, v) => shield(u, v, false))
-  return { shell: shell.finish(), trim: trim.finish(), visor: visor.finish() }
+  const drops = []
+  for (let j = 0; j < 40; j++) {
+    const u = (j * 0.618) % 1
+    const p = shield(0.1 + 0.8 * u, 0.5 + 0.43 * Math.sin(j * 33), false)
+    p[2] -= 0.004
+    drops.push(p)
+  }
+  return { shell: shell.finish(), trim: trim.finish(), visor: visor.finish(), drops }
 }
 
 // Geometry and hardware stay identical across the grid. Paint is rider-specific.
@@ -251,5 +258,22 @@ export function racingHelmet(parent, color, number) {
   const shell = parts.shell.clone()
   shell.material = parts.shell.material.clone()
   shell.material.map = lacquer(color, number)
-  parent.add(shell, parts.trim.clone(), parts.visor.clone())
+  const beads = new T.InstancedMesh(
+    new T.SphereGeometry(1, 6, 4),
+    new T.MeshStandardMaterial({ color: '#b7e5fc', roughness: 0.06, metalness: 0.58, transparent: true }),
+    parts.drops.length,
+  )
+  const dot = new T.Object3D()
+  parts.drops.forEach((point, i) => {
+    dot.position.fromArray(point)
+    dot.scale.setScalar(0.002 + (0.004 * (i % 5)) / 4)
+    dot.scale.y *= 1.5
+    dot.updateMatrix()
+    beads.setMatrixAt(i, dot.matrix)
+  })
+  parent.add(shell, parts.trim.clone(), parts.visor.clone(), beads)
+  return (wet) => {
+    beads.visible = wet > 0.02
+    beads.material.opacity = 0.88 * wet
+  }
 }
