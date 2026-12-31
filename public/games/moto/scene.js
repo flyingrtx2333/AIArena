@@ -230,7 +230,7 @@ export async function venue(canvas) {
     const [s, x, speed] = primary
     const phoneEye = crowd.draw(t, riders, primary, phone)
     const hit = recoil(driver ? [] : impacts, follow)
-    primary.sound = hit.sound
+    if (!driver) primary.impacts = impacts
     const close = !phone && !after && (mode === 0 || mode === 2)
     const punch = close && !gentle
     const narrow = camera.aspect < 0.93

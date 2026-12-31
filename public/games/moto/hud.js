@@ -2,6 +2,7 @@ import { $, tr, rider, raceName } from './panels.js'
 import { channel, moveLabel, routeName, teamOf, modes } from './series.js'
 import { paints, bikeIndex } from './bike.js'
 import { carDistance, carLane } from './traffic.js'
+import { gearAt } from './soundscape.js'
 
 const pad = (n) => String(n).padStart(2, '0')
 function clock(t) {
@@ -190,7 +191,7 @@ export function hud(app, events, path) {
     const [s, , v, hp, charge] = riders[f]
     $('clock').textContent = clock(Math.min(t, app.raceTime))
     $('velocity').textContent = Math.round(v * 3.6)
-    $('gear').textContent = Math.max(1, Math.min(6, Math.floor(v / 11) + 1))
+    $('gear').textContent = gearAt(v)
     $('distance').textContent = Math.min(course.length, Math.round(s)) + ' / ' + course.length + ' m'
     $('rev').style.strokeDasharray = `${(v * 100) / 78} 100`
     $('hp').style.width = hp + '%'
@@ -258,150 +259,5 @@ export function hud(app, events, path) {
       lastEvents = key
     }
     mapTrace(path, riders, f, course, t, colors)
-  }
-}
-
-// Local Web Audio. The engine follows RPM and gear changes, even during a seek.
-export function motor(render) {
-  let ctx,
-    volume,
-    engine,
-    throttle,
-    rasp,
-    filter,
-    wind,
-    buf,
-    enabled = false,
-    lastHit = -1
-  function toggle() {
-    if (!ctx) {
-      ctx = new AudioContext()
-      volume = ctx.createGain()
-      volume.gain.value = 0
-      engine = ctx.createOscillator()
-      engine.type = 'sawtooth'
-      filter = ctx.createBiquadFilter()
-      filter.type = 'lowpass'
-      throttle = ctx.createGain()
-      engine.connect(throttle).connect(filter).connect(volume).connect(ctx.destination)
-      engine.start()
-      buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
-      const samples = buf.getChannelData(0)
-      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
-      const noise = ctx.createBufferSource()
-      noise.buffer = buf
-      noise.loop = true
-      wind = ctx.createGain()
-      wind.gain.value = 0.05
-      noise.connect(wind).connect(filter)
-      const metal = ctx.createBiquadFilter()
-      metal.type = 'bandpass'
-      metal.frequency.value = 4200
-      rasp = ctx.createGain()
-      rasp.gain.value = 0
-      noise.connect(metal).connect(rasp).connect(volume)
-      noise.start()
-    }
-    enabled = !enabled
-    if (enabled) ctx.resume()
-    else ctx.suspend()
-    $('sound').setAttribute('aria-pressed', String(enabled))
-    $('speaker').setAttribute('d', enabled ? 'M16 9q3 3 0 6m3-9q6 6 0 12' : 'M17 9l5 6m0-6-5 6')
-  }
-  $('sound').onclick = () => {
-    toggle()
-    render()
-  }
-  // Mix a short low-frequency hit with a filtered crack. The motor and
-  // impacts share the mute control, but have different frequency envelopes.
-  function impact(hit, now) {
-    const metal = hit.kind !== 'kick' && hit.kind !== 'block' && hit.kind !== 'land'
-    const end = now + (metal ? 0.27 : 0.16)
-    const low = ctx.createOscillator()
-    const snap = ctx.createBufferSource()
-    const band = ctx.createBiquadFilter()
-    const mix = ctx.createGain()
-    snap.buffer = buf
-    band.type = 'bandpass'
-    band.frequency.setValueAtTime(metal ? 3800 : 1470, now)
-    band.frequency.exponentialRampToValueAtTime(metal ? 740 : 260, end)
-    low.frequency.setValueAtTime(metal ? 190 : 133, now)
-    low.frequency.exponentialRampToValueAtTime(43, now + 0.09)
-    low.connect(mix)
-    snap.connect(band).connect(mix)
-    mix.connect(volume)
-    mix.gain.setValueAtTime(0, now)
-    mix.gain.linearRampToValueAtTime(2.65 * hit.power, now + 0.004)
-    mix.gain.exponentialRampToValueAtTime(0.001, end)
-    low.start(now)
-    low.stop(end)
-    snap.start(now, 0, end - now)
-  }
-  // All one-shots share the existing mute gate. A silent seek resets
-  // the cursor, so dragging past an accident cannot retrigger its audio.
-  function cue(kind, now) {
-    function note(type, hz, to, start, seconds, level, formant) {
-      const end = start + seconds
-      const source = type === 'noise' ? ctx.createBufferSource() : ctx.createOscillator()
-      if (type === 'noise') source.buffer = buf
-      else {
-        source.type = type
-        source.frequency.setValueAtTime(hz, start)
-        source.frequency.exponentialRampToValueAtTime(to, end)
-      }
-      const gain = ctx.createGain()
-      gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.linearRampToValueAtTime(level, start + Math.min(0.055, seconds * 0.14))
-      gain.gain.exponentialRampToValueAtTime(0.0001, end)
-      if (formant) {
-        const band = ctx.createBiquadFilter()
-        band.type = 'bandpass'
-        band.frequency.value = formant
-        band.Q.value = 3
-        source.connect(band).connect(gain)
-      } else source.connect(gain)
-      gain.connect(volume)
-      source.start(start)
-      source.stop(end)
-    }
-    if (kind === 'horn') for (const hz of [392, 493]) note('triangle', hz, hz * 0.9, now, 0.62, 1.1)
-    if (kind === 'spray') note('noise', 0, 0, now, 0.57, 1.78, 1750)
-    if (kind === 'gasp') {
-      for (const hz of [171, 226, 315]) {
-        const at = now + (hz % 5) * 0.039
-        note('sawtooth', hz, hz * 1.64, at, 0.55, 0.95, 730)
-        note('sawtooth', hz, hz * 1.64, at, 0.61, 0.62, 1210)
-      }
-      note('noise', 0, 0, now, 0.77, 0.91, 1340)
-    }
-    if (kind === 'start' || kind === 'cough') {
-      for (let j = 0; j < 3; j++) {
-        note('noise', 0, 0, now + 0.089 * j, 0.133, 1.86, 610)
-        note('sawtooth', 57, kind === 'start' ? 128 : 31, now + 0.089 * j, 0.166, 0.81)
-      }
-    }
-  }
-  let cursor
-  return (v, flags, playing, t, hit, rider, sounds, seat, phone) => {
-    if (!enabled) return
-    const now = ctx.currentTime
-    const audible = playing && !document.hidden
-    if (audible && cursor < t && t - cursor < 0.52) {
-      for (const e of sounds || []) if (e.i === seat && cursor < e.t && e.t <= t) cue(e.kind, now)
-      if (phone && cursor < phone.t + 0.13 && t >= phone.t + 0.13) cue('gasp', now)
-    }
-    cursor = t
-    const stopped = !!(flags & 16) || !!rider?.wreck
-    throttle.gain.setTargetAtTime(stopped ? 0 : phone ? 0.28 : 1, now, 0.047)
-    rasp.gain.setTargetAtTime(rider?.scraping ? 0.93 : 0, now, 0.022)
-    volume.gain.setTargetAtTime(playing && !document.hidden ? 0.095 : 0, now, 0.03)
-    engine.frequency.setTargetAtTime(54 + v * 1.3 + (v % 11) * 4.6, now, 0.08)
-    filter.frequency.setTargetAtTime(230 + v * 8 + (flags & 2 ? 500 : 0), now, 0.06)
-    if (t < lastHit || !hit) lastHit = -1
-    if (hit && hit.t !== lastHit && hit.age < 0.15) {
-      if (playing && !document.hidden) impact(hit, now)
-      lastHit = hit.t
-    }
-    wind.gain.setTargetAtTime(stopped ? 0.03 : 0.17 + v * 0.004, now, 0.06)
   }
 }

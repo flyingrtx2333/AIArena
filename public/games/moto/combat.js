@@ -156,7 +156,7 @@ export function combat({ samples, dt, seats, course }, events, path) {
       }
       if (surge && (!reciprocal || i < to)) Object.assign(strike, { surge, to })
       const point = path(s + travel + surge - strike.z, flank, strike.y).pos
-      hits.push({ kind, t, point, from: i, to, side, power: strike.blocked ? 0.42 : 1 })
+      hits.push({ kind, t, point, from: i, to, side, move: strike.move, power: strike.blocked ? 0.42 : 1 })
     }
   }
 

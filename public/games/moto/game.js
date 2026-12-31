@@ -4,7 +4,8 @@ import { openCups } from './cups.js'
 import { venue } from './scene.js'
 import { suitLogos } from './leathers.js'
 import { $, tr, api, panels } from './panels.js'
-import { hud, motor } from './hud.js'
+import { hud } from './hud.js'
+import { motor } from './sound.js'
 import { challenge } from './ghost.js'
 import { direct } from './director.js'
 
@@ -27,7 +28,7 @@ let driver,
   stage,
   menu,
   display,
-  updateAudio,
+  sound,
   playing = false,
   rate = 1,
   camera = 0,
@@ -59,6 +60,7 @@ function highlight(index, queue = []) {
     index === 'phone' ? app.life.phone : index === 'after' ? app.director.after : app.director.clips[index]
   if (!cut) return
   clip = { ...cut, queue, returnTo: clip?.returnTo ?? t, follow: clip?.follow ?? app.follow }
+  sound.pause()
   t = clip.start
   stamp = performance.now()
   playing = true
@@ -106,13 +108,14 @@ function drive() {
   stamp = performance.now()
   render()
 }
-function render() {
+function render(seek = false) {
   if (!display) return
   if (driver) {
     const sample = driver.sample()
     const ghosts = stage.draw(driver.time, 0, 0, -1, null, null, sample)
     driver.show(ghosts)
-    updateAudio(sample[2], sample[5], !driver.done && !document.hidden, driver.time, 0, sample, [], 0, null)
+    if (driver.done) sound.pause()
+    else sound.play({ t: driver.time, rider: sample, riders: ghosts, seat: -1, driver: true })
     return
   }
   const cut = (automatic || clip) && app.director.at(t, clip)
@@ -128,8 +131,20 @@ function render() {
   if ($('rate').textContent !== speed) $('rate').textContent = speed
   const riders = stage.draw(t, app.follow, cut ? 0 : camera, cut?.partner, phone, after)
   display(riders, t)
-  const r = riders[app.follow]
-  updateAudio(r[2], r[5], playing, t, r.sound, r, app.life.sounds, app.follow, phone)
+  if (!playing || seek === true) sound.pause()
+  else
+    sound.play({
+      t,
+      rider: riders[app.follow],
+      riders,
+      seat: app.follow,
+      phone,
+      after,
+      outro: app.duration > app.raceTime && t >= app.raceTime ? t - app.raceTime : null,
+      slow,
+      aerial: !cut && camera === 3,
+      front: !cut && camera === 2,
+    })
 }
 
 function pause() {
@@ -139,6 +154,7 @@ function pause() {
 }
 
 function restart(auto = true) {
+  sound.pause()
   clip = null
   t = 0
   playing = auto
@@ -183,6 +199,7 @@ async function load(turn, auto = true) {
     app.director = direct(state, events)
     const { path, life } = stage.load(state, events, logos, art)
     app.life = life
+    sound.load(state, events, life)
     app.director.phone = life.phone
     app.raceTime = (state.samples.length - 1) * state.dt
     const first = state.scores.at(-1)[0]
@@ -220,7 +237,7 @@ async function select(status, id) {
   )
   app.frame = null
   app.follow = Math.min(1, match.config.seats.length - 1)
-  updateAudio(0, 0, false, t)
+  sound.pause()
   playing = false
   display = null
   $('score').disabled = true
@@ -280,7 +297,7 @@ function animate(now) {
   }
   if (!display || !playing || document.hidden) return
   if (document.querySelector('.ar-modal:not([hidden])')) {
-    updateAudio(0, 0, false, t)
+    sound.pause()
     return
   }
   const slow = !reduceMotion && speeds[rate] === 1 && (automatic || clip) && app.director.at(t, clip).slow
@@ -311,7 +328,7 @@ async function start() {
   const cup = new URLSearchParams(location.search).get('cup')
   if (cup !== null) return openCups(app, cup)
   menu = panels(app)
-  updateAudio = motor(render)
+  sound = motor(render, $, tr)
   try {
     stage = await venue($('race'))
   } catch (e) {
@@ -351,7 +368,7 @@ async function start() {
       clip = null
       controls()
     }
-    render()
+    render(true)
   }
   if (!document.fullscreenEnabled) $('fullscreen').hidden = true
   $('fullscreen').onclick = () =>
@@ -359,7 +376,7 @@ async function start() {
       ? document.exitFullscreen()
       : document.documentElement.requestFullscreen()
     ).catch(error)
-  window.addEventListener('resize', render)
+  window.addEventListener('resize', () => render())
   document.addEventListener('visibilitychange', () => {
     stamp = performance.now()
     render()

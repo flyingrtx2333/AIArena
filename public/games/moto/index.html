@@ -59,8 +59,10 @@
         <button id="director" aria-pressed="false">导播</button>
         <button id="camera"><svg viewBox="0 0 24 24"><path d="M2 6h13v12H2zm13 4 7-4v12l-7-4z"/></svg><span></span></button>
         <button id="sound" aria-label="音效" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3z"/><path id="speaker" d="M17 9l5 6m0-6-5 6"/></svg></button>
+        <button id="mix-button" aria-label="调音台" aria-controls="levels" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M5 3v9m0 5v4m7-18v4m0 5v9m7-18v11m0 5v2M3 12h4v5H3zM10 7h4v5h-4zM17 14h4v5h-4z"/></svg></button>
         <button id="fullscreen" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
       </div>
+      <section id="levels" aria-labelledby="mix-button" hidden><p id="mix-status" role="status" hidden></p></section>
       <input id="seek" type="range" aria-label="比赛进度" min="0" max="1" value="0" step=".01">
     </footer>
   </main>

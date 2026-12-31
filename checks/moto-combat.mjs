@@ -18,6 +18,7 @@ import { trajectory, wreck } from '../public/games/moto/wreck.js'
 import { armSwing, gait, PUSH_STEP, RUN_STEP } from '../public/games/moto/gait.js'
 import { attachment, flexMesh, shellAt } from '../public/games/moto/flex.js'
 import { raceLife } from '../public/games/moto/story.js'
+import { gearAt, relative, revs, soundscape } from '../public/games/moto/soundscape.js'
 
 const path = (s, x, y) => ({ pos: { s, x, y } })
 const exhibition = new URL('../games/moto/exhibition.json.gz', import.meta.url)
@@ -506,4 +507,175 @@ test('outbound traffic changes lanes, stops and rejoins without moving backwards
   assert.equal(carLane(car, 10), 5)
   assert.ok(Math.abs(carLane(car, 14.5) - 1.8) < 1e-6)
   assert.equal(carLane(car, 19), 5)
+})
+
+function audioStage(world, events = [], sounds = []) {
+  const loops = new Map(),
+    shots = [],
+    hits = []
+  const mixer = {
+    has() {
+      return true
+    },
+    begin() {
+      loops.clear()
+    },
+    end() {},
+    stop() {
+      loops.clear()
+    },
+    loop(key, name, bus, level, pitch = 1, pan = 0, filter, position) {
+      assert.ok([level, pitch, pan].every(Number.isFinite), key)
+      assert.ok(level >= 0 && pitch > 0 && Math.abs(pan) <= 1)
+      loops.set(key, { name, bus, level, pitch, pan, position })
+    },
+    shot(name, level, pan) {
+      shots.push(name)
+      hits.push({ name, level, pan })
+    },
+  }
+  const frame = {
+    seats: ['B', 'D'],
+    dt: 0.2,
+    course: { world, phase: 0, length: 3200, traffic: [{ s: 150, x: -3, v: -20 }] },
+    series: { bikes: { B: 'light', D: 'power' } },
+  }
+  const player = soundscape(mixer, frame, events, { sounds })
+  const primary = [100, 2, 55, 100, 50, 0]
+  const rival = [105, 4, 46, 100, 60, 0]
+  const draw = (t, state = {}) =>
+    player.draw({ t, rider: primary, riders: [primary, rival], seat: 0, ...state })
+  return { player, loops, shots, draw, primary, hits, rival, mixer }
+}
+
+test('RPM, direction and Doppler follow gear and relative motion', () => {
+  assert.equal(gearAt(78), 6)
+  assert.ok(revs(44, 'sport') < revs(43.9, 'sport'))
+  assert.ok(revs(67, 'sport') > revs(65, 'sport'))
+  assert.ok(revs(55, 'light') > revs(55, 'power'))
+  assert.equal(relative(9, 2, 58, 58).shift, 1)
+  assert.ok(relative(11, -5, -20, 55).shift > 1)
+  assert.ok(relative(-11, -5, -20, 55).shift < 1)
+  const { draw, loops } = audioStage('city')
+  draw(1.8)
+  assert.equal(loops.get('engine').name, 'light')
+  assert.equal(loops.get('rival1').name, 'power')
+  assert.ok(loops.get('car0').pan < 0)
+  draw(1.9, { front: true })
+  assert.ok(loops.get('car0').pan > 0)
+})
+
+test('each route layers its own ambience with the stage score and timed weather', () => {
+  for (const [world, layer] of Object.entries({
+    coast: 'sea1',
+    city: 'town',
+    pass: 'storm1',
+    forest: 'verge1',
+    snow: 'snow1',
+    dunes: 'dune',
+  })) {
+    const { draw, loops, shots } = audioStage(world)
+    draw(2.5)
+    draw(2.55)
+    assert.equal(loops.get(layer).bus, 'ambient')
+    assert.equal(loops.get('backing').name, ['city', 'pass', 'snow'].includes(world) ? 'midnight' : 'redline')
+    assert.equal(shots.includes('thunder'), world === 'pass')
+    const base = loops.get('backing').level
+    draw(2.6, { phone: { s: 98, x: 8, t: 2.4 } })
+    assert.ok(loops.get('backing').level < base)
+  }
+})
+
+test('seeking, camera changes and pauses never replay stale one-shots', () => {
+  const { draw, shots, primary, player, loops } = audioStage(
+    'pass',
+    [],
+    [
+      { i: 0, t: 1, kind: 'spray' },
+      { i: 1, t: 1, kind: 'horn' },
+    ],
+  )
+  primary.impacts = [{ kind: 'traffic', t: 1, side: 1, power: 1, to: 0, from: 0 }]
+  draw(0.9)
+  draw(1.04)
+  draw(1.04)
+  draw(1.08, { seat: 1 })
+  assert.deepEqual(shots, ['spray', 'crash'])
+  player.pause()
+  assert.equal(loops.size, 0)
+  draw(0.95)
+  draw(1.05, { seek: true })
+  draw(1.06)
+  assert.equal(shots.length, 2)
+  draw(0.95)
+  draw(1.01)
+  assert.deepEqual(shots, ['spray', 'crash', 'spray', 'crash'])
+})
+
+test('boost, landing, running and restart respond to the recorded rider; ghost hits stay local', () => {
+  const { draw, loops, shots, primary } = audioStage('forest', [], [{ i: 0, t: 0.48, kind: 'start' }])
+  draw(0.05)
+  primary[5] = 2
+  draw(0.1)
+  primary[5] = 16
+  primary.wreck = { phase: 'slide', stride: 0, h: 0, bank: 1.3, stop: 2, age: 0.5, side: -1 }
+  draw(0.2)
+  assert.equal(loops.has('engine'), false)
+  assert.equal(loops.get('slide').name, 'steel')
+  Object.assign(primary.wreck, { phase: 'run', stride: 3.4, running: 1, age: 2.5 })
+  draw(0.3)
+  assert.equal(loops.has('slide'), false)
+  draw(0.5)
+  assert.deepEqual(shots, ['boost', 'boot', 'start'])
+  const ghost = [110, 4, 32, 100, 65, 0]
+  const driver = { rider: ghost, seat: -1, driver: true }
+  Object.assign(ghost, { hit: 0, steer: 0.13 })
+  draw(0.4, driver)
+  Object.assign(ghost, { hit: 1, impact: 'rail' })
+  draw(0.5, driver)
+  assert.deepEqual(shots, ['boost', 'boot', 'start', 'rail'])
+})
+
+test('nearby pileups use the impact point, retain the local strike and cap simultaneous hits', () => {
+  const { draw, shots, hits, primary, rival, loops } = audioStage('city')
+  primary.point = { pos: { x: 7, z: 1 }, yaw: 0 }
+  const hit = { t: 3.1, side: 1, power: 1, to: 1, from: 1, point: { x: 4, z: 1 } }
+  primary.impacts = [
+    { ...hit, kind: 'kick', move: 'chain', from: 0 },
+    { ...hit, kind: 'block', to: 0, power: 0.42 },
+    { ...hit, kind: 'traffic' },
+    { ...hit, kind: 'scrape' },
+    { ...hit, kind: 'rail', point: { x: 14, z: 1 } },
+    { ...hit, kind: 'bump', point: { x: 28, z: 1 } },
+  ]
+  draw(3)
+  const before = loops.get('backing').level
+  draw(3.15)
+  assert.deepEqual(shots, ['chain', 'crash', 'rail'])
+  assert.ok(hits[1].pan < 0 && hits[2].pan > 0 && hits[1].level < hits[0].level)
+  assert.ok(loops.get('backing').level < before)
+  rival[0] = 160
+  primary.impacts = [{ ...hit, t: 3.61, kind: 'traffic', point: null }]
+  draw(3.62)
+  assert.equal(shots.length, 3)
+  primary.impacts = [{ ...hit, t: 3.65, kind: 'rail' }]
+  draw(3.7, { front: true })
+  assert.equal(shots.length, 4)
+  assert.ok(hits[3].pan > 0)
+  assert.equal(loops.get('backing').level, before)
+})
+
+test('podium music starts at the sought offset, falls back on decode failure and ends on rewind', () => {
+  const { draw, loops, mixer } = audioStage('snow')
+  draw(85, { outro: 4.25 })
+  assert.equal(loops.get('podium').position, 4.25)
+  assert.equal(loops.get('stands').name, 'fans')
+  assert.equal(loops.has('lead'), false)
+  draw(19)
+  assert.equal(loops.has('podium'), false)
+  assert.equal(loops.get('backing').name, 'midnight')
+  mixer.has = () => false
+  draw(81, { outro: 0.25 })
+  assert.equal(loops.has('podium'), false)
+  assert.ok(loops.get('backing').level > 0)
 })

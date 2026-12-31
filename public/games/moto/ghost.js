@@ -41,6 +41,7 @@ export function challenge(frame, shell, tr, leave) {
   }
   listen(window, 'keydown', (e) => {
     if (e.code === 'Escape') return leave()
+    if (e.target.closest?.('#levels, #mix-button, #sound')) return
     if (commands[e.code]) {
       e.preventDefault()
       keys.set(e.code, commands[e.code])
@@ -52,7 +53,7 @@ export function challenge(frame, shell, tr, leave) {
   q('[data-exit]').onclick = leave
   q('[data-restart]').onclick = reset
   const hits = new Set()
-  let s, x, v, fuel, steer, time, hit, done, reason, boost, brake
+  let s, x, v, fuel, steer, time, hit, impact, done, reason, boost, brake
   function reset() {
     clear()
     hits.clear()
@@ -65,7 +66,8 @@ export function challenge(frame, shell, tr, leave) {
     q('[data-restart]').hidden = true
   }
   reset()
-  function collide(side, loss, what) {
+  function collide(side, loss, what, cue) {
+    impact = cue
     hit = time
     reason = what
     v = Math.max(8, v * loss)
@@ -92,7 +94,7 @@ export function challenge(frame, shell, tr, leave) {
     x += (steer + (wind * v) / 60 + slip) * dt
     s += v * dt
     if (Math.abs(x) > 6.07) {
-      if (time - hit > 0.55) collide(-Math.sign(x), 0.68, tr('擦碰护栏', 'Rail contact'))
+      if (time - hit > 0.55) collide(-Math.sign(x), 0.68, tr('擦碰护栏', 'Rail contact'), 'rail')
       x = clamp(x, -5.88, 5.88)
     }
     for (const car of course.traffic || []) {
@@ -101,7 +103,7 @@ export function challenge(frame, shell, tr, leave) {
       if (Math.abs(dx) > 1.34) continue
       hits.add(car)
       const side = Math.abs(car.x) > 4 ? -Math.sign(car.x) : Math.sign(dx) || 1
-      collide(side, car.v > 0 ? 0.42 : 0.18, tr('碰撞减速', 'Traffic impact'))
+      collide(side, car.v > 0 ? 0.42 : 0.18, tr('碰撞减速', 'Traffic impact'), 'crash')
       x = clamp(carLane(car, time) + side * 1.55, -6, 6)
     }
     if (s >= course.length) {
@@ -127,6 +129,7 @@ export function challenge(frame, shell, tr, leave) {
     sample() {
       const r = [s, x, v, 100, fuel, brake ? 8 : boost ? 2 : 0, 0]
       r.steer = steer * 0.16
+      r.impact = impact
       r.hit = Math.max(0, 1 - (time - hit) * 2.8)
       return r
     },
