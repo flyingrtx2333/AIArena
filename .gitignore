@@ -54,12 +54,6 @@
 !/checks/moto-browser.mjs
 !/docs/moto.md
 !/games/junqi/
-!/games/moto/
-!/games/moto/*.py
-!/games/moto/rider.js
-!/games/moto/exhibition.json.gz
-!/checks/moto-browser.mjs
-!/docs/moto.md
 !/games/junqi/*.py
 !/games/tiandao/
 !/games/tiandao/*.py
