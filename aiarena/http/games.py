@@ -178,21 +178,12 @@ def get(request, role, game, action, url):
         except (ValueError, OverflowError):
             return request.send({}, 404)
         return request.send(data, compress=True, cache="private, no-store")
-    if game == "moto" and action == "traces":
+    if game in ("tank", "moto") and action == "traces":
         if role != "owner":
             return request.send({}, 403, cache="private, no-store")
         try:
             params = parse_qs(url.query)
             data = program_traces.read(mgr, int(params["id"][0]), int(params["seq"][0]))
-        except (KeyError, ValueError, OverflowError):
-            return request.send({}, 404, cache="private, no-store")
-        return request.send(data, compress=True, cache="private, no-store")
-    if game == "tank" and action == "traces":
-        if role != "owner":
-            return request.send({}, 403, cache="private, no-store")
-        try:
-            params = parse_qs(url.query)
-            data = spec.module("traces").read(mgr, int(params["id"][0]), int(params["seq"][0]))
         except (KeyError, ValueError, OverflowError):
             return request.send({}, 404, cache="private, no-store")
         return request.send(data, compress=True, cache="private, no-store")
@@ -307,7 +298,7 @@ def post(request, control, body):
                 result["cup"] = manager.control(body)
             elif control == "/api/games/tank/control" and body.get("action") in (
                 "cup_new", "cup_pause", "cup_resume", "cup_retry", "cup_skip",
-                "cup_trial", "cup_revise", "cup_start",
+                "cup_trial", "cup_revise", "cup_start", "cup_rewrite",
             ):
                 result["cup"] = manager.cups.control(body)
             else:

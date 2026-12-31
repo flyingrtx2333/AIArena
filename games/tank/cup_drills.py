@@ -2,6 +2,7 @@
 
 import math
 from collections import deque
+from pathlib import Path
 
 from games.tank import physics, ricochet
 
@@ -240,6 +241,17 @@ class Observation:
                     longestBlocked=self.longest_blocked)
 
 
+ASTRA = "Astra V3"
+ASTRA_SOURCE = Path(__file__).with_name("bots").joinpath("astra.js").read_text(encoding="utf-8")
+
+
+def partner(opening, style):
+    version = opening.get("partnerVersion", 1)
+    if version == 3:
+        return ASTRA_SOURCE
+    return (PARTNERS if version == 2 else LEGACY_PARTNERS)[style or "强攻"]
+
+
 def feedback(reports):
     if "style" not in reports[0]:
         intro = "赛前试跑结果。两张练习图，对手是同一个本地陪练。"
@@ -260,7 +272,8 @@ def feedback(reports):
         immediate = (f'其中上一回合开火后回飞自伤{total("returnHit")}次。'
                      if all("returnHit" in r for r in reports) else "")
         maps = "六张不同地图" if reports[0].get("layout") else "各一张图交换出生位"
-        intro = (f'赛前试跑结果。三种本地陪练，{maps}。{len(reports)}局'
+        opponent = ASTRA if reports[0]["style"] == ASTRA else "三种本地陪练"
+        intro = (f'赛前试跑结果。{opponent}，{maps}。{len(reports)}局'
                  f'{wins}胜{draws}平{losses}负，执行失败{failures}。主动击杀{total("kill")}，'
                  f'对手自伤{total("suicide")}，新弹自伤{new_hits}，旧弹自伤{old_hits}。{immediate}共{turns}回合，'
                  f'开火率{rate("shots")}，有效移动率{rate("moved")}，主动接近率{rate("approach")}。\n'

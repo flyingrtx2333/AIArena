@@ -40,6 +40,34 @@ class Practice(CupFixture):
     def receipts(self):
         return list(self.manager.db.execute("SELECT receipt FROM cup_players ORDER BY player"))
 
+    def test_rewrite_rules_keeps_map_schedule_and_usage_and_requires_fresh_drafts(self):
+        self.trial()
+        before = self.data()
+        old = self.receipts()
+        rules = dict(shell_speed=8, speed_cap=8, max_bounces=99)
+        request = dict(cup=self.cid, action="cup_rewrite", version=before["preparation"]["version"], **rules)
+        for invalid in [dict(speed_cap=7), dict(max_bounces=100), dict(version=-1)]:
+            with self.assertRaises(ValueError):
+                self.cups.control({**request, **invalid})
+        self.assertEqual(self.receipts(), old)
+        self.cups.control(request)
+        self.assertEqual(self.cups.detail(self.cid, False, after=0)["rules"], rules)
+        self.assertTrue(all(p["phase"] == "pending" and "trial" not in p for p in self.data()["players"]))
+        self.assertEqual(before["games"], self.data()["games"])
+        blob, = self.manager.db.execute("SELECT openings FROM cup_preparation").fetchone()
+        for validation in (False, True):
+            for board, _, _ in cup_practice.schedule(blob, validation=validation):
+                self.assertEqual({k:board[k] for k in rules}, rules)
+        self.run_phase("draft")
+        self.assertEqual(self.chat.call_count, 4)
+        self.assertTrue(all(a != b for a,b in zip(old, self.receipts())))
+        self.assertEqual(self.manager.db.execute("SELECT count(*) FROM calls").fetchone()[0], 4)
+        with self.assertRaises(ValueError):
+            self.cups.control(request)
+        self.act("cup_start")
+        with self.assertRaises(ValueError):
+            self.act("cup_rewrite", **rules)
+
     def test_validation_pairs_both_versions_and_freezes_only_selected_receipts(self):
         self.trial()
         originals = self.receipts()
@@ -124,7 +152,7 @@ class Practice(CupFixture):
         opening = self.manager.db.execute("SELECT openings FROM cup_preparation").fetchone()[0]
         games = cup_practice.schedule(opening)
         maps = [s for s, _, _ in games]
-        self.assertEqual([style for _, _, style in games], ["强攻", "强攻", "防守", "防守", "反弹", "反弹"])
+        self.assertEqual([style for _, _, style in games], ["Astra V3"] * 6)
         self.assertEqual(len({json.dumps(m["walls"]) for m in maps}), 6)
         self.assertEqual([m["drill"] for m in maps], ["开阔地", "窄道", "多掩体", "迷宫", "长廊", "密墙"])
         self.assertEqual(len({932142, *[s["seed"] for s in maps]}), 7)
@@ -152,7 +180,8 @@ class Practice(CupFixture):
         self.assertEqual(messages[-2]["content"], CODE)
         for text in ("6局", "开火率", "有效移动率", "主动接近率", "避旧弹", "反弹", "仅此一次"):
             self.assertIn(text, messages[-1]["content"])
-        self.assertNotIn("同一个本地陪练", messages[-1]["content"])
+        self.assertIn("Astra V3", messages[-1]["content"])
+        self.assertNotIn("三种本地陪练", messages[-1]["content"])
         for r in data["players"][1]["trial"]["reports"]:
             self.assertIn(r["report"], messages[-1]["content"])
         after = self.receipts()

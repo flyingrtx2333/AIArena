@@ -41,6 +41,20 @@ async function request(url, body) {
 }
 const post = body => request('/api/games/tank/control', body)
 
+function ballistics({shell_speed, speed_cap, max_bounces}) {
+  return `<div class="cup-ballistics">
+            <label>${english ? 'Start speed' : '初始弹速'}
+              <input type="number" id="cup-speed" min="2" max="8" step="0.1" value="${shell_speed}" required>
+            </label>
+            <label>${english ? 'Speed cap' : '弹速上限'}
+              <input type="number" id="cup-cap" min="${shell_speed}" max="8" step="0.1" value="${speed_cap}" required>
+            </label>
+            <label>${english ? 'Max bounces' : '反弹上限'}
+              <input type="number" id="cup-bounces" min="0" max="99" step="1" value="${max_bounces}" required>
+            </label>
+          </div>`
+}
+
 function error(message) {
   const el = find('#cup-error')
   if (el.textContent === (message || '')) return
@@ -154,17 +168,7 @@ async function setup() {
           <input id="cup-name" placeholder="坦克锦标赛" autocomplete="off" maxlength="60">
         </div>
         <details class="cup-rules" open><summary>比赛规则<span>${english ? '1v1 double round robin' : '1v1 双循环'}</span></summary>
-          <div class="cup-ballistics">
-            <label>${english ? 'Start speed' : '初始弹速'}
-              <input type="number" id="cup-speed" min="2" max="8" step="0.1" value="2.6" required>
-            </label>
-            <label>${english ? 'Speed cap' : '弹速上限'}
-              <input type="number" id="cup-cap" min="2.6" max="8" step="0.1" value="4.6" required>
-            </label>
-            <label>${english ? 'Max bounces' : '反弹上限'}
-              <input type="number" id="cup-bounces" min="0" max="99" step="1" value="10" required>
-            </label>
-          </div>
+          ${ballistics({shell_speed:2.6,speed_cap:4.6,max_bounces:10})}
           <p>${english ? 'Each model writes one draft with one technical fix. Six local trials are free. Only selected models get one revision. Start locks all strategies.' : '初稿可自修一次技术错误。手动试跑 6 局不消耗 Token，选中的模型各可修改一次。正式开赛后策略冻结。'}</p>
           <p>每对选手在每张图交换出生位置打两局。每局最多 80 回合，一击淘汰。胜 3 分，平 1 分，负 0 分。</p>
           <p>同分依次比较相互交手积分、胜场、主动击杀和更少的自伤。仍相同则并列。比赛中脚本出错判技术负，双方出错均不得分。</p>
@@ -423,7 +427,7 @@ function trials(c,filter) {
     const time = elapsed == null || !running || (turn == null && revision !== 'sending') ? '' : ' · ' + elapsed + 's'
     const outcome = r => esc(english ? outcomes[r.outcome] || r.outcome : r.outcome)
     const result = reports.map((r,i) => {
-      const style = r.style && (english ? styles[r.style] : r.style)
+      const style = r.style && (english ? styles[r.style] || r.style : r.style)
       const map = r.layout && (english ? layouts[r.layout] : r.layout)
       const label = [style, map || r.seat].filter(Boolean).join(' ')
       const next = retest?.[i]
@@ -560,6 +564,7 @@ async function showCup(id, modal) {
     <div class="cup-progress"><div></div><progress aria-label="赛事详情"></progress></div>
     <div class="cup-actions"></div>
     </section>
+    <form id="cup-rewrite" class="cup-rules" hidden></form>
     <div class="cup-layout">
     <section class="cup-results">
     <nav class="cup-tabs">${Object.entries(tabs).map(([key,label]) =>
@@ -569,6 +574,38 @@ async function showCup(id, modal) {
       <div id="cup-feature"></div>
       <h2>比赛地图</h2><div id="cup-index"></div>
     </aside></div>`
+  const rewrite = find('#cup-rewrite')
+  function editRules() {
+    const version = c.preparation.version
+    const n = entrants(c).length
+    rewrite.innerHTML = ballistics(c.rules) + `
+      <p>${english ? `Reset trials and request ${n} new strategies. Technical repairs may cost extra. Previous usage is retained.` :
+        `清空试跑和复测结果，重新请求 ${n} 个模型编写策略。技术自修可能产生额外用量，历史用量保留。`}</p>
+      <div class="cup-actions">
+        <button type="submit" class="cup-primary">${english ? 'Apply and rewrite all' : '确认改规则并全部重写'}</button>
+        <button type="button" id="cup-cancel-edit">${english ? 'Cancel' : '取消'}</button>
+      </div>`
+    rewrite.hidden = false
+    const speed = find('#cup-speed'), cap = find('#cup-cap')
+    speed.oninput = () => { cap.min = speed.validity.valid ? speed.value : '2' }
+    speed.focus()
+    find('#cup-cancel-edit').onclick = () => { rewrite.hidden = true }
+    rewrite.onsubmit = async event => {
+      event.preventDefault()
+      if (busy || rewrite.hidden) return
+      const submit = rewrite.querySelector('[type=submit]')
+      busy = submit.disabled = true
+      try {
+        await post({action:'cup_rewrite', cup:id, version, shell_speed:speed.valueAsNumber,
+          speed_cap:cap.valueAsNumber, max_bounces:find('#cup-bounces').valueAsNumber})
+        rewrite.hidden = true
+        filter.versions.clear()
+        clearTimeout(timer)
+        timer = setTimeout(refresh, 100)
+      } catch (e) { error(e.message) }
+      finally { busy = submit.disabled = false }
+    }
+  }
   function displayReport() {
     const panel = find('#cup-report')
     const switched = panel.dataset.view !== tab
@@ -679,12 +716,16 @@ async function showCup(id, modal) {
     const progress = status(c.status, c.status !== 'running' ? states[c.status] :
       !c.active ? '排队中' : prepared ? playing : phase)
     const control = c.status === 'running' ? '暂停' : failed ? '重试全部失败' : '继续'
-    const action = c.owner ? (finished ? 'new' : waiting ? stage + c.preparation.version : control + skip) : ''
+    const editable = c.owner && ['draft','review'].includes(stage) && ['waiting','failed','paused'].includes(c.status)
+      && !done && !c.games.some(g => g.turn) && !c.players.some(p => ['writing','repairing'].includes(p.phase))
+    if (!editable) rewrite.hidden = true
+    const action = c.owner ? (finished ? 'new' : waiting ? stage + c.preparation.version : control + skip + editable) : ''
     const eligible = stage === 'review' && revisable(c).length > 0
     const canCheck = c.preparation?.validationCount && entrants(c).some(p=>p.trial?.retest && !p.trial.validation)
     if (lastAction !== action && !busy) {
       lastAction = action
       find('.cup-actions').innerHTML = !c.owner ? '' : `<button id="cup-usage">AI 用量</button>
+        ${editable ? `<button id="cup-edit-rules">${english ? 'Edit rules' : '修改规则'}</button>` : ''}
         ${skip ? `<button id="cup-skip">${stage ? (english ? 'Skip failed' : '跳过失败模型') : '跳过失败模型并开赛'}</button>` : ''}
         ${waiting ? `
           ${stage === 'draft' ? `<button id="cup-trial" class="cup-primary">${english ? perPlayer + ' local trials · 0 tokens' : '试跑 ' + perPlayer + ' 局 · 0 Token'}</button>` :
@@ -765,7 +806,10 @@ async function showCup(id, modal) {
         data.highlights ??= c.highlights
         data.rules ??= c.rules
       }
-      if (data.preparation?.version !== c?.preparation?.version) filter.picks.clear()
+      if (data.preparation?.version !== c?.preparation?.version) {
+        filter.picks.clear()
+        rewrite.hidden = true
+      }
       c = data
       await render()
       error(c.error)
@@ -780,6 +824,8 @@ async function showCup(id, modal) {
   root.onclick = async event => {
     const b = event.target.closest('button')
     if (!b || busy || !c) return
+    if (b.id === 'cup-edit-rules') return editRules()
+    if (rewrite.contains(b)) return
     if (['cup-trial','cup-revise','cup-start','cup-validate'].includes(b.id) || b.id === 'cup-control' || b.id === 'cup-usage' || b.id === 'cup-skip' || b.hasAttribute('data-retry') || b.hasAttribute('data-skip-player')) {
       busy = b.disabled = true
       try {

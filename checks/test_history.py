@@ -87,6 +87,51 @@ class History(unittest.TestCase):
         self.assertNotIn("/games/mafia?match=5", html)
         self.assertLess(html.index("/games/mafia?match=4"), html.index("/games/junqi?match=4"))
 
+    def test_cup_is_one_searchable_event_separate_from_same_number_replay(self):
+        from games.tank.cups import _SCHEMA
+
+        archive = PublicArchive("tank", self.db, threading.RLock())
+        archive.CHECK_INTERVAL = 0
+        flags = dict(running=False, busy=False)
+        self.assertEqual(archive.cups(), [])
+        self.db.executescript(_SCHEMA + """
+            UPDATE matches SET result='win' WHERE id=1;
+            INSERT INTO tank_cups VALUES(1,'春季杯 <test>',200,'[123]','running','secret');
+            INSERT INTO cup_players(cup,player,model,label,phase,cast_model) VALUES
+                (1,0,'secret|gpt-6-luna','private','ready','grok@secret|gpt-6-luna'),
+                (1,1,'secret|kimi-k3','private','ready',NULL),
+                (1,2,'secret|qwen','private','skipped',NULL);
+            INSERT INTO cup_games(cup,number,round,seed,a,b,result) VALUES
+                (1,1,1,123,0,1,'win'),(1,2,2,123,1,0,'');
+        """)
+        cup, = archive.cups()
+        self.assertEqual(cup["players"], ["grok", "kimi"])
+        self.assertNotIn("secret", str(cup))
+        self.assertEqual([r["id"] for r in archive.history(flags)], [1])
+        self.assertEqual([r["id"] for r in archive.matches()], [1])
+        index = archive.history_index(flags)
+        self.assertIs(archive.history_index(flags), index)
+
+        def page(query="", lang="zh-CN"):
+            return pages.history_content(lang, "game=tank&" + query,
+                                         lambda *a, **kw: archive.history_index(flags), fragment=True)
+
+        html = page()
+        self.assertEqual(html.count("?cup=1"), 1)
+        self.assertLess(html.index("?cup=1"), html.index("?match=1&amp;replay"))
+        self.assertIn("春季杯 &lt;test&gt;", html)
+        self.assertIn("1/2 局", html)
+        self.assertNotIn("secret", html)
+        self.assertIn("?cup=1", page("q=锦标赛+春季杯&model=grok&status=live"))
+        self.assertNotIn("?cup=1", page("status=finished"))
+        self.assertNotIn("?cup=1", page("model=qwen"))
+        with self.db:
+            self.db.execute("UPDATE cup_games SET result='draw' WHERE number=2")
+            self.db.execute("UPDATE tank_cups SET status='finished'")
+        self.assertIn('/en/games/tank?cup=1', page("q=tournament&status=finished", "en"))
+        self.assertIn('2 局', page("status=finished"))
+        self.assertNotIn("?cup=1", page("status=live"))
+
     def test_legacy_clocks_and_json_null(self):
         self.db.executescript("""
             INSERT INTO matches VALUES(4,100,2,'won','{"models":{"A":"gemini"}}');

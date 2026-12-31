@@ -112,9 +112,11 @@ class LocalPartners(unittest.TestCase):
         with cup_pool.open_pool(1) as lanes:
             def play(state, side, style):
                 return lanes[0].executor.submit(cup_practice._play, state, side, idle, cups._turn, style).result()
-            for state, side, style in games[-2:]:
+            style = "反弹"
+            for state, side, _ in games[-2:]:
+                state["partnerVersion"] = 2
                 self.assertEqual(play(state, side, style)["outcome"], "被对手击毁")
-            dense, side, style = games[-1]
+            dense, side, _ = games[-1]
             del dense["partnerVersion"]
             legacy = play(dense, side, style)
             self.assertEqual((legacy["turns"], legacy["suicide"]), (3, True))
@@ -129,7 +131,7 @@ class LocalPartners(unittest.TestCase):
                         return {move:-1,aim:0,fire:Number.isFinite(g.pathDistance(g.me,g.enemy))};
                     }"""
                     self.assertTrue(program.execute(check, dict(view))["fire"])
-                    self.assertIn("aim", program.execute(cup_drills.PARTNERS[style], dict(view)))
+                    self.assertIn("aim", program.execute(cup_drills.partner(st, style), dict(view)))
 
     def test_action_error_values_are_bounded_and_do_not_echo_strings(self):
         view = program.check_sandbox()(open_map(), "A")

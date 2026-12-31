@@ -282,6 +282,21 @@ class ArenaPages(unittest.TestCase):
         self.assertEqual(data["recent"], rows)
         self.assertIn('href="/games/tank?match=6&amp;replay"', html)
 
+    def test_cup_links_in_guest_and_account_home_keep_replay_payload_separate(self):
+        cup = dict(game="tank", cup=True, id=6, name="春季赛</script>", created=50, maps=1,
+                   players=["grok", "kimi"], status="failed", done=1, total=2)
+        shared = dict(films=[], live={}, can_login=True, mailReady=False, roomGames=[], cups=[cup])
+        packet = pages.guest_home(shared, self.fetch("tank"), [])
+        for options in (dict(home=packet), dict(cups=[cup])):
+            html = pages.render("zh-CN", "/", "", self.fetch, **options).decode()
+            data = json.loads(re.search(r'id="arena-public">(.*?)</script>', html)[1])
+            self.assertEqual(data["recent"], self.fetch("tank"))
+            self.assertEqual(data["cups"], [cup])
+            self.assertNotIn(cup["name"], html)
+            self.assertIn("春季赛&lt;/script&gt;", html)
+            self.assertIn("待处理", html)
+            self.assertLess(html.index('href="/games/tank?cup=6"'), html.index('href="/games/tank?match=6&amp;replay"'))
+
     def test_platform_navigation(self):
         for prefix in ("", "/en"):
             for route in ("/", "/history", "/rooms"):

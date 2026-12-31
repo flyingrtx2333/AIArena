@@ -50,6 +50,28 @@ def _pack(state):
     return zlib.compress(json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode(), 2)
 
 
+def _rules(body):
+    speed = body.get("shell_speed", physics.SHELL_SPEED)
+    limit = body.get("max_bounces", physics.MAX_BOUNCES)
+    # At 80 ticks/turn, 8.0 advances 0.1 per tick, below the 0.11 wall collision width.
+    def valid_speed(value):
+        return type(value) in (int, float) and 2 <= value <= 8 and round(value, 1) == value
+
+    if not valid_speed(speed):
+        raise ValueError("初始弹速须为 2.0 至 8.0，最多一位小数")
+    # Older clients omit the cap. Preserve their original acceleration ceiling.
+    cap = body.get("speed_cap", max(speed, min(physics.MAX_SHELL_SPEED, round(speed + 2, 1))))
+    if not valid_speed(cap) or cap < speed:
+        raise ValueError("弹速上限须介于初始弹速和 8.0 之间，最多一位小数")
+    if type(limit) is not int or not 0 <= limit <= 99:
+        raise ValueError("反弹上限须为 0 至 99 的整数")
+    try:
+        program.check_sandbox()
+    except (program.BadStrategy, ImportError, OSError):
+        raise ValueError("编程沙盒不可用") from None
+    return dict(shell_speed=speed, max_bounces=limit, speed_cap=cap)
+
+
 def _entry(key):
     return isinstance(key, str) and "|" in key and key in MODELS and route_key(key) in MODELS
 
@@ -154,25 +176,7 @@ class Cups:
                 or any(type(s) is not int or abs(s) >= 2**53 for s in seeds)
                 or len(set(map(abs, seeds))) != len(seeds)):
             raise ValueError("请选择 1 至 10 张不同的地图，种子须为安全整数")
-        speed = body.get("shell_speed", physics.SHELL_SPEED)
-        limit = body.get("max_bounces", physics.MAX_BOUNCES)
-        # At 80 ticks/turn, 8.0 advances 0.1 per tick, below the 0.11 wall collision width.
-        def valid_speed(value):
-            return type(value) in (int, float) and 2 <= value <= 8 and round(value, 1) == value
-
-        if not valid_speed(speed):
-            raise ValueError("初始弹速须为 2.0 至 8.0，最多一位小数")
-        # Older clients omit the cap. Preserve their original acceleration ceiling.
-        cap = body.get("speed_cap", max(speed, min(physics.MAX_SHELL_SPEED, round(speed + 2, 1))))
-        if not valid_speed(cap) or cap < speed:
-            raise ValueError("弹速上限须介于初始弹速和 8.0 之间，最多一位小数")
-        if type(limit) is not int or not 0 <= limit <= 99:
-            raise ValueError("反弹上限须为 0 至 99 的整数")
-        try:
-            program.check_sandbox()
-        except (program.BadStrategy, ImportError, OSError):
-            raise ValueError("编程沙盒不可用") from None
-        rules = dict(shell_speed=speed, max_bounces=limit, speed_cap=cap)
+        rules = _rules(body)
         openings = []
         for seed in seeds:
             opening = ricochet.create(seed, "AB", 80)
@@ -241,6 +245,32 @@ class Cups:
         # Skipping never resumes paused work or retries another failed author.
         return changed
 
+    def _rewrite(self, cid, body):
+        # Only reset an idle pre-match round. A paused writer may still be saving a receipt.
+        row = self.db.execute("""SELECT seeds,version FROM tank_cups JOIN cup_preparation ON id=cup
+            WHERE id=? AND status IN ('waiting','failed','paused') AND stage IN ('draft','review')
+            AND NOT EXISTS (SELECT 1 FROM cup_games WHERE cup=id AND (turn>0 OR result!=''))
+            AND NOT EXISTS (SELECT 1 FROM cup_players WHERE cup=id AND phase IN ('writing','repairing'))""",
+                              (cid,)).fetchone()
+        if not row or self.active == cid or type(body.get("version")) is not int or body["version"] != row[1]:
+            raise ValueError("仅可在赛前空闲时修改规则，请刷新赛事状态")
+        if not {"shell_speed", "speed_cap", "max_bounces"} <= body.keys():
+            raise ValueError("请填写完整弹道规则")
+        rules = _rules(body)
+        for seed in json.loads(row[0]):
+            blob, = self.db.execute("SELECT opening FROM cup_maps WHERE cup=? AND seed=?", (cid, seed)).fetchone()
+            opening = json.loads(zlib.decompress(blob))
+            opening.update(rules)
+            self.db.execute("UPDATE cup_maps SET opening=? WHERE cup=? AND seed=?", (_pack(opening), cid, seed))
+        # Calls (including prior programs and usage) are immutable. Only current selections expire.
+        for table in ("cup_validation", "cup_retests", "cup_trials"):
+            self.db.execute(f"DELETE FROM {table} WHERE cup=?", (cid,))
+        self.db.execute("""UPDATE cup_players SET phase='pending',started=NULL,receipt=NULL,repaired=0,error=''
+                           WHERE cup=? AND phase!='skipped'""", (cid,))
+        self.db.execute("""UPDATE cup_preparation SET stage='draft',version=version+1,openings=? WHERE cup=?""",
+                        (cup_practice._openings(json.loads(row[0]), rules), cid))
+        return self.db.execute("UPDATE tank_cups SET status='running',error='' WHERE id=?", (cid,))
+
     def control(self, body):
         action = body["action"]
         if action == "cup_new":
@@ -251,6 +281,8 @@ class Cups:
         with self.lock, self.db:
             if action in ("cup_trial", "cup_revise", "cup_start"):
                 changed = cup_practice.control(self.db, cid, body)
+            elif action == "cup_rewrite":
+                changed = self._rewrite(cid, body)
             elif action == "cup_pause":
                 changed = self.db.execute("UPDATE tank_cups SET status='paused' WHERE id=? AND status='running'", (cid,))
             elif action == "cup_resume":
@@ -593,8 +625,10 @@ class Cups:
             players = self._players(cid, owner)
             preparation = cup_practice.describe(self.db, cid, players, owner)
             done = self._done(cid)
-            if after is None:
+            if after is None or (preparation and preparation["stage"] != "frozen"):
                 opening = self._blob(cid, 1, 0)
+            else:
+                opening = None
             if after is not None and not 0 <= after <= done:
                 raise ValueError("无效赛程进度")
             active = self.active == cid and status == "running"
@@ -625,7 +659,7 @@ class Cups:
         if preparation:
             data["preparation"] = preparation
         data["total"] = len(entrants) * (len(entrants) - 1) * len(data["seeds"])
-        if after is None:
+        if opening is not None:
             rules = json.loads(zlib.decompress(opening))
             data["rules"] = {k: rules[k] for k in ("shell_speed", "speed_cap", "max_bounces")}
         if after != done:

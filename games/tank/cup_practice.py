@@ -35,7 +35,7 @@ LOCAL = {"testing": "cup_trials", "retesting": "cup_retests", "validating": "cup
 def _openings(seeds, rules):
     excluded = set(map(abs, seeds))
     maps = []
-    for i, (style, layout, seed, walls) in enumerate(cup_drills.DRILLS):
+    for i, (_, layout, seed, walls) in enumerate(cup_drills.DRILLS):
         while seed in excluded:
             seed += 1
         excluded.add(seed)
@@ -43,15 +43,15 @@ def _openings(seeds, rules):
         opening.update(rules)
         opening["walls"][4:] = walls
         opening["drill"] = layout
-        opening["partnerVersion"] = 2
-        maps.append(dict(style=style, opening=opening, seat="AB"[i % 2]))
+        opening["partnerVersion"] = 3
+        maps.append(dict(style=cup_drills.ASTRA, opening=opening, seat="AB"[i % 2]))
     # Store three unseen boards outside the observations sent to authors.
     for i, seed in enumerate((807331, 807441, 807551)):
         while seed in excluded:
             seed += 1
         excluded.add(seed)
         board = ricochet.create(seed, "AB", 80)
-        board.update(rules, drill=f"验证图{i+1}", partnerVersion=2)
+        board.update(rules, drill=f"验证图{i+1}", partnerVersion=3)
         maps[2*i]["validation"] = board
     return zlib.compress(json.dumps(maps).encode())
 
@@ -163,8 +163,7 @@ def control(db, cid, body):
 def _play(opening, seat, code, step, style=None):
     """Keep the four positional arguments used by supervisors during rollout."""
     observation = cup_drills.Observation(seat, style, opening["seed"], opening.get("drill"))
-    partners = cup_drills.PARTNERS if opening.get("partnerVersion") == 2 else cup_drills.LEGACY_PARTNERS
-    scripts = {seat: code, observation.other: partners[style or "强攻"]}
+    scripts = {seat: code, observation.other: cup_drills.partner(opening, style)}
     frame = zlib.compress(json.dumps(opening).encode())
     raw = "{}"
     while True:
