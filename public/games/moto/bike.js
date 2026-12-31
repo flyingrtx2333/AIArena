@@ -39,7 +39,7 @@ function afterburners(lean) {
   })
 }
 
-export function motorcycle(scene, index, paint = index) {
+export function motorcycle(scene, index, paint = index, hide) {
   const root = new T.Group(),
     lean = new T.Group(),
     pilot = new T.Group()
@@ -47,7 +47,7 @@ export function motorcycle(scene, index, paint = index) {
   scene.add(root)
   const number = String(index + 1).padStart(2, '0')
   const { wheels, damage, reset } = chassis(lean, paints[paint], number, scene)
-  const rider = racer(pilot, paints[paint], number)
+  const rider = racer(pilot, paints[paint], number, hide)
   const soft = halo()
 
   // Ambient occlusion under the frame and a smaller dense core at each tyre.
@@ -86,7 +86,8 @@ export function motorcycle(scene, index, paint = index) {
   }
   const brake = glow('#ff2713', 0, 0.94, 0.98, 0.59, 0.28)
   const jets = afterburners(lean)
-  function pose(sample, frame, t, steer, motion, path, damageList) {
+  function pose(sample, frame, t, steer, motion, path, damageList, rain) {
+    rider.dampen(Math.max(rain ? 0.75 : 0, motion.life.wet))
     damage(damageList, t, path, motion.life)
     const [distance, , speed, , , flags] = sample
     const { accel, spill, roll, yaw, jolt, pitch, wreck: w } = motion

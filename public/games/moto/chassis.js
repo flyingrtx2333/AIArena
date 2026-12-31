@@ -7,24 +7,24 @@ const { PI, sin, cos } = Math
 const axis = new T.Vector3(0, 1, 0)
 const v = (a) => new T.Vector3(...a)
 
-// Base colour (sRGB), roughness, metalness and optional self-illumination.
+// Base colour (sRGB), roughness, metalness, emission and varnish coverage.
 // One texel per finish lets the whole chassis share a single draw call.
 const finishes = {
-  lacquer: [null, 0.23, 0.13],
-  trim: [0xe2dfd4, 0.32, 0.21],
-  seat: [0x201e20, 0.82, 0],
+  lacquer: [null, 0.325, 0.42, 0, 0.96],
+  trim: [0xe2dfd4, 0.35, 0.24, 0, 0.64],
+  seat: [0x27272c, 0.79, 0],
   housing: [0x141419, 0.52, 0],
   vent: [0x07070a, 0.92, 0],
-  shield: [0x182236, 0.14, 0.45],
+  shield: [0x131e2a, 0.17, 0.38, 0, 0.88],
   alloy: [0x555459, 0.38, 0.76],
-  steel: [0xb0aca5, 0.29, 0.82],
+  steel: [0xbbb9b6, 0.29, 0.91],
   rim: [0x2c2a2f, 0.35, 0.65],
   edge: [0xedeae4, 0.2, 0.87],
-  titanium: [0x8a7984, 0.35, 0.78],
+  titanium: [0xa89c91, 0.31, 0.87],
   bronze: [0xae7651, 0.39, 0.67],
   fork: [0xe89c39, 0.27, 0.68],
-  glass: [0x8d0914, 0.17, 0.22, 0x300003],
-  led: [0xf9180c, 0.25, 0.16, 0xff1705],
+  glass: [0x600511, 0.21, 0.11, 0x510002, 0.95],
+  led: [0xb40907, 0.26, 0.1, 0xff2008, 0.4],
   lamp: [0xbecad2, 0.21, 0.48, 0xe7f5ff],
 }
 const keys = Object.keys(finishes)
@@ -39,7 +39,10 @@ function strip(values, srgb = true) {
   return tex
 }
 const surface = strip(
-  Object.values(finishes).map(([, rough, metal]) => (Math.round(rough * 255) << 8) | Math.round(metal * 255)),
+  Object.values(finishes).map(
+    ([, rough, metal, , coat = 0]) =>
+      (Math.round(coat * 255) << 16) | (Math.round(rough * 255) << 8) | Math.round(metal * 255),
+  ),
   false,
 )
 const lights = strip(Object.values(finishes).map((row) => row[3] || 0))
@@ -48,6 +51,7 @@ function sculpt() {
   const positions = [],
     normals = [],
     uv = [],
+    machining = [],
     indices = []
   function add(shape, finish, pos, rot, scale) {
     shape.applyMatrix4(
@@ -65,6 +69,9 @@ function sculpt() {
       positions.push(p.getX(i), p.getY(i), p.getZ(i))
       normals.push(n.getX(i), n.getY(i), n.getZ(i))
       uv.push(u, 0.5)
+      // Preserve lathe coordinates through merging and crash deformation.
+      const tex = shape.attributes.uv
+      machining.push(tex?.getX(i) ?? p.getX(i), tex?.getY(i) ?? p.getZ(i))
     }
     for (let i = 0; i < (shape.index?.count ?? p.count); i++)
       indices.push(start + (shape.index?.getX(i) ?? i))
@@ -90,7 +97,7 @@ function sculpt() {
     shell(f, rows) {
       const p = [],
         idx = [],
-        sides = 16
+        sides = 28
       const curve = (n) => Math.sign(n) * Math.abs(n) ** 0.69
       for (const [z, y, w, h] of rows) {
         const off = p.length / 3
@@ -115,6 +122,7 @@ function sculpt() {
       g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
       g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
       g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+      g.setAttribute('machining', new T.Float32BufferAttribute(machining, 2))
       g.setIndex(indices)
       return g
     },
@@ -129,7 +137,7 @@ function rubber() {
     const grain = c.createImageData(w, h)
     for (let x = 0; x < w; x++) {
       const offset = Math.abs(x - w / 2) / (w / 2)
-      const base = 22 + 35 * Math.exp(-offset * offset * 4.5) + rand() * 6
+      const base = 19 + 33 * Math.exp(-offset * offset * 6) + rand() * 8 + 4 * cos(137 * offset)
       for (let y = 0; y < h; y++) {
         const n = base + rand() * 19 - 9
         grain.data.set([n, n - 1, n, 255], (y * w + x) * 4)
@@ -142,10 +150,10 @@ function rubber() {
       c.scale(d, 1)
       for (let y = -64; y < h + 64; y += 64) {
         c.beginPath()
-        c.moveTo(8, y)
-        c.bezierCurveTo(44, y + 12, 45, y + 62, 91, y + 65)
+        c.moveTo(10, y)
+        c.bezierCurveTo(35, y + 16, 42, y + 58, 82, y + 65)
         c.moveTo(43, y + 3)
-        c.quadraticCurveTo(62, y + 31, 87, y + 33)
+        c.quadraticCurveTo(62, y + 31, 76, y + 33)
         c.lineCap = 'round'
         c.lineWidth = 8
         c.strokeStyle = '#565354'
@@ -154,10 +162,58 @@ function rubber() {
         c.strokeStyle = '#0a090b'
         c.stroke()
       }
+      // Double bead ridges, moulded sidewall lettering and the fine ribs
+      // separating the tread compound from the carcass.
+      c.fillStyle = '#393838'
+      for (const x of [86, 89, 114, 118]) c.fillRect(x, -22, 1, h + 22)
+      for (let y = -22; y < h; y += 6) c.fillRect(81, y, 4, 1)
+      c.restore()
+      c.save()
+      c.translate(w / 2 + d * 102, h / 2)
+      c.rotate((d * PI) / 2)
+      c.font = 'bold 13px sans-serif'
+      c.textAlign = 'center'
+      c.fillStyle = '#525153'
+      for (const x of [-384, -128, 128, 384]) {
+        c.fillText('SIERRA   //   SPORT', x, 4)
+        c.fillRect(x + 92, 0, 59, 2)
+      }
       c.restore()
     }
   })
-  return new T.MeshStandardMaterial({ map, roughness: 0.72, bumpMap: map, bumpScale: 0.004 })
+  const rubber = new T.MeshStandardMaterial({ map, roughness: 0.74, bumpMap: map, bumpScale: 0.009 })
+  rubber.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `
+      float shoulder=smoothstep(.14,.37,abs(vMapUv.x-.5));
+      float groove=1.-smoothstep(.003,.01,diffuseColor.g);
+      float roughnessFactor=mix(.73,.51,shoulder)+.145*groove;
+    `,
+    )
+  }
+  return rubber
+}
+
+// Shared linear detail map. Mip filtering removes subpixel brush marks and
+// metallic flakes from the wide camera without shimmer as the wheel turns.
+function detailMap() {
+  const rand = seeded(127)
+  const tex = paint(256, 256, (c, w, h) => {
+    const tile = c.createImageData(w, h)
+    for (let y = 0; y < h; y++) {
+      const band = rand() * 0.56 + 0.24
+      for (let x = 0; x < w; x++) {
+        const lathe = band + 0.38 * (rand() - 0.5)
+        const hole = Math.hypot((x % 16) - 7.5, (y % 16) - 7.5)
+        const grain = 0.54 + 0.33 * (rand() - 0.5) - 0.31 * (1 - T.MathUtils.smoothstep(hole, 1.5, 3))
+        tile.data.set([lathe * 255, rand() * 255, grain * 255, 255], 4 * (y * w + x))
+      }
+    }
+    c.putImageData(tile, 0, 0)
+  })
+  tex.colorSpace = T.NoColorSpace
+  return tex
 }
 
 function tire(rear) {
@@ -171,6 +227,7 @@ function tire(rear) {
     [0.83, 0.302],
     [0.96, 0.285],
     [1, 0.267],
+    [1.004, 0.257],
     [0.98, 0.236],
     [0.85, 0.208],
   ]
@@ -238,7 +295,7 @@ function exhaust(f, d) {
   const tube = (m, a, b, r, top = r, open = false) => f.bar(m, point(a), point(b), r, top, 24, open)
   f.bar('bronze', [d * 0.135, 0.209, -0.183], point(0.025), 0.031)
   tube('titanium', 0, 0.14, 0.04, 0.079)
-  tube('alloy', 0.14, 0.8, 0.079, 0.083)
+  tube('titanium', 0.14, 0.8, 0.079, 0.083)
   for (const t of [0.14, 0.49, 0.76]) tube('steel', t, t + 0.034, 0.085)
   tube('titanium', 0.8, 0.91, 0.083, 0.074)
   tube('housing', 0.91, 0.932, 0.075)
@@ -246,7 +303,17 @@ function exhaust(f, d) {
   tube('edge', 0.995, 1, 0.068, 0.058, true)
   tube('titanium', 0.992, 0.997, 0.058, 0.051, true)
   tube('rim', 0.969, 0.97, 0.059)
-  tube('vent', 0.971, 0.972, 0.039)
+  tube('vent', 0.971, 0.972, 0.047)
+  tube('steel', 0.971, 0.989, 0.047, 0.046, true)
+  // Socket heads on the rolled steel end cap, in the same merged mesh.
+  for (let i = 0; i < 6; i++) {
+    const a = (i * PI) / 3
+    const bolt = (t) => {
+      const [x, y, z] = point(t)
+      return [x + 0.063 * cos(a), y + 0.0584 * sin(a), z - 0.0236 * sin(a)]
+    }
+    f.bar('alloy', bolt(0.996), bolt(1.005), 0.0045, 0.004, 6)
+  }
   for (const x of [-1, 1])
     f.bar('edge', [d * 0.274 + x * 0.068, 0.49, 0.71], [d * 0.274 + x * 0.068, 0.515, 0.747], 0.006)
 }
@@ -281,8 +348,10 @@ function fairing() {
   f.shell('seat', [
     [-0.19, 0.765, 0.26, 0.045],
     [0.24, 0.773, 0.236, 0.07],
-    [0.6, 0.878, 0.178, 0.075],
-    [0.8, 0.98, 0.09, 0.028],
+    [0.4, 0.848, 0.219, 0.053],
+    [0.515, 0.923, 0.203, 0.057],
+    [0.67, 0.981, 0.164, 0.045],
+    [0.81, 1.008, 0.093, 0.027],
   ])
   f.shell('housing', [
     [0.16, 0.697, 0.23, 0.074],
@@ -294,7 +363,9 @@ function fairing() {
     [0.1, 0.721, 0.255, 0.076],
     [0.45, 0.78, 0.258, 0.098],
     [0.7, 0.903, 0.228, 0.104],
+    [0.81, 0.951, 0.215, 0.073],
     [0.873, 0.982, 0.199, 0.048],
+    [0.91, 0.997, 0.163, 0.031],
     [0.928, 1.001, 0.137, 0.018],
   ])
   f.shell('shield', [
@@ -375,6 +446,7 @@ function fairing() {
     // Twin swept light strips below the seat and an exposed undertray.
     f.bar('housing', [-d * 0.014, 0.922, 0.888], [d * 0.165, 0.961, 0.871], 0.052, 0.043)
     lamp.bar('glass', [-d * 0.009, 0.924, 0.918], [d * 0.163, 0.957, 0.902], 0.035, 0.026)
+    lamp.bar('led', [d * 0.15, 0.948, 0.928], [d * 0.151, 0.965, 0.928], 0.006, 0.006, 8)
     for (const y of [0.916, 0.935]) {
       lamp.bar('led', [-d * 0.004, y, 0.952], [d * 0.153, y + 0.032, 0.928], 0.006, 0.006, 8)
     }
@@ -411,10 +483,15 @@ export function chassis(lean, color, number, scene) {
     rims: [wheel(true), wheel(false)],
     tires: [tire(true), tire(false)],
     rubber: rubber(),
+    detail: detailMap(),
   }
   const map = strip(Object.values(finishes).map((row) => row[0] ?? parseInt(color.slice(1), 16)))
-  const material = new T.MeshStandardMaterial({
+  const material = new T.MeshPhysicalMaterial({
     map,
+    clearcoat: 1,
+    clearcoatMap: surface,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.15,
     metalness: 1,
     roughness: 1,
     metalnessMap: surface,
@@ -422,17 +499,25 @@ export function chassis(lean, color, number, scene) {
     emissive: 0xffffff,
     emissiveMap: lights,
   })
+  material.userData.bikeFinish = true
   const wear = new T.Vector2()
+  const braking = { value: 0 }
   material.onBeforeCompile = (shader) => {
     shader.uniforms.wear = { value: wear }
+    shader.uniforms.relief = { value: parts.detail }
+    shader.uniforms.braking = braking
     shader.vertexShader =
-      'varying vec3 panelPos;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\npanelPos=position;')
+      'attribute vec2 machining; varying vec2 finishUV; varying vec3 panelPos;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\npanelPos=position; finishUV=machining;',
+      )
     shader.fragmentShader =
-      'varying vec3 panelPos; uniform vec2 wear;\n' +
-      shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        `
+      'varying vec2 finishUV; varying vec3 panelPos; uniform vec2 wear; uniform sampler2D relief; uniform float braking;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `
       #include <map_fragment>
       float abrasion = panelPos.x < 0. ? wear.x : wear.y;
       float u = panelPos.z;
@@ -443,8 +528,76 @@ export function chassis(lean, color, number, scene) {
           *(1.-smoothstep(.015,.165,abs(v)))*smoothstep(.08,.88,abrasion)
           *smoothstep(.12,.92,.47+.53*cos(9.*u+48.*v));
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.6,.55,.48),scar);
+      int finishId=int(vMapUv.x*${keys.length}.);
+      bool seat=finishId==${keys.indexOf('seat')};
+      bool enamel=finishId==${keys.indexOf('lacquer')};
+      bool hot=finishId==${keys.indexOf('titanium')};
+      bool brushed=hot||finishId==${keys.indexOf('steel')}||finishId==${keys.indexOf('alloy')};
+      vec2 detailUV=brushed?finishUV:finishUV*6.+panelPos.y*vec2(3.1,4.5);
+      vec3 detail=texture2D(relief,detailUV).rgb-.5;
+      if(brushed){
+        diffuseColor.rgb*=.94+detail.r*.23;
+        if(hot){
+          // Oxide shifts from straw to blue near the outlet weld.
+          float weld=smoothstep(.682,.762,panelPos.z);
+          vec3 tint=mix(vec3(1.,.91,.78),vec3(.49,.59,.94),weld);
+          diffuseColor.rgb*=tint*(.78+.22*smoothstep(.01,.12,abs(panelPos.z-.735)));
+        }
+      }
+      if(enamel){
+        // Inset pinstripe under the lacquer follows the tail taper. Its
+        // distance is measured in the same local coordinates as crash wear.
+        if(panelPos.z>.43){
+          float q=abs(panelPos.x)+.22*(panelPos.z-.61);
+          float edge=max(.002,fwidth(q));
+          float stripe=1.-smoothstep(.011,.011+edge,abs(q-.172));
+          float pin=1.-smoothstep(.002,.002+edge,abs(q-.154));
+          float fade=smoothstep(.48,.78,panelPos.z)*(1.-scar);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.011,.017,.025),stripe*fade);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.75,.71,.6),pin*fade);
+        }
+        // Pigment beneath the varnish. Small flakes affect only the base lobe.
+        diffuseColor.rgb*=(.84+detail.g*.29)*(.67+.33*smoothstep(.24,.81,panelPos.y));
+      }
+      if(seat){
+        diffuseColor.rgb*=.91+.94*detail.b;
+        float seam=abs(panelPos.x)-(.195-.14*(panelPos.z-.35));
+        float edge=max(fwidth(seam),.001);
+        float thread=1.-smoothstep(.001,.001+edge,abs(seam));
+        diffuseColor.rgb+=vec3(.055,.044,.041)*thread*smoothstep(-.15,.35,sin(534.*panelPos.z))*min(.003/edge,1.);
+      }
     `,
-      )
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `
+        #include <roughnessmap_fragment>
+        if(brushed)roughnessFactor+=.21*detail.r;
+        if(seat)roughnessFactor+=.29*detail.b;
+        if(enamel)roughnessFactor+=.13*detail.g;
+        roughnessFactor=mix(roughnessFactor,.62,scar);
+      `,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `
+        #include <emissivemap_fragment>
+        // Segmented emitters behind a continuous smoked lens.
+        if(finishId==${keys.indexOf('led')}){
+          float p=abs(panelPos.x)*72.;
+          float rib=smoothstep(.35,.48,abs(fract(p)-.5))*(1.-smoothstep(.16,.8,fwidth(p)));
+          totalEmissiveRadiance*=vec3(2.6,3.5,1.5)*(1.-.84*rib)*(1.+braking*1.6);
+        }
+        if(finishId==${keys.indexOf('glass')})totalEmissiveRadiance*=1.+braking*1.9;
+      `,
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          `
+        #include <lights_physical_fragment>
+        material.clearcoat*=1.-scar;
+      `,
+        )
   }
   const frame = attach(lean, parts.frame.body, material)
   const mirrors = parts.mirrors.map((geometry, i) => {
@@ -532,6 +685,7 @@ export function chassis(lean, color, number, scene) {
       bars.position.set(grip[0], grip[1] - 1, grip[2])
     }
     wear.fromArray(life.damage)
+    braking.value = T.MathUtils.clamp(-life.pitch * 1.3, 0, 1)
     bars.rotation.y = life.wobble * 0.28
     fixtures.forEach(({ pipe, lamp }, i) => {
       lamp.visible = life.damage[i] < 0.84

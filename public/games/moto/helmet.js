@@ -1,5 +1,5 @@
 import * as T from '/three.module.min.js'
-import { paint } from './textures.js'
+import { paint, seeded } from './textures.js'
 
 const { sin, cos, PI, max, abs } = Math
 const { lerp } = T.MathUtils
@@ -35,16 +35,17 @@ function profile(angle, row, lift = 0) {
   ]
 }
 
-// The rear number sits on the centreline at u=.5, just below the extractor.
-function lacquer(team, number) {
+// One common finish map, in the same UVs as each rider's livery.
+// R = clear coat, G = roughness, B = metalness.
+function lacquer(team, number, finish = false) {
   const map = paint(768, 384, (c) => {
-    c.fillStyle = team
+    c.fillStyle = finish ? '#efa54a' : team
     c.fillRect(0, 0, 768, 384)
     c.translate(384, 0)
-    const dark = '#10151d',
-      silver = '#e1e1d8'
+    const dark = finish ? '#9dcc1d' : '#10151d',
+      silver = finish ? '#e682ad' : '#e1e1d8'
     function panel(color, path) {
-      c.fillStyle = color
+      c.fillStyle = finish && color !== dark && color !== silver ? '#c39863' : color
       c.fill(new Path2D(path))
     }
     for (const d of [1, -1]) {
@@ -64,12 +65,36 @@ function lacquer(team, number) {
       panel('#303949', 'M2 253L49 242 29 255 8 265Z')
       panel(silver, 'M93 311L203 267 166 284Z')
       panel(silver, 'M68 223L118 144 102 178Z')
+      panel(silver, 'M57 156L109 127 77 186 100 136Z')
+      panel('#484e58', 'M-1 262L52 247 45 266H-1Z')
+      panel(dark, 'M-1 263L45 251 41 264H-1Z')
+      // Foil catches light along the lower edge of the neck roll.
+      panel(silver, 'M8 337L36 333 110 309 38 337Z')
       panel('#252936', 'M320 321L384 299V351L364 338Z')
       c.restore()
     }
+    if (finish) {
+      c.fillStyle = '#15ff06'
+      c.fillRect(-384, 351, 768, 33)
+      // Small variations in the base coat stay fixed to the shell and
+      // disappear into the mip chain instead of sparkling at a distance.
+      const pixels = c.getImageData(0, 0, 768, 384)
+      const rng = seeded(19)
+      for (let i = 1; i < pixels.data.length; i += 4) pixels.data[i] += (rng() - 0.5) * 22
+      c.putImageData(pixels, 0, 0)
+      return
+    }
+    const recess = c.createLinearGradient(0, 166, 0, 206)
+    recess.addColorStop(0, '#040507d4')
+    recess.addColorStop(1, '#04050700')
+    c.fillStyle = recess
+    c.fill(new Path2D('M-86 166L-39 209H39L86 166Z'))
     c.textAlign = 'center'
     c.fillStyle = silver
     c.font = 'italic 1000 48px "Arial Black",sans-serif'
+    c.lineWidth = 5
+    c.strokeStyle = '#131820'
+    c.strokeText(number, -3, 228, 79)
     c.fillText(number, -3, 228, 79)
     c.fillStyle = dark
     c.fillRect(-384, 353, 768, 31)
@@ -86,6 +111,7 @@ function lacquer(team, number) {
     c.fillStyle = shade
     c.fillRect(-384, 274, 768, 110)
   })
+  if (finish) map.colorSpace = T.NoColorSpace
   map.wrapT = T.ClampToEdgeWrapping
   return map
 }
@@ -134,16 +160,24 @@ function panels(material) {
 }
 
 function buildHelmet() {
+  const finish = lacquer(null, null, true)
+  const segments = 48
   const shell = panels(
     new T.MeshPhysicalMaterial({
-      metalness: 0.14,
-      roughness: 0.3,
-      clearcoat: 0.8,
-      clearcoatRoughness: 0.18,
+      name: 'helmet-lacquer',
+      metalness: 1,
+      metalnessMap: finish,
+      roughness: 0.61,
+      roughnessMap: finish,
+      clearcoat: 1,
+      clearcoatMap: finish,
+      clearcoatRoughness: 0.255,
+      clearcoatRoughnessMap: finish,
+      specularIntensity: 0.69,
     }),
   )
   shell.grid(
-    48,
+    segments,
     rings.length - 1,
     (u, v) => profile((u - 0.5) * 2 * PI, v * (rings.length - 1)),
     undefined,
@@ -154,8 +188,8 @@ function buildHelmet() {
     new T.MeshStandardMaterial({
       vertexColors: true,
       side: T.DoubleSide,
-      metalness: 0.19,
-      roughness: 0.46,
+      metalness: 0.08,
+      roughness: 0.57,
     }),
   )
   const black = '#090c10',
@@ -177,6 +211,19 @@ function buildHelmet() {
     trim.grid(14, 2, (u, v) => profile(d * (0.045 + 0.56 * u), 7.05 + v * 0.57 + 0.19 * u, 0.002), black)
     for (const u of [0.21, 0.38, 0.55]) {
       trim.grid(2, 1, (t, v) => profile(d * (u + 0.025 * t), 7.01 + v * 0.65 + 0.31 * u, 0.003), '#414553')
+    }
+    // A bevel and slotted exhaust at either side of the nape.
+    for (const [offset, span, lift, tint] of [
+      [0, 0.84, 0.002, '#39404a'],
+      [0.13, 0.6, 0.003, black],
+      [0.39, 0.09, 0.004, '#545969'],
+    ]) {
+      trim.grid(
+        12,
+        2,
+        (u, v) => profile(d * (0.15 + 0.78 * u), 2.36 + 0.99 * u + (v * span + offset) * (1 - u ** 3), lift),
+        tint,
+      )
     }
   }
   trim.grid(
@@ -230,25 +277,58 @@ function buildHelmet() {
     trim.grid(8, 5, (u, v) => profile(PI + d * (u * 0.32 + 0.33 + 0.18 * v), 8.33 + 1.48 * v, 0.004), carbon)
     trim.grid(8, 2, (u, v) => profile(PI + d * (u * 0.27 + 0.34 + 0.18 * v), 8.38 + 0.43 * v, 0.006), black)
   }
+  // A smoked laminate is denser under the brow. Its highlights come
+  // from the actual surroundings and from the curvature of the lens.
+  const tint = paint(64, 64, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 64)
+    g.addColorStop(0, '#090f1a')
+    g.addColorStop(0.26, '#132539')
+    g.addColorStop(0.8, '#253d45')
+    g.addColorStop(1, '#0a151a')
+    c.fillStyle = g
+    c.fillRect(0, 0, 64, 64)
+  })
+  tint.wrapT = T.ClampToEdgeWrapping
   const visor = panels(
     new T.MeshPhysicalMaterial({
-      color: '#345975',
-      metalness: 0.91,
-      roughness: 0.13,
-      clearcoat: 1,
-      clearcoatRoughness: 0.09,
-      envMapIntensity: 1.38,
+      name: 'helmet-shield',
+      map: tint,
+      metalness: 0.42,
+      roughness: 0.115,
+      ior: 1.58,
+      specularColor: 0xadcfff,
+      clearcoat: 0.91,
+      clearcoatRoughness: 0.062,
     }),
   )
-  visor.grid(36, 8, (u, v) => shield(u, v, false))
+  visor.grid(48, 10, (u, v) => shield(u, v, false))
+  // Seat rain beads on the shield and crown, with their centres on
+  // the surface. Offsetting along Z left them floating at the hinges.
   const drops = []
-  for (let j = 0; j < 40; j++) {
-    const u = (j * 0.618) % 1
-    const p = shield(0.1 + 0.8 * u, 0.5 + 0.43 * Math.sin(j * 33), false)
-    p[2] -= 0.004
-    drops.push(p)
+  const rng = seeded(711)
+  const dot = new T.Object3D()
+  for (let j = 0; j < 64; j++) {
+    const u = rng(),
+      v = rng()
+    const p =
+      j < 36 ? shield(0.04 + 0.92 * u, 0.06 + 0.88 * v, false) : profile((u - 0.5) * 3.6, 8.81 + 3.4 * v)
+    dot.position.fromArray(p)
+    dot.scale.setScalar(0.0012 + 0.002 * rng() ** 2)
+    if (j < 36) dot.scale.y *= 1 + 0.9 * rng()
+    dot.updateMatrix()
+    drops.push(dot.matrix.clone())
   }
-  return { shell: shell.finish(), trim: trim.finish(), visor: visor.finish(), drops }
+  const body = shell.finish()
+  // The UV seam collapses to a single point at the crown.
+  const normals = body.geometry.attributes.normal
+  for (let i = normals.count - segments - 1; i < normals.count; i++) normals.setXYZ(i, 0, 1, 0)
+  return {
+    shell: body,
+    trim: trim.finish(),
+    visor: visor.finish(),
+    drops,
+    bead: new T.SphereGeometry(1, 6, 4),
+  }
 }
 
 // Geometry and hardware stay identical across the grid. Paint is rider-specific.
@@ -259,21 +339,21 @@ export function racingHelmet(parent, color, number) {
   shell.material = parts.shell.material.clone()
   shell.material.map = lacquer(color, number)
   const beads = new T.InstancedMesh(
-    new T.SphereGeometry(1, 6, 4),
-    new T.MeshStandardMaterial({ color: '#b7e5fc', roughness: 0.06, metalness: 0.58, transparent: true }),
+    parts.bead,
+    new T.MeshStandardMaterial({
+      color: '#617887',
+      roughness: 0.065,
+      metalness: 0.49,
+      transparent: true,
+      depthWrite: false,
+    }),
     parts.drops.length,
   )
-  const dot = new T.Object3D()
-  parts.drops.forEach((point, i) => {
-    dot.position.fromArray(point)
-    dot.scale.setScalar(0.002 + (0.004 * (i % 5)) / 4)
-    dot.scale.y *= 1.5
-    dot.updateMatrix()
-    beads.setMatrixAt(i, dot.matrix)
-  })
+  parts.drops.forEach((matrix, i) => beads.setMatrixAt(i, matrix))
   parent.add(shell, parts.trim.clone(), parts.visor.clone(), beads)
   return (wet) => {
+    shell.material.clearcoatRoughness = 0.255 - wet * 0.106
     beads.visible = wet > 0.02
-    beads.material.opacity = 0.88 * wet
+    beads.material.opacity = 0.73 * wet
   }
 }

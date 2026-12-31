@@ -613,31 +613,57 @@ export function plates(model) {
 
 // The existing sky PMREM lights the base coat. A sharper, track-local
 // reflection carries the actual cliffs, roadside hardware and road surface.
-export function roadProbe(renderer, scene, light) {
-  const target = new T.WebGLCubeRenderTarget(256, {
+export function roadProbe(renderer, scene) {
+  const target = new T.WebGLCubeRenderTarget(128, {
     type: T.HalfFloatType,
     generateMipmaps: true,
-    minFilter: T.LinearMipMapLinearFilter,
+    minFilter: T.LinearMipmapLinearFilter,
   })
   const camera = new T.CubeCamera(0.18, 800, target)
+  const point = new T.Vector3()
+  const order = [0, 4, 1, 5, 2, 3]
+  let lastRoad,
+    lastTime,
+    face = 0
   return {
     texture: target.texture,
-    capture(road, point) {
-      const hide = scene.children.filter(
+    capture(road, anchor, t) {
+      point.copy(anchor)
+      point.y += 1.12
+      const delta = camera.position.distanceToSquared(point)
+      const jump = lastRoad !== road || t < lastTime || t - lastTime > 0.38 || delta > 24 * 24
+      lastTime = t
+      if (!jump && delta < 1.44) return
+      const hidden = scene.children.filter(
         (o) => o.visible && o !== road && !o.isLight && !o.material?.isShaderMaterial,
       )
       const shadow = renderer.shadowMap
       const auto = shadow.autoUpdate
+      const previous = renderer.getRenderTarget()
       try {
-        for (const obj of hide) obj.visible = false
-        light.move(point, point)
+        // Omit all vehicles, including the one being followed. Sampling our
+        // own target from the bodywork would form a WebGL feedback loop.
+        for (const obj of hidden) obj.visible = false
         camera.position.copy(point)
         shadow.autoUpdate = false
-        shadow.needsUpdate = true
-        camera.update(renderer, scene)
+        if (jump) {
+          shadow.needsUpdate = true
+          camera.update(renderer, scene)
+          face = 0
+        } else {
+          // One face at a time during motion. Seek/reverse refreshes all six
+          // above, keeping the new shot free of the previous scene.
+          camera.updateMatrixWorld()
+          const i = order[face]
+          renderer.setRenderTarget(target, i)
+          renderer.render(scene, camera.children[i])
+          face = (face + 1) % 6
+        }
+        lastRoad = road
       } finally {
+        renderer.setRenderTarget(previous)
         shadow.autoUpdate = auto
-        for (const obj of hide) obj.visible = true
+        for (const obj of hidden) obj.visible = true
       }
     },
   }

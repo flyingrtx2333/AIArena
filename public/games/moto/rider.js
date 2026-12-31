@@ -7,6 +7,48 @@ const { cos, sin, PI, sqrt } = Math
 const v = (...args) => new T.Vector3(...args)
 const { clamp, lerp, smoothstep } = T.MathUtils
 
+// Additional rings keep the folds in the silhouette, even when the small
+// grain is filtered away. Preserve the artist's original ring dimensions.
+function panels(profile, spacing) {
+  const rows = []
+  for (let i = 1; i < profile.length; i++) {
+    const a = profile[i - 1],
+      b = profile[i]
+    const count = Math.ceil((b[0] - a[0]) / spacing)
+    for (let j = 0; j < count; j++)
+      rows.push(Array.from({ length: 6 }, (_, k) => lerp(a[k] || 0, b[k] || 0, j / count)))
+  }
+  return [...rows, profile.at(-1)]
+}
+const ridge = (t) => Math.exp(-t * t)
+function drape(strip, h, u, x, z, angle) {
+  if (strip === -1) {
+    // Shorter ripples on the waist gusset, longer tension creases from the
+    // shoulder blade to the underarm. Keep the number panel relatively taut.
+    const side = x * x
+    const belt = h - 0.155 + 0.018 * z + 0.024 * sin(angle * 3)
+    const seam = sin(belt * 173 + sin(angle * 5) * 0.62)
+    const pull = h + 0.081 * z + 0.029 * x
+    return (
+      (0.003 + 0.005 * side) * ridge(belt / 0.102) * seam +
+      0.0052 * side * ridge((pull - 0.325) / 0.116) * sin(pull * 89 + 0.85 * sin(angle * 5)) +
+      0.008 * side * ridge((h - 0.433) / 0.098) * sin(angle * 6.5 + 0.16) +
+      0.005 * ridge((h + 0.023) / 0.052) * sin(126 * h + 3 * x + z) +
+      0.012 * ridge((h - 0.436) / 0.102) * ridge((Math.abs(x) - 0.5) / 0.22) * Math.max(0, z)
+    )
+  }
+  if (strip === 3) return 0.0033 * ridge((u - 0.65) / 0.13) * sin(u * 84 + 3 * z)
+  const joint = strip === 1 ? 0.33 : strip === 0 ? 0.69 : 0.71
+  const fold = u + 0.048 * z + 0.025 * sin(2 * angle + u * 7)
+  const inside = 0.68 - 0.32 * z
+  const crease =
+    0.009 * ridge((fold - joint) / 0.181) * inside * (0.62 * sin(fold * 49) + 0.38 * sin(fold * 85 + 2 * x))
+  // Raised shoulder cup, elbow and knee protectors over the stretch layer.
+  const cup = strip === 0 ? 0.24 : strip === 1 ? 0.19 : 0.8
+  const guard = 0.014 * smoothstep(z, 0.18, 0.89) * ridge((u - cup) / 0.154)
+  return sin(PI * u) * (crease + guard + 0.0026 * sin(u * 34 + z * 2.6 + x * 3))
+}
+
 // Cross-sections run along the length of a body part. Rings carry physical
 // dimensions, recess shading and optional offsets for the aerodynamic hump.
 function tailor(parent, material, profile, strip, steps = 24) {
@@ -17,7 +59,9 @@ function tailor(parent, material, profile, strip, steps = 24) {
   const torso = strip < 0
   const low = profile[0][0],
     high = profile.at(-1)[0]
-  for (const [height, w, r, light, center = 0, hump = 0] of profile) {
+  const long = high - low > 0.3
+  const rings = long ? panels(profile, torso ? 0.009 : 0.011) : profile
+  for (const [height, w, r, light, center = 0, hump = 0] of rings) {
     const u = (height - low) / (high - low)
     const first = points.length / 3
     for (let i = 0; i <= steps; i++) {
@@ -26,20 +70,29 @@ function tailor(parent, material, profile, strip, steps = 24) {
       const x = sin(angle),
         z = cos(angle),
         back = Math.max(0, z)
-      const fold = torso
-        ? 0.0036 * Math.exp(-((height - 0.155) ** 2) / 0.006) * sin(height * 248 + sin(angle * 3) * 2)
-        : 0.0026 * sin(height * 195 + z * 2) * sin(u * PI)
+      const fold = long ? drape(strip, height, u, x, z, angle) : 0
       const depth = (r + fold) * z + center + hump * back ** 5
       // Round the shoulders, flatten the lumbar plate and ease the suit over the saddle.
       const y = height - (torso && height > 0.42 ? 0.023 * x * x * sin((height - 0.42) * 13) : 0)
       points.push((w + fold) * x, y, depth)
       const shade =
         light *
-        (1 + fold * 47) *
+        clamp(1 + fold * 37, 0.55, 1.08) *
         (torso ? 1 - 0.25 * x ** 4 - 0.21 * back ** 3 * Math.exp(-((height - 0.59) ** 2) / 0.005) : 1)
       colors.push(shade, shade, shade)
-      if (torso) uv.push(f, 1 - (550 * (1 - u)) / 1024)
-      else uv.push((strip * 256 + 2 + 252 * f) / 1024, 1 - (572 + 449 * u) / 1024)
+      if (torso) {
+        // Locate the patch below the hump in the tucked riding pose.
+        const shift =
+          75 *
+          smoothstep(height, 0.12, 0.32) *
+          (1 - smoothstep(height, 0.47, 0.66)) *
+          smoothstep(back, 0.16, 0.86)
+        uv.push(f, 1 - (550 * (1 - u) - shift) / 1024)
+      } else {
+        // Short pieces (glove and boot) only use the cuff and toe of the cut.
+        const y = long ? 572 + 449 * u : strip === 1 ? 889 + 126 * u : 1014 - 133 * u
+        uv.push((strip * 256 + 2 + 252 * f) / 1024, 1 - y / 1024)
+      }
       if (first && i) {
         const b = first + i,
           a = b - steps - 1
@@ -395,8 +448,8 @@ function leg(lean, material, d) {
   }
 }
 
-export function racer(lean, color, number) {
-  const { material, setLogo } = leathers(color, number)
+export function racer(lean, color, number, hide) {
+  const { material, setLogo, dampen: dampenSuit } = leathers(color, number, hide)
   const body = group(lean, v(0, 0.924, 0.19))
   // Seat, belt, stretch gussets, ribcage, sculpted scapulae, collar.
   tailor(
@@ -446,7 +499,7 @@ export function racer(lean, color, number) {
       [0.771, 0, 0, 0.16, -0.02],
     ],
     -1,
-    48,
+    64,
   )
   const head = group(body, v(0, 0.745, -0.022))
   const visor = racingHelmet(head, color, number)
@@ -457,7 +510,6 @@ export function racer(lean, color, number) {
     const { side = 0, twist = 0, thrust = 0, counter = 0, chamber = 0 } = strike || {}
     const p = motion.life
     const upper = strike && strike.move !== 'kick'
-    visor(p.wet)
     const tuck =
       p.tuck * 0.15 +
       Math.abs(p.parry) * 0.13 +
@@ -533,14 +585,21 @@ export function racer(lean, color, number) {
     for (const pose of legs) pose(body, upper ? null : strike, guard, bank, null, p)
   }
   function dismount(w, grip) {
-    visor(0)
     const free = recovery(body, head, w, grip)
     if (w.rig && w.rig.blend < 1) articulated(body, head, w, free)
     body.updateMatrix()
     for (const pose of arms) pose(body, 0, 0, free)
     for (const pose of legs) pose(body, null, 0, 0, free)
   }
-  return { pose, dismount, setLogo }
+  return {
+    pose,
+    dismount,
+    setLogo,
+    dampen(level) {
+      dampenSuit(level)
+      visor(level)
+    },
+  }
 }
 
 // Local torso, helmet and limbs share the simulated pelvis origin. The roll

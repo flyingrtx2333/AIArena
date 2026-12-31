@@ -12,7 +12,13 @@ function suitMark(model) {
     const img = new Image()
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="${viewBox}" fill="white" fill-rule="evenodd">${body}</svg>`
     img.src = 'data:image/svg+xml,' + encodeURIComponent(svg)
-    marks.set(id, img.decode().then(() => img, () => null))
+    marks.set(
+      id,
+      img.decode().then(
+        () => img,
+        () => null,
+      ),
+    )
   }
   return marks.get(id)
 }
@@ -22,25 +28,28 @@ export async function suitLogos(models) {
   return Object.fromEntries(await Promise.all(entries))
 }
 
-// One suit atlas. Red in the linear surface map stores relief, green stores roughness.
+// Bake two atlases from the same cuts: team colours + print, and shared
+// tailoring. Before the normal bake, red is height and green is roughness.
 // The upper half wraps the torso. Each strip below runs from a joint to the next.
 let surface
-const ink = '#17191e',
-  hide = '#292b32',
-  trim = '#dedcd3'
-const hideRG = '#809300',
-  weaveRG = '#62d000',
-  guardRG = '#966400',
-  stripeRG = '#8e8400'
+const ink = '#303033',
+  hide = '#404144',
+  trim = '#d8d3c7'
+const hideRG = '#80b800',
+  weaveRG = '#69ea00',
+  guardRG = '#ac8400',
+  stripeRG = '#92a900'
 
 function pattern(c, color, number, linear, logo) {
   const dark = linear ? hideRG : ink
   const grey = linear ? weaveRG : hide
   const white = linear ? stripeRG : trim
-  const armour = linear ? guardRG : '#3b3e45'
-  const team = linear ? hideRG : '#' + new T.Color(color).multiplyScalar(0.66).getHexString()
-  const stitch = linear ? '#a19700' : '#aea89e88'
-  const channel = linear ? '#468600' : '#07080c'
+  const armour = linear ? guardRG : '#424449'
+  const team = linear
+    ? hideRG
+    : '#' + new T.Color(color).lerp(new T.Color('#73716b'), 0.102).multiplyScalar(0.58).getHexString()
+  const stitch = linear ? '#b6d000' : '#c6b59c9a'
+  const channel = linear ? '#37bd00' : '#090b0e'
   function rect(x, y, w, h, fill) {
     c.fillStyle = fill
     c.fillRect(x, y, w, h)
@@ -51,9 +60,12 @@ function pattern(c, color, number, linear, logo) {
     c.fill(p)
     if (!seam) return
     c.strokeStyle = channel
-    c.lineWidth = 4
+    c.lineWidth = 6.2
     c.stroke(p)
-    c.lineWidth = 1.4
+    c.strokeStyle = linear ? '#98c400' : '#545458'
+    c.lineWidth = 3.1
+    c.stroke(p)
+    c.lineWidth = 1.6
     c.setLineDash([3, 2])
     c.strokeStyle = stitch
     c.stroke(p)
@@ -85,6 +97,19 @@ function pattern(c, color, number, linear, logo) {
   patch('M397 48 Q512 30 627 48 L674 136 L651 230 L552 263 L472 263 L373 230 L350 136Z', grey, true)
   patch('M380 86 L644 86 L667 142 L645 218 L512 235 L379 218 L357 142Z', dark)
   patch('M440 239 L584 239 L559 252 L465 252Z', team)
+  // Piping welded around the number panel and reflective shoulder welts.
+  for (const side of [-1, 1]) {
+    c.save()
+    c.translate(512, 0)
+    c.scale(side, 1)
+    patch('M102 82 L126 93 L149 144 L132 207 L109 217 L129 148Z', team)
+    patch('M117 84 L138 105 L154 141 L149 147Z', white)
+    patch('M105 221 L127 210 L102 234 L40 248Z', white)
+    patch('M99 82 L112 100 L124 145 L116 156Z', armour)
+    patch('M151 145 L196 120 L226 177 L204 218 L195 152Z', dark, true)
+    for (let i = 0; i < 3; i++) patch(`M${161 + 5 * i} ${152 + 12 * i} l18 -11 3 5 -18 10Z`, grey)
+    c.restore()
+  }
   rect(0, 0, 1024, 20, channel)
   rect(0, 19, 1024, 6, white)
   rect(0, 25, 1024, 5, team)
@@ -92,10 +117,35 @@ function pattern(c, color, number, linear, logo) {
     const y = 294 + i * 10
     patch(`M391 ${y} Q512 ${y + 34} 633 ${y} L637 ${y + 5} Q512 ${y + 43} 387 ${y + 5}Z`, armour)
   }
+  // Edge binding and the two expansion panels either side of the back plate.
+  for (const d of [-1, 1]) {
+    c.save()
+    c.translate(512, 0)
+    c.scale(d, 1)
+    patch('M75 274 L120 256 L173 362 L137 392 L94 370Z', grey, true)
+    for (let k = 0; k < 6; k++) {
+      const x = 90 + 4 * k,
+        y = 283 + 14 * k
+      patch(`M${x} ${y} l33 -14 3 5 -33 15Z`, dark)
+    }
+    patch('M117 394 L172 387 L219 461 L244 549 L64 548 L47 493Z', dark, true)
+    patch('M133 407 L163 402 L190 440 L154 424Z', team)
+    patch('M193 327 L247 209 L252 216 L211 336Z', team)
+    c.restore()
+  }
   rect(0, 395, 1024, 26, channel)
   rect(0, 399, 1024, 12, dark)
   rect(0, 398, 1024, 1.5, stitch)
   rect(0, 416, 1024, 1.5, stitch)
+  rect(303, 403, 418, 4, team)
+  for (const x of [337, 646]) {
+    rect(x, 392, 41, 31, channel)
+    rect(x + 2, 394, 37, 27, dark)
+    rect(x + 6, 397, 29, 2, stitch)
+    rect(x + 6, 415, 29, 2, stitch)
+  }
+  patch('M280 472 Q320 452 364 494 L414 544 L313 541Z', team, true)
+  patch('M744 472 Q704 452 660 494 L610 544 L711 541Z', team, true)
   patch('M394 405 L630 405 L592 462 L432 462Z', dark, true)
   for (const x of [0, 1024]) {
     rect(x - 10, 26, 20, 347, channel)
@@ -109,8 +159,11 @@ function pattern(c, color, number, linear, logo) {
     c.textAlign = 'center'
     c.fillStyle = trim
     c.font = 'italic 1000 31px Arial, sans-serif'
-    c.fillText('SIERRA', 512, 82, 148)
-    c.font = 'italic 1000 150px "Arial Black", sans-serif'
+    c.fillText('SIERRA', 512, 87, 148)
+    c.font = 'italic 1000 133px "Arial Black", sans-serif'
+    c.shadowColor = '#08090b'
+    c.shadowOffsetY = 3
+    c.shadowBlur = 2
     if (logo) {
       // Cut the two halves on a bias to compensate for the raised spine.
       c.save()
@@ -126,6 +179,7 @@ function pattern(c, color, number, linear, logo) {
     } else {
       c.fillText(number, 508, 214, 181)
     }
+    c.shadowColor = 'transparent'
     c.font = 'italic 900 29px Arial, sans-serif'
     c.fillText('SR  /  RACING', 512, 441, 144)
     c.font = 'italic 900 21px Arial, sans-serif'
@@ -140,10 +194,14 @@ function pattern(c, color, number, linear, logo) {
     patch('M30 0 H226 L208 241 L244 385 L220 454 H36 L12 385 L48 241Z', dark, true)
     if (i === 0) {
       patch('M0 0 H256 V204 L193 275 L54 310 L0 218Z', team, true)
+      rect(0, 0, 256, 10, team)
       patch('M48 46 Q130 9 207 52 L190 166 Q137 215 65 169Z', dark, true)
       patch('M66 64 Q127 32 190 68 L176 151 Q133 181 80 155Z', armour, true)
       patch('M83 80 Q133 52 170 78 L164 115 Q133 100 93 124Z', grey, true)
+      patch('M56 62 L12 114 L19 128 L55 92Z', white)
+      patch('M192 61 L227 76 L237 97 L197 88Z', white)
       patch('M88 143 L169 121 L157 140 L101 154Z', team)
+      for (let k = 0; k < 4; k++) rect(93 + k * 19, 85, 10, 15, channel)
       patch('M6 221 L250 168 L226 209 L24 259Z', white)
       patch('M7 258 L247 208 L207 229 L39 266Z', dark)
       patch('M76 339 L180 312 L193 454 L66 454Z', armour, true)
@@ -159,6 +217,8 @@ function pattern(c, color, number, linear, logo) {
     } else if (i === 2) {
       patch('M36 18 L163 90 L207 156 L154 331 L125 276 L126 159 L62 102Z', team, true)
       patch('M52 84 L129 128 L118 206 L96 148Z', white)
+      patch('M155 79 L234 109 L200 140 L216 243 L184 214Z', grey, true)
+      patch('M33 86 L96 176 L106 203 L30 118Z', white)
       patch('M43 122 L89 164 L110 276 L56 218Z', armour, true)
       patch('M81 364 L155 291 L214 332 L209 454 L59 454Z', team, true)
       patch('M100 372 L163 320 L197 339 L191 450 L86 450Z', armour, true)
@@ -175,8 +235,12 @@ function pattern(c, color, number, linear, logo) {
   // Compression creases gather at the waist and the insides of bent
   // elbows and knees. Pair a dark trough with a raised, glossier lip.
   for (const [x, y, w, h] of [
-    [155, 351, 234, 96],
-    [610, 347, 269, 111],
+    [176, 165, 110, 123],
+    [721, 165, 110, 123],
+    [130, 302, 267, 94],
+    [654, 303, 224, 86],
+    [323, 430, 136, 77],
+    [564, 435, 129, 71],
     [11, 760, 220, 85],
     [264, 624, 199, 68],
     [537, 873, 195, 105],
@@ -193,8 +257,8 @@ function pattern(c, color, number, linear, logo) {
       c.scale(span, 3 + rng() * 6)
       const edge = c.createLinearGradient(0, -1, 0, 1)
       edge.addColorStop(0, '#00000000')
-      edge.addColorStop(0.38, linear ? '#267600ca' : '#05070b75')
-      edge.addColorStop(0.65, linear ? '#b07a00b0' : '#b4af9d24')
+      edge.addColorStop(0.38, linear ? '#37ad00ca' : '#05070b96')
+      edge.addColorStop(0.65, linear ? '#bfa500b0' : '#baa7912b')
       edge.addColorStop(1, '#00000000')
       c.beginPath()
       c.ellipse(0.5, 0, 0.5, 1, 0, 0, Math.PI * 2)
@@ -203,38 +267,128 @@ function pattern(c, color, number, linear, logo) {
       c.restore()
     }
   }
-  const data = c.getImageData(0, 0, 1024, 1024)
+  // Vented leather is recessed and dyed inside each perforation.
+  c.fillStyle = linear ? '#27bd00' : '#060606a6'
+  for (const [x, y, w, h] of [
+    [240, 140, 55, 105],
+    [728, 140, 55, 105],
+    [449, 258, 125, 29],
+    [18, 601, 207, 25],
+    [380, 730, 64, 62],
+    [586, 771, 40, 53],
+    [351, 472, 120, 47],
+    [556, 472, 120, 47],
+  ]) {
+    for (let j = 0; j < h; j += 7)
+      for (let k = 0; k < w; k += 7) c.fillRect(x + k + (j % 2) * 3, y + j, 3.3, 2.9)
+  }
+  const pixels = c.getImageData(0, 0, 1024, 1024)
+  const a = pixels.data
+  // Keep the grain in tangent space. Mips average the *slopes* of seams,
+  // instead of differencing two blurred heights at chase-camera distances.
+  const height = linear ? new Float32Array(1024 * 1024) : null
   for (let i = 0; i < 1024 * 1024; i++) {
     const x = i % 1024,
       y = i >> 10,
       j = i * 4
-    const hole = (x + ((y >> 2) & 1) * 2) % 5 === 0 && y % 4 === 0
     const grain = rng() - 0.5
-    const a = data.data
     if (linear) {
-      a[j] += grain * 38 - (hole ? 34 : 0)
-      a[j + 1] += grain * 20
+      const rough = a[j + 1]
+      const textile = rough > 216,
+        hard = rough < 150
+      const hole =
+        !textile &&
+        !hard &&
+        y > 65 &&
+        ((y < 395 && Math.abs(x - 512) > 142) || (y > 650 && y < 904)) &&
+        (x + ((y >> 3) & 1) * 4) % 8 < 2 &&
+        y % 8 < 2
+      const rib = textile ? ((x + y) % 5 < 2 ? 11 : -8) : hard ? ((x - y) & 4 ? 4 : -3) : 0
+      height[i] = (a[j] + rib + grain * 8 - (hole ? 52 : 0)) / 255
+      a[j + 2] = rough + grain * 15
     } else {
-      const value = 1 + grain * 0.29 - (hole ? 0.31 : 0)
-      for (let k = 0; k < 3; k++) a[j + k] = a[j + k] * value
+      const value = 1 + grain * 0.13
+      for (let k = 0; k < 3; k++) a[j + k] *= value
     }
   }
-  c.putImageData(data, 0, 0)
+  if (linear) {
+    for (let i = 0; i < height.length; i++) {
+      const dx = height[(i - 1) & 1048575] - height[(i + 1) & 1048575],
+        dy = height[(i + 1024) & 1048575] - height[(i - 1024) & 1048575]
+      const j = 4 * i
+      a[j] = 128 + dx * 155
+      a[j + 1] = 128 + dy * 155
+      a[j + 3] = 255
+    }
+  }
+  c.putImageData(pixels, 0, 0)
 }
 
-export function leathers(color, number) {
+export function leathers(color, number, hideNormal) {
   if (!surface) {
     surface = paint(1024, 1024, (c) => pattern(c, null, null, true))
     surface.colorSpace = T.NoColorSpace
   }
-  const material = new T.MeshStandardMaterial({
+  const water = { value: 0 }
+  const material = new T.MeshPhysicalMaterial({
+    name: 'racing-suit',
     vertexColors: true,
-    metalness: 0,
-    roughness: 1,
     roughnessMap: surface,
-    bumpMap: surface,
-    bumpScale: 0.0038,
+    normalMap: hideNormal,
+    roughness: 1,
+    metalness: 0,
+    sheen: 0.38,
+    sheenColor: 0xd9d1c0,
+    sheenRoughness: 0.83,
+    specularIntensity: 0.43,
   })
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.dampness = water
+    shader.fragmentShader =
+      'uniform float dampness;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `
+        vec3 panel=texture2D(roughnessMap,vRoughnessMapUv).rgb;
+        vec2 stitches=panel.rg*2.-1.;
+        float cloth=smoothstep(.79,.88,panel.b);
+        float cap=1.-smoothstep(.54,.65,panel.b);
+        float hide=1.-cloth-cap;
+        vec2 cut=vMapUv*vec2(2.3,1.72);
+        vec2 pores=texture2D(normalMap,cut).xy*2.-1.;
+        vec2 folds=texture2D(normalMap,cut*.19).xy*2.-1.;
+        float loft=clamp(.5+dot(folds,vec2(.79,1.2)),0.,1.);
+        float exposed=clamp(dampness*(.41+.73*loft),0.,1.);
+        float roughnessFactor=clamp(panel.b+.079*(loft-.5)-exposed*(.13+.07*cap),.39,.96);
+        diffuseColor.rgb*=mix(1.,.70,exposed)*(1.-.46*length(stitches))*(.87+.24*loft);
+        // Slight directional variation in the dye, most visible on team colours.
+        diffuseColor.rgb*=1.+clamp(pores.y*.47+folds.x*.3,-.25,.25)*hide;
+      `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+        vec2 slopes=stitches*(.87-.18*cap)+(pores*.73+folds*.54)*(.25+.65*hide);
+        normal=normalize(tbn*vec3(slopes,1.));
+      `,
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          `
+        #include <lights_physical_fragment>
+        material.specularColor*=.68+.55*cap+.34*exposed;
+        material.sheenColor*=mix(.071,.49,cloth)*(1.-.56*exposed);
+      `,
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `
+        iblIrradiance*=1.26;
+        #include <lights_fragment_end>
+      `,
+        )
+  }
   // The garage reuses the same bike across stages and even different races.
   let printed
   function setLogo(logo) {
@@ -243,5 +397,11 @@ export function leathers(color, number) {
     material.map = paint(1024, 1024, (c) => pattern(c, color, number, false, logo))
     printed = logo
   }
-  return { material, setLogo }
+  return {
+    material,
+    setLogo,
+    dampen(level) {
+      water.value = level
+    },
+  }
 }

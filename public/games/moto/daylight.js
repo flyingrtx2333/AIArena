@@ -134,22 +134,45 @@ const cascades = begin
   )
 
 const done = new WeakSet()
-function applyCascades(root, skyDrift) {
+function applyCascades(root, skyDrift, probe) {
   root.traverse(({ material: m }) => {
     if (!(m?.isMeshStandardMaterial || m?.isMeshLambertMaterial || m?.isMeshPhongMaterial) || done.has(m))
       return
     done.add(m)
+    const polished =
+      probe && (m.userData.bikeFinish || m.name === 'helmet-lacquer' || m.name === 'helmet-shield')
     const compile = m.onBeforeCompile
     const key = m.customProgramCacheKey()
     function inject(shader, renderer) {
       compile.call(this, shader, renderer)
+      if (polished) {
+        shader.uniforms.vergeCube = { value: probe.texture }
+        // Supply local radiance *before* the physical BRDF. The roughness,
+        // Fresnel and damaged clearcoat masks still control each layer.
+        shader.fragmentShader =
+          'uniform samplerCube vergeCube;\n' +
+          shader.fragmentShader.replace(
+            '#include <lights_fragment_end>',
+            `
+          vec3 reflected=(vec4(reflect(-geometryViewDir,geometryNormal),0.)*viewMatrix).xyz;
+          vec3 bank=textureLod(vergeCube,reflected,.42+4.6*material.roughness).rgb;
+          radiance=mix(radiance,bank, .84*(1.-smoothstep(.27,.75,material.roughness)));
+          #ifdef USE_CLEARCOAT
+            vec3 surfaceRay=(vec4(reflect(-geometryViewDir,geometryClearcoatNormal),0.)*viewMatrix).xyz;
+            vec3 coat=textureLod(vergeCube,surfaceRay,.31+4.1*material.clearcoatRoughness).rgb;
+            clearcoatRadiance=mix(clearcoatRadiance,coat,.84);
+          #endif
+          #include <lights_fragment_end>
+        `,
+          )
+      }
       shader.uniforms.skyDrift = skyDrift
       shader.fragmentShader =
         'uniform float skyDrift;\n' +
         shader.fragmentShader.replace('#include <lights_fragment_begin>', cascades)
     }
     m.onBeforeCompile = inject
-    m.customProgramCacheKey = () => key + '/cascades'
+    m.customProgramCacheKey = () => key + (polished ? '/cascades/local' : '/cascades')
   })
 }
 
@@ -233,7 +256,7 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
     set,
     move,
     atmosphere,
-    prepare: (root) => applyCascades(root, sky.material.uniforms.skyDrift),
+    prepare: (root, probe) => applyCascades(root, sky.material.uniforms.skyDrift, probe),
     sun: lamps.at(-1).light,
   }
 }
