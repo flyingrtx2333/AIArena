@@ -28,6 +28,7 @@ from games.starorbit.simulation.world import (
     pact,
     pair,
 )
+from games.starorbit.ai import directives
 from games.starorbit.ai.strategy import route
 
 WEAPONS = ("光束", "动能", "鱼雷")
@@ -36,6 +37,10 @@ REVIEW = 8
 
 
 def rows(text):
+    structured = directives.unpack(text)
+    if structured is not None:
+        yield from structured
+        return
     for raw in text.splitlines():
         if re.match(r"^[\s*#`【「]*(国策|国名|国号|救灾)", raw):
             raw = re.sub(r"[=＝/【】「」《》]", " ", raw)
@@ -88,6 +93,9 @@ def unique_name(c, name, used):
 
 def decision(text):
     """Require an explicit policy and research line. Ignore decorative field labels."""
+    structured = directives.unpack(text)
+    if structured is not None:
+        return structured[0][1:] if structured else None
     for parts in rows(text):
         if parts[0] == "国策":
             parts = [v.strip("【】「」[]") for v in parts[1:]]
@@ -190,6 +198,8 @@ def brief(s, c, reason):
     view = observe(s, c)
     civil = n["civil"]
     modern = s["ruleset"] >= 24
+    if s["ruleset"] >= 25:
+        return directives.brief(s, c, reason, view)
     fields = [
         f"【星海内阁】独立执政{c}{n.get('nick', '')}，{s['turn'] + 1}/120日·{reason}。"
         "统一或96日起六基础科技+连通银心及2晶脉守3日胜。到期比文明分，联邦均分同胜。",
@@ -301,6 +311,10 @@ def brief(s, c, reason):
 
 def _dispatch(s, c, values, peers):
     """Parse only a sovereign's own instructions, never somebody else's letter."""
+    if s["ruleset"] >= 25:
+        values, attached = directives.diplomacy(s, values, peers)
+        if attached is not None:
+            return values, attached
     if len(values) < 2:
         return None, ""
     op, d, *rest = values
@@ -323,11 +337,36 @@ def _send(s, c, d, body, events):
         return False
     name = s["nations"][d].get("nick") or d
     words = re.sub(r"老?(?:kimi|基米|奇米)", name, body, flags=re.I)
+    if s["ruleset"] >= 25:
+        # Replace stand-alone seat references without changing words or hidden names.
+        names = {
+            k: s["nations"][k].get("nick") or k for k in [c, *diplomatic_peers(s, c)]
+        }
+
+        def reference(m):
+            value = names.get(m[0], m[0])
+            return "" if words.startswith(value, m.end()) else value
+
+        words = re.sub(r"(?<![A-Za-z])[A-H](?![A-Za-z])", reference, words)
     return letter(s, c, "信 " + d + " " + words[:70], events)
 
 
 def repair_brief(prompt, feedback):
     """A format retry retains the same seat's actionable context without replaying the diary."""
+    if "\n只回JSON" in prompt:
+        short = [
+            line
+            for line in prompt.splitlines()
+            if not line.startswith(("星图", "国风", "复盘", "可造", "军备", "外交可选"))
+        ]
+        short[-1] = (
+            "【对局程序】"
+            + feedback
+            + '只回JSON {"策":"方针"}，方针限'
+            + "/".join(civilization.POLICIES)
+            + "。可附救、补、交。"
+        )
+        return "\n".join(short)
     ignored = ("国风", "已观测外舰配装", "立国使命", "人口", "旧疆", "已收复旧疆")
     lines = [
         line.split("。记忆 ", 1)[0]
@@ -353,6 +392,8 @@ def apply(s, c, text, cause, events):
     if not choice:
         raise ValueError(f"{c} 国策格式无效")
     policy, school, *args = choice
+    if school == "沿用":
+        school = a["school"]
     a.update(
         policy=policy,
         school=school,
@@ -421,9 +462,20 @@ def apply(s, c, text, cause, events):
             amount = int(values[0].removesuffix("合金"))
             if amount % 2 == 0:
                 galaxy_age.pledge(s, c, amount)
+        elif s["ruleset"] >= 25 and op in ("募捐", "补缴"):
+            if op == "募捐":
+                d = directives.country(s, values[0], peers)
+                if d and not a.get("solicit"):
+                    a["solicit"] = d
+            elif re.fullmatch(r"[0-9]{1,2}", values[0]):
+                galaxy_age.reserve(s, c, int(values[0]))
         elif modern and op == "外交":
             if not a["mandate"]:
                 a["mandate"], attached = _dispatch(s, c, values, peers)
+                if a["mandate"] and a["mandate"][0] == "信":
+                    if not sent:
+                        sent = _send(s, c, a["mandate"][1], attached, events)
+                    a["mandate"], attached = None, ""
         elif (
             op == "外交"
             and len(values) >= 2
@@ -434,8 +486,14 @@ def apply(s, c, text, cause, events):
                 a["mandate"] = values[:2]
             elif len(values) == 3 and values[2] in peers:
                 a["mandate"] = values
-        elif op == "信" and len(values) > 1 and values[0] in peers and not sent:
-            sent = _send(s, c, values[0], "".join(values[1:]), events)
+        elif op == "信" and len(values) > 1 and not sent:
+            dest = (
+                directives.country(s, values[0], peers)
+                if s["ruleset"] >= 25
+                else values[0]
+            )
+            if dest in peers:
+                sent = _send(s, c, dest, "".join(values[1:]), events)
     if attached and not sent:
         _send(s, c, a["mandate"][1], attached, events)
     a.setdefault("vision", a["goal"])
@@ -500,6 +558,16 @@ def execute(s, c, seq):
     n, day = s["nations"][c], s["turn"]
     a, e = n["agent"], n["economy"]
     ore, fuel, crystal = n["bank"]
+    if s["ruleset"] >= 25:
+        # Honor the next delivery before discretionary shipbuilding and espionage.
+        shipments = [deal["goods"] for deal in s.get("contracts", {}).values()]
+        reserved = Counter()
+        for goods in shipments + s["age"].get("ratified", []):
+            if c in goods:
+                reserved[goods[c][0]] += int(goods[c][1:])
+        ore -= reserved["矿"]
+        fuel -= reserved["能"]
+        crystal -= reserved["晶"]
     land = owned(s, c)
     target = choose_target(s, c)
     a["operation"] = target

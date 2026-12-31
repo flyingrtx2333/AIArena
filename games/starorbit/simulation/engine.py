@@ -435,6 +435,8 @@ def resolve(snapshot, orders, offers=None, messages=None):
         c: orders.get(c, [])[: order_limit(s, c)] for c in s["nations"] if active(s, c)
     }
     diplomacy(s, orders, offers or {})
+    if s.get("ruleset", 1) >= 25 and "age" in s:
+        galaxy_age.ratify(s)
     moving = {}
     for c, seq in orders.items():
         for line in seq:
@@ -479,6 +481,8 @@ def resolve(snapshot, orders, offers=None, messages=None):
         campaign.events(s)
     if frontier.commerce(s):
         frontier.deliveries(s,campaign.record_exchange)
+        if s.get("ruleset", 1) >= 25 and "age" in s:
+            galaxy_age.performance(s)
     observe(s)
     finish(s)
     if s.get("ruleset", 1) >= 18 and not s["result"]:

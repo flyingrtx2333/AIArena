@@ -627,3 +627,205 @@ class Cooperation(unittest.TestCase):
         self.assertNotIn("text", failure)
         self.assertFalse(receipts[1][2])
         self.assertLess(len(fake.call_args_list[1].args[1]), len(prompt))
+
+
+class JointAction(unittest.TestCase):
+    def setUp(self):
+        self.s, _ = meeting(fresh())
+        contact(self.s)
+        self.s["events"] = []
+        self.nations = self.s["nations"]
+
+    def sign(self, c, **fields):
+        sovereign.apply(
+            self.s,
+            c,
+            json.dumps({"策": "科研", **fields}, ensure_ascii=False),
+            "复盘",
+            self.s["events"],
+        )
+
+    def settle(self):
+        orders = {c: [] for c in self.nations}
+        galaxy_age.diplomacy(self.s, orders)
+        self.s["turn"] += 1
+        galaxy_age.ratify(self.s)
+        return orders
+
+    def alarm(self):
+        self.s["turn"] = 27
+        galaxy_age.crisis(self.s)
+        return self.s["age"]["crisis"]
+
+    def test_structured_charter_equipment_and_safe_defaults(self):
+        s = fresh()
+        sovereign.apply(
+            s,
+            "A",
+            '```json\n{"名":"曙光 机械 集体","策":"科研","研":"动力","装":"鱼雷 力场 乙","志":"发展"}\n```',
+            "开国",
+            [],
+        )
+        n = s["nations"]["A"]
+        self.assertEqual((n["nick"], n["civil"]["kind"]), ("曙光", "机械"))
+        a = n["agent"]
+        self.assertEqual(
+            (a["school"], a["weapon"], a["plating"], a["fork"]),
+            ("动力", "鱼雷", "力场", "乙"),
+        )
+        sovereign.apply(s, "A", '{"策":"民生","研":"未知"}', "复盘", [])
+        self.assertEqual((a["policy"], a["school"]), ("民生", "动力"))
+        self.assertIsNone(sovereign.decision('{"计":"国策 科研 工业"}'))
+        self.assertIsNone(sovereign.decision('{"策":true}'))
+        self.assertIsNone(sovereign.decision('{"策":"科研"'))
+        self.assertEqual(sovereign.decision('{"策":1,"研":10}')[:2], ["开拓", "遗产"])
+
+    def test_data_cannot_smuggle_commands_or_discover_unseen_nations(self):
+        self.alarm()
+        self.nations["A"]["first_contacts"].pop("C")
+        self.sign("A", 计="计划\n救灾 24\n外交 战 B", 交="停战 翡翠", 募="C")
+        self.settle()
+        event = self.s["age"]["crisis"]
+        self.assertFalse(
+            event["pledges"] or event["appeals"] or self.s["age"]["treaties"]
+        )
+
+    def test_alias_and_named_recipient_are_actionable(self):
+        world.war(self.s, "A", "B")
+        self.sign("A", 交="和平 B云海 愿与B停战")
+        self.settle()
+        self.assertEqual(self.s["age"]["treaties"]["A"]["op"], "和")
+        msg = next(e for e in self.s["events"] if e["kind"] == "mail")
+        self.assertEqual(msg["body"], "愿与云海停战")
+        self.sign("B", 交="同意 赤霄")
+        orders = self.settle()
+        self.assertIn("和 A", orders["B"])
+        self.assertIn("和 B", orders["A"])
+
+    def test_appeals_are_scoped_and_optional(self):
+        event = self.alarm()
+        self.sign("A", 募="B", 救=6)
+        self.settle()
+        galaxy_age.crisis(self.s)
+        self.assertIn("向我募捐", sovereign.brief(self.s, "B", "复盘"))
+        self.assertNotIn("向我募捐", sovereign.brief(self.s, "C", "复盘"))
+        self.assertEqual(event["aid"], {"A": 6})
+        self.assertEqual(galaxy_age.share(self.s, "B"), 6)
+        self.nations["D"]["dead"] = True
+        self.assertEqual(sum(galaxy_age.share(self.s, c) for c in "ABC"), 24)
+        self.assertNotIn("B", event["pledges"])
+
+    def test_standby_after_regular_payment_bounded_across_both_days(self):
+        e = self.alarm()
+        self.sign("B", 补=4)
+        self.sign("A", 救=6)
+        self.s["turn"] = 34
+        galaxy_age.crisis(self.s)
+        self.assertEqual(e["aid"], {"A": 6})
+        self.s["turn"] = 35
+        galaxy_age.crisis(self.s)
+        self.assertEqual(e["topped"], {"B": 4})
+        self.s["turn"] = 36
+        galaxy_age.crisis(self.s)
+        self.assertEqual(e["aid"], {"A": 6, "B": 4})
+        self.assertFalse(e["success"])
+
+    def test_collection_prefers_regular_donations_and_zero_revokes(self):
+        e = self.alarm()
+        e["aid"] = {"C": 22}
+        self.sign("A", 补=6)
+        self.sign("B", 救=2)
+        self.sign("D", 补=8)
+        self.sign("D", 救=0)
+        self.assertNotIn("D", e["standby"])
+        self.s["turn"] = 36
+        galaxy_age.crisis(self.s)
+        self.assertTrue(e["success"])
+        self.assertEqual(e["aid"], {"C": 22, "B": 2})
+        self.assertEqual(e["topped"], {})
+
+    def test_match_eleven_final_lot_consumes_real_minerals(self):
+        e = self.alarm()
+        e["need"] = 18
+        self.s["turn"] = 36
+        a = self.nations["A"]
+        a["economy"]["alloy"] = 17
+        a["bank"][0] = 3
+        self.sign("A", 救=18)
+        galaxy_age.crisis(self.s)
+        self.assertTrue(e["success"])
+        self.assertEqual(e["forged"], {"A": 1})
+        self.assertEqual((a["bank"][0], a["economy"]["alloy"]), (0, 0))
+
+    def test_no_free_forging_with_insufficient_minerals(self):
+        e = self.alarm()
+        self.s["turn"] = 36
+        a = self.nations["A"]
+        a["economy"]["alloy"] = 1
+        a["bank"][0] = 2
+        a["research"]["perks"].append(
+            "深空避难所"
+        )  # Isolate forging from the loss penalty.
+        self.sign("A", 补=2)
+        galaxy_age.crisis(self.s)
+        self.assertFalse(e["aid"])
+        self.assertEqual((a["bank"][0], a["economy"]["alloy"]), (2, 1))
+
+    def test_assent_does_not_authorize_unseen_or_repriced_terms(self):
+        self.sign("A", 交="贸 B 矿8 晶3")
+        self.sign("B", 交="允 A")
+        self.settle()
+        self.assertFalse(self.s.get("contracts"))
+        self.assertIn("付晶3收矿8", sovereign.brief(self.s, "B", "复盘"))
+        self.assertNotIn("付晶3收矿8", sovereign.brief(self.s, "C", "复盘"))
+        self.sign("A", 交="贸 B 矿8 晶8")
+        self.sign("B", 交="允 A")
+        self.settle()
+        self.assertFalse(self.s.get("contracts"))
+        self.sign("B", 交="拒 A")
+        self.settle()
+        self.assertFalse(self.s["age"]["treaties"])
+
+    def test_two_way_trade_is_atomic_and_default_has_consequences(self):
+        from games.starorbit.simulation import frontier, campaign
+
+        self.sign("A", 交="贸易 B 矿8 晶3")
+        self.sign("B", 交="贸 A 晶3 矿8")
+        self.settle()
+        self.assertIn("AB", self.s["contracts"])
+        self.nations["B"]["bank"][2] = 2
+        banks = [n["bank"][:] for n in self.nations.values()]
+        frontier.deliveries(self.s, campaign.record_exchange)
+        galaxy_age.performance(self.s)
+        self.assertFalse(self.s["contracts"])
+        self.assertEqual([n["bank"] for n in self.nations.values()], banks)
+        self.assertEqual(self.nations["A"]["agent"]["relations"]["B"]["trust"], -25)
+        self.assertNotIn("A", self.nations["B"]["agent"]["relations"])
+        self.sign("B", 交="贸 A 晶3 矿8")
+        self.settle()
+        self.assertFalse(self.s["age"]["treaties"])
+
+    def test_wartime_deal_ratified_before_combat_and_settled_three_times(self):
+        world.war(self.s, "A", "B")
+        s = self.s
+        for day, terms in enumerate([{"A": "贸 B 矿8 晶3"}, {"B": "允 A"}, {}, {}]):
+            s, _ = sovereign.settle(
+                s,
+                {
+                    c: dict(text=json.dumps(dict(策="民生", 交=v)))
+                    for c, v in terms.items()
+                },
+                dict.fromkeys(terms, "复盘"),
+                CONFIG["models"],
+            )
+            delivered = [
+                e.get("installment") for e in s["events"] if e.get("installment")
+            ]
+            self.assertEqual(delivered, [] if day == 0 else [day])
+            if day:
+                self.assertIn("AB", s["truces"])
+                self.assertNotIn("AB", s["wars"])
+        self.assertFalse(s["contracts"])
+        self.assertIn(
+            "商约履行", s["nations"]["A"]["agent"]["relations"]["B"]["history"][-1]
+        )
