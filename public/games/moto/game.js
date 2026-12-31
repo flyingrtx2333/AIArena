@@ -256,6 +256,9 @@ async function start() {
   })
   // Keep an unfinished championship on its own desk, out of the sprint viewer.
   const current = status.matches.find((m) => m.id === status.id)
+  if (!pinned && current?.result && !current.config.traffic) {
+    pinned = status.matches.find((m) => m.config.demo)?.id
+  }
   if (!pinned && current?.config.max_turns > 1) {
     pinned = status.matches.find((m) => m.config.max_turns === 1 && m.latest)?.id
     if (!pinned) return location.replace('?cup=' + status.id)

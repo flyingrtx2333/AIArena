@@ -19,7 +19,7 @@ def course(seed, stage):
     rng = random.Random(seed * 101 + stage)
     kind = (stage - 1) % len(LENGTHS)
     length = LENGTHS[kind]
-    bends, barriers = [], []
+    bends = []
     start, sign = 75, rng.choice([-1, 1])
     while start < length - 220:
         span = rng.randrange(125, 192)
@@ -29,9 +29,16 @@ def course(seed, stage):
         bends.append(dict(start=start, end=start + span, angle=angle, safe=safe))
         start += span + rng.randrange(45, 145 - 20 * kind)
         sign = -sign
-    for s in range(235, length - 100, 210 - 20 * kind):
-        barriers.append(dict(s=s + rng.randrange(45), x=rng.choice([-4, -2, 0, 2, 4])))
-    return dict(kind=kind, length=length, bends=bends, barriers=barriers, sun=rng.randrange(10000))
+    # Store the centre at t=0 and signed velocity. Each lane has one cruising
+    # speed so cars never pass through each other, even in a 75-second replay.
+    traffic = []
+    s = rng.randrange(96, 126)
+    while s < length + 26 * TIMEOUT + 320:
+        inner = rng.random() < .39
+        traffic.append(dict(s=s, x=-1.64 if inner else -4.84, v=-26 if inner else -20,
+                            model=rng.randrange(3), paint=rng.randrange(8)))
+        s += rng.randrange(99, 216)
+    return dict(kind=kind, length=length, bends=bends, traffic=traffic, sun=rng.randrange(10000))
 
 
 def initial(seed, seats, stages):
@@ -67,14 +74,18 @@ class Bike:
 
 
 def grid(seats, stage):
-    spacing = min(1.84, 11 / (len(seats) - 1))
     # Rotate the lanes, then mirror the second trip through the stages.
     order = list(seats)
     shift = (stage - 1) % len(order)
     order = order[shift:] + order[:shift]
     if stage > 3:
         order.reverse()
-    return {k: Bike(k, spacing * (order.index(k) - (len(order) - 1) / 2)) for k in seats}
+    grid = {}
+    for k in seats:
+        row, col = divmod(order.index(k), 4)
+        width = min(4, len(seats) - 4 * row)
+        grid[k] = Bike(k, 3.2 + 1.58 * (col - (width - 1) / 2), s=-4.5 * row)
+    return grid
 
 
 def pack(bikes):
@@ -83,10 +94,15 @@ def pack(bikes):
 
 def observation(track, stage, tick, views, seat):
     me = views[seat]
+    traffic = []
+    for car in track.get("traffic", ()):
+        s = car["s"] + tick * DT * car["v"]
+        if me["s"] <= s <= me["s"] + 320:
+            traffic.append(dict(s=round(s, 3), x=car["x"], v=car["v"]))
     return dict(me=me, others=[v for k, v in views.items() if k != seat], stage=stage,
                 t=round(tick * DT, 1), length=track["length"],
                 bends=[p for p in track["bends"] if me["s"] <= p["end"] and p["start"] <= me["s"] + 320],
-                barriers=[p for p in track["barriers"] if me["s"] <= p["s"] <= me["s"] + 220])
+                traffic=sorted(traffic, key=lambda car: car["s"]), barriers=[])  # older scripts read barriers
 
 
 def clamp(value, low, high):
@@ -123,7 +139,7 @@ def advance(track, tick, riders, actions, events):
             b.flags |= BOOST
 
     for k, b in riders.items():
-        old = b.s
+        old, old_x = b.s, b.x
         if b.fall:
             b.fall -= 1
             if not b.fall:
@@ -173,12 +189,27 @@ def advance(track, tick, riders, actions, events):
             event("rail", k)
         b.v = max(10, b.v)
         b.s += b.v * DT * (1 + .009 * inside)
-        for p in track["barriers"]:
-            if old < p["s"] <= b.s and abs(p["x"] - b.x) <= 1.15:
-                b.flags |= HIT
-                b.hp -= 36
-                b.v = max(10, b.v * .63)
-                event("barrier", k)
+        # The two vehicles may close by 20 m in one tick. Intersect the
+        # moving front bumper once, interpolating the rider's lane at contact.
+        for car in track.get("traffic", ()):
+            gap = car["s"] + tick * DT * car["v"] - old - 3.15
+            closing = b.s - old - DT * car["v"]
+            if not 0 < gap <= closing:
+                continue
+            u = gap / closing
+            x = old_x + (b.x - old_x) * u
+            contact = old + (b.s - old) * u
+            if abs(x - car["x"]) > 1.31 or contact > track["length"]:
+                continue
+            side = 1 if x >= car["x"] else -1
+            b.flags |= HIT
+            b.hp -= 48
+            b.v = max(10, b.v * .46)
+            b.s = contact + b.v * DT * (1 - u)
+            b.x = clamp(car["x"] + side * 1.54, -6, 6)
+            event("traffic", k, contact=round((tick + u) * DT, 4),
+                  s=round(contact, 3), x=round(x, 3), side=side)
+            break
         if b.hp <= 0:
             b.hp, b.fall = 0, 8
             b.flags |= FALL

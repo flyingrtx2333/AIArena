@@ -74,7 +74,25 @@ function wearMask(seed) {
       c.quadraticCurveTo(x, y + run * 0.5, x + drift, y + run)
       c.stroke()
     }
-    for (let j = 0; j < 9; j++) {
+    // Irregular bitumen joins at the edges of individual paving passes.
+    for (const center of [-6.21, -3.15, 0.0, 3.15, 6.21]) {
+      c.lineCap = 'round'
+      let x = center
+      for (let j = 0; j < 180; j++) {
+        const y = (length * j) / 180
+        const next = center + 0.78 * (x - center) + (rand() - 0.5) * 0.049
+        if (rand() > 0.09) {
+          c.strokeStyle = rand() < 0.2 ? '#002f00' : '#004700'
+          c.lineWidth = 0.012 + rand() * 0.035
+          c.beginPath()
+          c.moveTo(x, y)
+          c.lineTo(next, y + 0.3)
+          c.stroke()
+        }
+        x = next
+      }
+    }
+    for (let j = 0; j < 20; j++) {
       const x = rand() * 14 - 7,
         y = rand() * 39 + 5
       let r = 0
@@ -85,7 +103,7 @@ function wearMask(seed) {
         if (j % 3) c.lineTo(x + r, y + i * 0.17)
         else c.lineTo(x - i * 0.19, y + r)
       }
-      c.lineWidth = 0.025 + rand() * 0.035
+      c.lineWidth = 0.015 + rand() * 0.03
       c.strokeStyle = '#008900'
       c.stroke()
     }
@@ -122,49 +140,35 @@ function pavement(seed, map, normalMap) {
         vec3 grit = texture2D(map,vNormalMapUv).rgb;
         float grain = dot(grit,vec3(1.7));
         float cloud = texture2D(map,vNormalMapUv*.243+0.71).g;
-        float rubber = marks.g;
+        float mottle = texture2D(map,vNormalMapUv*vec2(.47,.049)+.29).r;
+        float fleck = texture2D(map,vNormalMapUv*2.73).g;
+        float rubber = marks.g*(.76+1.34*mottle);
         float dust = clamp(marks.b*(.22+cloud*4.),0.,1.);
-        float stripe = marks.r*smoothstep(.24,.78,grain);
+        float stripe = marks.r*smoothstep(.29,.88,grain)*(.78+.22*smoothstep(.12,.24,fleck));
         vec3 pigment = abs(vMapUv.x-.5)<.035 ? vec3(.79,.38,.023) : vec3(.71,.7,.61);
-        vec3 tar = grit * vec3(.275,.303,.351) * (.5+cloud*2.45);
+        vec3 tar = grit * vec3(.30,.31,.326) * (.30+cloud*2.29+fleck*.63+mottle*.89);
         tar = mix(tar,pigment*(.76+grain*.21),stripe);
-        tar *= 1.-.78*rubber;
+        tar *= 1.-.72*min(1.,rubber);
         diffuseColor.rgb = mix(tar,grit*vec3(1.1,.69,.315),dust);
       `,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `
-        float roughnessFactor=clamp(.73+.21*(grain-1.)-.52*rubber-.16*stripe+.26*dust,.36,.95);
+        float roughnessFactor=clamp(.78+.20*(grain-1.)-.44*rubber-.12*stripe+.21*dust,.44,.95);
       `,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `
         vec3 aggregate = texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        aggregate.xy *= 1.12-.35*stripe-.19*rubber;
+        aggregate.xy += .26*(texture2D(normalMap,vNormalMapUv*2.73).xy*2.-1.);
+        aggregate.xy *= 1.28-.35*stripe-.19*rubber;
         normal = normalize(tbn*aggregate);
       `,
         )
   }
   return mat
-}
-
-function shoulder() {
-  const rand = seeded(428)
-  const map = paint(64, 1024, (c, w, h) => {
-    for (let j = 0; j < 4; j++) {
-      c.fillStyle = j % 2 ? '#ab301e' : '#d9d2bf'
-      c.fillRect(0, j * 256, w, 256)
-    }
-    c.fillStyle = '#413b32'
-    for (let j = 0; j < 4; j++) c.fillRect(0, j * 256, w, 2)
-    for (let i = 0; i < 2400; i++) {
-      c.fillStyle = i % 3 ? '#574f4744' : '#e1d1aa55'
-      c.fillRect(rand() * w, rand() * h, rand() * 3, rand() ** 3 * 10)
-    }
-  })
-  return new T.MeshStandardMaterial({ map, roughness: 0.84 })
 }
 
 export function layRoad(group, path, end, track, strip, albedo, normals) {
@@ -180,16 +184,14 @@ export function layRoad(group, path, end, track, strip, albedo, normals) {
     pavement(track.sun, albedo, normals),
     length,
   )
-  const kerb = shoulder()
-  for (const side of [-1, 1]) {
-    const profile = [
-      [6.66, 0.004],
-      [6.76, 0.053],
-      [7, 0.056],
-      [7.07, 0.027],
-      [7.1, -0.116],
-    ].map(([x, y]) => [side * x, y])
-    if (side < 0) profile.reverse()
-    strip(group, path, -80, end, profile, kerb, 8)
+  const margin = new T.MeshStandardMaterial({ map: albedo, color: '#8f8072', roughness: 0.97 })
+  for (const d of [-1, 1]) {
+    const edge = [
+      [6.98, 0.003],
+      [7.13, -0.036],
+      [7.38, -0.093],
+    ].map(([x, y]) => [d * x, y])
+    if (d < 0) edge.reverse()
+    strip(group, path, -80, end, edge, margin, 2)
   }
 }

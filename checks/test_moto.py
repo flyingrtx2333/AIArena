@@ -45,24 +45,60 @@ class Race(unittest.TestCase):
                 self.assertFalse(bikes["B"].flags & engine.BOOST)
                 self.assertEqual(bikes["A"].cooldown, 5)
 
-    def test_barrier_crossing_slipstream_and_fall_recovery(self):
-        track = dict(bends=[], barriers=[dict(s=4, x=1)], length=300)
-        a, b = engine.Bike("A", 1, hp=12), engine.Bike("B", 1, s=10)
-        actions = dict.fromkeys("AB", dict(GO, x=1))
+    def test_oncoming_car_crossing_slipstream_and_fall_recovery(self):
+        track = dict(bends=[], traffic=[dict(s=11, x=-1.64, v=-26)], length=300)
+        a, b = engine.Bike("A", -1.64, hp=12), engine.Bike("B", -1.64, s=10)
+        actions = dict.fromkeys("AB", dict(GO, x=-1.64))
         events = []
         engine.advance(track, 0, {"A": a, "B": b}, actions, events)
         self.assertTrue(a.flags & engine.DRAFT)
         self.assertEqual((a.hp, b.hp, a.fall), (0, 100, 8))
-        self.assertEqual([e["kind"] for e in events], ["barrier", "fall"])
+        self.assertEqual([e["kind"] for e in events], ["traffic", "fall"])
+        self.assertTrue(0 < events[0]["contact"] < engine.DT)
         for i in range(1, 9):
             engine.advance(track, i, {"A": a}, {}, events)
         self.assertEqual((a.hp, a.fall), (100, 0))
+
+    def test_high_speed_contact_uses_lane_at_crossing_including_finish_approach(self):
+        for distance, hit in [(7, True), (22, False)]:
+            bike = engine.Bike("A", -1, s=90, v=78)
+            car = dict(s=bike.s + distance, x=-1.64, v=-26)
+            track = dict(length=108, bends=[], traffic=[car])
+            view = engine.observation(track, 1, 0, {"A": bike.view()}, "A")
+            self.assertEqual(view["traffic"], [car])
+            events = []
+            engine.advance(track, 0, {"A": bike}, {"A": dict(GO, x=1)}, events)
+            self.assertEqual(bike.hp, 52 if hit else 100)
+            self.assertEqual(bool(events), hit)
+            if hit:
+                crash, = events
+                self.assertAlmostEqual(car["s"] + car["v"] * crash["contact"] - crash["s"], 3.15, places=2)
+                self.assertGreater(bike.s, crash["s"])
+                self.assertEqual(crash["side"], 1)
+
+    def test_traffic_is_replayable_and_limited_to_the_left_lanes(self):
+        road = engine.course(6314, 1)
+        self.assertEqual(road, engine.course(6314, 1))
+        self.assertNotIn("barriers", road)
+        self.assertTrue(all(c["x"] < 0 and c["v"] < 0 for c in road["traffic"]))
+        bikes = engine.grid("ABCDEFGH", 1)
+        self.assertTrue(all(0 < b.x < 6 for b in bikes.values()))
+        views = {k: b.view() for k, b in bikes.items()}
+        car = road["traffic"][0]
+        for tick in (0, 1, 5):
+            obs = engine.observation(road, 1, tick, views, "A")
+            self.assertEqual(obs["traffic"][0]["s"], car["s"] + tick * engine.DT * car["v"])
+            self.assertTrue(all(0 <= p["s"] <= 320 for p in obs["traffic"]))
+        events = []
+        for tick in range(24):
+            engine.advance(road, tick, {"A": bikes["A"]}, {"A": dict(GO, x=2)}, events)
+        self.assertFalse(any(e["kind"] == "traffic" for e in events))
 
     def test_ties_and_timeout(self):
         state = engine.initial(33, list("AB"), 1)
         flat = dict(bends=[], barriers=[], length=100)
         with patch.object(engine, "course", return_value=flat):
-            finish, _ = engine.run(state, lambda *_: GO)
+            finish, _ = engine.run(state, lambda k, g: dict(GO, x=g["me"]["x"]))
             self.assertEqual(finish["result"], "并列")
             self.assertEqual([r["points"] for r in finish["scores"][0]], [25, 25])
             flat["length"] = 1300
@@ -105,10 +141,10 @@ class Race(unittest.TestCase):
         views = {k: b.view() for k, b in bikes.items()}
         obs = engine.observation(track, 2, 1, views, "G")
         self.assertEqual(len(obs["others"]), 7)
-        self.assertEqual(set(obs), {"me", "others", "bends", "barriers", "stage", "t", "length"})
+        self.assertEqual(set(obs), {"me", "others", "bends", "barriers", "traffic", "stage", "t", "length"})
         self.assertNotIn("kick", str(obs))
         self.assertTrue(all(b["start"] <= 320 for b in obs["bends"]))
-        self.assertTrue(all(b["s"] <= 220 for b in obs["barriers"]))
+        self.assertEqual(obs["barriers"], [])
         self.assertNotEqual(engine.course(9271, 2), track)
         self.assertEqual(engine.course(9271, 1), track)
 
@@ -141,6 +177,24 @@ class Tournament(unittest.TestCase):
                     return
             time.sleep(.02)
         self.fail("tournament did not settle")
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_only_builtin_replay_is_refreshed_for_oncoming_traffic(self):
+        with closing(MotoManager(self.path)) as m:
+            mid = m.create(901, m.default_models())
+            with m.db:
+                m.db.execute("UPDATE matches SET config=json_remove(config,'$.traffic')")
+                m.db.execute("UPDATE frames SET state=json_remove(state,'$.course.traffic')")
+            original = m.frame(mid, 0)
+        m = self.manager()
+        self.assertEqual(m.active_id(), mid)
+        self.assertEqual(m.frame(mid, 0), original)
+        self.assertNotIn("traffic", m.match_info(mid)["config"])
+        self.assertTrue(m.match_info(1)["config"]["traffic"])
+        start = m.frame(1, 0)["state"]["course"]
+        self.assertTrue(start["traffic"])
+        self.assertEqual(start, m.frame(1, 1)["state"]["course"])
+        self.wire.assert_not_called()
 
     def test_demo_excluded_and_invalid_setup_rejected(self):
         m = self.manager()

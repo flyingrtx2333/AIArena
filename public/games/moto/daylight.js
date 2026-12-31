@@ -2,9 +2,9 @@ import * as T from '/three.module.min.js'
 
 // Direction, sunlight, radiance, sky fill, canyon bounce, haze and sky white balance.
 const stages = [
-  [[0.52, 0.39, -0.85], 0xffdeb0, 6.3, 0xc4dcff, 0xe2a079, 0xe4d8ce, 0xfff5ec],
-  [[0.86, 1.14, 0.46], 0xfff5e4, 4.35, 0xc5dfff, 0xe4b38c, 0xdbe5f4, 0xf1faff],
-  [[-0.74, 0.27, -0.67], 0xffae66, 6.9, 0xcaceff, 0xf39875, 0xf8c2a0, 0xffcca7],
+  [[0.42, 0.287, -0.9], 0xffd7a5, 7.7, 0xadcfff, 0xd9916a, 0xefdbcb, 0xfff6f0],
+  [[0.86, 1.14, 0.46], 0xfff5e4, 5.35, 0xc5dfff, 0xe4b38c, 0xdbe5f4, 0xf1faff],
+  [[-0.74, 0.27, -0.67], 0xffae66, 7.6, 0xcaceff, 0xf39875, 0xf8c2a0, 0xffcca7],
 ]
 
 function backdrop(texture, sun) {
@@ -39,18 +39,22 @@ function backdrop(texture, sun) {
           c=mix(vec3(.37,.215,.122),c,smoothstep(.0,.115,h));
           // Aerial perspective at the far ridges and a cooler zenith.
           float horizon=1.-smoothstep(.245,.48,h);
-          c=mix(c*tint,vec3(.46,.56,.66)*tint,.58*horizon);
+          c=pow(max(c,vec3(.001)),vec3(1.18))*vec3(.84,1.,1.12);
+          c=mix(c*tint,vec3(.48,.59,.71)*tint,.48*horizon);
           c=mix(c,vec3(.062,.203,.435),smoothstep(.86,1.1,h));
           float a=length(dir-sunDir);
           float air=exp(-3.3*a);
-          c+=warmth*(air*.58+.035/(a*a+.065));
+          c+=warmth*(air*.33+.021/(a*a+.036));
           float disc=1.-smoothstep(.007,.0095,a);
-          c+=warmth*(exp(-a*31.)*3.6+disc*26.);
+          c+=warmth*(exp(-a*36.)*5.6+disc*33.);
           if(probe){
             // Reflect the darker road under the bike, with a band of sandstone
             // around its perimeter. Keep the disc out of the diffuse convolution.
-            vec3 ground=mix(vec3(.035,.033,.031),vec3(.25,.132,.073),smoothstep(-.36,-.085,dir.y));
-            c=mix(ground,min(c,vec3(3.)),smoothstep(-.065,.08,dir.y));
+            float ridge=.07+.09*sin(11.*dir.x+2.*dir.z)+.062*sin(31.*dir.z-5.*dir.x);
+            float lit=smoothstep(-.9,.6,dot(dir.xz,-sunDir.xz));
+            vec3 ground=mix(vec3(.045,.042,.041),vec3(.37,.17,.082)*(.16+lit),smoothstep(-.42,-.08,dir.y));
+            c=mix(ground,c,smoothstep(ridge-.01,ridge+.01,dir.y));
+            c=mix(ground,min(c,vec3(5.2)),smoothstep(-.065,.08,dir.y));
           }
           gl_FragColor=vec4(c,1.);
           #include <colorspace_fragment>
@@ -108,7 +112,7 @@ const cascades = begin
       vec3 L=(vec4(directionalLight.direction,0.)*viewMatrix).xyz;
       vec2 p=wp.xz-L.xz*(wp.y/L.y);
       float cloud=sin(p.x*.036+p.y*.022)+.56*cos(p.y*.075-p.x*.034)+.23*sin(dot(p,vec2(.11,.097)));
-      directionalLight.color *= 1.-.63*smoothstep(.65,1.41,cloud);
+      directionalLight.color *= 1.-.60*smoothstep(.78,1.57,cloud);
       #if NUM_DIR_LIGHT_SHADOWS == 2
         directionalLight.color *= (UNROLLED_LOOP_INDEX == 0) ? (1.-edge) : edge;
       #endif
@@ -137,11 +141,11 @@ function applyCascades(root) {
 export function daylight(scene, renderer, plate, lightweight, hdr) {
   const direction = new T.Vector3()
   const sky = backdrop(plate, direction)
-  const bounce = new T.HemisphereLight(0xffffff, 0xffffff, hdr ? 0.59 : 1.24)
+  const bounce = new T.HemisphereLight(0xffffff, 0xffffff, hdr ? 0.61 : 1.28)
   scene.add(sky, bounce)
   const environment = hdr ? reflections(renderer, sky) : () => null
-  scene.environmentIntensity = 0.72
-  scene.fog = new T.FogExp2(0xffe2c3, 0.0039)
+  scene.environmentIntensity = 0.79
+  scene.fog = new T.FogExp2(0xffe2c3, 0.00335)
   const right = new T.Vector3(),
     up = new T.Vector3()
   const lamps = (lightweight ? [38] : [14, 104]).map((radius, i) => {
@@ -178,7 +182,7 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
     bounce.groundColor.set(earth)
     sky.material.uniforms.tint.value.set(skyTint)
     sky.material.uniforms.warmth.value.set(tint)
-    scene.fog.color.set(haze).multiplyScalar(0.68)
+    scene.fog.color.set(haze).multiplyScalar(0.7)
     scene.environment = environment(kind)
   }
   function move(eye, anchor) {
@@ -193,5 +197,5 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
       light.position.copy(p).addScaledVector(direction, radius + 75)
     }
   }
-  return { direction, set, move, prepare: applyCascades }
+  return { direction, set, move, prepare: applyCascades, sun: lamps.at(-1).light }
 }
