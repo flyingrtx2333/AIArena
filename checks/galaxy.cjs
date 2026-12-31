@@ -371,3 +371,115 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await b.close()
   }
 })
+
+const soundRoot = path.resolve(__dirname, '../public/games/starorbit')
+const moduleText = fs.readFileSync(path.join(soundRoot, 'soundtrack.js')).toString('base64')
+const music = import('data:text/javascript;base64,' + moduleText)
+
+test('public signals, diplomatic tags and finales have a single defined priority', async () => {
+  const {snapshot} = await music
+  const pact = relation => ({kind:'pact', relation})
+  const battle = {kind:'battle'}
+  assert.deepEqual(snapshot(null, []), {theme:'atlas', cue:undefined})
+  assert.deepEqual(snapshot(null, [battle,pact('毁约')]), {theme:'eclipse',cue:'betrayal'})
+  assert.deepEqual(snapshot(null, [pact('结盟')]), {theme:'council',cue:'alliance'})
+  assert.deepEqual(snapshot(null, [{kind:'politics',tag:'plot_invite'}]), {theme:'council',cue:'secret'})
+  assert.deepEqual(snapshot(null, [{kind:'mail'},battle]), {theme:'armada',cue:'battle'})
+  assert.deepEqual(snapshot(null, [], true), {theme:'eclipse',cue:undefined})
+  assert.deepEqual(snapshot(null, [{kind:'crisis'}],false,true), {theme:'atlas',cue:'relief'})
+  assert.deepEqual(snapshot({winners:''}, [battle]), {theme:'coda',cue:'draw'})
+  assert.deepEqual(snapshot({winners:'AC'}, [battle]), {theme:'coda',cue:'victory'})
+})
+
+test('salvos prioritise heavy weapons and coalesce shield hits with losses', async () => {
+  const {salvo} = await music
+  const tracks = [{id:1, weapon:'焚天光矛'}, {id:2, plating:'力场',death:5}, {id:3, weapon:'鱼雷'}]
+  const ticks = salvo({tracks, shots:[[1,3,1,2,8],[1,3,3,2,2],[3,5,3,2,5],[4,6,1,2,0]]})
+  assert.equal(ticks.get(1).launch.kind,'lance')
+  assert.equal(ticks.get(3).launch.kind,'torpedo')
+  assert.equal(ticks.get(3).impact.kind,'shield')
+  assert.equal(ticks.get(5).impact.kind,'death')
+  assert.equal(ticks.has(6),false)
+})
+
+test('Chrome decodes the score, honours user choices and keeps silent during seeks', async () => {
+  const b = await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']})
+  try {
+    const page = await b.newPage({viewport:{width:360,height:700}})
+    page.setDefaultTimeout(6500)
+    const errors = [], loads = []
+    page.on('pageerror', e => errors.push(e.message))
+    const origin = 'https://arena.test/games/starorbit/'
+    const html = fs.readFileSync(path.join(soundRoot,'index.html'),'utf8')
+    const panel = html.match(/<div id="sound-panel"[\s\S]*?<\/div>/)[0]
+    await page.route('**/*', route => {
+      const url = route.request().url()
+      if (!url.startsWith(origin)) return route.abort()
+      const file = url.slice(origin.length)
+      if (!file) return route.fulfill({contentType:'text/html',body:
+        '<meta charset="UTF-8"><button class="sound-toggle">音</button><span id="local-tags"></span>'+panel})
+      if (file.endsWith('.mp3')) loads.push(file)
+      if (!/^(?:audio\/[a-z]+\.mp3|[a-z]+\.js)$/.test(file)) return route.abort()
+      return route.fulfill({path:path.join(soundRoot,file)})
+    })
+    await page.goto(origin)
+    await page.evaluate(async () => {
+      window.audioModule = await import('./audio.js')
+      window.starts = []
+      const start = OscillatorNode.prototype.start
+      OscillatorNode.prototype.start = function (...params) {
+        starts.push(this.type)
+        return start.apply(this,params)
+      }
+      audioModule.bindSound()
+    })
+    assert.equal(loads.length,0)
+    await page.locator('.sound-toggle').first().click()
+    const {songs} = await music
+    const waitFor = title => page.waitForFunction(t => document.querySelector('#sound-now').textContent===t,title)
+    await waitFor(songs.atlas)
+    for (const name of ['armada','council','eclipse','coda']) {
+      await page.selectOption('#sound-track',name)
+      await waitFor(songs[name])
+    }
+    assert.equal(loads.length,5)
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage['starorbit.audio']).track),'coda')
+    await page.selectOption('#sound-track','auto')
+    await waitFor(songs.atlas)
+    await page.evaluate(() => audioModule.soundView('mail',false))
+    await waitFor(songs.council)
+    await page.evaluate(() => audioModule.soundView('',false))
+    const measured = await page.evaluate(() => {
+      const {soundDay,combatSound} = audioModule
+      const state = {turn:1, events:[{kind:'politics',tag:'broken'}]}
+      const result = []
+      starts.length = 0
+      soundDay(12,state,[],true,'A')
+      soundDay(12,{turn:2},[],true,'A')
+      soundDay(12,{turn:3},[{kind:'mail'}],true,'B')
+      soundDay(12,{turn:4},[{kind:'mail'}],false,'B')
+      result.push(starts.length)
+      soundDay(12,{turn:5},[{kind:'mail'}],true,'B')
+      result.push(starts.length)
+      soundDay(12,{turn:5},[{kind:'mail'}],true,'B')
+      const show = combatSound({tracks:[{id:1,weapon:'天启脉冲炮'},{id:2,death:2}],shots:[[1,2,1,2,1]]},()=>-.7)
+      show(2,false)
+      show(0,true)
+      result.push(starts.length)
+      show(1,true)
+      result.push(starts.length)
+      return result
+    })
+    assert.equal(measured[0],0)
+    assert.ok(measured[1]>0 && measured[1]===measured[2] && measured[3]>measured[2])
+    await page.click('#sound-mute')
+    assert.equal(await page.evaluate(() => {
+      starts.length = 0
+      audioModule.soundDay(12,{turn:6,result:{winners:'A'}},[],true,'B')
+      return starts.length
+    }),0)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('#sound-panel').isVisible(),false)
+    assert.deepEqual(errors,[])
+  } finally {await b.close()}
+})
