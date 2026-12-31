@@ -17,15 +17,18 @@ export function direct(frame, events) {
     }
     return pairs.get(id)
   }
-  function moment(kind, t, a, b, score, slow = false) {
-    moments.push({ kind, t, a, b, score, slow, start: Math.max(0, t - 1.1), end: Math.min(t + 2, duration) })
+  function moment(kind, t, a, b, score, slow = false, end = t + 2) {
+    moments.push({ kind, t, a, b, score, slow, start: Math.max(0, t - 1.1), end: Math.min(end, duration) })
   }
 
   // Counter only a previous hit, never the other half of the same simultaneous kick.
   const blows = new Set(events.filter((e) => e.kind === 'kick').map((e) => e.t + e.seat + e.other))
   const last = new Map()
-  for (const { kind, seat: a, other: b, t } of events) {
-    if (kind === 'fall') {
+  for (const { kind, seat: a, other: b, t, cause, contact, end } of events) {
+    if (kind === 'fall' && cause) {
+      const title = { traffic: 'eject', rail: 'rail', bump: 'crash', kick: 'knockdown' }[cause] || 'fall'
+      moment(title, contact, a, undefined, cause === 'traffic' ? 11 : 10, true, end + 0.64)
+    } else if (kind === 'fall') {
       const hit = events.find((e) => e.t === t && e.kind === 'kick' && e.other === a)
       moment('fall', t, a, hit?.seat, 8, true)
     } else if (kind === 'kick') {

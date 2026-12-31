@@ -40,7 +40,7 @@ export function tyreSmoke(scene) {
       if (!next) continue
       const age = t - k / 20
       for (const [i, r] of next.entries()) {
-        if (!(r[5] & 24)) continue
+        if (!(r[5] & 24) || (r[5] & 16 && r[2] < 1)) continue
         const prev = samples[step][i]
         const seed = k * 17 + i * 47
         const offset = tick - step
@@ -73,15 +73,16 @@ export function debris(scene) {
   return (impacts, riders) => {
     let count = 0
     for (const { point, age, kind, to, from, side, t, power } of impacts) {
-      const metal = kind !== 'kick' && kind !== 'block'
+      const metal = kind !== 'kick' && kind !== 'block' && kind !== 'land'
       if (age > (metal ? 0.46 : 0.226)) continue
       const r = riders[to]
       const yaw = r.point.yaw
       const dice = seeded(Math.round(t * 1000) + from * 351 + to)
-      for (let j = 0; j < (metal ? 56 : 18) && count < shards.instanceMatrix.count; j++) {
+      const scraping = kind === 'scrape'
+      for (let j = 0; j < (scraping ? 10 : metal ? 56 : 18) && count < shards.instanceMatrix.count; j++) {
         const speed = r[2] * (metal ? 0.09 + dice() * 0.61 : 0.62 + dice() * 0.35)
-        const dx = (dice() - 0.54) * 12 + side * 2.4
-        const vy = (dice() - (metal ? 0.16 : 0.53)) * 9
+        const dx = (dice() - 0.54) * (scraping ? 5 : 12) + side * 2.4
+        const vy = (dice() - (metal ? 0.16 : 0.53)) * (scraping ? 3 : 9)
         const life = (metal ? 0.46 : 0.226) * (0.33 + dice() * 0.67)
         const glow = metal && dice() > 0.22
         const radius = (0.004 + dice() * 0.008) * power
@@ -119,6 +120,7 @@ export function recoil(impacts, follow) {
   for (const hit of impacts) {
     const { from, to, age, side, power } = hit
     if (to !== follow && from !== follow) continue
+    if (hit.kind === 'scrape') continue
     if (!sound || age < sound.age || (age === sound.age && power > sound.power)) sound = hit
     const weight = power * (to === follow ? 1 : -0.54)
     thrust += Math.abs(weight) * sin(age * 22) * exp(-age * 11)

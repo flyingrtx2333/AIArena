@@ -161,7 +161,10 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans) {
         posts.push([path(s, side * 7.16, 0.67), 0.14, 0.105, 0.15, 0, '#f8541b'])
       }
       const bend = track.bends.find((b) => s > b.start - 15 && s < b.end + 10 && b.angle * side < 0)
-      if (bend || s < 64 || s > track.length - 65) {
+      const guarded = track.rails
+        ? track.rails.some((r) => r.side === side && r.start <= s && s < r.end)
+        : bend || s < 64 || s > track.length - 65
+      if (guarded) {
         posts.push([path(s, side * 7.44, 0.346), 0.135, 0.91, 0.135, 0, '#777875'])
         posts.push([path(s, side * 7.348, 0.589), 0.052, 0.068, 0.068, 0, '#49484a'])
         // Join the posts on the actual offset curve. The outer rail travels

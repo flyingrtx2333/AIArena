@@ -46,7 +46,7 @@ function guard(fn) {
   }
 }
 
-const rules = (duels) =>
+const rules = (duels, collisions) =>
   english
     ? [
         [
@@ -58,7 +58,10 @@ const rules = (duels) =>
           (duels
             ? 'Slipstream 2–40 m behind a rider within 2.5 m of their line. The effect lasts 1 s after leaving.'
             : 'Slipstream a rider 2–18 m ahead within 1.3 m of their line.') +
-            ' Boost consumes 4 energy per tick. Cut inside bends for a shorter path. Overspeed causes a slide. Keep right. Oncoming traffic in the left lanes costs 48 durability on impact and leaves 46% speed. Rails cost 20 durability.',
+            ' Boost consumes 4 energy per tick. Cut inside bends for a shorter path. Overspeed causes a slide. Keep right.' +
+            (collisions
+              ? ' Impact depends on closing speed and angle. A glancing blow can deflect a bike. Hard hits against other riders, traffic or rails can throw the rider off.'
+              : ' Oncoming traffic in the left lanes costs 48 durability on impact and leaves 46% speed. Rails cost 20 durability.'),
         ],
         [
           'Contact',
@@ -66,7 +69,10 @@ const rules = (duels) =>
             (duels
               ? 'A hit costs 15 durability and 3.5 m/s, pushing the target 0.9 m. A successful guard has a 2 s cooldown.'
               : 'A hit costs 34 durability and speed.') +
-            ' Guarding slows you down. At zero durability you fall for 1.6 s and recover.',
+            ' Guarding slows you down.' +
+            (collisions
+              ? ' Zero durability or two simultaneous kicks from the same side also cause a fall. You must get up, reach the bike and remount before racing or finishing.'
+              : ' At zero durability you fall for 1.6 s and recover.'),
         ],
         [
           'Strategy',
@@ -91,7 +97,10 @@ const rules = (duels) =>
           (duels
             ? '跟在前车 2 至 40 米内、横向偏差小于 2.5 米，可借尾流加速补氮，脱离后延续 1 秒。'
             : '跟在前车 2 至 18 米内、横向偏差小于 1.3 米，可借尾流加速、补充氮气。') +
-            '氮气加速每步消耗 4 点。弯道内线更短，超速会向外滑。右侧通行，越过双黄线需避让来车。相撞扣 48 点耐久，速度降至 46%。擦碰护栏扣 20 点耐久。',
+            '氮气加速每步消耗 4 点。弯道内线更短，超速会向外滑。右侧通行，越过双黄线需避让来车。' +
+            (collisions
+              ? '撞击后果取决于相对速度和角度。轻擦会偏转，重撞护栏、对手或来车可能被甩下车。'
+              : '相撞扣 48 点耐久，速度降至 46%。擦碰护栏扣 20 点耐久。'),
         ],
         [
           '交锋',
@@ -99,7 +108,10 @@ const rules = (duels) =>
             (duels
               ? '命中扣 15 点耐久，横推 0.9 米，减速 3.5 米/秒。成功格挡后冷却 2 秒。'
               : '命中扣 34 点耐久，推开对手并减速。') +
-            '格挡免踢但会减速。耐久归零倒地 1.6 秒后恢复。',
+            '格挡免踢但会减速。' +
+            (collisions
+              ? '耐久归零或同时被两人从同侧踢中也会摔车。起身后要跑回落点扶车，重新上车才能继续比赛和冲线。'
+              : '耐久归零倒地 1.6 秒后恢复。'),
         ],
         [
           '策略编程',
@@ -129,7 +141,16 @@ export function bindModals(app) {
   }
   $('btn-rules').onclick = () => {
     const duels = !app?.match || !!app.match.config.duels
-    const rows = rules(duels)
+    const collisions = !app?.match || !!app.match.config.collisions
+    const rows = rules(duels, collisions)
+    if (collisions)
+      rows.push([
+        tr('护栏与来车', 'Rails and traffic'),
+        tr(
+          'g.rails 给出前方 320 米的护栏区间 start、end 和方向 side（左 −1、右 1）。车心横向到达 ±6.86 米时触栏或驶上路肩。来车受撞后减速，2 秒内恢复。',
+          'g.rails lists rail segments within 320 m by start, end and side (−1 left, 1 right). The bike reaches the rail or shoulder at ±6.86 m. Oncoming cars regain speed within 2 s of a hit.',
+        ),
+      ])
     if (duels)
       rows.push([
         tr('交手记忆', 'Race memory'),
@@ -159,6 +180,10 @@ function recap({ clips, rivals }, label) {
       mutual: '同时互踢',
       counter: '还击',
       fall: '倒地',
+      eject: '迎面撞飞',
+      rail: '撞栏摔车',
+      crash: '碰撞甩脱',
+      knockdown: '侧踢摔车',
       lead: '夺得领先',
       kick: '侧踢',
       block: '格挡',
@@ -169,6 +194,10 @@ function recap({ clips, rivals }, label) {
       mutual: 'Trading blows',
       counter: 'Counter',
       fall: 'Crash',
+      eject: 'Head-on impact',
+      rail: 'Rail crash',
+      crash: 'Collision',
+      knockdown: 'Knockdown',
       lead: 'Lead change',
       kick: 'Kick',
       block: 'Block',

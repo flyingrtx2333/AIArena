@@ -87,6 +87,19 @@ export async function venue(canvas) {
     const riders = samples[step].map((start, i) => {
       const next = at(step + 1, i)
       const r = start.map((value, j) => (j < 3 || j === 4 ? lerp(value, next[j], mix) : value))
+      const { wreck: w, contact } = poses[i]
+      if (contact) {
+        r[0] = contact.s
+        r[1] = contact.x
+        r[2] = contact.speed
+      }
+      if (w) {
+        r.wreck = w
+        r[0] = w.s
+        r[1] = w.x
+        r[3] = 0
+        r[5] = 16
+      }
       const x = r[1]
       const end = frame.scores.at(-1)?.find((row) => row.seat === frame.seats[i])?.time
       if (end && end < t) {
@@ -95,10 +108,10 @@ export async function venue(canvas) {
         r[5] = 0
       }
       const direction = lerp(next[1] - at(step - 1, i)[1], at(step + 2, i)[1] - start[1], mix) * 0.38
-      r.visualX = x + poses[i].lunge
-      r.visualS = r[0] + poses[i].surge
+      r.visualX = x + (contact ? 0 : poses[i].lunge)
+      r.visualS = r[0] + (contact ? 0 : poses[i].surge)
       r.point = path(r.visualS, r.visualX)
-      bikes[i].pose(r, r.point, t, direction, poses[i])
+      bikes[i].pose(r, r.point, t, direction, poses[i], path)
       return r
     })
     const primary = riders[follow]
@@ -114,7 +127,32 @@ export async function venue(canvas) {
     const race = primary.point
     let fov = narrow ? 67 : 52
     const other = riders[partner]
-    if (other) {
+    const w = primary.wreck
+    if (w && mode === 0) {
+      // Keep the landing and the bike in one shot, then move down to
+      // shoulder height to show the hands lifting the bike.
+      const gap = Math.hypot(w.rs - s, w.rx - x)
+      const mid = lerp(x, w.rx, 0.56)
+      const center = lerp(s, w.rs, 0.38)
+      const distance = (narrow ? 5.05 : 3.46) + gap * (narrow ? 0.57 : 0.28)
+      const viewSide = w.side
+      const offset = viewSide * (narrow ? 1.5 : 2.92 + 0.2 * gap)
+      const lift = w.height * 0.44
+      eye = path(Math.min(w.rs, s) - distance, clamp(mid + offset, -6.4, 6.4), 1.44 + gap * 0.21 + lift).pos
+      aim = path(center, mid, 0.68 + 0.7 * lift).pos
+      if (!gentle && w.followRun) {
+        // After a long throw cut behind the rider, with the bike ahead.
+        eye = narrow
+          ? path(w.rs + 3.96, clamp(w.rx + (w.rx - x) * 0.26 - w.side * 0.86, -6.5, 6.5), 2.08).pos
+          : path(w.rs + 2.29, clamp(w.rx * 0.76 - w.side * 1.17, -6.5, 6.5), 1.47 + w.stand * 0.5).pos
+        aim = path(w.rs - 0.94, narrow ? lerp(w.rx, x, 0.27) : w.rx * 0.93, 0.42 + 0.43 * w.stand).pos
+      }
+      const out = T.MathUtils.smoothstep(w.age, w.end - 0.42, w.end)
+      if (out) {
+        eye.lerp(path(s - (narrow ? 4.34 : 4.58), x * 0.94, 1.73).pos, out)
+        aim.lerp(path(s + 9, x * 0.82, narrow ? 0.56 : 0.93).pos, out)
+      }
+    } else if (other) {
       // Keep both bikes in frame through the wind-up, hit and brief recovery.
       // If one falls away, stay with the subject instead of following empty road.
       const ds = clamp(other.visualS - s, -5, 5)
@@ -166,11 +204,20 @@ export async function venue(canvas) {
         clamp(offset / 4.7, 0, 1),
       )
       const hidden =
-        i !== partner && close && offset > 1.24 && offset < 6 && Math.abs(r.visualX - crossing) < 0.75
+        !w &&
+        !r.wreck &&
+        i !== partner &&
+        close &&
+        offset > 1.24 &&
+        offset < 6 &&
+        Math.abs(r.visualX - crossing) < 0.75
       bikes[i].root.visible = !hidden
       if (hidden) continue
-      pin.copy(r.point.pos)
-      pin.y += 1.98
+      if (r.wreck) pin.copy(path(r.wreck.rs, r.wreck.rx, 1.98 + r.wreck.height).pos)
+      else {
+        pin.copy(r.point.pos)
+        pin.y += 1.98
+      }
       pin.project(camera)
       r.label = pin.z < 1 && pin.z > 0 ? [(1 + pin.x) * 0.5, (1 - pin.y) * 0.5] : null
     }

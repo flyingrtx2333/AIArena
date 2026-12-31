@@ -263,14 +263,18 @@ function vehicle(model) {
   }
   return {
     root,
-    update(car, p, t, facing) {
+    update(car, p, t, facing, s) {
       root.position.copy(p.pos)
       root.rotation.set(p.slope, -p.yaw, 0, 'YXZ')
       if (car.angle) root.rotateY(car.angle)
+      for (const [start, dv] of car.impulses || []) {
+        const age = t - start
+        if (age >= 0 && age < 1) root.rotateX(0.014 * dv * sin(age * 21) * Math.exp(-age * 5))
+      }
       lightMesh.visible = car.v !== 0
       shellMesh.material.color.set(paint[car.paint])
       glow.opacity = facing && car.v !== 0 ? 0.46 : 0
-      for (const a of axles) a.rotation.x = (-t * car.v) / tyre
+      for (const a of axles) a.rotation.x = (car.s - s) / tyre
     },
   }
 }
@@ -280,7 +284,7 @@ export function traffic(scene, light) {
   return (vehicles, length, path, t, follow, mode, eye) => {
     const used = [0, 0, 0]
     for (const car of vehicles) {
-      const s = car.s + car.v * t
+      const s = carDistance(car, t)
       const ahead = s - follow[0]
       if (s < -72 || s > length + 235 || ahead < (mode === 2 ? -245 : -35) || ahead > 260) continue
       const p = path(s, car.x, car.v === 0 ? -0.048 : 0)
@@ -297,10 +301,19 @@ export function traffic(scene, light) {
       v.root.visible =
         eye.distanceToSquared(p.pos) > 7 &&
         !(mode === 0 && ahead < 0 && ahead > -7 && Math.abs(follow[1] - car.x) < 1.27)
-      if (v.root.visible) v.update(car, p, t, facing)
+      if (v.root.visible) v.update(car, p, t, facing, s)
     }
     pool.forEach((type, m) => {
       for (let i = used[m]; i < type.length; i++) type[i].root.visible = false
     })
   }
+}
+
+export function carDistance(car, t) {
+  let s = car.s + car.v * t
+  for (const [start, delta] of car.impulses || []) {
+    const age = T.MathUtils.clamp(t - start, 0, 2)
+    s += delta * age * (1 - age * 0.25)
+  }
+  return s
 }
