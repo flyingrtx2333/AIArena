@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
 import { combat } from '../public/games/moto/combat.js'
+import { contactVoices } from '../public/games/moto/contact-audio.js'
 import { direct } from '../public/games/moto/director.js'
 import {
   carDistance,
@@ -763,4 +764,74 @@ test('corner load, throttle lift and secondary impacts follow motion without ret
     ['dent', 'dent', 'fabric'],
   )
   assert.ok(hits.at(-2).level < hits.at(-3).level / 2)
+})
+
+test('the same fall has a heavy first contact, quieter rebounds and stable framing on rewind', () => {
+  const [race, log] = JSON.parse(
+    gunzipSync(readFileSync(new URL('../games/moto/exhibition.json.gz', import.meta.url))),
+  )
+  const fall = log.find((e) => e.kind === 'fall' && e.strikes?.length >= 3)
+  const at = combat(race, log, path)
+  const seat = race.seats.indexOf(fall.seat)
+  const impact = (age) =>
+    at(fall.contact + age).impacts.find((h) => h.to === seat && h.kind === 'fall' && h.age < 0.001)
+  const [first, second, third] = fall.strikes.map(impact)
+  assert.ok(first.power > 2 * second.power && second.power > third.power)
+  const time = fall.contact + fall.land
+  const view = at(time).poses[seat].wreck.view
+  assert.ok(Object.values(view).every(Number.isFinite))
+  at(fall.end)
+  assert.deepEqual(at(time).poses[seat].wreck.view, view)
+  // Camera smoothing must not move the actual bike or the ragdoll.
+  const normal = trajectory(fall, fall.land)
+  const w = at(time).poses[seat].wreck
+  assert.ok(Math.abs(w.s - normal[0]) < 1e-5 && Math.abs(w.rs - normal[5]) < 1e-5)
+})
+
+test('landings attenuate with separation and slide noise follows real ground speed', () => {
+  const { draw, primary, hits, loops } = audioStage('city')
+  const w = (primary.wreck = {
+    rs: 100,
+    rx: 2,
+    phase: 'slide',
+    age: 0.2,
+    stop: 2,
+    h: 0,
+    bank: 1,
+    slideSpeed: 12,
+    side: 1,
+  })
+  const impact = { kind: 'land', t: 0.1, from: 0, to: 0, power: 0.7, side: 1 }
+  primary.impacts = [impact]
+  draw(0)
+  draw(0.12)
+  const loud = loops.get('slide').level
+  Object.assign(w, { rs: 124, rx: 4, slideSpeed: 1.4 })
+  primary.impacts = [{ ...impact, t: 0.3 }]
+  draw(0.32)
+  assert.ok(hits[1].level < hits[0].level * 0.12)
+  assert.ok(hits[1].pan > 0)
+  assert.ok(loops.get('slide').level < loud * 0.2)
+})
+
+test('impact voices have smooth onsets, decaying tails and a continuous starter', () => {
+  const bank = contactVoices({
+    createBuffer(_, n) {
+      const pcm = new Float32Array(n)
+      return { getChannelData: () => pcm }
+    },
+  })
+  const rms = (a) => Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length)
+  for (const name of ['crash', 'rail', 'bump', 'dent', 'fabric', 'boot', 'lift', 'cough']) {
+    const pcm = bank.get(name).getChannelData(0)
+    assert.ok(
+      pcm.every((x) => Number.isFinite(x) && Math.abs(x) <= 1),
+      name,
+    )
+    const body = rms(pcm.subarray(360, 1800))
+    assert.ok(body > 0.01 && rms(pcm.subarray(0, 60)) < body * 0.15, name)
+    assert.ok(rms(pcm.subarray(-100)) < body * 0.12, name)
+  }
+  const crank = bank.get('cough').getChannelData(0)
+  for (let i = 1200; i < 8400; i += 600) assert.ok(rms(crank.subarray(i, i + 600)) > 0.04)
 })

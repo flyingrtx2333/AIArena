@@ -11,6 +11,25 @@ function ease(t, a, b) {
 }
 const beat = (t, a, b, c, d) => ease(t, a, b) * (1 - ease(t, c, d))
 
+// Read the incoming velocity over two stored samples. Bike height is clamped
+// while a fairing rotates into the road, so include the tip velocity too.
+function landingPower(event, age, bounce) {
+  const body = bounce == null
+  const before = Math.max(0, age - 2 / event.fps)
+  const a = trajectory(event, before)
+  const b = trajectory(event, age)
+  const dt = Math.max(1 / event.fps, age - before)
+  const y = body ? 7 : 2
+  const down = Math.max(0, (a[y] - b[y]) / dt)
+  const roll = b[4] - a[4]
+  const tip = body ? 0 : (0.52 * abs(Math.atan2(sin(roll), Math.cos(roll)))) / dt
+  const slide = Math.hypot(b[y - 2] - a[y - 2], b[y - 1] - a[y - 1]) / dt
+  const speed = Math.hypot(down, tip, 0.07 * slide)
+  const severity = Math.min(1, (event.strength || 0) / 45)
+  const energy = Math.min(1.28, 0.085 + 0.14 * severity + speed * 0.185)
+  return body ? energy : energy / (1 + 0.58 * bounce)
+}
+
 export function combat(frame, events, path) {
   const { samples, dt, seats, course } = frame
   const lines = seats.map((_, i) => racingLine(frame, events, i))
@@ -53,7 +72,7 @@ export function combat(frame, events, path) {
       hits.push({ kind, t: event.contact, point, from: j, to, side: -event.side, power, silent: true })
     } else if (kind === 'fall' && event.frames) {
       crashes.push({ ...event, i: to })
-      for (const age of event.strikes) {
+      for (const [bounce, age] of event.strikes.entries()) {
         const [s, x] = trajectory(event, age)
         hits.push({
           kind,
@@ -62,7 +81,7 @@ export function combat(frame, events, path) {
           t: event.contact + age,
           point: path(s, x + 0.28 * event.side, 0.12).pos,
           side: event.side,
-          power: age === event.strikes[0] ? 0.94 : 0.44,
+          power: landingPower(event, age, bounce),
         })
       }
       const [, , , , , s, x] = trajectory(event, event.land)
@@ -73,7 +92,7 @@ export function combat(frame, events, path) {
         t: event.contact + event.land,
         point: path(s, x, 0.15).pos,
         side: event.side,
-        power: 0.78,
+        power: landingPower(event, event.land),
       })
     } else if (kind === 'rail' && event.contact != null) {
       const point = path(event.s, -event.side * 7.28, 0.59).pos

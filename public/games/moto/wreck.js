@@ -146,12 +146,36 @@ function pickupFeet(c, age, parked, yaw, lateral) {
   return feet
 }
 
+// Filter the boom target only, never the bodies. A symmetric window over
+// replay samples keeps the framing identical after a seek or a camera cut.
+function cameraTrack(c, age, row) {
+  const { frames, fps } = c
+  const near = Math.min(1, age / 0.16) * (1 - ease(age, c.run - 0.34, c.run))
+  const i = Math.floor(age * fps)
+  const span = Math.max(2, Math.round(fps * 0.15))
+  function track(k) {
+    if (near <= 0 || i >= frames.length - 1) return row[k]
+    let total = 0,
+      weight = 0
+    for (let j = Math.max(0, i - span + 1); j <= Math.min(i + span, frames.length - 1); j++) {
+      const w = 1 + cos((PI * (j - age * fps)) / span)
+      total += w * frames[j][k]
+      weight += w
+    }
+    return mix(row[k], total / weight, near)
+  }
+  return { s: track(0), x: track(1), rs: track(5), rx: track(6), height: track(7) }
+}
+
 export function wreck(c, t, queues = []) {
   const { contact, land, lift, mount, run, frames, fps } = c
   const age = t - contact
   const end = c.end - contact
   const stop = (frames.length - 1) / fps
   const row = trajectory(c, age)
+  const prev = frames[Math.max(0, Math.min(frames.length - 1, Math.floor(age * fps) - 1))]
+  const next = frames[Math.min(frames.length - 1, Math.floor(age * fps) + 1)]
+  const slideSpeed = Math.hypot(next[0] - prev[0], next[1] - prev[1]) * fps * 0.5
   let [s, x, h, spin, roll, bodyS, bodyX, height] = row
   const rise = c.rise ?? stop
   const blend = ease(age, rise, run - 0.38)
@@ -256,6 +280,9 @@ export function wreck(c, t, queues = []) {
     pastLine,
     starter,
     stagger,
+    view: age < run ? cameraTrack(c, age, row) : null,
+    cameraSide: c.side,
+    slideSpeed,
     spinDistance: frames[0][0],
     ignition: c.ignition,
     age,

@@ -2,7 +2,6 @@ import * as T from '/three.module.min.js'
 import { paint, seeded } from './textures.js'
 
 const { sin, cos, exp } = Math
-const { clamp } = T.MathUtils
 
 // A small translucent plume with broken edges. The skid history determines
 // where each cloud remains on the track, even after the bike has recovered.
@@ -110,20 +109,4 @@ export function debris(scene) {
       shards.instanceMatrix.needsUpdate = true
     }
   }
-}
-
-export function recoil(impacts, follow) {
-  let thrust = 0,
-    roll = 0,
-    lift = 0
-  for (const hit of impacts) {
-    const { from, to, age, side, power } = hit
-    if (to !== follow && from !== follow) continue
-    if (hit.kind === 'scrape') continue
-    const weight = power * (to === follow ? 1 : -0.54)
-    thrust += Math.abs(weight) * sin(age * 22) * exp(-age * 11)
-    roll += side * weight * sin(age * 42) * exp(-age * 10)
-    lift += weight * sin(age * 68) * exp(-age * 15)
-  }
-  return { thrust: clamp(thrust, -1, 1), roll: clamp(roll, -1, 1), lift: clamp(lift, -1, 1) }
 }

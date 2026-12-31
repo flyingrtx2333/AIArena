@@ -1,3 +1,5 @@
+import { contactVoices } from './contact-audio.js'
+
 // The mono bank has 72 ms of wraparound audio either side of each loop.
 // Positions and durations are in seconds so decoding at 44.1 or 48 kHz works.
 const bank = {
@@ -141,6 +143,7 @@ export function mixer(ctx) {
     if (name === 'engine' || name === 'fx') bus.connect(room)
   }
   const intro = warmup(ctx)
+  const contacts = contactVoices(ctx)
   const buffers = new Map(),
     pending = new Map(),
     loops = new Map(),
@@ -284,8 +287,9 @@ export function mixer(ctx) {
     }
   }
   function shot(name, level, pan = 0, pitch = 1, bus = 'fx') {
-    const buffer = buffers.get('paddock')
-    if (!bank[name] || shots.size >= 18 || level < 0.001) return
+    const contact = contacts.get(name)
+    const buffer = contact || buffers.get('paddock')
+    if ((!contact && !bank[name]) || shots.size >= 18 || level < 0.001) return
     if (
       !buffer &&
       !['crash', 'rail', 'bump', 'kick', 'block', 'land', 'bat', 'chain', 'shift', 'dent', 'fabric'].includes(
@@ -293,7 +297,7 @@ export function mixer(ctx) {
       )
     )
       return
-    const [at, duration] = buffer ? bank[name] : [0, intro.hit.duration]
+    const [at, duration] = contact ? [0, contact.duration] : buffer ? bank[name] : [0, intro.hit.duration]
     const source = ctx.createBufferSource(),
       gain = ctx.createGain(),
       side = ctx.createStereoPanner()
@@ -301,7 +305,14 @@ export function mixer(ctx) {
     source.playbackRate.value = pitch
     side.pan.value = clamp(pan, -1, 1)
     gain.gain.value = level
-    source.connect(side).connect(gain).connect(buses[bus])
+    if (contact) {
+      // Soft and distant contacts lose their top end before the low thud.
+      const tone = ctx.createBiquadFilter()
+      tone.frequency.value = 780 + Math.min(1, level * 1.4) * 5100
+      tone.Q.value = -5
+      source.connect(tone).connect(side)
+    } else source.connect(side)
+    side.connect(gain).connect(buses[bus])
     const voice = { source, gain }
     shots.add(voice)
     source.onended = () => shots.delete(voice)

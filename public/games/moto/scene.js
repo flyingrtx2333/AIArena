@@ -11,7 +11,7 @@ import { combat } from './combat.js'
 import { loadCanyon } from './canyon.js'
 import { buildPath, buildRoad } from './road.js'
 import { motorcycle, bikeIndex } from './bike.js'
-import { debris, recoil, tyreSmoke } from './impact.js'
+import { debris, tyreSmoke } from './impact.js'
 import { disposeGroup } from './textures.js'
 
 const { clamp, lerp } = T.MathUtils
@@ -63,7 +63,7 @@ export async function venue(canvas) {
   const assets = new Map()
   async function environment({ world }) {
     const ids = { arm: 'asphalt_04_arm' }
-    if (world === 'city') ids.district = 'district'
+    if (world === 'city') Object.assign(ids, { district: 'district', treeline: 'treeline' })
     else if (world !== 'coast') {
       ids.village = 'village'
       if (world && world !== 'dunes') {
@@ -228,11 +228,9 @@ export async function venue(canvas) {
     }
     const primary = driver || riders[follow]
     const [s, x, speed] = primary
-    const phoneEye = crowd.draw(t, riders, primary, phone)
-    const hit = recoil(driver ? [] : impacts, follow)
+    crowd.draw(t, riders, primary, phone)
     if (!driver) primary.impacts = impacts
     const close = !phone && !after && (mode === 0 || mode === 2)
-    const punch = close && !gentle
     const narrow = camera.aspect < 0.93
     let eye, aim
     const lag = clamp(-primary.vx * 0.14, -0.68, 0.68)
@@ -240,22 +238,18 @@ export async function venue(canvas) {
     let fov = narrow ? 67 : 52
     const other = riders[partner]
     const w = primary.wreck
+    const view = w?.view || w
     if (phone) {
-      const age = t - phone.t
-      const tremor = gentle ? 0 : 0.018 + 0.13 * Math.exp(-Math.abs(age) * 3.6)
-      eye = phoneEye
-      const targetS = w ? lerp(w.rs, s, 0.29) : s
-      const targetX = w ? lerp(w.rx, x, 0.29) : x
-      const span = w ? Math.hypot(w.rs - s, w.rx - x) : 0
+      // A stabilized roadside shot should not inherit the spectator's flinch.
+      eye = path(phone.s, phone.x - Math.sign(phone.x) * 0.51, 1.63).pos
+      const targetS = w ? lerp(view.rs, view.s, 0.29) : s
+      const targetX = w ? lerp(view.rx, view.x, 0.29) : x
+      const span = w ? Math.hypot(view.rs - view.s, view.rx - view.x) : 0
       const distance = Math.max(4, Math.hypot(phone.s - targetS, phone.x - targetX))
       const angle =
         (2 * Math.atan((4.6 + 0.64 * span) / (Math.min(0.5625, camera.aspect) * distance)) * 180) / Math.PI
       fov = clamp(angle, 49, 99)
-      aim = path(
-        targetS + tremor * Math.sin(t * 20),
-        targetX,
-        0.9 + 0.57 * (w?.height || 0) + tremor * Math.sin(t * 14),
-      ).pos
+      aim = path(targetS, targetX, 0.9 + 0.57 * (view?.height || 0)).pos
     } else if (after) {
       const pair = riders[after.other]
       const center = pair ? (x + pair[1]) * 0.5 : x
@@ -268,47 +262,42 @@ export async function venue(canvas) {
     } else if (w && mode === 0) {
       // Keep the landing and the bike in one shot, then move down to
       // shoulder height to show the hands lifting the bike.
-      const gap = Math.hypot(w.rs - s, w.rx - x)
-      const mid = lerp(x, w.rx, 0.56)
-      const center = lerp(s, w.rs, 0.38)
+      const gap = Math.hypot(view.rs - view.s, view.rx - view.x)
+      const mid = lerp(view.x, view.rx, 0.56)
+      const center = lerp(view.s, view.rs, 0.38)
       const distance = (narrow ? 5.05 : 3.46) + gap * (narrow ? 0.57 : 0.28)
-      const viewSide = w.side
+      const viewSide = w.cameraSide
       const offset = viewSide * (narrow ? 1.5 : 2.92 + 0.2 * gap)
-      const lift = w.height * 0.44
-      eye = path(Math.min(w.rs, s) - distance, clamp(mid + offset, -6.4, 6.4), 1.44 + gap * 0.21 + lift).pos
+      const lift = view.height * 0.44
+      eye = path(
+        Math.min(view.rs, view.s) - distance,
+        clamp(mid + offset, -6.4, 6.4),
+        1.44 + gap * 0.21 + lift,
+      ).pos
       aim = path(center, mid, 0.68 + 0.7 * lift).pos
       if (!gentle && w.followRun) {
-        const wideEye = eye,
-          wideAim = aim
-        // Track the descent, then follow the run with the bike ahead.
-        const flight = w.rig ? w.height : 0
-        const wide = w.rig ? 1 - T.MathUtils.smoothstep(w.age, w.land - 0.11, w.land + 0.47) : 0
-        eye = narrow
-          ? path(
-              w.rs + 3.96 + wide,
-              clamp(w.rx + (w.rx - x) * 0.26 - w.side * 0.86, -6.5, 6.5),
-              2.08 + 0.55 * flight,
-            ).pos
-          : path(
-              w.rs + 3.12 + 0.45 * wide,
-              clamp(w.rx * 0.86 - w.side * 1.32, -6.5, 6.5),
-              1.47 + w.stand * 0.5 + 0.56 * flight,
-            ).pos
-        aim = path(
-          w.rs - 0.94,
-          narrow ? lerp(w.rx, x, 0.27) : w.rx * 0.93,
-          0.42 + 0.35 * w.stand + flight * 0.97,
-        ).pos
-        eye = wideEye.lerp(eye, w.followRun)
-        aim = wideAim.lerp(aim, w.followRun)
+        // Keep the camera on one side of the subject. Interpolating to a
+        // reverse angle used to take the lens right through the landing.
+        const lateral = clamp(view.rx * 0.78 + viewSide * (narrow ? 1.65 : 2.36), -6.35, 6.35)
+        const shoulder = path(view.rs - (narrow ? 4.68 : 3.6), lateral, 1.66 + lift + 0.32 * w.stand)
+        const target = path(view.rs - 0.36, view.rx, 0.48 + 0.42 * w.stand + 0.74 * view.height)
+        eye.lerp(shoulder.pos, w.followRun)
+        aim.lerp(target.pos, w.followRun)
       }
-      const out = w.walking ? 0 : T.MathUtils.smoothstep(w.age, w.end - 0.42, w.end)
-      // Blend the crash camera into and out of the chase shot.
-      const chase = Math.max(out, 1 - T.MathUtils.smoothstep(w.age, 0, 0.38))
+      const out = w.walking ? 0 : T.MathUtils.smoothstep(w.age, w.end - 1.05, w.end)
+      // Ease out of the pre-impact speed zoom along with the camera arm.
+      const approach = 1 - T.MathUtils.smoothstep(w.age, 0, 0.63)
+      fov += Math.max(0, w.spinSpeed - 42) * 0.155 * approach
+      const chase = Math.max(out, approach)
       if (chase) {
         const dist = (narrow ? 4.34 : innerHeight < 500 ? 5.22 : 4.58) + clamp(speed / 70, 0, 1) * 0.26
-        eye.lerp(path(s - dist, x * 0.94 + lag * 0.33, 1.73).pos, chase)
-        aim.lerp(path(s + 9, x * 0.82, narrow ? 0.56 : 0.93).pos, chase)
+        const chaseEye = path(view.s - dist, view.x * 0.94 + lag * 0.33, 1.73).pos
+        const chaseAim = path(view.s + 9, view.x * 0.82, narrow ? 0.56 : 0.93).pos
+        // Interpolate directions at equal radius. The chase target is much
+        // farther away, so lerping raw positions snaps the last few degrees.
+        aim.sub(eye).normalize().lerp(chaseAim.sub(chaseEye).normalize(), chase)
+        eye.lerp(chaseEye, chase)
+        aim.add(eye)
       }
     } else if (other) {
       // Keep both bikes in frame through the wind-up, hit and brief recovery.
@@ -353,19 +342,12 @@ export async function venue(canvas) {
       eye.y += 1.42 * lift
       aim.y -= 1.28 * lift
     }
-    if (punch) {
-      // The chassis takes the first impulse, the sprung chase rig follows.
-      eye.y += hit.lift * 0.083
-      fov -= hit.thrust * 3.7
-    }
     camera.fov = fov
     camera.updateProjectionMatrix()
     camera.position.copy(eye)
     camera.up.set(0, 1, 0)
     camera.lookAt(aim)
     if (!mode && !gentle && !after && !phone) camera.rotateZ(race.turn * 3.75)
-    if (phone && !gentle) camera.rotateZ(0.018 * Math.sin(13 * t))
-    if (punch) camera.rotateZ(hit.roll * 0.033)
     camera.updateMatrixWorld()
     road.userData.cullPlants(eye)
     light.move(eye, race.pos, gentle ? 0 : t)

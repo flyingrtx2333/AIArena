@@ -53,7 +53,7 @@ export function challenge(frame, shell, tr, leave) {
   q('[data-exit]').onclick = leave
   q('[data-restart]').onclick = reset
   const contacts = new Set()
-  let s, x, v, fuel, steer, ax, pending, time, hit, impact, done, reason, boost, brake
+  let s, x, v, fuel, steer, ax, pending, time, hit, impact, impactPower, done, reason, boost, brake
   function reset() {
     clear()
     contacts.clear()
@@ -62,12 +62,14 @@ export function challenge(frame, shell, tr, leave) {
     v = 32
     fuel = 65
     hit = -2
+    impactPower = 0
     done = boost = brake = false
     q('[data-restart]').hidden = true
   }
   reset()
-  function collide(side, loss, what, cue) {
+  function collide(side, loss, what, cue, normal = Math.abs(steer)) {
     impact = cue
+    impactPower = clamp(normal / (cue === 'rail' ? 7 : 42), 0.08, 1.65)
     hit = time
     reason = what
     v *= loss
@@ -133,7 +135,10 @@ export function challenge(frame, shell, tr, leave) {
           : Math.sign(lane - carLane(car, time - dt)) || 1
       if (!contacts.has(car)) {
         contacts.add(car)
-        collide(side, car.v > 0 ? 0.42 : 0.18, tr('碰撞减速', 'Traffic impact'), 'crash')
+        const closing = bumper
+          ? Math.abs(v - (z - previous) / dt)
+          : Math.abs(steer - (cx - carLane(car, time - dt)) / dt)
+        collide(side, car.v > 0 ? 0.42 : 0.18, tr('碰撞减速', 'Traffic impact'), 'crash', closing)
       }
       // Resolve the face crossed during this fixed step. A bumper can
       // transfer its velocity but never relocate the bike to another lane.
@@ -173,6 +178,7 @@ export function challenge(frame, shell, tr, leave) {
       r.ax = ax
       r.steer = steer * 0.16
       r.impact = impact
+      r.impactPower = impactPower
       r.hit = Math.max(0, 1 - (time - hit) * 2.8)
       return r
     },

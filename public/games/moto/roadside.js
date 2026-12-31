@@ -168,7 +168,6 @@ export function roadside(road, path, frame, life, events) {
     for (let s = 46; s < course.length; s += 53) {
       gusts.push({ s, passes: crossings(frame, s), side: sin(s) > 0 ? 1 : -1 })
     }
-  const phones = vec()
   function spectator(person, t, usingPhone) {
     const { id, s, x, nearby, passes, film: recording } = person
     const accident = nearby.find((e) => t > e.contact + 0.11 && t < e.contact + 5)
@@ -192,10 +191,7 @@ export function roadside(road, path, frame, life, events) {
       pants = id % 2 ? 0x222a32 : 0x394659
     const bob = 0.1 * flinch
     const phone = vec(0.14, h + 0.77, -0.51)
-    if (recording) {
-      phones.copy(phone).applyMatrix4(basis.matrix)
-      if (usingPhone) return
-    }
+    if (recording && usingPhone) return
     for (const dir of [-1, 1]) {
       const hip = vec(dir * 0.105, h, 0),
         knee = vec(dir * 0.135, h * 0.57, -0.09 - flinch * 0.23 - dir * step * 0.16)
@@ -404,7 +400,6 @@ export function roadside(road, path, frame, life, events) {
       mesh.instanceMatrix.needsUpdate = true
       mesh.instanceColor.needsUpdate = true
     }
-    return phones
   }
   return { draw, root }
 }
