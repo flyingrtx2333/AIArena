@@ -109,49 +109,87 @@ def plan(s):
                 }
 
 
+def _units(s, donor, wing, *, launching=False):
+    # A retreat already reached a friendly rear. Release it there; do not
+    # jump it home again or recall the rest of a functioning wing.
+    at = None if launching else wing["at"]
+    return [
+        f
+        for f in fleet(s, donor, at)
+        if f["id"] in wing["ids"] and f["hp"] > 0 and "retreat" not in f
+    ]
+
+
 def duty(s, c):
     """Ships stay on the navy rolls but cannot also receive domestic move orders."""
-    if c in s.get("_joint", {}):
-        wing = s["_joint"][c]
-        return set(wing["ids"]), len(wing["ids"]) * POWER
-    return set(s["age"].get("wings", {}).get(c, {}).get("ids", [])), 0
+    planned = s.get("_joint", {}).get(c)
+    wing = planned or s["age"].get("wings", {}).get(c)
+    if not wing:
+        return set(), 0
+    if s["ruleset"] >= 35:
+        ids = {f["id"] for f in _units(s, c, wing, launching=bool(planned))}
+    else:
+        ids = set(wing["ids"])
+    return ids, len(ids) * POWER if planned else 0
+
+
+def _valid(s, c, wing, day):
+    ally, foe = wing["ally"], wing["foe"]
+    return (
+        active(s, c)
+        and active(s, ally)
+        and alliance(s, c) == ally
+        and day < wing["until"]
+        and s["stars"][wing["at"]]["owner"] == ally
+        and pair(ally, foe) in s["wars"]
+        and not pact(s, c, foe)
+        and pair(c, foe) not in s["truces"]
+    )
+
+
+def active_wings(s, c):
+    """Only show this seat's surviving forces that will still serve next turn."""
+    for donor, wing in s["age"].get("wings", {}).items():
+        if c not in (donor, wing["ally"]) or not _valid(s, donor, wing, s["turn"] + 1):
+            continue
+        if ships := _units(s, donor, wing):
+            yield donor, {**wing, "ids": [f["id"] for f in ships]}
 
 
 def rendezvous(s, c):
     ally = alliance(s, c)
-    wing = s.get("_joint", {}).get(ally) or s["age"].get("wings", {}).get(ally)
-    if (
-        wing
-        and wing["ally"] == c
-        and wing["until"] > s["turn"] + 1
-        and s["stars"][wing["at"]]["owner"] == c
-    ):
+    planned = s.get("_joint", {}).get(ally)
+    wing = planned or s["age"].get("wings", {}).get(ally)
+    if not wing or wing["ally"] != c:
+        return None
+    if s["ruleset"] >= 35:
+        if _valid(s, ally, wing, s["turn"] + 1) and _units(
+            s, ally, wing, launching=bool(planned)
+        ):
+            return wing["at"]
+    elif wing["until"] > s["turn"] + 1 and s["stars"][wing["at"]]["owner"] == c:
         return wing["at"]
 
 
-def resolve(s):
-    """Peace, withdrawal or a fallen partner cancels deployment before any shot."""
+def resolve(s, *, after_battles=False):
+    """Launch only before combat. Reconcile the roster again after losses and upkeep."""
     age, day = s["age"], s["turn"]
-    planned = s.pop("_joint", {})
+    planned = {} if after_battles else s.pop("_joint", {})
     wings = age.get("wings", {})
     for c, wing in {**wings, **planned}.items():
         ally, foe, at = wing["ally"], wing["foe"], wing["at"]
-        ships = [f for f in fleet(s, c) if f["id"] in wing["ids"]]
-        valid = (
-            active(s, c)
-            and active(s, ally)
-            and alliance(s, c) == ally
-            and day < wing["until"]
-            and s["stars"][at]["owner"] == ally
-            and pair(ally, foe) in s["wars"]
-            and not pact(s, c, foe)
-            and pair(c, foe) not in s["truces"]
-        )
+        if s["ruleset"] >= 35:
+            ships = _units(s, c, wing, launching=c in planned)
+        else:
+            ships = [f for f in fleet(s, c) if f["id"] in wing["ids"]]
+        valid = _valid(s, c, wing, day)
         n = s["nations"][c]
         if c in planned:
             energy = POWER * len(ships)
             if not valid or not ships or n["bank"][1] < energy:
                 continue
+            if s["ruleset"] >= 35:
+                wing["ids"] = [f["id"] for f in ships]
             n["bank"][1] -= energy
             age.setdefault("nextGate", {})[c] = day + INTERVAL
             age.setdefault("wings", {})[c] = wing

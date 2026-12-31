@@ -14,6 +14,7 @@ from games.starorbit.simulation import (
     galaxy_age,
     incidents,
     joint,
+    statecraft,
     technology,
 )
 from games.starorbit.simulation.engine import resolve, visible
@@ -37,23 +38,36 @@ PLATING = ("装甲", "力场")
 REVIEW = 8
 
 
-def rows(text, *, ruleset=25):
+def _orders(text, ruleset):
+    """Keep invalid JSON distinct from legacy free-form lines."""
     structured = directives.unpack(text, ruleset=ruleset)
     if structured is not None:
-        yield from structured
-        return
+        return structured, True
+    orders = []
     for raw in text.splitlines():
         if re.match(r"^[\s*#`【「]*(国策|国名|国号|救灾)", raw):
             raw = re.sub(r"[=＝/【】「」《》]", " ", raw)
         parts = re.sub(r"[*#\x60，,：:|、]", " ", raw).strip(" -。").split()
         if parts:
-            yield parts
+            orders.append(parts)
+    return orders, False
+
+
+def rows(text, *, ruleset=25):
+    yield from _orders(text, ruleset)[0]
 
 
 def charter(text):
+    return _charter(*_orders(text, 25))
+
+
+def _charter(orders, structured):
     """The opener may have a fixed keyword, an empire title, or just a name."""
-    for fields in rows(text):
+    for fields in orders:
         head, *args = fields
+        # The original charter reader predates structured admiralty fields.
+        if structured and head in ("军略", "编队", "专项"):
+            continue
         if head in ("国名", "国号", "国家名", "建国"):
             if not args:
                 continue
@@ -93,11 +107,14 @@ def unique_name(c, name, used):
 
 
 def decision(text, *, ruleset=25):
+    return _decision(*_orders(text, ruleset))
+
+
+def _decision(orders, structured):
     """Require an explicit policy and research line. Ignore decorative field labels."""
-    structured = directives.unpack(text, ruleset=ruleset)
-    if structured is not None:
-        return structured[0][1:] if structured else None
-    for parts in rows(text):
+    if structured:
+        return orders[0][1:] if orders else None
+    for parts in orders:
         if parts[0] == "国策":
             parts = [v.strip("【】「」[]") for v in parts[1:]]
             if parts[:1] == ["方针"]:
@@ -142,8 +159,13 @@ def observe(s, c):
     land = owned(s, c)
     peers = []
     known_peers = diplomatic_peers(s, c)
+    enemies = None
+    if s["ruleset"] >= 35:
+        # Only this seat's public contacts. Neither the snapshot nor another
+        # seat's observation retains this working set.
+        enemies = {d: statecraft.common_enemies(s, c, d) for d in known_peers}
     if s["ruleset"] >= 32:
-        peers = directives.contacts(s, c, known_peers)
+        peers = directives.contacts(s, c, known_peers, enemies=enemies)
     for d in known_peers if s["ruleset"] < 32 else ():
         other = s["nations"][d]
         r = a["relations"].get(d, {})
@@ -192,9 +214,9 @@ def observe(s, c):
     offers = [
         o["op"] + "来自" + d + (f"至{o['until']}日" if s["ruleset"] >= 24 else "")
         for d, o in s["age"]["treaties"].items()
-        if o["to"] == c and o["until"] > s["turn"]
+        if o["to"] == c and o["until"] > s["turn"] and (enemies is None or d in enemies)
     ]
-    return dict(
+    view = dict(
         land=land,
         fleets=len(fleet(s, c)),
         stores=n["bank"] + [e["food"], e["alloy"], e["rare"]],
@@ -203,6 +225,11 @@ def observe(s, c):
         targets=[label for _, _, label in sorted(intel)[:12]],
         offers=offers,
     )
+    if enemies is not None:
+        actions = {d: envoys.options(s, c, d) for d in known_peers}
+        view["actions"] = actions
+        view["conversation"] = envoys.focus(s, c, enemies=enemies, actions=actions)
+    return view
 
 
 def brief(s, c, reason):
@@ -368,11 +395,15 @@ def _send(s, c, d, body, events):
     a = s["nations"][c]["agent"]
     words = words[:envoys.MAX_CHARS]
     prior = a.get("letters", {}).get(d, {}).get("sent")
-    if not words or (prior and words == prior["body"]):
+    if not words or (prior and words == prior["body"] and (
+        s["ruleset"] < 35 or not envoys.new_request(s, c, d)
+    )):
         return False
     before = len(events)
     if not letter(s, c, "信 " + d + " " + words, events):
         return False
+    if len(events) > before and s["ruleset"] >= 35:
+        envoys.acknowledge(s, c, d)
     if len(events) > before and (day := envoys.pending(a, d)) is not None:
         events[-1]["replyTo"] = day
         envoys.read(a, d)
@@ -418,7 +449,8 @@ def repair_brief(prompt, feedback):
 def apply(s, c, text, cause, events):
     n = s["nations"][c]
     a = n["agent"]
-    choice = decision(text, ruleset=s["ruleset"])
+    orders, structured = _orders(text, s["ruleset"])
+    choice = _decision(orders, structured)
     if not choice:
         raise ValueError(f"{c} 国策格式无效")
     policy, school, *args = choice
@@ -455,7 +487,10 @@ def apply(s, c, text, cause, events):
         if item in ("甲", "乙"):
             a["fork"] = item
     peers = diplomatic_peers(s, c)
-    discussion = envoys.focus(s, c) if s["ruleset"] >= 33 else None
+    # V35 consumes only the incoming letter we showed. A treaty is marked
+    # answered exclusively by successful delivery in _send.
+    unread = envoys.inbox(s, c, peers) if s["ruleset"] >= 35 else None
+    discussion = envoys.focus(s, c) if 33 <= s["ruleset"] < 35 else None
     a["goal"] = policy + " · " + school
     sent = False
     modern = s["ruleset"] >= 24
@@ -470,16 +505,16 @@ def apply(s, c, text, cause, events):
         adopt(n, c, [name, menu["colors"][0], *menu.get("marks", [])[:1]])
 
     if not s["turn"] and "choices" in n:
-        name, kind, ideal = charter(text)
+        name, kind, ideal = _charter(orders, structured)
         used = {other.get("nick") for other in s["nations"].values()}
         found(unique_name(c, name, used))
         # Earlier campaigns ignored alternate labels. Preserve their actual traits
         # when reproducing the first turn in a counterfactual.
-        if s["age"].get("charters") or any(r[0] == "国名" for r in rows(text)):
+        if s["age"].get("charters") or any(r[0] == "国名" for r in orders):
             civilization.found(
                 n, kind or n["civil"]["kind"], ideal or n["civil"]["ideal"]
             )
-    for op, *values in rows(text, ruleset=s["ruleset"]):
+    for op, *values in orders:
         if not values:
             continue
         if op == "使命" and not s["turn"]:
@@ -542,13 +577,18 @@ def apply(s, c, text, cause, events):
             if dest in peers:
                 sent = _send(s, c, dest, "".join(values[1:]), events)
     if s["ruleset"]>=30:
-        admiralty.mandate(n, s["turn"], rows(text, ruleset=s["ruleset"]), s["ruleset"])
+        admiralty.mandate(n, s["turn"], orders, s["ruleset"])
         goal=a["strategy"].get("target")
         if goal is not None and a["target"] is None and str(goal) in n["known"]:
             if n["known"][str(goal)]["owner"]!=c:a["target"]=goal
             else:a["strategy"].pop("target",None)
     if attached and not sent:
         _send(s, c, a["mandate"][1], attached, events)
+    if unread:
+        envoys.read(a, unread)
+    if s["ruleset"] >= 35 and a["mandate"] and a["mandate"][0] == "盟":
+        rel = a["relations"].setdefault(a["mandate"][1], {"trust": 0, "history": []})
+        rel["defenseTalk"] = s["turn"] + 1
     if discussion:
         envoys.read(a, discussion[0])
         if s["ruleset"] >= 34 and discussion[1].startswith("共防"):
