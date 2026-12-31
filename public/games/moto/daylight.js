@@ -23,6 +23,8 @@ function backdrop(texture, sun) {
         plate: { value: texture },
         mountains: { value: 0 },
         overcast: { value: 0 },
+        city: { value: false },
+        horizonTint: { value: new T.Color() },
         skyDrift: { value: 0 },
         tint: { value: new T.Color() },
         sunDir: { value: sun },
@@ -33,7 +35,8 @@ function backdrop(texture, sun) {
         void main(){ ray=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
       fragmentShader: `uniform sampler2D plate;
         uniform vec3 tint, sunDir, warmth;
-        uniform bool probe;
+        uniform bool probe,city;
+        uniform vec3 horizonTint;
         uniform float mountains,overcast,skyDrift;
         varying vec3 ray;
         void main(){
@@ -59,6 +62,17 @@ function backdrop(texture, sun) {
           c+=warmth*(air*.33+.021/(a*a+.036));
           float disc=1.-smoothstep(.007,.0095,a);
           c+=warmth*(exp(-a*36.)*5.6+disc*33.);
+          if(city){
+            // Match the skyline to the same linear radiance as distant fog.
+            // Use only the cloud band, never the dark desert silhouette.
+            float y=clamp(dir.y,0.,1.);
+            vec3 layer=textureLod(plate,vec2(uv.x,.49+.4*y),1.5).rgb;
+            float clouds=smoothstep(.18,.78,dot(layer,vec3(.21,.72,.07)));
+            vec3 deck=mix(vec3(.012,.021,.062),vec3(.055,.077,.145),clouds);
+            float glow=pow(max(0.,1.-y),6.);
+            c=mix(horizonTint,deck,smoothstep(.03,.65,y));
+            c+=glow*vec3(.038,.018,.016)*smoothstep(0.,.16,y);
+          }
           if(probe){
             // Reflect the darker road under the bike, with a band of sandstone
             // around its perimeter. Keep the disc out of the diffuse convolution.
@@ -257,6 +271,8 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
     sky.material.uniforms.warmth.value.set(tint)
     if (world === 'city' || world === 'pass') sky.material.uniforms.warmth.value.multiplyScalar(0.001)
     scene.fog.color.set(haze).multiplyScalar(0.7)
+    sky.material.uniforms.city.value = world === 'city'
+    sky.material.uniforms.horizonTint.value.copy(scene.fog.color)
     scene.environment = environment(kind)
   }
   function move(eye, anchor, time) {

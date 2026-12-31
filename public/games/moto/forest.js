@@ -175,6 +175,13 @@ function floorMaterial(art, shadow, snow) {
   return soil
 }
 
+export function avenueTrees(group, batch, map, trees) {
+  if (!trees.length) return
+  const leaves = foliage(map.clone())
+  const grove = cluster(true, [0.008, 0.019, 0.399, 0.465])
+  batch(group, grove, leaves, trees, true)
+}
+
 export function woodlands(group, track, path, strip, batch, scans, art, rand, stands) {
   const snow = track.world === 'snow',
     end = track.length + 236

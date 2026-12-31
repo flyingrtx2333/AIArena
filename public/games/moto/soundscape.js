@@ -32,7 +32,7 @@ export function relative(ds, dx, speed, listener, facing = 1) {
   return { pan: (facing * dx) / distance, shift: (343 + listener * ray) / (343 + speed * ray), distance }
 }
 
-function ambience(mix, course, s, x, t, v, phone, previous, drafting, facing, cover) {
+function ambience(mix, course, s, x, t, v, phone, previous, drafting, facing) {
   const { world, phase = 0, length } = course
   const u = phase + t * 0.108
   const strength = 0.55 + 0.35 * sin(u) + 0.1 * cos(u * 2)
@@ -42,10 +42,10 @@ function ambience(mix, course, s, x, t, v, phone, previous, drafting, facing, co
     for (const d of [-1, 1])
       mix.loop(id + d, name, 'ambient', volume * 0.72, rate * (1 + d * 0.023), d * 0.76, cutoff)
   }
-  const wind = level * (0.038 + v * 0.0038) * (drafting ? 0.61 : 1) * (1 - 0.35 * cover)
+  const wind = level * (0.038 + v * 0.0038) * (drafting ? 0.61 : 1)
   stereo('rush', 'wind', wind, 0.72 + v * 0.005, 1150 + v * 49)
   if (world === 'pass' || world === 'city') {
-    stereo('storm', 'rain', 0.126 * level * (1 - 0.71 * cover), 1, world === 'city' ? 7800 : 10400)
+    stereo('storm', 'rain', 0.126 * level, 1, world === 'city' ? 7800 : 10400)
     if (v > 6) stereo('wake', 'rain', 0.127 * unit(v / 47), 1.35, 6800)
     if (world === 'city') mix.loop('town', 'city', 'ambient', 0.135, 1, -0.32)
     // Flash timing matches world.js. Delay the report for a distant strike.
@@ -174,6 +174,11 @@ function passing(mix, frame, riders, seat, t, s, x, speed, facing, slow, last) {
 
 // The visual effects list already removes duplicate contacts. Keep the strongest
 // local hit and the two closest audible impacts, even on a crowded grid.
+function impactGain(sample, power) {
+  const gain = { crash: 0.65, bump: 0.48, rail: 0.51, dent: 0.46, fabric: 0.48 }[sample] ?? 0.73
+  return min(0.88, gain * max(0, power) ** 1.18)
+}
+
 function contacts(mix, rider, riders, seat, previous, t, s, x, facing, close, phone, aerial, timeScale) {
   let local
   const nearby = []
@@ -183,14 +188,25 @@ function contacts(mix, rider, riders, seat, previous, t, s, x, facing, close, ph
     const sample = bounce
       ? 'dent'
       : (hit.kind === 'kick' && weapon[hit.move]) || impactSounds[hit.kind] || 'bump'
-    const pitch = (0.93 + 0.07 * sin(hit.t * 41)) * timeScale * (bounce ? 0.8 + 0.45 * hit.power : 1)
-    const level = bounce
-      ? 0.49 * hit.power
-      : min(0.88, 0.38 + 0.34 * hit.power) * (sample === 'crash' ? 0.8 : 1)
+    const pitch = (1.08 - 0.18 * unit(hit.power) + 0.09 * sin(hit.t * 41 + hit.to)) * timeScale
+    const level = impactGain(sample, hit.power)
     if (hit.from === seat || hit.to === seat) {
-      const pan = (hit.side || 0) * (hit.to === seat ? -0.4 : 0.4) * facing
-      if (!local || local.power < hit.power)
-        local = { power: hit.power, args: [sample, level * close, pan, pitch] }
+      // The camera can follow the rider while the bike skids away independently.
+      const body = hit.kind === 'land'
+      const w = rider.wreck
+      const offset =
+        w && (body || bounce)
+          ? relative(
+              (body ? (w.rs ?? rider[0]) : rider[0]) - s,
+              (body ? (w.rx ?? rider[1]) : rider[1]) - x,
+              0,
+              0,
+              facing,
+            )
+          : null
+      const pan = offset?.pan ?? (hit.side || 0) * (hit.to === seat ? -0.4 : 0.4) * facing
+      const volume = offset ? (level * (aerial ? 0.4 : 1)) / (1 + (offset.distance / 8) ** 2) : level * close
+      if (!local || local.args[1] < volume) local = { args: [sample, volume, pan, pitch] }
       continue
     }
     const other = riders[hit.to] || riders[hit.from]
@@ -212,7 +228,7 @@ function contacts(mix, rider, riders, seat, previous, t, s, x, facing, close, ph
   if (local) mix.shot(...local.args)
   nearby.sort((a, b) => b[1] - a[1])
   for (const args of nearby.slice(0, 2)) mix.shot(...args)
-  return !!local
+  return (local?.args[1] || 0) > 0.22
 }
 
 function buildCues(frame, events, life) {
@@ -267,10 +283,7 @@ export function soundscape(mix, frame, events, life) {
       gearTime = -1
       pop = -1
     }
-    // The lit city flyovers start at 142 m and repeat every 348 m.
-    const span = abs(s - 158 - 348 * Math.round((s - 158) / 348))
-    const cover = course.world === 'city' ? unit((25 - span) / 10) : 0
-    mix.begin(t, cut, phone, aerial, room + 0.19 * cover)
+    mix.begin(t, cut, phone, aerial, room)
     const focus = phone ? relative(distance - s, lane - x, speed, 0) : { shift: 1, pan: 0, distance: 0 }
     const close = aerial ? 0.4 : phone ? min(0.72, 6 / focus.distance) : 1
     const accel = same && t > previous ? (speed - last.speed) / (t - previous) : 0
@@ -281,7 +294,7 @@ export function soundscape(mix, frame, events, life) {
     const pressure = after
       ? 0
       : passing(mix, frame, riders, seat, t, s, x, listener, facing, timeScale, continuous ? last : null)
-    ambience(mix, course, s, x, t, listener, phone, previous, flags & 1, facing, cover)
+    ambience(mix, course, s, x, t, listener, phone, previous, flags & 1, facing)
     if (same && t > previous) {
       if (gear !== last.gear && t - gearTime > 0.19 && !stopped && !last.stopped && !after) {
         gearTime = t
@@ -307,11 +320,19 @@ export function soundscape(mix, frame, events, life) {
       }
       if (boost && !last.boost) mix.shot('boost', 0.38 * close, 0, timeScale, 'engine')
       if (w?.running > 0.14 && floor(w.stride / PI) !== last.stride)
-        mix.shot('boot', 0.35, sin(w.stride) * 0.23, 0.88 + 0.12 * cos(w.stride))
-      if (w?.phase === 'lift' && last.phase !== 'lift') mix.shot('shift', 0.37, w.side * 0.34, 0.68)
+        mix.shot(
+          'boot',
+          (phone || aerial ? close : 1) * w.running * (0.145 + 0.035 * sin(w.stride * 0.61)),
+          sin(w.stride) * 0.23,
+          0.88 + 0.12 * cos(w.stride),
+        )
+      if (w?.phase === 'lift' && last.phase !== 'lift') mix.shot('lift', 0.15 * close, w.side * 0.34, 0.68)
       if (driver && rider.hit > last.hit) {
-        mix.shot(rider.impact || 'bump', 0.83, -Math.sign(rider.steer) * 0.5)
-        duck = t + 0.37
+        const sample = rider.impact || 'bump'
+        const power = rider.impactPower ?? 1
+        const level = impactGain(sample, power) * close
+        mix.shot(sample, level, -Math.sign(rider.steer) * 0.5, timeScale * (1.09 - 0.19 * unit(power)))
+        if (level > 0.22) duck = t + 0.37
       }
     }
     if (!driver && previous != null && t > previous) {
@@ -321,7 +342,12 @@ export function soundscape(mix, frame, events, life) {
         const cue = cues[cueIndex++]
         if (cue.i !== seat) continue
         const pan = (cue.side || 0) * 0.52 * facing
-        mix.shot(cue.kind, ({ air: 0.22, spray: 0.51, fans: 0.53 }[cue.kind] ?? 0.38) * close, pan, timeScale)
+        mix.shot(
+          cue.kind,
+          ({ air: 0.22, spray: 0.51, fans: 0.53, cough: 0.22, start: 0.32 }[cue.kind] ?? 0.38) * close,
+          pan,
+          timeScale,
+        )
       }
       if (phone && previous < phone.t + 0.13 && t >= phone.t + 0.13)
         mix.shot('fans', 0.67, 0.45, 1.21, 'ambient')
@@ -390,15 +416,22 @@ export function soundscape(mix, frame, events, life) {
         )
     }
     const sliding = w && w.h < 0.067 && w.age < w.stop && abs(w.bank) > 0.85
-    if (sliding || rider.scraping)
+    if (sliding || rider.scraping) {
+      const motion = sliding
+        ? unit(w.slideSpeed == null ? 1 - w.age / w.stop : w.slideSpeed / 13)
+        : unit(speed / 40)
+      const offset = relative(distance - s, lane - x, 0, 0, facing)
+      const gain = (aerial ? 0.37 : 1) / (1 + (offset.distance / 7) ** 2)
       mix.loop(
         'slide',
         'steel',
         'fx',
-        sliding ? 0.51 * (1 - w.age / w.stop) : 0.31,
-        timeScale,
-        w?.side * 0.43 || 0,
+        (sliding ? 0.37 : 0.22) * motion * gain,
+        (0.63 + 0.39 * motion) * timeScale,
+        offset.pan || w?.side * 0.26 || 0,
+        970 + 3200 * motion,
       )
+    }
     const finale = unit((distance / course.length - 0.82) * 7)
     const intensity = max(finale, pressure * 0.85, boost ? 0.84 : 0)
     const score = (phone ? 0.16 : w ? 0.62 : after ? 0.88 : 1) * (t < duck ? 0.61 : 1)

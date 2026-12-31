@@ -197,13 +197,7 @@ export function scenery(group, track, path, strip, batch, scans, art) {
           column(s, d * 9.15, 1.31, 0.14, 0.08, 0.16, '#ffd081', luminous)
         }
     } else if (city) {
-      updateLamps = district(group, art.district, end, path, rand, batch, strip, scans[2], column, luminous)
-      for (let s = 142; s < end; s += 348) {
-        for (let j = 0; j < 34; j += 4) {
-          column(s + j, 0, 7.8, 17, 1, 4.16, '#244164')
-          column(s + j, 0, 7.25, 15, 0.13, 0.32, '#43c6fe', luminous)
-        }
-      }
+      updateLamps = district(group, art, end, path, rand, batch, strip, scans[2], structural, luminous)
     } else {
       woodlands(group, track, path, strip, batch, scans, art, rand, stands)
     }
