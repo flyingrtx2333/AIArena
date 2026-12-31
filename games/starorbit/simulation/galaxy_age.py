@@ -663,6 +663,9 @@ def relations(s):
             remember(victim, c, -15, "夺取" + s["stars"][e["at"]]["name"], day)
             victim["agent"]["claim"] = e["at"]
         if e["kind"] == "pact" and (d := e.get("other")):
+            if s["ruleset"] >= 37 and e.get("relation") in ("退出", "毁约", "期满", "中止"):
+                # Resolve responsibility once, after trade and combat are settled.
+                continue
             breach = "毁约" in e["text"] or "退出" in e["text"]
             for who, peer in ((c, d), (d, c)):
                 remember(

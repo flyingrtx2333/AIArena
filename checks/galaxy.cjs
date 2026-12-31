@@ -182,6 +182,15 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
 
     Object.assign(data, opening(dir, true))
     const age = data.frame.state.age
+    data.frame.state.ruleset = 37
+    age.reputation = { A: 19, B: -7 }
+    age.assurances = { BA: 9 }
+    age.demands = { FC: 14 }
+    age.offensives = { CD: { target: 'A', until: 20 } }
+    data.frame.state.nations.A.agent.politics = {
+      trait: '守信', goal: '保障通航', memory: [{ day: 0, peer: 'B', text: '背盟' }],
+    }
+    data.frame.state.nations.B.agent.politics = { trait: '善谋', goal: '封锁北线', memory: [] }
     age.fronts = {
       AB: { since: 0, last: 0, loss: { A: 8, B: 27 }, fatigue: { A: 8, B: 16 } },
       DF: { since: 0, last: 0, loss: { D: 34, F: 0 }, fatigue: { D: 17, F: 0 } },
@@ -213,7 +222,11 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
       {kind:'mail', c:'A', to:'B', private:'AB', at:null, body:'守住北境 <北门>', text:'A → B　守住北境 <北门>', terms:'12日合约 · 每日我付矿8，收晶3'},
       {kind:'mail', c:'B', to:'A', private:'BA', at:null, body:'主力正在赶来', text:'B → A　主力正在赶来'},
       {kind:'support', c:'B', other:'A', private:'AB', at:1, relation:'增援', units:[12,14], energy:10, text:'B 联防增援'},
-      {kind:'mail', c:'D', to:'F', private:'DF', at:null, body:'绕道西翼', text:'D → F　绕道西翼'}
+      {kind:'mail', c:'D', to:'F', private:'DF', at:null, body:'绕道西翼', text:'D → F　绕道西翼'},
+      {kind:'politics', tag:'bluff', c:'B', other:'A', private:'B', at:null, text:'虚构舰队规模'},
+      {kind:'politics', tag:'intel', c:'B', other:'A', private:'A', at:null, text:'收到北线战报'},
+      {kind:'politics', tag:'plot', c:'D', other:'F', private:'D', at:null, text:'秘邀夹击'},
+      {kind:'pact', c:'D', other:'F', relation:'毁约', private:'', at:null, text:'D 毁约 · 与 F 的联邦终止'}
     )
     await goto()
     await click('#tech-tab')
@@ -244,6 +257,9 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     await click('.country[data-key="A"]')
     await p.waitForSelector('#drawer .national-policy')
     const economy = await p.locator('#drawer .civilization').innerText()
+    assert.match(economy, /政治人格[\s\S]*守信[\s\S]*国际声誉[\s\S]*\+19[\s\S]*秘密目标[\s\S]*保障通航/)
+    await click('.political-record summary')
+    assert.match(await p.locator('.political-record').innerText(), /背盟/)
     for (const detail of ['产业分工', '进口加工', '2 批', '今日科研 +2', '重建回收']) assert.ok(economy.includes(detail), detail)
     assert.equal(await p.locator('.research-path span').count(), 70)
     await click('.civilization [data-act="research"]')
@@ -270,6 +286,14 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.doesNotMatch(own, /秘密同盟|认缴 16|备付 18|矿8换晶3|暂停商约/)
     await shot('private-relief')
     assert.doesNotMatch(own, /绕道西翼/)
+    await click('[data-act="filter"][data-key="politics"]')
+    const report = await p.locator('#body').innerText()
+    assert.match(report, /待核情报[\s\S]*收到北线战报/)
+    assert.match(report, /毁约/)
+    assert.match(report, /承诺不攻 · 至第 9 天/)
+    assert.doesNotMatch(report, /虚构舰队规模|欺骗|秘邀夹击|封锁北线|索贡|密约进攻/)
+    assert.equal(await p.locator('.reputation-board button').count(), 1)
+    assert.ok(await p.locator('#body').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     await click('[data-act="filter"][data-key="mail"]')
     assert.equal(await p.locator('.talk-preview').count(), 1)
     await click('.talk-preview')
@@ -277,6 +301,8 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.match(await p.locator('.talk-terms').innerText(), /每日我付矿8，收晶3/)
     assert.match(await p.locator('.talk-outcome[data-key$=":1:support"]').innerText(), /增援.*2 艘抵达.*消耗 10 能/)
     assert.match(await p.locator('.talk-log').innerText(), /守住北境 <北门>[\s\S]*主力正在赶来/)
+    assert.match(await p.locator('.talk-log').innerText(), /待核情报/)
+    assert.doesNotMatch(await p.locator('.talk-log').innerText(), /欺骗|虚构舰队规模/)
     assert.ok(await p.locator('#body').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     await click('.talk-heading button')
     assert.equal(await p.locator('.talk-preview').count(), 1)
@@ -295,6 +321,12 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.match(all, /三日商约 · 每日矿8换晶3/)
     assert.match(all, /暂停商约至第 11 日/)
     assert.equal(all.match(/募捐/g)?.length, 2)
+    await click('[data-act="filter"][data-key="politics"]')
+    assert.equal(await p.locator('.reputation-board button').count(), 6)
+    assert.match(await p.locator('#body').innerText(), /索贡 · 至第 14 天[\s\S]*密约进攻/)
+    assert.match(await p.locator('#body').innerText(), /战略欺骗[\s\S]*虚构舰队规模/)
+    await click('.reputation-board [data-key="B"]')
+    assert.match(await p.locator('.political-record').innerText(), /善谋[\s\S]*-7[\s\S]*封锁北线/)
     await click('#close')
     await p.setViewportSize({ width: 1440, height: 900 })
     await click('#tech-tab')

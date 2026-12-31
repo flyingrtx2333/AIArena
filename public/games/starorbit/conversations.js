@@ -1,10 +1,35 @@
 // Keep the archive verbatim. Never turn a stray JSON field in a letter into an order.
 export function letterText(body, recipient) {
+  body = body.replace(/(.+)([，。；,;])谋[=:：](?:守诺|佯和|索贡|纳贡|拒贡|虚报|(?:密攻|离间|应攻|拒攻)[A-ZΓΔΘΛΣΩ])[。！]?$/u,
+    (_, text, mark) => text + (mark === '。' ? mark : ''))
   const end = body.match(/([，。；,;])(?:交(?:[=:：]?(?:长贸|贸|盟|和|互|通|战|解|援)([\p{L}]{1,10}))?|复(?:[=:：]?[允拒]([\p{L}]{1,10}))?)[。！]?$/u)
   if (!end?.index) return body
   const name = end[2] || end[3]
   if (name && name !== recipient) return body
   return body.slice(0, end.index) + (end[1] === '。' ? '。' : '')
+}
+
+// A foreign report may cite public reputation, never the cabinet's motives.
+export function politicalRecord(s, c, seat = '') {
+  const n = s.nations[c], cabinet = n?.agent?.politics
+  if (!(s.ruleset >= 37) || !cabinet || (seat && seat !== c)) return null
+  const since = n.governmentSince || 0
+  const memory = (cabinet.memory || []).filter(m => m.day >= since && m.day <= s.turn)
+  return { trait: cabinet.trait, goal: cabinet.goal, memory: memory.reverse() }
+}
+
+// Reports of unverified intelligence must not tell a recipient whether it is false.
+const labels = {
+  plot: '密谋提议', plot_invite: '密谋邀请', plot_accept: '达成密约',
+  plot_reject: '拒绝密约', plot_cancel: '密约失效', plot_strike: '联合出击',
+  bluff: '战略欺骗', smear: '离间', exposed: '识破骗局', intel: '待核情报',
+  believed: '采信情报', demand: '最后通牒', tribute_paid: '支付贡金',
+  refused: '拒绝要求', oath: '承诺', honored: '履诺', broken: '失信',
+  feint: '佯和', unpaid: '未支付', interrupted: '承诺中断', expired: '索贡期满',
+}
+export function politicalLabel(e) {
+  if (e.kind === 'pact' && e.relation === '毁约') return '毁约'
+  return e.kind === 'politics' ? (labels[e.tag] || '政局') : ''
 }
 
 // Input is the director's already visible history, newest first, through the playhead.
@@ -29,7 +54,8 @@ export function conversations(events, seat = '') {
       }
       continue
     }
-    if (!['mail', 'pact', 'offer', 'war', 'support'].includes(e.kind)) continue
+    if (!['mail', 'pact', 'offer', 'war', 'support', 'politics'].includes(e.kind)) continue
+    if (seat && e.private && !e.private.includes(seat)) continue
     const d = e.to || e.other
     if (!e.c || d?.length !== 1 || d === e.c || (seat && seat !== d && seat !== e.c)) continue
     const pair = [e.c, d].sort()

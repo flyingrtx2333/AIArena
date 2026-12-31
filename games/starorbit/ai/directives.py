@@ -3,8 +3,15 @@
 import json
 import re
 
-from games.starorbit.simulation import civilization, industries, joint, technology, statecraft
-from games.starorbit.simulation.world import alliance, pair, pact
+from games.starorbit.simulation import (
+    civilization,
+    industries,
+    joint,
+    statecraft,
+    technology,
+)
+from games.starorbit.simulation.world import alliance, pact, pair
+
 from . import envoys
 
 
@@ -83,7 +90,7 @@ def unpack(text, *, ruleset=25):
     """None means an older line-based decision. Reject malformed JSON as a unit."""
     raw = text.strip()
     if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
     if not raw.startswith("{"):
         return None
     try:
@@ -130,12 +137,14 @@ def unpack(text, *, ruleset=25):
             parts += [field("文明"), field("思潮")]
         if parts:
             result.append([action, *parts])
-    if ruleset >= 32 and (reply := field("复")):
-        if match := re.fullmatch(r"(允|拒)\s*([A-ZΓΔΘΛΣΩ])", reply):
-            result.append(["答复", *match.groups()])
-    if ruleset>=30:
-        for key in ("军略","编队","专项"):
-            if field(key):result.append([key,*field(key).split()])
+    if ruleset >= 32 and (match := re.fullmatch(r"(允|拒)\s*([A-ZΓΔΘΛΣΩ])", field("复"))):
+        result.append(["答复", *match.groups()])
+    if ruleset >= 37 and isinstance(obj.get("谋"), str) and obj["谋"].strip():
+        result.append(["谋", obj["谋"].strip()])
+    if ruleset >= 30:
+        for key in ("军略", "编队", "专项"):
+            if value := field(key):
+                result.append([key, *value.split()])
     return result
 
 
@@ -179,6 +188,10 @@ def diplomacy(s, c, values, peers):
             r"(长贸|贸|贸易|盟|结盟|和|停|停战|允|拒)([A-ZΓΔΘΛΣΩ])", values[0]
         ):
             values = [*compact.groups(), *values[1:]]
+        elif s["ruleset"] >= 36 and len(values) == 1 and (
+            compact := re.fullmatch(r"(互|通|战|解|援)([A-ZΓΔΘΛΣΩ])", values[0])
+        ):
+            values = list(compact.groups())
         if values[0] == "停":
             values = ["和", *values[1:]]
         if (
@@ -285,22 +298,33 @@ def contacts(s, c, peers, *, enemies=None):
 
 def _compact(s, c, view, pending):
     lines, actions = [], set()
+    short = s["ruleset"] >= 36
     for label in view["contacts"]:
-        options = view["actions"][label[0]]
+        d = label[0]
+        options = view["actions"][d]
+        if short and (bid := envoys.offer_key(s, c, d)):
+            # Matching a second standard quote can differ from accepting
+            # the actual amounts. Give the exact vote once below instead.
+            options = [op for op in options if op != bid[0]]
         actions.update(options)
         lines.append(label + ("[" + "".join(options) + "]" if options else ""))
     yield ("交=动作 国 " if actions else "接触 ") + " ".join(lines)
     rules = []
-    if "盟" in actions or "盟" in pending:
-        rules.append("盟自动联防5能/舰")
-    if "和" in actions or "和" in pending:
+    relevant = actions | pending
+    if "盟" in relevant:
+        rules.append("盟联防5能/舰" if short else "盟自动联防5能/舰")
+    if "和" in relevant:
         rules.append("和停8日")
-    if "贸" in actions or "贸" in pending:
+    if "贸" in relevant:
         rules.append("贸3日")
-    if "长贸" in actions or "长贸" in pending:
+    if "长贸" in relevant:
         rules.append("长贸12日+18研")
     if "援" in actions:
         rules.append("援8矿")
+    if s["ruleset"] >= 37 and any(
+        "战" in view["actions"][label[0]] and pact(s,c,label[0]) for label in view["contacts"]
+    ):
+        rules.append("战盟友即毁约")
     if actions or pending or view.get("conversation"):
         rules.append("签约只认交/复")
     if rules:
@@ -322,6 +346,12 @@ def _diplomacy(s, c, view):
         yield "接触 " + " ".join(view["contacts"])
     if s["ruleset"] >= 35:
         yield from _compact(s, c, view, {o["op"] for d, o in offers.items() if c != d})
+        if s["ruleset"] >= 37:
+            from games.starorbit.simulation import intrigue
+
+            peer = view["conversation"][0] if view.get("conversation") else None
+            if counsel := intrigue.brief(s,c,peer):
+                yield counsel
     elif s["ruleset"] >= 34:
         yield "交=动作+国字母。盟共享视野自动派舰联防(每舰5能)，和停8日，贸/长贸换特产3/12日兼停战，长贸+18研。互/通/战/解/援。"
         for donor, wing in age.get("wings", {}).items():
@@ -345,7 +375,10 @@ def _diplomacy(s, c, view):
     else:
         yield "外交可选 “交”填单个字符串「动作 国字母 理由」，称国名。和(停战8天)/互/通/密/盟/附庸/保护/战/解/援/独立/制裁/代理(加敌国)/信。商约用「贸 国 我付 对付」(矿8/能8/晶3)互换3天，战时附停战，违约禁签8天。"
     pending = []
-    for d, offer in offers.items():
+    bids = offers.items()
+    if s["ruleset"] >= 36:
+        bids = sorted(bids, key=lambda p: (p[0] == c, p[1]["until"], p[0]))
+    for d, offer in bids:
         goods = offer.get("goods", {})
         details = (
             f"付{goods[c]}收{goods[offer['to'] if c == d else d]}" if goods else ""
@@ -364,6 +397,8 @@ def _diplomacy(s, c, view):
             pending.append(line)
     if pending:
         prefix = "待复 " if s["ruleset"] >= 28 else "待复(允或拒 国字母) "
+        if s["ruleset"] >= 36 and len(pending) > 1:
+            prefix = "待复(选一) "
         if 32 <= s["ruleset"] < 35:
             prefix = "待复(复可与交并用，各一国) "
         yield prefix + " ".join(pending)
@@ -394,8 +429,9 @@ def brief(s, c, reason, view):
 
     n = s["nations"][c]
     a, e, tree = n["agent"], n["economy"], n["research"]["tree"]
-    from . import admiralty
     from games.starorbit.simulation.epochs import GOALS
+
+    from . import admiralty
     day = s["turn"]
     lean=admiralty.long_game(s)
     if s["ruleset"] >= 33 and view["contacts"]:
@@ -449,6 +485,16 @@ def brief(s, c, reason, view):
             if s["ruleset"] >= 35:
                 count = 2
             view = dict(view, contacts=view["contacts"][:count])
+            if s["ruleset"] >= 36:
+                if s["age"]["mode"] == "eternal":
+                    lines[0] = f"【星海内阁】{c}{n.get('nick','')}{day+1}日·{reason} 永恒无期限，统一后防分裂"
+                # State each level once, keeping all research names available.
+                tiers = {}
+                for branch, levels in tree.items():
+                    tiers.setdefault(len(levels), []).append(branch)
+                lines[4] = "研 " + " ".join(
+                    "".join(names) + str(level) + "级" for level, names in tiers.items()
+                )
         elif len(view["contacts"]) > 5:
             needed={d for d,v in s['age']['treaties'].items() if v['to']==c}
             view=dict(view,contacts=sorted(view['contacts'],key=lambda item:(item[0] not in needed,'战' not in item and '盟' not in item,(ord(item[0])+day)%31))[:max(5,len(needed))])
@@ -472,7 +518,19 @@ def brief(s, c, reason, view):
             f"原{a['policy']}·{a['school']} {a['goal']} {a['review']}",
         ]
         if lean:
-            lines[-2:] = [f"使命{a.get('vision','')} 原{a['policy']}·{a['school']} {a.get('strategy',{}).get('objective','')} {a['review']}"]
+            mission = a.get("vision", "")
+            goal = a.get("strategy", {}).get("objective", "")
+            if s["ruleset"] >= 36:
+                review = a["review"].replace("领土", "星").replace("科研", "研")
+                summary = " ".join(filter(None, (
+                    "志" + mission if mission else "",
+                    a["policy"] + "·" + a["school"],
+                    goal if goal != mission else "",
+                    review,
+                )))
+            else:
+                summary = f"使命{mission} 原{a['policy']}·{a['school']} {goal} {a['review']}"
+            lines[-2:] = [summary]
         if a["memories"] and not lean:
             lines.append("复盘" + a["memories"][-1])
         if a.get("claim") is not None and a["claim"] not in view["land"]:
@@ -481,6 +539,17 @@ def brief(s, c, reason, view):
         lines.append(
             "名=自创中文国名 文明 思潮(空格隔开)，禁模型名。文明机械/蜂群/商业/虚空/意识，思潮自治/秩序/共生/自由/集体。志=长期目标。"
         )
+    if s["ruleset"] >= 37:
+        from games.starorbit.simulation import politics
+
+        peer = view["conversation"][0] if view.get("conversation") else None
+        identity = politics.brief(s,c,peer)
+        if lean:
+            lines[1] += " " + identity
+            if day and s["age"]["mode"] == "eternal":
+                lines[0] = f"【星海内阁】{c}{n.get('nick','')}永恒{day+1}日·{reason}"
+        else:
+            lines.append(identity)
     if view["contacts"]:
         lines.extend(_diplomacy(s, c, view))
     if s["age"]["crisis"]:
@@ -499,24 +568,32 @@ def brief(s, c, reason, view):
         if day==0:
             lines.append("可选军略=钢铁洪流/巨舰大炮/蜂群战争/幽灵舰队/末日威慑/堡垒防御，编队=舰队名 提督名")
         study="路线或专项名，专项持续至交付，专项填取消可止"
-    lines.append(
-        '只回JSON对象。必填"策"选'
-        + "/".join(civilization.POLICIES)
-        + f"。可填研({study})、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰(舰级名)、计(短计划)、议(科研共享/救援 国/弃权)和上述字段。"
-    )
-    if s["ruleset"] >= 32 and lean:
-        lines[-1] = (
-            '只回JSON。必填"策"选'
-            + "/".join(civilization.POLICIES)
+    policies = "/".join(civilization.POLICIES)
+    if lean and day and s["ruleset"] >= 33:
+        optional = (
+            "可填研(路线或专项)、星、装、舰、议。"
+            if s["ruleset"] >= 36 else "另可填研(路线或专项)、星、装、舰、议及上述字段。"
+        )
+        lines.append(f'只回JSON，"策"必选{policies}。{optional}')
+        if s["ruleset"] >= 37:
+            lines[-1] = f'只回JSON，"策"必选{policies}。可填研星装舰议。'
+    elif lean and s["ruleset"] >= 32:
+        lines.append(
+            f'只回JSON。必填"策"选{policies}'
             + "。选填研(路线或专项，专项持续)、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰、计、议及上述字段。"
         )
-        if s["ruleset"] >= 33 and day:
-            lines[-1] = (
-                '只回JSON，"策"必选' + "/".join(civilization.POLICIES)
-                + "。另可填研(路线或专项)、星、装、舰、议及上述字段。"
-            )
+    else:
+        lines.append(
+            f'只回JSON对象。必填"策"选{policies}'
+            + f"。可填研({study})、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰(舰级名)、计(短计划)、议(科研共享/救援 国/弃权)和上述字段。"
+        )
     if discussion := view.get("conversation"):
-        if s["ruleset"] >= 35:
+        if s["ruleset"] >= 36:
+            seat, topic = discussion
+            need = "可选" if topic in (envoys.INTRODUCTION, *envoys.SOCIAL) else "必填"
+            purpose = "" if topic == "回应来信" else topic + "，"
+            lines[-1] += f'{need}私信"信":"{seat} 正文"({purpose}称贵国勿报价，≤24字)'
+        elif s["ruleset"] >= 35:
             seat, topic = discussion
             lines[-1] += f'必填私信"信":"{seat} 正文"({topic}，称贵国勿报价，≤24字)'
         elif s["ruleset"] >= 34:

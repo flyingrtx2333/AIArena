@@ -1,4 +1,4 @@
-import { conversations, letterText } from './conversations.js'
+import { conversations, letterText, politicalLabel, politicalRecord } from './conversations.js'
 import { formatTokens, tokenHTML } from '../../shared/token-format.js'
 import { createModelPicker, describeModel, shortModelName, probeProvider, probeBatch, showModelPrices } from '../../shared/providers-modal.js'
 import { openingGet } from '/shared/opening.js'
@@ -127,6 +127,7 @@ const names = {
   broadcast: '公告',
   offer: '提案',
   support: '联防',
+  politics: '政局',
   trade: '交割',
   cede: '割让',
   pact: '条约',
@@ -152,7 +153,7 @@ const names = {
   extra: '加时',
   end: '终局',
 }
-const diplomatic = ['relief', 'tribute', 'mail', 'broadcast', 'offer', 'trade', 'cede', 'pact', 'war', 'council', 'support']
+const diplomatic = ['relief', 'tribute', 'mail', 'broadcast', 'offer', 'trade', 'cede', 'pact', 'war', 'council', 'support', 'politics']
 let status,
   mid,
   frames = [],
@@ -189,7 +190,7 @@ const visible = (s, e) => {
   if (!fog) return true
   if (e.private) return s.turn >= governmentSince && e.private.includes(fog)
   return (
-    ['war', 'fall', 'pact', 'extra', 'end', 'broadcast', 'race', 'council', 'crisis', 'wonder'].includes(e.kind) ||
+    ['war', 'fall', 'pact', 'extra', 'end', 'broadcast', 'race', 'council', 'crisis', 'wonder', 'politics'].includes(e.kind) ||
     [e.c, e.old, ...(e.participants || [])].includes(fog) ||
     s.nations[fog].known[e.at]?.turn === s.turn
   )
@@ -555,6 +556,7 @@ function displayLetter(e) {
 }
 function displayEvent(e) {
   const t = e.text
+  if (e.kind === 'politics') return resolveNames(t, frames[e.turn ?? at].state.nations)
   if (e.kind === 'mail' && e.body && e.to?.length === 1 && state().ruleset >= 33) {
     const roster = frames[e.turn ?? at]?.state.nations
     return empireName(e.c, roster) + ' → ' + empireName(e.to, roster) + '　' + displayLetter(e) + (e.terms ? ' · ' + e.terms : '')
@@ -1487,6 +1489,9 @@ function diplomaticChat(threads, overview) {
     if (e.kind === 'support') {
       return `<button class="talk-outcome" ${link}>第 ${e.turn} 天 · ${esc(displayEvent(e))} ↗</button>`
     }
+    if (e.kind === 'politics') {
+      return `<button class="talk-outcome" ${link}>第 ${e.turn} 天 · ${esc(politicalLabel(e))} · ${esc(displayEvent(e))}</button>`
+    }
     if (e.kind !== 'mail') {
       const offer = e.text.match(/ · (提议|拒绝)(互|通|密|和|盟|保护|附庸)$/)
       const text = offer ? offer[1] + offerNames[offer[2]] : e.text.split(' · ').slice(1).join(' · ')
@@ -1498,7 +1503,7 @@ function diplomaticChat(threads, overview) {
     const reply = e.replyTo ? ' · 回复第 ' + e.replyTo + ' 天' : ''
     return `<button class="talk-line ${e.c === right ? 'reply' : ''}" style="--c:${color(e.c)}" ${link}>
       <span>${country(e.c, e)}<time>第 ${e.turn} 天${reply}</time></span>
-      <span title="${esc(e.body)}">${esc(displayLetter(e))}${e.terms ? '<small class="talk-terms">' + esc(e.terms) + '</small>' : ''}</span></button>`
+      <span>${esc(displayLetter(e))}${e.terms ? '<small class="talk-terms">' + esc(e.terms) + '</small>' : ''}</span></button>`
   })
   return title + '<div class="talk-log">' + rows.join('') + '</div>'
 }
@@ -1513,6 +1518,7 @@ function eventPanel(mail) {
     ? { '': '全部', mail: threads ? '会谈 ' + threads.length : '密谈', offer: '提案', trade: '交割', pact: '条约' }
     : { '': '全部', story: '战史', fronts: '战役', moments: '转折', battle: '战斗', move: '调动', claim: '领土', build: '建设', anomaly: '事件', invalid: '未执行' }
   if (mail && events.some(e => e.kind === 'support')) filters.support = '联防'
+  if (mail && state().ruleset >= 37) filters.politics = '政局'
   const tabs =
     '<div class="tabs">' +
     Object.entries(filters)
@@ -1524,7 +1530,9 @@ function eventPanel(mail) {
     if (filter === 'mail') return html + diplomaticChat(threads, false)
     if (!filter) html += diplomaticChat(threads, true)
   }
-  if (mail) {
+  if (mail && filter === 'politics') {
+    html += reputationBoard(state())
+  } else if (mail) {
     for (const [c, duty] of Object.entries(state().age?.wings || {})) {
       const pair = [c, duty.ally]
       if ((fog && !pair.includes(fog)) || (correspondents && !pair.every(k => correspondents.includes(k)))) continue
@@ -1600,9 +1608,9 @@ function eventPanel(mail) {
   }
   const highlights = !mail && filter === 'moments'
   const list = (highlights ? frames.slice(0, fog ? at + 1 : frames.length).flatMap((_, day) => turningPoints(day)) : events)
-    .filter((e) => highlights || !filter || e.kind === filter || (filter === 'build' && e.kind === 'tech'))
+    .filter((e) => highlights || !filter || e.kind === filter || (filter === 'politics' && politicalLabel(e)) || (filter === 'build' && e.kind === 'tech'))
     .filter((e) => {
-      if (!mail || !correspondents) return true
+      if (!mail || filter === 'politics' || !correspondents) return true
       if (e.to) return correspondents.includes(e.c) && e.to.includes(correspondents.replace(e.c, ''))
       return [...correspondents].every((x) => (e.private || e.text).includes(x))
     })
@@ -1620,7 +1628,7 @@ function eventPanel(mail) {
           '">' +
           stardate(e.turn) +
           '　' +
-          esc(names[e.kind] || e.kind) +
+          esc((state().ruleset >= 37 && politicalLabel(e)) || names[e.kind] || e.kind) +
           '　' +
           (e.c ? '<span class="event-source" title="'+esc(identified(e.c) ? seatModelName(e.c) : '')+'">'+crest(e.c)+esc(empireName(e.c, frames[e.turn]?.state.nations))+'</span>' : '') +
           (e.kind === 'trade' ? '　#' + esc(resolveNames(e.offer)) : '') +
@@ -1631,6 +1639,40 @@ function eventPanel(mail) {
       .join('') || info('当前没有记录'))
   )
 }
+function reputation(s, c) {
+  const value = s.age.reputation?.[c] ?? 0
+  return (value > 0 ? '+' : '') + value
+}
+function reputationBoard(s) {
+  const countries = ids.filter(identified).sort((a, b) => (s.age.reputation?.[b] || 0) - (s.age.reputation?.[a] || 0))
+  const buttons = countries.map(c => `<button data-act="intel" data-key="${esc(c)}" style="--c:${color(c)}">
+    ${crest(c)}<span>${esc(empireName(c))}</span><b>${esc(reputation(s, c))}</b></button>`)
+  const commitments = []
+  for (const [group, label] of [['assurances', '承诺不攻'], ['demands', '索贡']]) {
+    for (const [pair, end] of Object.entries(s.age[group] || {})) {
+      if (s.turn >= end || (fog && !pair.includes(fog))) continue
+      const [c, d] = pair
+      commitments.push(row(empireName(c) + ' → ' + empireName(d), label + ' · 至第 ' + end + ' 天', c))
+    }
+  }
+  for (const [pair, mission] of Object.entries(s.age.offensives || {})) {
+    if (s.turn >= mission.until || (fog && !pair.includes(fog))) continue
+    commitments.push(row(formatPairs([pair]), '密约进攻 ' + empireName(mission.target)))
+  }
+  return section('国际声誉') + '<div class="reputation-board">' + buttons.join('') + '</div>' +
+    (commitments.length ? section('进行中') + commitments.join('') : '') + section('外交动向')
+}
+function politicsPanel(s, c) {
+  const record = politicalRecord(s, c, fog)
+  if (!record) return ''
+  const memories = record.memory.map(m => row('第 ' + m.day + ' 天',
+    (m.peer ? empireName(m.peer) + ' · ' : '') + resolveNames(m.text), m.peer || c)).join('')
+  return '<div class="political-record">' +
+    row('政治人格', record.trait, c) + row('国际声誉', reputation(s, c), c) +
+    row('秘密目标', resolveNames(record.goal), c) +
+    (memories ? '<details><summary>外交记忆 · ' + record.memory.length + '</summary>' + memories + '</details>' : '') +
+    '</div>'
+}
 function civilizationPanel(s, c) {
   const n = s.nations[c], a = n.agent, r = n.research, e = n.economy
   const crisis = s.age.crisis
@@ -1640,7 +1682,7 @@ function civilizationPanel(s, c) {
   ]
   const fold = (label, body) => '<details><summary>' + esc(label) + '</summary>' + body + '</details>'
   const relations = Object.entries(a.relations).map(([d, m]) =>
-    row(empireName(d), '信任 ' + m.trust + ' · ' + m.history.at(-1), d)).join('')
+    row(empireName(d), ['信任 ' + m.trust, m.history.at(-1)].filter(Boolean).join(' · '), d)).join('')
   const diary = a.diary.slice().reverse().map(d =>
     row(stardate(d.day), d.reason + ' · ' + d.policy + ' / ' + d.school, c) + info(resolveNames(d.goal)) + (d.outcome ? info(d.outcome) : '')).join('')
   const tech = Object.entries(s.age.tree).map(([path, choices]) => {
@@ -1652,6 +1694,7 @@ function civilizationPanel(s, c) {
   return '<div class="civilization" style="--side:' + color(c) + '">' +
     section(n.civil.origin + ' · ' + n.civil.kind + ' / ' + n.civil.ideal) +
     info(n.civil.trait) +
+    politicsPanel(s, c) +
     (frame().shipyard ? action('research', '科技树 · ' + r.count + ' / 60　查看舰船', c, 'decision-link') : '') +
     (a.strategy ? row('文明时代', r.era + (r.cycles ? ' · 前沿 '+r.cycles : ''),c)+
       row('军略',a.strategy.doctrine+' · 第 '+a.strategy.since+' 天起',c)+
@@ -1672,7 +1715,7 @@ function civilizationPanel(s, c) {
     (a.front?.ally ? row('与' + empireName(a.front.ally) + '夹击', s.stars[a.front.star].name, c) : '') +
     (a.operation != null ? row('行动目标', s.stars[a.operation].name, c) : '') +
     row('新舰配装', [a.ship || '自动选型', a.weapon, a.plating].join(' · ')) +
-    fold('决策履历 · ' + a.reviews + ' 次', diary + (relations ? section('外交记忆') + relations : '')) +
+    fold('决策履历 · ' + a.reviews + ' 次', diary + (relations ? section(s.ruleset >= 37 ? '双边信任' : '外交记忆') + relations : '')) +
     '<div class="civil-stats">' + stats.map(([name, value]) => '<span>' + name + '<b>' + esc(value) + '</b></span>').join('') + '</div>' +
     fold('施政支持 · ' + n.legitimacy + '%', Object.entries(n.factions).map(([k, v]) => row(k, v + '%', c)).join('') +
       row('环日天梯', e.project + ' / 20') + row('救灾贡献', e.relief) + row('研究产出', (e.science || 0) + ' / 日')) +
@@ -1814,6 +1857,7 @@ function empire(c) {
     return (
       ruler(c) +
       row('首次接触', stardate(encounters.get(c).turn) + ' · ' + encounters.get(c).via, c) +
+      (s.ruleset >= 37 ? row('国际声誉', reputation(s, c), c) : '') +
       section('本国侦察记录') +
       list
         .map(([i, x]) => row(s.stars[i].name, stardate(x.turn) + ' · ' + (x.ships[c] || 0) + ' 艘', c))
@@ -2639,6 +2683,7 @@ function decisionPanel(c) {
         brief('发出的消息与提案', sent),
     ) +
     record('行动依据', note(t.explanation)) +
+    record('外交动向', list(events.filter(e => e.kind === 'politics'))) +
     record(decision, ballot ? '<strong>' + esc(resolveNames(ballot)) + '</strong>' + highlight : '') +
     record(
       '执行军令',

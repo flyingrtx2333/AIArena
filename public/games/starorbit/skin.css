@@ -2644,3 +2644,29 @@ body.open:has(#drawer:is([data-panel="settlement"],[data-panel="rank"])) { --dra
 #body .talk-outcome { color: var(--gold); font-size: 11px; text-align: center; padding: 5px }
 #body .talk-outcome.joint-battle { background: #20343f; color: #8ae8d9; font-size: 12px; padding: 8px; margin: 4px 0 }
 #body :is(.talk-line,.talk-outcome,.talk-preview):hover { background: var(--surface) }
+.political-record {
+  border-inline-start: 2px solid var(--side);
+  padding-inline-start: 10px;
+  margin-block: 12px;
+}
+.reputation-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 4px;
+  margin-bottom: 16px;
+}
+#body .reputation-board button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+}
+#body .reputation-board button:hover { background: var(--surface) }
+.reputation-board .seal { width: 16px; height: 16px; fill: var(--c); flex: none }
+.reputation-board span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.reputation-board b { margin-inline-start: auto; color: var(--c); font-variant-numeric: tabular-nums }
