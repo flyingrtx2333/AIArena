@@ -3,6 +3,7 @@ import { halo } from './textures.js'
 import { racer } from './rider.js'
 import { chassis } from './chassis.js'
 
+export const bikeIndex = (seat) => 'ABCDEFGH'.indexOf(seat)
 export const paints = ['#ff321a', '#01baff', '#ffbf00', '#b44bff', '#38e381', '#ff2e87', '#e6f1ff', '#1760ff']
 
 // Additive tapered plumes start inside the pipes. Their axes follow the

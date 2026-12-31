@@ -335,6 +335,8 @@ class Tournament(unittest.TestCase):
                 self.assertEqual(m.control(retry), mid)
                 self.assertTrue(retrying.wait(5))
                 with self.assertRaises(ValueError):
+                    m.control(dict(action="cup_skip", target=mid, failed=["B"]))
+                with self.assertRaises(ValueError):
                     m.control(retry)
                 detail = m.cups.detail(mid)
                 self.assertEqual([p["phase"] for p in detail["players"]],
@@ -393,6 +395,56 @@ class Tournament(unittest.TestCase):
         self.assertEqual(self.wire.call_count, 3)
         self.assertEqual(self.wire.call_args.args[2]["max_completion_tokens"], 4096)
         self.assertEqual(m.match_info(mid)["latest"], 0)
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_skip_failed_starts_only_ready_seats_and_keeps_receipts(self):
+        def offline(provider, token, request, *_):
+            text = "invalid" if request["model"] == "one" else CODE
+            return {"choices": [{"finish_reason": "stop", "message": {"content": text}}],
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 6}}
+
+        self.wire.side_effect = offline
+        with closing(MotoManager(self.path)) as m:
+            m.start()
+            mid = m.control(dict(action="cup_new", stages=3, models=self.keys))
+            self.wait(m)
+            with self.assertRaisesRegex(ValueError, "至少"):
+                m.control(dict(action="cup_skip", target=mid, failed=["A", "C"]))
+            self.assertEqual(m.cups.detail(mid)["phase"], "failed")
+            mid = m.control(dict(action="cup_new", stages=3, models={**self.keys, "D": "local", "E": self.keys["B"]}))
+            self.wait(m)
+            original = m.match_info(mid)
+            receipt = m.calls(mid)
+        m = self.manager()
+        m.start()
+        for failed in (None, [], ["A"], ["B"], ["A", "B", "C"]):
+            with self.assertRaises(ValueError):
+                m.control(dict(action="cup_skip", target=mid, failed=failed))
+            self.assertEqual(m.match_info(mid), original)
+        skip = dict(action="cup_skip", target=mid, failed=["A", "C"])
+        self.assertEqual(m.control(skip), mid)
+        with self.assertRaises(ValueError):
+            m.control(skip)
+        self.wait(m)
+        page = m.cups.detail(mid)
+        self.assertEqual(page["phase"], "finished", m.status["error"])
+        self.assertEqual([p["phase"] for p in page["players"]], ["skipped", "ready", "skipped", "local", "ready"])
+        self.assertFalse(any(p["can_retry"] for p in page["players"]))
+        self.assertEqual(page["players"][2]["author"], "A")
+        self.assertEqual(page["config"]["seats"], list("BDE"))
+        self.assertEqual(list(page["config"]["models"]), list("BDE"))
+        self.assertEqual(m.strategies(mid), {"B": CODE, "D": policies.local_code("D"), "E": CODE})
+        for i in range(4):
+            frame = m.frame(mid, i)["state"]
+            self.assertEqual(frame["seats"], list("BDE"))
+            self.assertCountEqual(frame["standings"], list("BDE"))
+            if i:
+                self.assertCountEqual([r["seat"] for r in frame["scores"][-1]], list("BDE"))
+        self.assertEqual(self.wire.call_count, 4)
+        self.assertEqual(receipt, m.calls(mid))
+        self.assertEqual(len(self.audit(m)), 4)
+        with self.assertRaises(ValueError):
+            m.control(dict(action="cup_retry", target=mid))
 
     @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
     def test_cup_writing_retry_trial_freeze_and_start(self):

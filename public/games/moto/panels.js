@@ -15,7 +15,7 @@ export const localNames = english
   ? ['Flare', 'Riptide', 'Hornet', 'Violet', 'Viper', 'Ember', 'Arctic', 'Sonic']
   : ['赤焰', '潮汐', '黄蜂', '紫电', '青隼', '流火', '霜刃', '极光']
 export const rider = (match, k) => {
-  const route = match.config.models[k]
+  const route = match.config.models[k] ?? match.skipped?.[k]
   return route === 'local' ? localNames[seats.indexOf(k)] : shortModelName(route.split('|').pop())
 }
 export const raceName = (m) =>

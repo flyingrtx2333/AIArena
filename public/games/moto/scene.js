@@ -5,7 +5,7 @@ import { daylight } from './daylight.js'
 import { combat } from './combat.js'
 import { loadCanyon } from './canyon.js'
 import { buildPath, buildRoad } from './road.js'
-import { motorcycle } from './bike.js'
+import { motorcycle, bikeIndex } from './bike.js'
 import { debris, recoil, tyreSmoke } from './impact.js'
 import { disposeGroup } from './textures.js'
 
@@ -45,10 +45,10 @@ export async function venue(canvas) {
   atlas.anisotropy = 4
   const light = daylight(scene, renderer, plate, lightweight, hdr)
   const cars = traffic(scene, light)
-  const bikes = [],
+  const garage = new Map(),
     puff = tyreSmoke(scene),
     chips = debris(scene)
-  let path, road, frame, signature, fight
+  let path, road, frame, signature, fight, bikes
   const pin = new T.Vector3()
   function load(data, events = []) {
     frame = data
@@ -62,13 +62,15 @@ export async function venue(canvas) {
       light.prepare(road)
     }
     fight = combat(data, events, path)
-    while (bikes.length < frame.seats.length) {
-      const bike = motorcycle(scene, bikes.length)
-      light.prepare(bike.root)
-      bikes.push(bike)
-    }
-    bikes.forEach((b, i) => {
-      b.root.visible = i < frame.seats.length
+    // The starting grid can have gaps after a failed submission is skipped.
+    for (const bike of garage.values()) bike.root.visible = false
+    bikes = frame.seats.map((seat) => {
+      if (!garage.has(seat)) {
+        const bike = motorcycle(scene, bikeIndex(seat))
+        light.prepare(bike.root)
+        garage.set(seat, bike)
+      }
+      return garage.get(seat)
     })
     return path
   }

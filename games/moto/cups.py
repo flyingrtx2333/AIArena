@@ -22,14 +22,36 @@ class Championships:
         with manager.db as db:
             db.execute("""CREATE TABLE IF NOT EXISTS moto_cups (
                 match_id INTEGER PRIMARY KEY, name TEXT NOT NULL,
-                started INTEGER NOT NULL DEFAULT 0, trial TEXT)""")
+                started INTEGER NOT NULL DEFAULT 0, trial TEXT, skipped TEXT)""")
+            if "skipped" not in {r[1] for r in db.execute("PRAGMA table_info(moto_cups)")}:
+                db.execute("ALTER TABLE moto_cups ADD COLUMN skipped TEXT")
             db.execute("""CREATE TRIGGER IF NOT EXISTS clear_moto_cups AFTER DELETE ON matches
                 BEGIN DELETE FROM moto_cups WHERE match_id=old.id; END""")
 
     def _entry(self, mid):
         return self.manager.db.execute(
-            "SELECT name, started, trial FROM moto_cups WHERE match_id=?", (mid,)
+            "SELECT name, started, trial, skipped FROM moto_cups WHERE match_id=?", (mid,)
         ).fetchone()
+
+    def _skip_and_start(self, info, failed):
+        """Freeze the reduced grid. Keep receipts and original seat IDs for replay and audit."""
+        m = self.manager
+        mid = info["id"]
+        config = info["config"]
+        codes = m.strategies(mid)
+        missing = [k for k in config["seats"] if not codes[k]]
+        if not missing or failed != missing or info["latest"]:
+            raise ValueError("参赛状态已变化，请刷新后重新确认")
+        models = {k: v for k, v in config["models"].items() if k not in missing}
+        if len(models) < 2:
+            raise ValueError("至少需要 2 名已就绪车手才能开赛")
+        skipped = {k: config["models"][k] for k in missing}
+        config = dict(config, seats=list(models), models=models)
+        start = engine.initial(info["seed"], config["seats"], config["max_turns"])
+        with m.db:
+            m.db.execute("UPDATE moto_cups SET skipped=?, started=1 WHERE match_id=?", (json.dumps(skipped), mid))
+            m.db.execute("UPDATE matches SET config=? WHERE id=?", (json.dumps(config), mid))
+            m.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0", (json.dumps(start), mid))
 
     def _retry(self, mid, body):
         detail = self.detail(mid)
@@ -89,7 +111,10 @@ class Championships:
         entry = self._entry(mid)
         if entry and not entry[1]:
             missing = not all(m.strategies(mid).values())
-            if action == "cup_trial" and not missing and not entry[2]:
+            if action == "cup_skip" and missing and not entry[2]:
+                self._skip_and_start(info, body.get("failed"))
+                self.job = "race"
+            elif action == "cup_trial" and not missing and not entry[2]:
                 self.job = "trial"
             elif action == "cup_revise" and not missing and entry[2]:
                 seat = body.get("seat")
@@ -193,7 +218,8 @@ class Championships:
             info = m.match_info(mid)
             if info["config"]["max_turns"] < 2:
                 raise ValueError("不是锦标赛")
-            name, started, trial = self._entry(mid) or ("", True, None)
+            name, started, trial, raw_skipped = self._entry(mid) or ("", True, None, None)
+            skipped = json.loads(raw_skipped) if raw_skipped else {}
             active = m.active_id() == mid
             codes = m.strategies(mid)
             phase = self._phase(info, started, all(codes.values()))
@@ -201,7 +227,7 @@ class Championships:
             preparing = phase == "writing" and self.job == "prepare" and bool(self.pending or self.writing)
             accepting = not started and not info["result"] and (not busy or preparing)
             writers, players = {}, []
-            for seat, key in info["config"]["models"].items():
+            for seat, key in sorted({**info["config"]["models"], **skipped}.items()):
                 local = key == "local"
                 author = seat if local else writers.setdefault(route_key(key), seat)
                 attempts, seconds, tokens, error = 0, 0, None, ""
@@ -217,7 +243,9 @@ class Championships:
                     receipt = json.loads(response)
                     if receipt.get("revision"):
                         revision = "adopted" if not failed and receipt.get("validation", {}).get("adopted") else "kept"
-                if phase == "revising" and author == self.revising:
+                if seat in skipped:
+                    status = "skipped"
+                elif phase == "revising" and author == self.revising:
                     status = "revising"
                 elif codes[seat]:
                     status = "local" if local else "ready"
@@ -245,7 +273,7 @@ class Championships:
             error = m.status["error"] if active else ""
             if phase == "failed" and all(p["error"] for p in players if p["phase"] == "failed"):
                 error = ""  # The rows already contain the failure details.
-            return dict(info, name=name, phase=phase, players=players, scores=frame["scores"],
+            return dict(info, name=name, phase=phase, players=players, skipped=skipped, scores=frame["scores"],
                         standings=frame["standings"], riders=frame["riders"],
                         trial=json.loads(trial) if trial else None,
                         error=error, busy=busy)
