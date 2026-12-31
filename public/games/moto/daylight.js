@@ -62,6 +62,12 @@ function backdrop(texture, sun) {
           c+=warmth*(air*.33+.021/(a*a+.036));
           float disc=1.-smoothstep(.007,.0095,a);
           c+=warmth*(exp(-a*36.)*5.6+disc*33.);
+          // Fade the base of the photographic ridge into the same mist as
+          // the distant tree cards. Keep snow and rock contrast at the peaks.
+          if(mountains>.5){
+            float bank=1.-smoothstep(.018,.29,dir.y);
+            c=mix(c,horizonTint,bank*.84);
+          }
           if(city){
             // Match the skyline to the same linear radiance as distant fog.
             // Use only the cloud band, never the dark desert silhouette.

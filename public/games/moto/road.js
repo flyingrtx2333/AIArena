@@ -3,6 +3,8 @@ import { paint, seeded } from './textures.js'
 import { layRoad } from './pavement.js'
 import { highway, frontage } from './highway.js'
 import { canyon } from './canyon.js'
+import { planSites } from './sites.js'
+import { landmarks } from './landmarks.js'
 import { scenery } from './world.js'
 
 const { PI, sin, cos } = Math
@@ -407,9 +409,12 @@ export function buildRoad(scene, track, path, atlas, albedo, normals, scans, art
     new T.MeshStandardMaterial({ color: '#ffa217', emissive: '#d37706', roughness: 0.34 }),
     studs,
   )
-  if (!track.world || track.world === 'dunes') canyon(group, path, track, rand, atlas, strip, batch, scans)
+  const sites = planSites(track)
+  if (!track.world || track.world === 'dunes')
+    canyon(group, path, track, rand, atlas, strip, batch, scans, sites)
   else atlas.dispose()
-  if (track.world) scenery(group, track, path, strip, batch, scans, art)
+  if (track.world) scenery(group, track, path, strip, batch, scans, art, sites)
+  landmarks(group, track, path, sites, scans)
   if (track.world && track.world !== 'dunes') return group
   const palette = [
     ['#f12451', '#fc7d05', '#fff7c4', '#f42762'],

@@ -4,6 +4,12 @@ import { paint, seeded } from './textures.js'
 
 const { sin, cos, PI } = Math
 const towns = ['San Ignacio', 'Las Palmas', 'El Cobre', 'Valle Seco', 'La Sierra']
+const destinations = {
+  pass: ['Saltos', 'Río Frío', 'Mirador', 'La Cumbre', 'Peña Azul'],
+  snow: ['Nevado', 'Los Alpes', 'Pico Alto', 'Glaciar', 'La Nieve'],
+  forest: ['Cedros', 'Los Pinos', 'El Bosque', 'Robledal', 'La Cabaña'],
+  dunes: ['El Sol', 'Salinas', 'El Oasis', 'Las Dunas', 'El Faro'],
+}
 const places = ['GASOLINA', 'MOTEL', 'MERCADO', 'TALLER', 'CAFÉ']
 const colors = ['#ce3824', '#228083', '#d58a19', '#22609a', '#b93349']
 
@@ -203,7 +209,7 @@ export function highway(group, path, track, batch, strip, asphalt, art) {
     const color = colors[id]
     const guide = s - 113
     for (const dx of [-1.64, 1.64]) post(guide + 0.42, 10.05 + dx, 1.61, 0.108, 3.87, 0.108, '#999f9a')
-    board(guide, 10.05, 3.14, 4.72, enamel(towns[id], '#066445', true), -0.12)
+    board(guide, 10.05, 3.14, 4.72, enamel((destinations[track.world] || towns)[id], '#066445', true), -0.12)
     const lanes = [
       [6.99, -0.014],
       [8, -0.021],

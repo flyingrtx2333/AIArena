@@ -54,7 +54,7 @@ function flakes(group, world, rand) {
   }
 }
 
-export function scenery(group, track, path, strip, batch, scans, art) {
+export function scenery(group, track, path, strip, batch, scans, art, sites) {
   const { world, length, phase } = track
   const city = world === 'city',
     coast = world === 'coast'
@@ -163,8 +163,8 @@ export function scenery(group, track, path, strip, batch, scans, art) {
           vec3 normal=normalize(vec3(slope.x,1.,slope.y));
           float f=pow(1.-clamp(dot(e,normal),0.,1.),4.);
           float glint=pow(max(dot(reflect(-e,normal),normalize(vec3(.72,.79,.14))),0.),110.);
-          vec3 c=mix(vec3(.009,.118,.152),vec3(.26,.49,.62),f)+glint*vec3(2.8,1.96,1.23);
-          gl_FragColor=vec4(mix(c,vec3(.62,.71,.79),smoothstep(80.,540.,length(wp-cameraPosition))),1.);
+          vec3 c=mix(vec3(.005,.096,.11),vec3(.09,.32,.41),f)+glint*vec3(2.8,1.96,1.23);
+          gl_FragColor=vec4(mix(c,vec3(.46,.64,.79),smoothstep(100.,570.,length(wp-cameraPosition))),1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -174,7 +174,7 @@ export function scenery(group, track, path, strip, batch, scans, art) {
       sea.rotation.x = -PI / 2
       group.add(sea)
       const cables = []
-      for (let s = 95; s < end; s += 250) {
+      for (let s = 95; s < end; s += 750) {
         for (const d of [-1, 1]) {
           column(s, d * 9.25, 14, 1.55, 50, 2.8, '#c6ccd0')
           column(s, d * 9.25, 38.5, 1.72, 1.36, 2.9, '#ff4223', luminous)
@@ -188,6 +188,31 @@ export function scenery(group, track, path, strip, batch, scans, art) {
         }
         for (const h of [13, 33]) column(s, 0, h, 18.6, 1.5, 2.65, '#bcc8cb')
       }
+      // Deck piers and alternating tied arches follow the bend. Hangers
+      // stay outside both barriers, even at the narrowest turn radius.
+      for (let s = -62; s < end; s += 41) {
+        column(s, 0, -2.1, 17.9, 1.7, 3.6, '#a0a4a5')
+        for (const d of [-1, 1]) column(s, d * 5.8, -5.2, 2.3, 5.8, 3.5, '#747979')
+      }
+      for (let s = 345; s < end - 54; s += 750) {
+        for (const d of [-1, 1]) {
+          const x = d * 9.54
+          const point = (i) => path(s + i, x, 0.2 + 17 * (1 - (i / 54) ** 2)).pos
+          for (let i = -54; i < 54; i += 3) {
+            const a = point(i),
+              b = point(i + 3)
+            const line = b.clone().sub(a)
+            const pos = a.lerp(b, 0.5)
+            const yaw = Math.atan2(line.x, -line.z)
+            const slope = Math.asin(line.y / line.length())
+            structural.push([{ pos, yaw, slope }, 0.69, 0.92, line.length() + 0.13, 0, '#b93b22'])
+            if (i % 6 === 0 && i !== -54) {
+              const h = point(i).y - path(s + i).pos.y
+              column(s + i, x, h * 0.5, 0.14, h, 0.14, '#e3c3ac')
+            }
+          }
+        }
+      }
       const wires = new T.BufferGeometry()
       wires.setAttribute('position', new T.Float32BufferAttribute(cables, 3))
       group.add(new T.LineSegments(wires, new T.LineBasicMaterial({ color: 0xd1d2d7 })))
@@ -197,26 +222,34 @@ export function scenery(group, track, path, strip, batch, scans, art) {
           column(s, d * 9.15, 1.31, 0.14, 0.08, 0.16, '#ffd081', luminous)
         }
     } else if (city) {
-      updateLamps = district(group, art, end, path, rand, batch, strip, scans[2], structural, luminous)
+      updateLamps = district(group, art, end, path, rand, batch, strip, scans[2], structural, luminous, sites)
     } else {
-      woodlands(group, track, path, strip, batch, scans, art, rand, stands)
+      woodlands(group, track, path, strip, batch, scans, art, rand, stands, sites)
     }
   } else {
-    for (let s = 118; s < end; s += 173) {
+    // Cluster the turbines on alternating ridges. The mast continues below
+    // the valley floor, even in the overhead replay camera.
+    const enamel = material({ color: 0xede9db, roughness: 0.5 })
+    const blade = new T.CylinderGeometry(0.1, 0.82, 15, 7)
+    const pole = new T.CylinderGeometry(0.68, 1.56, 72, 12)
+    const nacelle = new T.CylinderGeometry(1.08, 1.21, 4, 12).rotateX(PI / 2)
+    for (let s = 118; s < end; s += 123) {
       const o = new T.Group(),
-        base = path(s, (rand() < 0.5 ? -1 : 1) * (56 + rand() * 30), 30)
-      const mast = new T.Mesh(new T.CylinderGeometry(0.71, 1.32, 40, 12), material({ color: 0xe1ddd4 }))
+        base = path(s, (Math.floor(s / 490) % 2 ? -1 : 1) * (43 + rand() * 14), 28 + rand() * 9)
+      const mast = new T.Mesh(pole, enamel)
       mast.position.copy(base.pos)
-      mast.position.y -= 20
+      mast.position.y -= 36
+      stands.push([mast, base.pos, 420], [o, base.pos, 420])
       group.add(mast)
       o.position.copy(base.pos)
       o.rotation.y = -base.yaw
+      o.add(new T.Mesh(nacelle, enamel))
       for (let i = 0; i < 3; i++) {
-        const blade = new T.Mesh(new T.CylinderGeometry(0.11, 0.86, 15, 6), mast.material)
+        const fin = new T.Mesh(blade, enamel)
         const a = (i * PI * 2) / 3
-        blade.position.set(-sin(a) * 7.5, cos(a) * 7.5, 1.54)
-        blade.rotation.z = a
-        o.add(blade)
+        fin.position.set(-sin(a) * 7.5, cos(a) * 7.5, 1.65)
+        fin.rotation.z = a
+        o.add(fin)
       }
       turbines.push(o)
       group.add(o)

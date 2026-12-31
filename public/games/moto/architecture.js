@@ -1,3 +1,4 @@
+import { reserved } from './sites.js'
 import * as T from '/three.module.min.js'
 import { halo } from './textures.js'
 import { avenueTrees } from './forest.js'
@@ -92,7 +93,7 @@ export function newBlock(atlas, night) {
 
 // Recessed windows, canopies, split-level rooftops, terraces and utilities
 // retain depth from the reverse and aerial cameras.
-export function district(group, art, end, path, rand, batch, strip, asphalt, structural, luminous) {
+export function district(group, art, end, path, rand, batch, strip, asphalt, structural, luminous, sites) {
   const columnAt = (place, w, h, d, tint, lit) =>
     (lit ? luminous : structural).push([place, w, h, d, 0, tint])
   const column = (s, x, y, w, h, d, tint, rows) =>
@@ -180,6 +181,15 @@ export function district(group, art, end, path, rand, batch, strip, asphalt, str
       if (side < 0) left.push({ s, style })
       start += width + 3 + rand() * 5 + (rand() < 0.21 ? 11 : 0)
 
+      if (reserved(sites, s, side, width * 0.6)) {
+        // Leave the foreground open but continue the skyline behind the plaza.
+        const floors = 1 + Math.floor(rand() * 3)
+        for (let j = 0; j < floors; j++) {
+          const rear = { ...path(s, side * 51, 8 + 22 * j), slope: 0 }
+          blocks.add(2, rear, 17, 22.02, width, '#7387a6')
+        }
+        continue
+      }
       // Tangent-space construction keeps awnings and balconies attached
       // to their own facade even on the inside of a tight hairpin.
       const base = path(s)
