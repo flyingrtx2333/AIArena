@@ -175,11 +175,13 @@ async function load(turn, auto = true) {
     ])
     if (token !== version) return
     if (!state.samples?.length) throw Error(tr('本站暂无回放', 'No stage replay yet'))
+    const art = await stage.environment(state.course)
+    if (token !== version) return
     $('position').hidden = $('timing').hidden = $('meters').hidden = $('map-wrap').hidden = false
     $('score').disabled = false
     app.frame = state
     app.director = direct(state, events)
-    const { path, life } = stage.load(state, events, logos)
+    const { path, life } = stage.load(state, events, logos, art)
     app.life = life
     app.director.phone = life.phone
     app.raceTime = (state.samples.length - 1) * state.dt

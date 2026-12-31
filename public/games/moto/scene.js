@@ -5,6 +5,7 @@ import { roadProbe } from './coachwork.js'
 import { traffic } from './traffic.js'
 import { shutter } from './lens.js'
 import * as T from '/three.module.min.js'
+import { roadMirror } from './reflections.js'
 import { daylight } from './daylight.js'
 import { combat } from './combat.js'
 import { loadCanyon } from './canyon.js'
@@ -49,13 +50,50 @@ export async function venue(canvas) {
   atlas.anisotropy = 4
   const light = daylight(scene, renderer, plate, lightweight, hdr)
   const probe = hdr && !lightweight ? roadProbe(renderer, scene, light) : null
+  const mirror = roadMirror(renderer, lightweight, hdr)
+  // Cache decodes across legs, but only upload the current landscape.
+  const assets = new Map()
+  async function environment({ world }) {
+    const ids = { arm: 'asphalt_04_arm' }
+    if (world === 'city') ids.district = 'district'
+    else if (world !== 'coast') {
+      ids.village = 'village'
+      if (world && world !== 'dunes') {
+        ids.ridge = 'ridge'
+        ids.treeline = 'treeline'
+        ids.canopy = 'canopy'
+        ids.soil = 'forest_ground_04_diff'
+        ids.soilNormal = 'forest_ground_04_nor_gl'
+      }
+    }
+    return Object.fromEntries(
+      await Promise.all(
+        Object.entries(ids).map(async ([slot, id]) => {
+          if (!assets.has(id)) {
+            assets.set(
+              id,
+              loader.loadAsync(folder + id + '.webp').catch((e) => {
+                assets.delete(id)
+                throw e
+              }),
+            )
+          }
+          const map = await assets.get(id)
+          map.anisotropy = 8
+          map.wrapS = map.wrapT = T.RepeatWrapping
+          map.colorSpace = slot === 'arm' || slot === 'soilNormal' ? T.NoColorSpace : T.SRGBColorSpace
+          return [slot, map]
+        }),
+      ),
+    )
+  }
   const cars = traffic(scene, light, probe)
   const garage = new Map(),
     puff = tyreSmoke(scene),
     chips = debris(scene)
   let human, path, road, frame, signature, fight, bikes, life, crowd, damage
   const pin = new T.Vector3()
-  function load(data, events, logos) {
+  function load(data, events, logos, art) {
     frame = data
     const key = JSON.stringify(frame.course)
     if (crowd) disposeGroup(crowd.root)
@@ -63,8 +101,19 @@ export async function venue(canvas) {
       if (road) disposeGroup(road)
       signature = key
       path = buildPath(data.course)
-      road = buildRoad(scene, data.course, path, atlas.clone(), asphalt.clone(), normal.clone(), scans)
-      light.set(data.course.kind, data.course.world)
+      road = buildRoad(
+        scene,
+        data.course,
+        path,
+        atlas.clone(),
+        asphalt.clone(),
+        normal.clone(),
+        scans,
+        art,
+        mirror.uniforms,
+      )
+      mirror.uniforms.mirrorStrength.value = 0
+      light.set(data.course.kind, data.course.world, art.ridge)
       light.prepare(road)
       if (probe) {
         const point = path(174, -2.58, 1.25).pos
@@ -293,8 +342,8 @@ export async function venue(canvas) {
     if (punch) camera.rotateZ(hit.roll * 0.033)
     camera.updateMatrixWorld()
     road.userData.cullPlants(eye)
-    light.move(eye, race.pos)
-    road.userData.weather?.(t, eye, scene, light)
+    light.move(eye, race.pos, gentle ? 0 : t)
+    road.userData.weather?.(t, eye, scene, light, s, gentle)
     cars(road.userData.vehicles, course.length, path, t, primary, mode, eye, damage.cars)
     for (const [i, r] of riders.entries()) {
       // Avoid driving the lens through a trailing rider or hiding the selected bike.
@@ -328,8 +377,9 @@ export async function venue(canvas) {
     }
     puff(frame, path, t)
     chips(impacts, riders)
+    mirror.capture(scene, camera, race, road.userData.asphalt)
     shoot(scene, camera, mode === 3 || gentle || phone ? 0 : speed, light.sun, light.direction)
     return riders
   }
-  return { load, draw }
+  return { load, draw, environment }
 }

@@ -227,8 +227,8 @@ function saguaro() {
 
 // A crooked trunk splits into limbs of unequal reach. Foliage clusters
 // share a branch tip, with alternating pitches to close gaps from above.
-function mesquite() {
-  const random = seeded(932)
+function mesquite(seed, tall) {
+  const random = seeded(seed)
   const positions = [],
     uv = [],
     indices = [],
@@ -284,17 +284,21 @@ function mesquite() {
     }
   }
   const base = V(-0.027, -0.14, 0.013),
-    joint = V(0, 0.19, 0)
+    joint = V(0, tall ? 0.19 : 0.13, 0)
   limb(base, joint, 0.039, 0.024)
   for (let i = 0; i < 7; i++) {
     const angle = i * 2.4,
       extent = i === 6 ? 0.057 : 0.22 + random() * 0.16
-    const end = V(cos(angle) * extent, 0.46 + random() * 0.21 + 0.22 * (i === 6), sin(angle) * extent)
+    const end = V(
+      cos(angle) * extent,
+      0.44 + random() * (tall ? 0.19 : 0.28) + 0.1 * (i === 6),
+      sin(angle) * extent,
+    )
     const fork = joint.clone().lerp(end, 0.47)
     fork.y += 0.052 * random()
     limb(joint, fork, 0.018, 0.011)
     limb(fork, end, 0.011, 0.004)
-    leaves(end, angle, 0.184 + random() * 0.069)
+    leaves(end, angle, (i === 6 ? 0.234 : 0.184) + random() * 0.069)
     const second = fork
       .clone()
       .add(V(cos(angle + 0.86) * 0.148, 0.13 + 0.14 * random(), sin(angle + 0.86) * 0.148))
@@ -424,12 +428,20 @@ function thickets(group, atlas, batch, patches) {
   const stem = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.83 })
   const straw = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
   const blades = bunchGrass(),
-    trees = mesquite(),
+    trees = [mesquite(932, true), mesquite(236, false)],
     aloe = agave(),
     cacti = saguaro()
   const sections = patches.map((rows) => {
     const normal = [
-      batch(group, trees, leaves, rows.trees, true),
+      ...trees.map((geo, k) =>
+        batch(
+          group,
+          geo,
+          leaves,
+          rows.trees.filter((_, j) => j % 2 === k),
+          true,
+        ),
+      ),
       batch(group, cacti, stem, rows.cacti, true),
     ]
     const fine = [batch(group, aloe, leaves, rows.aloe, true), batch(group, blades, straw, rows.grass)]

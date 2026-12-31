@@ -105,16 +105,10 @@ export function roadside(road, path, frame, life, events) {
     false,
   )
   const leaf = pool(new T.OctahedronGeometry(1), 560, new T.MeshStandardMaterial({ roughness: 0.96 }), false)
-  const glass = pool(
-    new T.SphereGeometry(1, 21, 6),
-    60,
-    new T.MeshStandardMaterial({
-      metalness: 0.33,
-      roughness: 0.1,
-      transparent: true,
-      opacity: 0.51,
-      depthWrite: false,
-    }),
+  const mist = pool(
+    new T.SphereGeometry(1, 6, 4),
+    720,
+    new T.MeshBasicMaterial({ transparent: true, opacity: 0.21, depthWrite: false }),
     false,
   )
   const part = new T.Object3D(),
@@ -166,12 +160,14 @@ export function roadside(road, path, frame, life, events) {
     for (let j = 1; j <= 4; j++) fan(film.s - 1.56 * j, film.x + sign(film.x) * 0.4, j - 1)
   }
   const cableSide = course.kind === 1 ? 1 : -1
-  for (let s = 24; s < course.length; s += 144) {
-    wildlife.push({ s, passes: crossings(frame, s - 28) })
-  }
-  for (let s = 46; s < course.length; s += 53) {
-    gusts.push({ s, passes: crossings(frame, s), side: sin(s) > 0 ? 1 : -1 })
-  }
+  if (!['city', 'coast'].includes(course.world))
+    for (let s = 24; s < course.length; s += 144) {
+      wildlife.push({ s, passes: crossings(frame, s - 28) })
+    }
+  if (!['city', 'coast'].includes(course.world))
+    for (let s = 46; s < course.length; s += 53) {
+      gusts.push({ s, passes: crossings(frame, s), side: sin(s) > 0 ? 1 : -1 })
+    }
   const phones = vec()
   function spectator(person, t, usingPhone) {
     const { id, s, x, nearby, passes, film: recording } = person
@@ -370,20 +366,6 @@ export function roadside(road, path, frame, life, events) {
   }
   function wet(patch, t) {
     origin(patch.s, patch.x, 0.012, 0, true)
-    for (let j = 0; j < 8; j++) {
-      shape(
-        glass,
-        0x547589,
-        cos(j * 4) * 0.84,
-        0,
-        sin(j) * 0.64,
-        1.1 - j * 0.062,
-        0.007,
-        1.23 - 0.08 * j,
-        0,
-        j * 2,
-      )
-    }
     for (const pass of patch.passes) {
       const a = t - pass.t
       if (a < -0.06 || a > 1.16) continue
@@ -394,8 +376,8 @@ export function roadside(road, path, frame, life, events) {
         if (height < 0) continue
         const x = pass.x - patch.x + (j % 2 ? 1 : -1) * u * (2.7 + sin(j))
         const z = sin(j * 45) * 0.97 - u * pass.v * (0.31 + 0.29 * cos(j * 21))
-        const size = (0.038 + 0.027 * cos(j * 4)) * (1.16 - u)
-        shape(spray, 0xd0e8f1, x, height, z, size, size * 1.89, size * 2.7, 0, 0, -0.7)
+        const size = (0.012 + 0.009 * cos(j * 4)) * (1.08 - u)
+        if (size > 0) shape(mist, 0xc2d6df, x, height * 0.56, z, size, size * 1.38, size * 4.1, 0, 0, -0.7)
       }
     }
   }
