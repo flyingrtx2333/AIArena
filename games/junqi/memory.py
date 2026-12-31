@@ -86,13 +86,29 @@ def objectives(state, seat, model):
     return book.get("intent", {}) if book.get("owner") == model else {}
 
 
-def objective_cutoff(state, seat):
+def update_intent(previous, patch, observed):
+    """Rephrasing punctuation does not start a new objective."""
+    current = intent.update(previous, patch, observed)
+    if patch.get("goal") and (old := previous.get("goal")):
+        def normalized(text):
+            return re.sub(r"[\W_]+", "", text)
+
+        if normalized(old["value"]) == normalized(patch["goal"]):
+            current["goal"].update(as_of=old["as_of"], confirmed=observed)
+    return current
+
+
+def _position_change(state, seat):
     """Private objectives date from the board seen BEFORE the deciding move."""
     knockout = max((p.get("ko_turn") or 0 for p in state["players"].values()), default=0)
     loss = max((n for n, rank in state.get("_losses", {}).get(seat, ()) if rank in g.RANKS[-4:]), default=0)
+    return max(knockout, loss)
+
+
+def objective_cutoff(state, seat):
     turns = [r[0] for r in state.get("_journal", ()) if r[1] == seat]
-    # Four completed personal turns without renewal. No guessed text matching.
-    return max(knockout, loss, turns[-4] if len(turns) >= 4 else 0)
+    # Reposting the same goal does not extend the four-turn window.
+    return max(_position_change(state, seat), turns[-4] if len(turns) >= 4 else 0)
 
 
 def project(state, seat, model):
@@ -157,6 +173,14 @@ def project(state, seat, model):
         current = view.get("intent", {})
         archived = {k: v for k, v in current.items()
                     if k in ("goal", "concern") and v["as_of"] < cutoff}
+        # A reaffirmed objective survives only while our side is still fighting.
+        # Never revive plans written before an elimination or a major loss.
+        goal = archived.get("goal")
+        if (goal and goal.get("confirmed", -1) >= cutoff
+                and goal["as_of"] >= _position_change(state, seat)
+                and any(r[0] >= cutoff and r[4] and seat in (r[1], r[4])
+                        for r in view["journal"])):
+            del archived["goal"]
         if archived:
             view["archived"] = archived
             view["intent"] = {k: v for k, v in current.items() if k not in archived}
@@ -185,7 +209,7 @@ def settle(state, seat, order, report, models=None, *, scene=None):
             if order.get("focus") in directions(seat, state["players"]):
                 book["focus"] = order["focus"]
             if patch := order.get("intent"):
-                book["intent"] = intent.update(
+                book["intent"] = update_intent(
                     book.get("intent", {}), patch, event["turn"] - 1
                 )
             entry = {

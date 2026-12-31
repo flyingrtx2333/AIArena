@@ -4,7 +4,7 @@ Ranks are local domains, not samples or probabilities. They travel with each
 survivor and narrow on movement and combat. Joint army counts are not searched.
 """
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -202,6 +202,31 @@ class Variation:
             result["可走空格"] = dict(vacant)
         return result
 
+    def route(self, source, target):
+        """BFS over legal single moves. The target is a hypothetical vacancy."""
+        src, dst = source - 1, target - 1
+        info = {"起终": [facts.sector(src), facts.sector(dst)]}
+        piece = self.pieces.get(src)
+        ranks = piece.ranks if piece else ()
+        # A masked or empty start never grants the engineer's turning ability.
+        rank = ranks[0] if len(ranks) == 1 else "排长"
+        board = ["A?" if i in self.pieces and i not in (src, dst) else ""
+                 for i in range(len(g.POINTS))]
+        seen = {src}
+        queue = deque([[src]])
+        while queue:
+            path = queue.popleft()
+            i = path[-1]
+            if i == dst:
+                return {**info, "步数": len(path) - 1, "路径": [j + 1 for j in path]}
+            board[i] = "A" + rank
+            for j in g.destinations(board, i):
+                if j not in seen:
+                    seen.add(j)
+                    queue.append([*path, j])
+            board[i] = ""
+        return {**info, "步数": None, "路径": []}
+
     def inspect(self, square):
         i = square - 1
         p = self.pieces.get(i)
@@ -215,6 +240,7 @@ class Variation:
         bends = [pair for pair in contacts if self._conditional(*pair)]
         return {
             "格": square,
+            "方位": facts.sector(i),
             "占子": p.label if p else "空",
             "地形": "行营" if i in g.CAMPS else "本部" if i in g.HQ else "普通",
             "公路邻格": [j + 1 for j in g.ROAD[i]],

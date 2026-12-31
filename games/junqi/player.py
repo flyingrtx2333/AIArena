@@ -173,6 +173,16 @@ def _array(item, low, high):
     return {"type": "array", "items": item, "minItems": low, "maxItems": high}
 
 
+def _objectives(view, key, seat):
+    result = intent.personal(view.get(key, {}))
+    if goal := result.get("我的目标"):
+        rows = [r for r in view["journal"] if r[0] > goal["截至"]]
+        turns = sum(r[1] == seat for r in rows)
+        contacts = sum(bool(r[4]) and seat in (r[1], r[4]) for r in rows)
+        goal["期间"] = f"本军{turns}手，交战{contacts}次"
+    return result
+
+
 def _recall(view, end, agent):
     # The current event already contains the recent adjudications. With an
     # explicit end, retrieve that historical window including the older quotes.
@@ -187,7 +197,7 @@ def _recall(view, end, agent):
         end = view["turn"]
     return {
         **history,
-        **({"已归档": intent.personal(view["archived"])} if view.get("archived") else {}),
+        **({"已归档": _objectives(view, "archived", view["active"])} if view.get("archived") else {}),
         "当时已结算的决定": [
             r for r in view.get("decisions", ()) if end - 10 < r["步"] <= end
         ],
@@ -200,6 +210,32 @@ def _recall(view, end, agent):
     }
 
 
+def _march(view, end):
+    """Trace consecutive quiet moves of the same survivor, including defences in between."""
+    trail = [end]
+    for expected, row in enumerate(reversed(view["journal"])):
+        t, side, src, dst, defender, result = row[:6]
+        if t != view["turn"] - expected:
+            break
+        if side != view["active"]:
+            if defender == view["active"] and dst == trail[-1]:
+                break
+            continue
+        if result != "行军" or dst != trail[-1]:
+            break
+        trail.append(src)
+        if len(trail) == 6:
+            break
+    if len(trail) >= 4:
+        return "→".join(str(i + 1) for i in reversed(trail))
+
+
+def _blocked(piece, src, dst, when):
+    empty = [""] * len(g.POINTS)
+    empty[src] = piece
+    return when + "受阻" if dst in g.destinations(empty, src) else "清盘也一步不可达"
+
+
 def _review(pos, menu):
     """Recheck a player-authored continuation against the actual next position."""
     view = pos.view
@@ -209,6 +245,8 @@ def _review(pos, menu):
         return {}
     prior = records[-1]
     review = {"上次落子": prior["实际走法"], "结算": last[1], "行动子现状": last[2]}
+    if trail := _march(view, prior["实际走法"][1] - 1):
+        review["同子连续行军"] = trail
     if prior.get("行动子"):
         review["行动子"] = prior["行动子"]
     if view.get("prior_obsolete"):
@@ -221,8 +259,6 @@ def _review(pos, menu):
     if "预想下一手" not in prior:
         return review
     src, dst = prior["预想下一手"]
-    if prior.get("当时可达") is False:
-        review["上手结算时"] = "当时走不到，需等局面变化"
     if not prior["起格有我子"]:
         review["现在"] = "上手结算后起格没有我子"
         return review
@@ -231,6 +267,8 @@ def _review(pos, menu):
     if now is None:
         review["现在"] = "原棋子已离场或记录不全"
         return review
+    if prior.get("当时可达") is False:
+        review["上手结算时"] = _blocked(pos.board[now], src - 1, dst - 1, "当时")
     review["原设想"] = [src, dst]
     review["现在起格"] = now + 1
     labels = table.labels_for(pos.seat)
@@ -245,7 +283,7 @@ def _review(pos, menu):
             n for n, m in enumerate(menu.values(), 1) if m[:2] == (now, dst - 1)
         )
     else:
-        review["现在"] = "原棋子当前走不到终格"
+        review["现在"] = _blocked(pos.board[now], now, dst - 1, "当前")
     return review
 
 
@@ -285,6 +323,15 @@ def preview_numbers(tool, args, menu):
         return ids
     number = preview_number(tool, args, menu)
     return [number] if number else []
+
+
+def _route_tool(sim, cell):
+    return Tool(
+        "route",
+        "静态最少手，路径只列落点。避开占子，终点视空，空起点或未证暗子按普通子。",
+        _fields({"from": cell, "to": cell}, "from", "to"),
+        lambda args: sim.route(args["from"], args["to"]),
+    )
 
 
 def move_tools(pos, menu, agent=None, *, sim=None):
@@ -382,6 +429,7 @@ def move_tools(pos, menu, agent=None, *, sim=None):
             _fields({"square": cell, "after": number}, "square"),
             inspect,
         ),
+        _route_tool(sim, cell),
         Tool(
             "simulate",
             '试走一个编号，查下家攻击与线路变化。',
@@ -424,7 +472,7 @@ def move_event(pos, menu, conversation, agent=None, *, sim=None):
     evidence, moved = facts.hidden(view, sim.pieces)
     event = {
         "轮到我走": view["turn"] + 1,
-        **intent.personal(view.get("intent", {})),
+        **_objectives(view, "intent", pos.seat),
         "行动顺序": facts.turn_order(pos.seat, live),
         "四军": {
             g.NAMES[s]: facts.army(p, view["campaign"].get(s, {}))
@@ -434,7 +482,7 @@ def move_event(pos, menu, conversation, agent=None, *, sim=None):
         "距无交战和棋": 70 - view["quiet"],
         "时间线": _timeline(view, conversation, agent),
         "军旗": [
-            [g.NAMES[home(i)], i + 1, "确定" if known else "可能"]
+            [g.NAMES[home(i)], i + 1, "确定" if known else "可能", facts.wing(i)]
             for i, known in facts.flag_sites(pos, live, sim.pieces).items()
         ],
         "棋盘": facts.diagram(pos),
@@ -514,7 +562,7 @@ def reflect(state, seat, models, send, trace):
     event = {
         "等待期间": "其他人正在走，尚未轮到你",
         "我上手留下的问题": view["study"],
-        **intent.personal(view.get("intent", {})),
+        **_objectives(view, "intent", seat),
         "上手计划": view["plan"],
         "上手实际结果": view.get("last_execution"),
         "棋盘": facts.diagram(Board(own)),
@@ -524,6 +572,7 @@ def reflect(state, seat, models, send, trace):
         "当前行动军可攻": sim.attacks(state["active"]),
     }
     tools = [
+        _route_tool(sim, cell),
         Tool(
             "inspect",
             "查询格子",

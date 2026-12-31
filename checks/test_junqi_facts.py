@@ -169,7 +169,7 @@ class Facts(unittest.TestCase):
         state["players"]["D"]["revealed"] = True
         data = briefing(state)
         self.assertEqual(data["行动顺序"], ["东(本步)", "南(下步)", "西", "北"])
-        self.assertIn(["东", 117, "确定"], data["军旗"])
+        self.assertIn(["东", 117, "确定", "左翼"], data["军旗"])
         threats = str(data[ATTACKS]["南"])
         self.assertIn("112→117", threats)
         self.assertIn("112→113", threats)
@@ -185,13 +185,13 @@ class Facts(unittest.TestCase):
         state.update(active="D", turn=47)
         data = briefing(state)
         self.assertEqual([r for r in data["军旗"] if r[0] == "西"],
-                         [["西", 57, "可能"], ["西", 59, "可能"]])
+                         [["西", 57, "可能", "左翼"], ["西", 59, "可能", "右翼"]])
         self.assertNotIn("军长", str(data[ATTACKS]))
         state["board"][56], state["board"][58] = "B连长", "B旗"
         self.assertEqual(briefing(state), data)
         state["players"]["B"]["revealed"] = True
         known = briefing(state)
-        self.assertEqual([r for r in known["军旗"] if r[0] == "西"], [["西", 59, "确定"]])
+        self.assertEqual([r for r in known["军旗"] if r[0] == "西"], [["西", 59, "确定", "右翼"]])
         self.assertIn("54→59", str(known[ATTACKS]))
         self.assertIn("58→59", str(known[ATTACKS]))
 
@@ -450,9 +450,9 @@ class Facts(unittest.TestCase):
             ("工兵52", 53, "必胜"),
             ("排长54", 53, "必败"),
             ("工兵52", 31, "同灭或败"),
-            ("工兵52", 57, "公路夺旗或胜或同灭或败"),
+            ("工兵52", 57, "本(永锁)夺旗或胜或同灭或败"),
             ("旅长24", 19, "行营"),
-            ("旅长24", 29, "公路入本部"),
+            ("旅长24", 29, "假本(永锁)"),
         ):
             src = int(group[2:])
             label = facts.own_piece(pos, src - 1) + str(src)
@@ -460,8 +460,8 @@ class Facts(unittest.TestCase):
         st["players"]["B"]["revealed"] = True
         _, params = self.request(st)
         data = json.loads(params["messages"][1]["content"])["事件"]
-        self.assertIn(["西", 57, "确定"], data["军旗"])
-        self.assertIn(f"{number(pos, 52, 57)}=57公路夺旗", str(data["合法行动"]))
+        self.assertIn(["西", 57, "确定", "左翼"], data["军旗"])
+        self.assertIn(f"{number(pos, 52, 57)}=57本(永锁)夺旗", str(data["合法行动"]))
         self.assertIn("57西旗", data["棋盘"])
 
     def test_only_routine_enemy_moves_go_in_the_short_list(self):

@@ -4,7 +4,6 @@ import logging
 import threading
 import time
 
-from aiarena.agents import intent
 from aiarena.models import connections
 from games.junqi import ai, engine, memory, player, room_usage
 
@@ -39,7 +38,7 @@ def apply(state, seat, model, turn, patch):
     book = state.get("_books", {}).get(seat, {})
     if state["turn"] != turn or candidate(state) != seat or book.get("owner") != model:
         return False
-    updated = intent.update(book.get("intent", {}), patch, turn)
+    updated = memory.update_intent(book.get("intent", {}), patch, turn)
     state["_books"] = {
         **state["_books"],
         seat: dict(book, intent=updated, reviewed=turn, study=""),

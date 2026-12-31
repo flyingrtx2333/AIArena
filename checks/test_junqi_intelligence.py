@@ -207,12 +207,14 @@ class Intelligence(unittest.TestCase):
                         self.assertNotIn(n, menu)
                         menu[n] = (src, dst)
                         outcome = match[2].partition("（")[0]
-                        self.assertEqual(outcome.startswith("公路"), dst in g.HQ)
-                        outcome = outcome.removeprefix("公路")
+                        self.assertEqual("本(永锁)" in outcome, dst in g.HQ)
+                        if dst in g.HQ:
+                            self.assertEqual(outcome.startswith("假本"), "旗" not in pos.enemy.get(dst, ()))
+                            outcome = outcome.split("(永锁)")[1]
                         if dst in g.CAMPS:
                             self.assertEqual(outcome, "行营")
                         elif not state["board"][dst]:
-                            self.assertEqual(outcome, "入本部" if dst in g.HQ else "")
+                            self.assertEqual(outcome, "")
                         else:
                             def result(rank, attacker=state["board"][src][1:]):
                                 if rank == "旗":
@@ -233,7 +235,8 @@ class Intelligence(unittest.TestCase):
                     ranks = evidence["候选"]
                     self.assertIn(facts.SYMBOL[state["board"][i][1:]], ranks)
                 flags = set()
-                for side, cell, certainty in data["军旗"]:
+                for side, cell, certainty, wing in data["军旗"]:
+                    self.assertEqual(wing, "左翼" if cell % 30 == 27 else "右翼")
                     i = cell - 1
                     self.assertEqual(side, g.NAMES[pos.board[i][0]])
                     self.assertIn("旗", possible(pos.view, i))
