@@ -53,7 +53,7 @@ function highway(world, req) {
     wall(side * 7.39, 0.56, z, 0.105, 0.21, (end - start) / 2, 0.45)
     for (let s = start; s < end; s += 4) wall(side * 7.46, 0.32, req.s - s, 0.08, 0.32, 0.065)
   }
-  if (!req.car) return
+  if (!req.car || req.car.v > 0) return
   const { model = 0 } = req.car
   const { carLane, carDistance } = require('../../public/games/moto/damage.js')
   const lane = (t) => carLane(req.car, t)
@@ -114,8 +114,9 @@ function waitingCar(world, req, car, age) {
       body,
     )
   }
-  part(0.927, 0.382, 2.306, 0.51, 0)
-  part(0.756, car.model ? 0.416 : 0.259, 1.318, car.model ? 1.32 : 1.15, -0.254)
+  part(0.927, 0.382, car.half ? car.half - 0.055 : 2.306, 0.51, 0)
+  if (car.half > 3) part(0.91, 1.05, 3.8, 1.9, 0)
+  else part(0.756, car.model ? 0.416 : 0.259, 1.318, car.model ? 1.32 : 1.15, -0.254)
   return (t) => body.setNextKinematicTranslation(position(req.contact + t))
 }
 
@@ -330,6 +331,7 @@ function solve(world, queue, req) {
   const bike = motorcycle(world, req)
   const rider = ragdoll(world, req)
   const others = req.bodies.map((b) => fallenPilot(world, req.s, b))
+  if (req.car?.v > 0) others.push(waitingCar(world, req, req.car, 0))
   const queueCars = Object.values(req.queue || {})
   const frames = [],
     strikes = [],

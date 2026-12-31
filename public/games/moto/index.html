@@ -34,8 +34,9 @@
     <section id="timing">
       <small id="category"></small>
       <strong id="clock">00:00.000</strong>
-      <div id="distance"></div>
+      <div id="distance"></div><div id="tour-status" hidden></div>
     </section>
+    <div id="radio-line" hidden><b></b><span></span></div>
     <div id="events" aria-live="polite"></div>
     <div id="feedback" role="status" hidden><span></span><button id="retry" hidden></button></div>
     <div id="loading" role="status">正在载入赛道</div>
@@ -69,10 +70,10 @@
       <div class="ar-modal-body">
         <div class="options">
           <label>赛制<select id="stages"><option value="1">单站赛</option><option value="3">三站锦标赛</option><option value="6">六站锦标赛</option></select></label>
-          <label>车手<select id="count"></select></label>
+          <label><span id="count-label">车手</span><select id="count"></select></label>
           <label>种子<input type="number" id="nm-seed" step="1"></label>
         </div>
-        <div id="choices"></div>
+        <div id="tour-select"></div><div id="choices"></div>
         <div id="setup-error" role="alert" hidden></div>
       </div>
       <div class="ar-modal-foot"><span id="estimate"></span><button id="launch" class="ar-btn primary">开始比赛</button></div>

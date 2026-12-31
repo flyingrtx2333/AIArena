@@ -475,3 +475,14 @@ test('old single-seat rail events without a normal retain finite steering throug
   assert.ok(Number.isFinite(life.pose(0, 1.07, []).wobble))
   assert.deepEqual(life.pose(0, 0.93, []).damage, [0, 0])
 })
+
+test('outbound traffic changes lanes, stops and rejoins without moving backwards on rewind', () => {
+  const car = { s: 120, x: 5, v: 24, change: 10, waits: [[2, 24, 4, 192, 6]] }
+  assert.deepEqual([0, 2, 3, 4, 5, 6, 7, 10, 11].map((t) => carDistance(car, t)), [
+    120, 168, 186, 192, 192, 192, 195, 240, 264,
+  ])
+  assert.equal(carDistance(car, 3), 186)
+  assert.equal(carLane(car, 10), 5)
+  assert.ok(Math.abs(carLane(car, 14.5) - 1.8) < 1e-6)
+  assert.equal(carLane(car, 19), 5)
+})

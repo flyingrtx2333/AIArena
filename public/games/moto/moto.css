@@ -39,7 +39,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#shell button,
+#shell button:where(:not(.ghost button)),
 .tabs button,
 #archive button {
   background: transparent;
@@ -951,4 +951,225 @@ footer {
 #shell:is(.phone,.podium) :is(#events,#map-wrap,#meters,#labels) {visibility:hidden}
 @media (max-width:900px) {
   #shell:is(.phone,.podium) :is(#timing,#position) {visibility:hidden}
+}
+
+/* Event selectors and the broadcast strip share the timing board's palette. */
+.tour-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+}
+#tour-select .tour-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.tour-fields label {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#tour-select select {
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+  padding: 0 6px;
+  background: #1d2633;
+  border: 1px solid var(--line);
+  color: white;
+  border-radius: 6px;
+}
+#tour-hint {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0 0 10px;
+}
+#mc #mc-lineup select {
+  width: auto;
+  height: 27px;
+  max-width: 85px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#mc #mc-lineup li {
+  min-height: 32px;
+}
+#mc #mc-lineup li > b {
+  flex-shrink: 0;
+}
+#tour-status {
+  font-size: clamp(10px, 1vw, 14px);
+  font-weight: 650;
+  margin-top: 4px;
+}
+#radio-line {
+  position: absolute;
+  z-index: 3;
+  bottom: 17%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: stretch;
+  background: #07121cdb;
+  color: white;
+  max-width: min(65vw, 630px);
+  pointer-events: none;
+  line-height: 1.45;
+  font-size: clamp(12px, 1.06vw, 16px);
+}
+#radio-line[hidden],
+.phone #radio-line,
+.podium #radio-line {
+  display: none;
+}
+#radio-line b {
+  align-content: center;
+  background: #ffcc28;
+  padding: 5px 10px;
+  font-style: italic;
+  white-space: nowrap;
+  color: #111722;
+}
+#radio-line span {
+  padding: 5px 13px;
+  overflow-wrap: anywhere;
+}
+.squad-results {
+  margin: 12px 0;
+}
+.squad-results h4 {
+  margin: 0 0 6px;
+}
+.squad-results > div {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  gap: 9px;
+  font-size: 13px;
+  min-height: 35px;
+  padding: 3px 8px;
+  background: #ffffff06;
+  border-bottom: 1px solid #ffffff1c;
+  font-variant-numeric: tabular-nums;
+}
+.squad-results > div:first-of-type {
+  border-left: 3px solid #ffc928;
+  background: #ffc9280d;
+}
+.squad-results > div > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.squad-results small {
+  color: var(--muted);
+}
+.race-press {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.race-press summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.race-press p {
+  margin: 8px 0;
+  line-height: 1.5;
+}
+@media (max-width: 700px) {
+  #radio-line {
+    bottom: 24%;
+    min-width: 65%;
+    max-width: 94%;
+  }
+  #radio-line b,
+  #radio-line span {
+    padding: 4px 6px;
+  }
+  #tour-status {
+    max-width: 140px;
+  }
+  #tour-select .tour-fields {
+    gap: 5px;
+  }
+  #tour-select select {
+    font-size: 12px;
+  }
+}
+
+#shell.driving > :not(#race, #shade, .ghost) {
+  display: none !important;
+}
+.ghost {
+  position: absolute;
+  inset: max(16px, env(safe-area-inset-top)) 3vw max(16px, env(safe-area-inset-bottom));
+  color: white;
+  text-shadow: 0 1px 6px #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  touch-action: none;
+}
+.ghost div,
+.ghost aside {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ghost div b,
+.ghost button,
+.ghost output,
+.ghost small {
+  background: #0a101bd9;
+  border-radius: 7px;
+  padding: 8px 12px;
+}
+.ghost strong {
+  font-size: clamp(21px, 4vw, 42px);
+  font-weight: 900;
+  font-style: italic;
+}
+.ghost aside {
+  margin-top: auto;
+}
+.ghost aside button {
+  width: clamp(63px, 12vw, 104px);
+  height: clamp(51px, 10vh, 72px);
+  font-size: 18px;
+  touch-action: none;
+}
+.ghost aside button:nth-child(3) {
+  margin-left: auto;
+}
+.ghost aside button.accent {
+  background: #ffd03a;
+  color: #111;
+}
+.ghost aside button:active {
+  background: #ffd03a;
+  color: #111;
+}
+.ghost [data-restart] {
+  margin-top: 22px;
+  background: #ffd03a;
+  color: #111;
+}
+.ghost [hidden] {
+  display: none;
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .ghost small {
+    display: none;
+  }
+  .ghost div b {
+    font-size: 12px;
+  }
 }

@@ -11,7 +11,7 @@ from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.matches.strategy_sandbox import BadStrategy, DuelSeat
 from aiarena.models.model_names import route_key
 from aiarena.paths import database_path
-from games.moto import engine, policies, rig
+from games.moto import engine, policies, rig, series
 from games.moto.cups import Championships
 
 
@@ -74,11 +74,13 @@ class MotoManager(ArcadeManager):
                 raise ValueError("所选模型不可用")
 
     def new_options(self, body):
-        return {"stages": body.get("stages", 1), "cup_name": body.get("cup_name")}
+        return {"stages": body.get("stages", 1), "cup_name": body.get("cup_name"),
+                "tour": body.get("series")}
 
-    def create(self, seed, models, max_turns=None, *, stages=1, demo=False, cup_name=None):
+    def create(self, seed, models, max_turns=None, *, stages=1, demo=False, cup_name=None, tour=None):
         # Arcade's turn limits are designed for step games. Here each turn is a full race.
         self.validate_models(models)
+        rules = series.options(tour, models)
         if type(stages) is not int or stages not in (1, 3, 6):
             raise ValueError("请选择单站、三站或六站赛")
         if not demo:
@@ -88,7 +90,8 @@ class MotoManager(ArcadeManager):
                 raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
         mid = super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
                              rounds=stages, traffic=True, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True,
-                             extended=True, budget=strategy.common_budget("moto", models))
+                             extended=True, budget=strategy.common_budget("moto", models),
+                             **({"series": rules} if rules else {}))
         if cup_name is not None:
             with self.db:
                 self.db.execute("INSERT INTO moto_cups(match_id,name) VALUES(?,?)", (mid, cup_name))
@@ -99,7 +102,7 @@ class MotoManager(ArcadeManager):
         return engine.initial(seed, seats, max_turns, duels=bool(kwargs.get("duels")),
                               collisions=bool(kwargs.get("collisions")), ragdoll=bool(kwargs.get("ragdoll")),
                               reactions=bool(kwargs.get("reactions")), soft=bool(kwargs.get("soft")),
-                              extended=bool(kwargs.get("extended")))
+                              extended=bool(kwargs.get("extended")), rules=kwargs.get("series"))
 
     def control(self, body):
         with self.lock:
@@ -132,10 +135,12 @@ class MotoManager(ArcadeManager):
     def strategies(self, mid):
         """Private owner view. Never include source in match headers, frames or audit rows."""
         with self.lock:
-            models = self.match_info(mid)["config"]["models"]
+            config = self.match_info(mid)["config"]
+            models = config["models"]
+            teams = config.get("series", {}).get("teams", {})
             saved = dict(self.db.execute("SELECT seat,code FROM moto_scripts WHERE match_id=?", (mid,)))
             routes = {route_key(models[k]): script for k, script in saved.items()}
-            return {k: (saved.get(k) or policies.local_code(k)) if v == "local" else routes.get(route_key(v))
+            return {k: (saved.get(k) or policies.local_code(teams.get(k, k))) if v == "local" else routes.get(route_key(v))
                     for k, v in models.items()}
 
     def save_submission(self, mid, seat, row, code, trace, trial=None):
@@ -215,7 +220,10 @@ class MotoManager(ArcadeManager):
                 return policies.execute(workers[k], codes[k], view)
 
             try:
-                return engine.run(state, decide)
+                result, events = engine.run(state, decide)
+                if state.get("series"):
+                    policies.press(result, events, workers, codes)
+                return result, events
             except rig.SimulationError as exc:
                 raise TurnPaused(str(exc), public_error="碰撞模拟中断，请重试本站") from exc
             except BadStrategy as exc:

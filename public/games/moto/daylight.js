@@ -2,6 +2,12 @@ import * as T from '/three.module.min.js'
 
 // Direction, sunlight, radiance, sky fill, canyon bounce, haze and sky white balance.
 const stages = [
+  [[0.72, 0.79, 0.14], 0xffefcf, 6.2, 0xaddefe, 0x829da7, 0xc0dfed, 0xdcefff],
+  [[0.51, 0.58, 0.8], 0x85b6ff, 1.85, 0x8d9eda, 0x826c87, 0x37436b, 0x192348],
+  [[-0.41, 0.53, -0.75], 0xfff1d5, 4.54, 0xddeefa, 0x708967, 0xb3c2bc, 0xcbded9],
+  [[-0.71, 0.69, -0.2], 0xa3bee5, 2.2, 0xb5c7de, 0x81909c, 0x738298, 0x71829a],
+  [[0.51, 0.63, 0.42], 0xf1f7ff, 3.6, 0xe5edff, 0xb6c8e4, 0xd7e6fc, 0xd6e3ff],
+  [[-0.74, 0.27, -0.67], 0xffae66, 7.6, 0xcaceff, 0xf39875, 0xf8c2a0, 0xffcca7],
   [[0.42, 0.287, -0.9], 0xffd7a5, 7.7, 0xadcfff, 0xd9916a, 0xefdbcb, 0xfff6f0],
   [[0.86, 1.14, 0.46], 0xfff5e4, 5.35, 0xc5dfff, 0xe4b38c, 0xdbe5f4, 0xf1faff],
   [[-0.74, 0.27, -0.67], 0xffae66, 7.6, 0xcaceff, 0xf39875, 0xf8c2a0, 0xffcca7],
@@ -169,7 +175,10 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
     scene.add(light, light.target)
     return { light, radius, texel }
   })
-  function set(kind) {
+  function set(kind, world) {
+    const palette = ['coast', 'city', 'forest', 'pass', 'snow', 'dunes'].indexOf(world)
+    kind = palette < 0 ? kind + 6 : palette
+    scene.fog.density = 0.00335
     const [vec, tint, power, blue, earth, haze, skyTint] = stages[kind]
     direction.fromArray(vec).normalize()
     right.crossVectors(T.Object3D.DEFAULT_UP, direction).normalize()
@@ -182,6 +191,7 @@ export function daylight(scene, renderer, plate, lightweight, hdr) {
     bounce.groundColor.set(earth)
     sky.material.uniforms.tint.value.set(skyTint)
     sky.material.uniforms.warmth.value.set(tint)
+    if (world === 'city' || world === 'pass') sky.material.uniforms.warmth.value.multiplyScalar(0.001)
     scene.fog.color.set(haze).multiplyScalar(0.7)
     scene.environment = environment(kind)
   }

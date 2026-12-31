@@ -23,7 +23,7 @@ from aiarena.matches.strategy_sandbox import BadStrategy, ScriptError
 from aiarena.models import connections, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.paths import ROOT
-from games.moto import engine, physics, policies, rig
+from games.moto import engine, physics, policies, rig, series
 from games.moto.runner import MotoManager
 
 
@@ -577,7 +577,133 @@ class RoadReactions(unittest.TestCase):
         self.assertEqual([e["kind"] for e in events], ["finish"])
 
 
+class Tour(unittest.TestCase):
+    def test_pairs_roles_and_next_tick_signals(self):
+        models = dict(A="local", B="local", C="local", D="local")
+        with self.assertRaises(ValueError):
+            series.options(dict(mode="team"), {**models, "B": "openai|one"})
+        with self.assertRaises(ValueError):
+            series.options(dict(mode="team"), dict.fromkeys(models, "openai|one"))
+        with self.assertRaises(ValueError):
+            series.options(dict(mode="team"), {"A": "local", "B": "local"})
+        rules = series.options(dict(mode="team"), models)
+        state = engine.initial(99, list(models), 3, rules=rules)
+        self.assertEqual(engine.opening_view(state, "B")["me"]["role"], 2)
+        bikes = engine.grid(list(models), 1)
+        stage = series.Stage(state, state["course"], bikes)
+        stage.snapshot(engine.grid_views(bikes, 0, True), bikes, 0)
+        before = stage.inform({}, "B")
+        events = []
+        stage.update(.2, bikes, {"A": dict(radio="pass")}, events, 0)
+        stage.update(.4, bikes, {"A": dict(radio="cover")}, events, 1)
+        self.assertIsNone(before["radio"])
+        self.assertEqual(stage.inform({}, "B")["radio"], {"t": .2, "signal": "pass"})
+        for k in "ACD":
+            self.assertIsNone(stage.inform({}, k)["radio"])
+        self.assertEqual(len(events), 1)
+
+    def test_counter_weather_and_one_service_per_pit(self):
+        tour = dict(mode="endurance", world="snow")
+        state = engine.initial(4, list("AB"), 1, rules=series.options(tour, MotoManager.default_models(2)))
+        track = state["course"]
+        self.assertEqual(track["length"], 10000)
+        self.assertNotEqual(series.conditions(track, 0)["grip"], series.conditions(track, 17)["grip"])
+        a, b = engine.Bike("A", 0), engine.Bike("B", 1.2)
+        bikes, events = dict(A=a, B=b), []
+        engine.advance(track, 0, bikes, dict(A=dict(GO, kick=1, move="jab"),
+                                             B=dict(GO, x=1.2, guard=True)), events, duels=True)
+        self.assertEqual(b.hp, 100)
+        self.assertGreater(b.counter, .2)
+        engine.advance(track, 1, bikes, dict(A=GO, B=dict(GO, x=1.2, kick=-1, move="counter")), events, duels=True)
+        self.assertTrue(any(e.get("move") == "counter" and e["kind"] == "kick" for e in events))
+        a.s, a.x, a.hp, a.wear = track["pits"][0], 4, 23, .6
+        engine.advance(track, 2, {"A": a}, dict(A=dict(GO, pit=True)), events, duels=True)
+        self.assertEqual((a.hp, a.wear, a.v), (100, 0, 0))
+        engine.advance(track, 3, {"A": a}, {}, events, duels=True)
+        engine.advance(track, 24, {"A": a}, dict(A=dict(GO, pit=True, x=5)), events, duels=True)
+        self.assertGreater(a.v, 0)
+        self.assertEqual(sum(e["kind"] == "pit" for e in events), 1)
+
+    def test_outbound_traffic_waits_behind_a_stopped_rider(self):
+        car = dict(s=100, x=5, v=24, change=11, half=4.1, vehicle="bus")
+        track = dict(mode="endurance", traffic=[car])
+        physics.avoid(track, {"A": engine.Bike("A", 5, s=140, v=0)}, 0)
+        stop, parked, leave = car["waits"][0][2:]
+        self.assertLessEqual(parked + car["half"], 140)
+        self.assertEqual(physics.traffic_at(car, stop), (parked, 0))
+        self.assertEqual(physics.traffic_at(car, leave+1), (parked+3, 6))
+        self.assertAlmostEqual(physics.lane_at(car, 15.5), 1.8)
+        self.assertEqual(physics.lane_at(car, 20), 5)
+
+    def test_knockout_and_bounty(self):
+        seats = list("ABCD")
+        rules = series.options(dict(mode="knockout"), MotoManager.default_models(4))
+        state = engine.initial(81, seats, 1, collisions=False, rules=rules)
+        final, events = engine.run(state, lambda k, g: dict(GO, x=g["me"]["x"]))
+        self.assertEqual(sum(e["kind"] == "out" for e in events), 2)
+        self.assertTrue(all(r["out"] and not r["points"] for r in final["scores"][0][2:]))
+        rules["mode"] = "bounty"
+        bikes = engine.grid(seats, 1)
+        stage = series.Stage(state, state["course"], bikes)
+        stage.update(.2, bikes, {}, [], 0)
+        stage.update(5.4, bikes, {}, [], 0)
+        self.assertTrue(stage.target)
+        k = next(s for s in seats if s != stage.target)
+        hits = [dict(kind="kick", seat=k, other=stage.target)] * 2
+        stage.update(5.6, bikes, {}, hits, 0)
+        self.assertEqual(bikes[k].bonus, 2)
+        self.assertIsNone(stage.target)
+
+
 class Tournament(unittest.TestCase):
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_failed_team_requires_two_other_complete_teams(self):
+        self.wire.side_effect = lambda *_: {"choices": [{"finish_reason": "stop", "message": {"content": "bad"}}]}
+        m = self.manager()
+        m.start()
+        models = dict(A=self.keys["A"], B=self.keys["A"], C="local", D="local")
+        mid = m.control(dict(action="cup_new", stages=3, models=models, seed=17, series=dict(mode="team")))
+        self.wait(m)
+        self.assertEqual(m.cups.detail(mid)["phase"], "failed")
+        with self.assertRaisesRegex(ValueError, "两支完整车队"):
+            m.control(dict(action="cup_skip", target=mid, failed=["A", "B"]))
+        self.assertEqual(m.match_info(mid)["config"]["seats"], list("ABCD"))
+        self.assertEqual(self.wire.call_count, 1)
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_team_authors_scores_and_rematch(self):
+        code = CODE + " function interview(r){return r.seat+' '+r.place} function comment(e){return e.voice}"
+        self.wire.side_effect = lambda *_: {"choices": [{"finish_reason": "stop", "message": {"content": code}}],
+                                  "usage": {"prompt_tokens": 20, "completion_tokens": 8}}
+        m = self.manager()
+        m.start()
+        models = dict(A=self.keys["A"], B=self.keys["A"], C=self.keys["B"], D=self.keys["B"])
+        mid = m.control(dict(action="cup_new", stages=3, models=models, seed=35, series=dict(mode="team")))
+        self.wait(m)
+        self.assertEqual(m.cups.detail(mid)["phase"], "ready")
+        self.assertEqual(m.strategies(mid), dict.fromkeys(models, code))
+        self.assertEqual(self.wire.call_count, 2)
+        m.control(dict(action="cup_start", target=mid))
+        self.wait(m)
+        detail = m.cups.detail(mid)
+        self.assertEqual(detail["phase"], "finished")
+        final = m.frame(mid, 3)["state"]
+        self.assertEqual(len(final["interviews"]), 4)
+        self.assertTrue(final["commentary"])
+        self.assertEqual(len(detail["teams"]), 2)
+        for row in detail["teams"]:
+            self.assertEqual(row["points"], sum(final["riders"][k]["points"] for k in row["seats"]))
+        rematch = m.control(dict(action="cup_rematch", target=mid))
+        self.wait(m)
+        self.assertNotEqual(rematch, mid)
+        self.assertEqual(m.cups.detail(rematch)["phase"], "ready")
+        reset = m.frame(rematch, 0)["state"]
+        self.assertEqual(reset["rivals"], final["rivals"])
+        self.assertFalse(reset["scores"])
+        self.assertEqual(m.strategies(rematch), m.strategies(mid))
+        self.assertEqual(self.wire.call_count, 2)
+        self.assertEqual(len(self.audit(m)), 2)
+
     def setUp(self):
         folder = ROOT / ".worktrees"
         folder.mkdir(exist_ok=True)
@@ -657,6 +783,14 @@ class Tournament(unittest.TestCase):
     @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
     def test_validation_rejects_wrong_types_and_never_echoes_arbitrary_errors(self):
         worker = self.enterContext(closing(policies.DuelSeat()))
+        hold = dict(mode="team", me=dict(x=6.43, nitro=0))
+        self.assertEqual(policies.execute(worker, CODE, hold)["x"], 6)
+        chain = 'function decide(g){return {x:0, gas:1, move:"chain", kick:1}}'
+        with self.assertRaises(ScriptError):
+            policies.execute(worker, chain, hold)
+        self.assertEqual(policies.execute(worker, chain, dict(hold, mode="wild"))["move"], "chain")
+        with self.assertRaises(ScriptError):
+            policies.execute(worker, CODE.replace("g.me.x", "6.42"), hold)
         for body in ("return {x:0,gas:2}", "return {x:true,gas:1}", "return {x:0,gas:1,boost:1}",
                      "return {x:0,gas:1,kick:2}", "throw Error('sentinel')"):
             with self.assertRaises(ScriptError) as err:

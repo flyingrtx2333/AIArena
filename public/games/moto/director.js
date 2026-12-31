@@ -6,7 +6,7 @@ export function direct(frame, events) {
   const results = frame.scores.at(-1)
   const pairs = new Map()
   const moments = []
-  const stop = new Map(events.filter((e) => e.kind === 'fault').map((e) => [e.seat, e.t]))
+  const stop = new Map(events.filter((e) => e.kind === 'fault' || e.kind === 'out').map((e) => [e.seat, e.t]))
   for (const r of results) if (r.time != null) stop.set(r.seat, r.time)
   function pair(a, b) {
     const keys = [a, b].sort()

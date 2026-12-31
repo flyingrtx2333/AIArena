@@ -91,7 +91,52 @@ function align(mesh, a, b, out, length) {
   mesh.position.copy(a)
 }
 
+function equipment(lean) {
+  const bat = new T.Group(),
+    chain = new T.Group()
+  const steel = new T.MeshStandardMaterial({ color: 0xaebcca, metalness: 0.86, roughness: 0.27 })
+  const grip = new T.Mesh(
+    new T.CylinderGeometry(0.021, 0.017, 0.24, 10),
+    new T.MeshStandardMaterial({ color: 0x211f22 }),
+  )
+  const barrel = new T.Mesh(new T.CylinderGeometry(0.046, 0.019, 0.65, 16), steel)
+  barrel.position.y = 0.44
+  bat.add(grip, barrel)
+  const shape = new T.TorusGeometry(0.036, 0.009, 6, 12)
+  for (let i = 0; i < 16; i++) {
+    const link = new T.Mesh(shape, steel)
+    link.scale.y = 1.45
+    chain.add(link)
+  }
+  lean.add(bat, chain)
+  return (strike, hand, d) => {
+    bat.visible = strike?.move === 'bat' && strike.chamber > 0.08
+    chain.visible = strike?.move === 'chain' && strike.chamber > 0.08
+    if (!bat.visible && !chain.visible) return
+    const sweep = strike.drive - 0.46 * strike.counter
+    const axis = v(d * (0.22 + sweep), 1 - sweep * 1.15, 0.58 * strike.twist - 0.18 * sweep).normalize()
+    if (bat.visible) {
+      bat.position.copy(hand)
+      bat.quaternion.setFromUnitVectors(v(0, 1, 0), axis)
+    } else {
+      const p = hand.clone()
+      for (const [i, link] of chain.children.entries()) {
+        const u = i / 16
+        const tangent = v(
+          d * (0.23 + 0.92 * strike.drive),
+          0.49 * strike.twist - 0.24 - u * (1 - strike.drive),
+          0.42 * (1 - sweep) * sin(PI * u) + strike.counter,
+        ).normalize()
+        link.position.copy(p.addScaledVector(tangent, 0.081))
+        link.quaternion.setFromUnitVectors(v(0, 1, 0), tangent)
+        if (i % 2) link.rotateY(PI / 2)
+      }
+    }
+  }
+}
+
 function arm(lean, material, d) {
+  let weapon
   const upper = tailor(
     lean,
     material,
@@ -187,6 +232,9 @@ function arm(lean, material, d) {
       index.rotation.z = -d * 1.52
     }
     glove.position.copy(hand)
+    const strike = free?.attack?.side === d ? free.attack : null
+    if (!weapon && (strike?.move === 'bat' || strike?.move === 'chain')) weapon = equipment(lean)
+    weapon?.(strike, hand, d)
     glove.rotation.x = free ? lerp(wrist, -0.64, free.sit) : -0.64
     const span = axis.length()
     axis.normalize()
@@ -408,6 +456,7 @@ export function racer(lean, color, number) {
     const { strike, guard, boost, accel, jolt, pitch: impactPitch, shock, spill } = motion
     const { side = 0, twist = 0, thrust = 0, counter = 0, chamber = 0 } = strike || {}
     const p = motion.life
+    const upper = strike && strike.move !== 'kick'
     visor(p.wet)
     const tuck =
       p.tuck * 0.15 +
@@ -428,6 +477,7 @@ export function racer(lean, color, number) {
     body.position.set(slide, 0.926 + 0.017 * chamber - 0.026 * jolt + 0.003 * sin(t * 34), 0.192)
     body.position.y += 0.24 * p.stand - 0.065 * Math.abs(p.foot)
     body.position.x -= 0.097 * bank + 0.08 * p.parry
+    if (upper) body.position.x += side * thrust * (strike.move === 'ram' ? 0.21 : 0.125)
     body.rotation.set(
       pitch,
       -0.17 * bank + swing + 0.14 * shock - 0.395 * p.look + 0.17 * p.parry,
@@ -447,6 +497,7 @@ export function racer(lean, color, number) {
     head.rotation.x -= 0.25 * p.shake
     head.updateMatrix()
     const free = {
+      attack: strike,
       sit: 0,
       wrist: -0.64 - 0.55 * p.tuck,
       point: p.point,
@@ -466,11 +517,20 @@ export function racer(lean, color, number) {
         if (d > 0 && p.fist) hand.lerp(v(0.34, 2.29, -0.1), p.fist)
         if (d < 0 && p.shake) hand.lerp(v(-0.14, 1.28 - 0.34 * p.slap, -0.17), p.shake)
         if (p.point * d > 0) hand.lerp(v(0.635 * d, 1.37 + 0.085 * sin(10 * t + d), -0.16), Math.abs(p.point))
+        if (upper && d === side && strike.move !== 'ram') {
+          const extend = strike.move === 'feint' ? 0.35 : strike.move === 'grab' ? 0.8 : 1
+          hand.lerp(v(0.37 * d, 1.46, 0.09), chamber)
+          hand.lerp(
+            v(1.06 * d, strike.move === 'grab' ? 1.15 : 1.38, clamp(strike.z, -0.4, 0.36)),
+            extend * strike.drive,
+          )
+          if (strike.move === 'grab') hand.z += 0.25 * counter
+        }
         return hand
       },
     }
     for (const pose of arms) pose(body, guard, shock, free)
-    for (const pose of legs) pose(body, strike, guard, bank, null, p)
+    for (const pose of legs) pose(body, upper ? null : strike, guard, bank, null, p)
   }
   function dismount(w, grip) {
     visor(0)

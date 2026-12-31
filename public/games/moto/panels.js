@@ -5,6 +5,7 @@ import { createUsageModal } from '/shared/usage-modal.js'
 import { routeKey } from '/shared/model-names.js'
 import { english, localPath } from '/shared/locale.js'
 import { replayLink } from '/shared/replay.js'
+import { fields, modes, pressRoom, teamBoard, teamOf, tourSettings } from './series.js'
 import { paints } from './bike.js'
 
 export const $ = (id) => document.getElementById(id)
@@ -15,7 +16,7 @@ export const localNames = english
   ? ['Flare', 'Riptide', 'Hornet', 'Violet', 'Viper', 'Ember', 'Arctic', 'Sonic']
   : ['赤焰', '潮汐', '黄蜂', '紫电', '青隼', '流火', '霜刃', '极光']
 export const rider = (match, k) => {
-  const route = match.config.models[k] ?? match.skipped?.[k]
+  const route = match.config.models[k] ?? match.skipped?.[k] ?? 'local'
   return route === 'local' ? localNames[seats.indexOf(k)] : shortModelName(route.split('|').pop())
 }
 export const raceName = (m) =>
@@ -150,7 +151,32 @@ export function bindModals(app) {
     const collisions = !app?.match || !!app.match.config.collisions
     const reactions = !app?.match || !!app.match.config.reactions
     const extended = !app?.match || app.match.config.extended
-    const rows = rules(duels, collisions, reactions, extended ? 120 : 75)
+    const series = app?.match?.config.series || ($('tour-mode') ? tourSettings() : null)
+    const rows = rules(duels, collisions, reactions, series?.mode === 'endurance' ? 360 : extended ? 120 : 75)
+    if (series || !app?.match)
+      rows.push(
+        [
+          tr('车队赛', 'Teams'),
+          tr(
+            '同队两名车手共享一份策略。合计积分，同分比胜场和累计用时。g.teammate 为队友席位。返回 radio 发送指令，下一步队友从 g.radio 收到。每两秒最多一次。',
+            'Pairs share a strategy and combine points, wins and times. g.teammate identifies your partner. Send radio every 2 s, received via g.radio next tick.',
+          ),
+        ],
+        [
+          tr('近身攻防', 'Combat'),
+          tr(
+            'kick 指定方向，move 可选 kick 侧踢、jab 拳击、ram 侧撞、grab 抓扯、feint 假动作。格挡成功后 0.8 秒内可 counter 反击。狂野赛另有 bat 棍击、chain 甩链。体力不足时无法出招。',
+            'Set kick direction and move to kick, jab, ram, grab or feint. Counter within 0.8 s after a block. Bat and chain are available in Wild. Moves cost stamina.',
+          ),
+        ],
+        [
+          tr('车辆与路况', 'Machines and road'),
+          tr(
+            '轻量车加速快，重型车极速高、抗撞。侧风会横推，雨雪会降低抓地力。v 为正的车辆与车手同向。耐力赛在右侧维修区返回 pit: true，停车 4 秒整备。',
+            'Light bikes accelerate faster. Power bikes have higher top speed and mass. Wind deflects bikes, rain and snow reduce grip. Positive traffic velocity means same direction. Return pit: true in the right service lane for a four-second stop.',
+          ),
+        ],
+      )
     if (collisions)
       rows.push([
         tr('护栏与来车', 'Rails and traffic'),
@@ -271,20 +297,40 @@ export function panels(app) {
   function create() {
     const { match, status } = app
     clearLineupUndo()
-    const draft = { ...match.config.models }
+    const draft = Object.fromEntries(Object.values(match.config.models).map((key, i) => [seats[i], key]))
+    $('tour-select').innerHTML = fields(false)
     count.value = String(match.config.seats.length)
     stages.closest('label').hidden = true
     seed.value = String(Math.floor(Math.random() * 1000000))
     const keys = () => seats.slice(0, +count.value)
-    const models = () => Object.fromEntries(keys().map((k) => [k, draft[k]]))
+    const paired = () => $('tour-mode').value === 'team'
+    const models = () =>
+      Object.fromEntries(
+        keys().flatMap((k, i) =>
+          paired()
+            ? [
+                [seats[2 * i], draft[k]],
+                [seats[2 * i + 1], draft[k]],
+              ]
+            : [[k, draft[k]]],
+        ),
+      )
     function render() {
       const players = keys()
+      tourSettings()
       for (const k of players) draft[k] ??= 'local'
       $('choices').innerHTML = lineupRows(players, draft, status, colors)
       for (const b of $('choices').children) {
         const k = b.dataset.pickSeat
+        const i = seats.indexOf(k)
+        if (paired()) {
+          b.querySelector('b').textContent = seats.slice(i * 2, i * 2 + 2).join('·')
+          b.style.setProperty('--seat-color', paints[2 * i])
+        }
         if (draft[k] === 'local') {
-          b.querySelector('strong').textContent = localNames[seats.indexOf(k)]
+          b.querySelector('strong').textContent = paired()
+            ? localNames.slice(i * 2, i * 2 + 2).join(' / ')
+            : localNames[i]
           const face = b.querySelector('img,.model-logo')
           if (face) face.remove()
         }
@@ -311,20 +357,53 @@ export function panels(app) {
             `${writers} submissions · ${stages.value} stage(s)`,
           )
         : tr('本地策略 · 0 次模型调用', 'Offline · No model calls')
-      validateLineup(draft, status)
+      validate()
+    }
+    function validate() {
+      if (!validateLineup(draft, status)) return false
+      const selected = keys()
+        .map((k) => draft[k])
+        .filter((m) => m !== 'local')
+        .map(routeKey)
+      if (paired() && new Set(selected).size !== selected.length) {
+        const error = $('setup-error')
+        error.textContent = tr('每个模型只能组建一支车队', 'Each model can enter one team.')
+        error.hidden = false
+        error.setAttribute('data-validation', '')
+        launch.disabled = true
+        return false
+      }
+      return true
     }
     $('setup-error').hidden = true
+    function refreshMode() {
+      const pairing = paired()
+      const old = +count.value || 4
+      count.replaceChildren(...Array.from({ length: pairing ? 3 : 7 }, (_, i) => new Option(i + 2, i + 2)))
+      count.value = String(Math.min(pairing ? 4 : 8, old))
+      $('count-label').textContent = pairing ? tr('车队', 'Teams') : tr('车手', 'Riders')
+      render()
+    }
+    $('tour-mode').onchange = refreshMode
     count.onchange = () => {
       clearLineupUndo()
       render()
     }
-    seed.oninput = () => validateLineup(draft, status)
+    seed.oninput = validate
     launch.onclick = async () => {
-      if (!validateLineup(draft, status)) return
+      if (!validate()) return
       launch.disabled = true
       launch.setAttribute('aria-busy', 'true')
       try {
-        await api('control', { action: 'new', seed: seed.valueAsNumber, models: models(), stages: 1 })
+        const riders = models()
+        const bikes = Object.fromEntries(Object.keys(riders).map((k) => [k, $('tour-bike').value]))
+        await api('control', {
+          action: 'new',
+          seed: seed.valueAsNumber,
+          models: riders,
+          stages: 1,
+          series: { ...tourSettings(), bikes },
+        })
         setup.hidden = true
         await app.active()
       } catch (e) {
@@ -335,7 +414,7 @@ export function panels(app) {
         launch.disabled = false
       }
     }
-    render()
+    refreshMode()
     setup.hidden = false
   }
 
@@ -394,17 +473,20 @@ export function panels(app) {
     } else {
       const f = app.frame
       const board = f.scores.at(-1) || []
-      const label = (k) => `<b style="--bike:${colors[k]}">${k}</b>${esc(rider(match, k))}`
+      const label = (k) => `<b style="--bike:${colors[teamOf(match, k)]}">${k}</b>${esc(rider(match, k))}`
       const tabs = Array.from(
         { length: match.latest },
         (_, i) =>
           `<button data-turn="${i + 1}" class="${i + 1 === f.turn ? 'active' : ''}">${tr(`第 ${i + 1} 站`, `Stage ${i + 1}`)}</button>`,
       ).join('')
-      box.innerHTML = `<h3>#${match.id}　${raceName(match)}</h3>
+      box.innerHTML = `<h3>#${match.id}　${f.series ? modes[f.series.mode] : raceName(match)}</h3>
         <div class="stages">${tabs}</div>
+        ${teamBoard(f.teamStandings, label)}
         ${recap(app.director, label)}
+        <div class="stages">${app.director.clips.length > 1 ? `<button data-reel>▶ ${tr('连播集锦', 'Highlight reel')}</button>` : ''}<button data-drive>${tr('挑战本站 · 计时赛', 'Race the ghosts')}</button></div>
+        ${pressRoom(f, label)}
         <table><thead><tr><th>${tr('分站名次', 'Place')}</th><th>${tr('命中', 'Hits')}</th><th>${tr('用时', 'Time')}</th><th>${tr('积分', 'Points')}</th></tr></thead>
-        <tbody>${board.map((r) => `<tr><td>${r.place}　${label(r.seat)}</td><td>${r.hits}</td><td>${r.time ? r.time.toFixed(4) + ' s' : esc(r.fault || tr('超时', 'Timeout'))}</td><td>+${r.points}</td></tr>`).join('')}</tbody></table>
+        <tbody>${board.map((r) => `<tr><td>${r.place}　${label(r.seat)}</td><td>${r.hits}</td><td>${r.out ? tr('淘汰', 'Out') : r.time ? r.time.toFixed(4) + ' s' : esc(r.fault || tr('超时', 'Timeout'))}</td><td>+${r.points}${r.bonus ? ` (★${r.bonus})` : ''}</td></tr>`).join('')}</tbody></table>
         <h4>${f.result ? tr('最终排名', 'Final results') : tr('截至本站', 'Through this stage')}</h4>
         <table><thead><tr><th>${tr('车手', 'Rider')}</th><th>${tr('分站冠军', 'Wins')}</th><th>${tr('累计用时', 'Time')}</th><th>${tr('总分', 'Total')}</th></tr></thead>
         <tbody>${f.standings
@@ -435,6 +517,8 @@ export function panels(app) {
       return app.active()
     }
     history.hidden = true
+    if ('reel' in d) return app.highlight('reel')
+    if ('drive' in d) return app.drive()
     if ('phone' in d) return app.highlight('phone')
     if ('after' in d) return app.highlight('after')
     if ('clip' in d) return app.highlight(+d.clip)
