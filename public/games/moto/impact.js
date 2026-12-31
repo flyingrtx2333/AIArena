@@ -115,17 +115,15 @@ export function debris(scene) {
 export function recoil(impacts, follow) {
   let thrust = 0,
     roll = 0,
-    lift = 0,
-    sound = null
+    lift = 0
   for (const hit of impacts) {
     const { from, to, age, side, power } = hit
     if (to !== follow && from !== follow) continue
     if (hit.kind === 'scrape') continue
-    if (!sound || age < sound.age || (age === sound.age && power > sound.power)) sound = hit
     const weight = power * (to === follow ? 1 : -0.54)
     thrust += Math.abs(weight) * sin(age * 22) * exp(-age * 11)
     roll += side * weight * sin(age * 42) * exp(-age * 10)
     lift += weight * sin(age * 68) * exp(-age * 15)
   }
-  return { thrust: clamp(thrust, -1, 1), roll: clamp(roll, -1, 1), lift: clamp(lift, -1, 1), sound }
+  return { thrust: clamp(thrust, -1, 1), roll: clamp(roll, -1, 1), lift: clamp(lift, -1, 1) }
 }

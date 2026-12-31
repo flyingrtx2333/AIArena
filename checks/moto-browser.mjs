@@ -845,3 +845,43 @@ test('team grid, shared scripts, rematch and local ghost challenge', async (t) =
   assert.notEqual(p.url(), cup)
   assert.equal(await p.locator('a.mc-leg').count(), 0)
 })
+
+test('mixer loads on demand, retries just the missing stem and keeps levels across reload', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  assert.equal(await p.getAttribute('#sound', 'aria-pressed'), 'false')
+  assert.equal(
+    await p.evaluate(() =>
+      performance.getEntriesByType('resource').some((r) => r.name.includes('/moto/audio/')),
+    ),
+    false,
+  )
+  const requests = []
+  await p.route('**/moto/audio/*.mp3', (route) => {
+    const name = route.request().url().split('/').pop()
+    const missing = name === 'overdrive.mp3' && !requests.includes(name)
+    requests.push(name)
+    return missing ? route.fulfill({ status: 503 }) : route.continue()
+  })
+  await p.click('#sound')
+  await p.waitForSelector('#mix-status:visible')
+  assert.equal(requests.length, 4)
+  await p.locator('#mix-music').fill('0')
+  await p.locator('#mix-engine').fill('67')
+  await p.keyboard.press('Escape')
+  assert.equal(await p.getAttribute('#mix-button', 'aria-expanded'), 'false')
+  await p.click('#sound')
+  await p.click('#sound')
+  await p.waitForFunction(
+    () =>
+      performance.getEntriesByType('resource').filter((r) => r.name.endsWith('/overdrive.mp3')).length === 2,
+  )
+  assert.deepEqual(requests.slice(4), ['overdrive.mp3'])
+  await p.click('#play')
+  await p.waitForFunction(() => +document.querySelector('#seek').value > 0.5)
+  assert.ok(await p.locator('#mix-status').isHidden())
+  await p.reload()
+  await p.waitForSelector('#order .rank')
+  assert.equal(await p.getAttribute('#sound', 'aria-pressed'), 'false')
+  assert.equal(await p.inputValue('#mix-music'), '0')
+  assert.equal(await p.inputValue('#mix-engine'), '67')
+})

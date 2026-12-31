@@ -417,6 +417,76 @@ footer {
 #play {
   color: var(--accent);
 }
+#shell #mix-button[aria-expanded='true'],
+#shell #sound[aria-pressed='true'] {
+  color: var(--accent);
+}
+#levels {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  width: min(284px, 92vw);
+  max-height: calc(100dvh - 97px);
+  overflow: auto;
+  padding: 9px 14px;
+  background: #0a101df2;
+  border: 1px solid #ffffff38;
+  border-radius: 9px;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#levels label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 5.25em minmax(0, 1fr) 2em;
+  gap: 8px;
+  min-height: 33px;
+}
+#levels label:first-child {
+  border-bottom: 1px solid #ffffff24;
+  padding-bottom: 5px;
+  margin-bottom: 4px;
+}
+#levels span {
+  text-align: right;
+  color: #cad1db;
+}
+#levels input {
+  width: 100%;
+  height: 25px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+#mix-status {
+  color: #ffda75;
+  margin: 5px 0;
+}
+#shell.driving footer {
+  width: auto;
+  bottom: auto;
+  top: max(58px, env(safe-area-inset-top));
+  z-index: 1;
+  right: 3vw;
+  left: auto;
+  transform: none;
+}
+#shell.driving #levels {
+  right: 0;
+  top: calc(100% + 5px);
+  bottom: auto;
+  max-height: calc(100dvh - 112px);
+}
+#shell.driving footer :is(#play, #rate, #director, #camera, #fullscreen, #seek) {
+  display: none;
+}
+@media (max-width: 410px) {
+  #shell .console button {
+    min-width: 36px;
+    font-size: 12px;
+  }
+}
 #seek {
   margin: 0;
   appearance: none;
@@ -1101,7 +1171,7 @@ footer {
   }
 }
 
-#shell.driving > :not(#race, #shade, .ghost) {
+#shell.driving > :not(#race, #shade, .ghost, footer) {
   display: none !important;
 }
 .ghost {
