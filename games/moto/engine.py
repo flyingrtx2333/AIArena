@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 
 from aiarena.matches.strategy_sandbox import ScriptError
-from games.moto import physics, rig, series
+from games.moto import handling as dynamics, physics, rig, series
 
 DT = physics.DT
 TIMEOUT = 120
@@ -67,7 +67,7 @@ def course(seed, stage, *, extended=True, rules=None):
 
 
 def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True,
-            extended=True, rules=None):
+            extended=True, rules=None, handling=True):
     riders = {k: dict(points=0, wins=0, time=0, hits=0, alive=True) for k in seats}
     state = dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
                  course=course(seed, 1, extended=extended, rules=rules), standings=list(seats), scores=[])
@@ -78,6 +78,8 @@ def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, r
     if duels:
         if collisions:
             state["collisions"] = True
+            if handling:
+                state["handling"] = state["course"]["handling"] = 1
             if ragdoll:
                 state["ragdoll"] = True
                 if soft:
@@ -126,12 +128,16 @@ class Bike:
     serviced: int = 0
     out: float = 0
     bonus: int = 0
+    vx: float = 0.
+    pitting: int = 0
 
-    def sample(self):
+    def sample(self, handling=False):
         row = [round(self.s, 3), round(self.x, 3), round(self.v, 2),
                 self.hp, round(self.nitro), self.flags, self.kick]
         if self.team is not None:
             row.extend([round(self.stamina), round(100*self.wear), round(self.heat)])
+        if handling:
+            row.append(round(self.vx, 3))
         return row
 
     def view(self):
@@ -155,8 +161,8 @@ def grid(seats, stage):
     return grid
 
 
-def pack(bikes):
-    return [b.sample() for b in bikes.values()]
+def pack(bikes, handling=False):
+    return [b.sample(handling) for b in bikes.values()]
 
 
 def observation(track, stage, tick, views, seat, *, rivals=None, points=None, recent=(), wrecks=None):
@@ -175,6 +181,8 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
                 traffic=sorted(traffic, key=lambda car: car["s"]), barriers=[])
     if "timeLimit" in track:
         view["timeLimit"] = track["timeLimit"]
+    if track.get("handling"):
+        view["handling"] = 1
     if track.get("reactions"):
         view["reactions"] = True
     if "rails" in track:
@@ -187,8 +195,11 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
     return view
 
 
-def grid_views(bikes, tick, duels):
+def grid_views(bikes, tick, duels, handling=False):
     views = {k: b.view() for k, b in bikes.items()}
+    if handling:
+        for k, b in bikes.items():
+            views[k]["vx"] = round(b.vx, 3)
     if duels:
         for k, b in bikes.items():
             views[k]["guardCooldown"] = round(max(0, b.guard_until - tick) * DT, 1)
@@ -197,7 +208,7 @@ def grid_views(bikes, tick, duels):
 
 def opening_view(state, seat):
     bikes = grid(state["seats"], 1)
-    views = grid_views(bikes, 0, "rivals" in state)
+    views = grid_views(bikes, 0, "rivals" in state, state.get("handling"))
     tour = series.Stage(state, state["course"], bikes) if state.get("series") else None
     if tour:
         tour.snapshot(views, bikes, 0)
@@ -220,7 +231,9 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
 
     wrecks = {k: b for k, b in riders.items() if b.crash}
     road = series.conditions(track, tick * DT) if "mode" in track else None
+    dynamic = collisions and track.get("handling")
     impacts = {k: [] for k in riders}
+    following = {}
     reach, width = (40, 2.5) if duels else (18, 1.3)
     for k, b in riders.items():
         b.kick = b.flags = 0
@@ -233,6 +246,10 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
             continue
         a = actions[k]
         nearby = [o for o in riders.values() if o is not b and not o.fall]
+        if dynamic:
+            nearby = [o for o in nearby if o.service <= tick * DT]
+            following[k] = min((o.s - b.s for o in nearby if o.s > b.s and abs(o.x - b.x) < .78),
+                               default=math.inf)
         if any(2 < o.s - b.s < reach and abs(o.x - b.x) < width for o in nearby):
             b.slip_until = tick + (5 if duels else 0)
         if tick <= b.slip_until:
@@ -268,6 +285,8 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
                 physics.recover(b, now)
                 if b.finish is not None:
                     b.s = track["length"]
+                    if dynamic:
+                        physics.contact(track, b.finish, b, b.v, b.vx)
                     event("finish", k, time=b.finish)
                 continue
             b.fall -= 1
@@ -286,7 +305,9 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
         if road:
             if a.get("pit") and track.get("pits") and b.x >= 3.5:
                 bay = next((s for s in track["pits"] if s <= b.s <= s + 100 and s > b.serviced), None)
-                if bay:
+                if bay and dynamic:
+                    b.pitting = bay
+                elif bay:
                     b.serviced, b.service = bay, round(now + 4, 1)
                     b.x, b.v, b.recoil = 6.45, 0, 0
                     b.wear = b.heat = b.shake = 0
@@ -299,18 +320,31 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
                 torque *= 1 - .003 * max(0, b.heat - 45)
             grip = road["grip"] * (1 - .13 * b.wear - .00065 * (100 - b.hp))
             turn_rate *= grip
-        movement = clamp(a["x"] - b.x, -turn_rate, turn_rate)
-        b.x += movement
-        if road:
-            b.x += road["wind"] * DT * b.v / 60
+        if dynamic:
+            movement = b.vx * DT
+            b.vx += b.recoil
+            b.recoil = 0.
+        else:
+            movement = clamp(a["x"] - b.x, -turn_rate, turn_rate)
+            b.x += movement
+            if road:
+                b.x += road["wind"] * DT * b.v / 60
         boost, draft = bool(b.flags & BOOST), bool(b.flags & DRAFT)
         b.nitro = min(100, b.nitro + (-4 if boost else 1.4 if draft else .38))
         accel = a["gas"] * (torque if a["gas"] >= 0 else 23 * grip) - 10 * (b.v / 60) ** 2
         if road:
             accel += {"light": -2, "power": 1.9, "sport": 0}[b.spec] * (b.v / 60) ** 2
             accel -= {"ram": 2, "grab": 6}.get(b.move, 0) if b.kick else 0
-        accel += 11 * boost + (8 if duels else 4) * draft - 5 * bool(b.flags & BLOCK) - 2.2 * abs(movement)
-        b.v = clamp(b.v + accel * DT, min(10, b.v + 1) if collisions else 10, ceiling)
+        tow = (8 if duels else 4) * draft
+        if dynamic:
+            # The wake reduces drag; ease off when directly against the rear wheel.
+            clearance = clamp((following[k] - 2.25) / 1.5, 0., 1.)
+            tow = draft * clearance * min(7., 6. * (b.v / 60) ** 2)
+            if not boost and following[k] < 2.25:
+                accel -= min(3., 10 * (2.25 - following[k]))
+        accel += 11 * boost + tow - 5 * bool(b.flags & BLOCK) - 2.2 * abs(movement)
+        if not dynamic:
+            b.v = clamp(b.v + accel * DT, min(10, b.v + 1) if collisions else 10, ceiling)
         shove = 0
         for o in impacts[k]:
             if road and o.move == "feint":
@@ -329,11 +363,21 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
             o.hits += 1
             damage, loss, force = series.MOVES[o.move][4:] if duels else (34, 6.5, 1.25)
             b.hp -= damage
-            b.v -= loss
-            b.x += force * o.kick * (o.mass / b.mass if road else 1)
+            push = force * o.kick * (o.mass / b.mass if road else 1)
+            if dynamic:
+                before, before_x = b.v, b.vx
+                b.v = max(0., b.v - loss)
+                b.vx += 4.5 * push
+                physics.contact(track, tick * DT, b, before, before_x)
+            else:
+                b.v -= loss
+                b.x += push
             shove += o.kick
             b.flags |= HIT
             event("kick", o.seat, other=k, **({"move": o.move} if road else {}))
+        if dynamic:
+            moving[k] = dynamics.Control(b, a["x"], accel, ceiling, turn_rate / DT, grip, shove)
+            continue
         inside = 0
         for bend in track["bends"]:
             if bend["start"] <= b.s < bend["end"]:
@@ -400,6 +444,9 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
             b.s = track["length"]
             event("finish", k, time=b.finish)
 
+    if dynamic:
+        dynamics.integrate(track, tick, moving, road, event, solver, wrecks)
+        return
     if collisions:
         physics.resolve(track, tick, moving, event, solver, wrecks)
         return
@@ -427,11 +474,13 @@ def _run(state, decide, solver):
     timeout = track.get("timeLimit", timeout)
     bikes = grid(state["seats"], stage)
     tour = series.Stage(state, track, bikes) if state.get("series") else None
-    samples, events = [pack(bikes)], []
+    samples, events = [pack(bikes, state.get("handling"))], []
     # Absence of the ledger pins old championships to their original physics and JS input.
     duels = "rivals" in state
     collisions = bool(state.get("collisions"))
     if collisions:
+        if state.get("handling"):
+            track.update(handling=1, contacts=[])
         physics.add_rails(track)
         if state.get("reactions"):
             physics.prepare_traffic(track)
@@ -444,7 +493,7 @@ def _run(state, decide, solver):
             break
         if track.get("reactions"):
             physics.avoid(track, active, tick * DT)
-        views = grid_views(active, tick, duels)
+        views = grid_views(active, tick, duels, state.get("handling"))
         if tour:
             tour.snapshot(views, active, tick * DT)
         wrecks = None
@@ -481,7 +530,7 @@ def _run(state, decide, solver):
                 rivals[a][b][active_key] += 1
                 rivals[b][a][passive_key] += 1
                 recent.append(e)
-        samples.append(pack(bikes))
+        samples.append(pack(bikes, state.get("handling")))
 
     def rank(b):
         return (b.finish is None, b.finish or timeout, bool(b.fault), bool(b.out), -b.out, -b.s)

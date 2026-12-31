@@ -1,4 +1,5 @@
 import { trajectory, wreck } from './wreck.js'
+import { racingLine } from './trajectory.js'
 
 // All choreography is evaluated from the replay clock. No physics state is
 // integrated in the renderer, so pausing and seeking also reproduce the recoil.
@@ -10,33 +11,28 @@ function ease(t, a, b) {
 }
 const beat = (t, a, b, c, d) => ease(t, a, b) * (1 - ease(t, c, d))
 
-export function combat({ samples, dt, seats, course }, events, path) {
+export function combat(frame, events, path) {
+  const { samples, dt, seats, course } = frame
+  const lines = seats.map((_, i) => racingLine(frame, events, i))
   const queues = course?.traffic?.filter((car) => car.waits) || []
   const hits = [],
     strikes = [],
     guards = [],
     spills = [],
-    crashes = [],
-    contactsOnRoad = []
+    crashes = []
   const at = (k, i) => samples[clamp(k, 0, samples.length - 1)][i]
   const contacts = new Map()
   const moves = new Map()
-  const gridKick = samples[1]?.some((row) => row[6])
-  // Give the first attacks a visible wind-up. As the pack separates, the
-  // lateral motion catches up over the following two samples.
+  const gridKick = !course?.handling && samples[1]?.some((row) => row[6])
+  // Only older recordings delayed the opening attack. New impacts and
+  // their animation both start on the physics clock.
   const opening = dt * 0.73
   const startTime = (step) => (gridKick ? step * dt + opening * clamp((4 - step) / 3, 0, 1) : step * dt)
-  // Compress a wide starting grid only for the initial clash, then
-  // converge on the recorded positions during the launch.
-  const center = course?.traffic ? 3.2 : 0
-  const gridWidth = Math.max(...samples[0].map((r) => abs(r[1] - center)))
-  const gridScale = gridKick ? Math.min(1, (0.73 * (seats.length - 1)) / gridWidth) : 1
   for (const event of events || []) {
     const { seat, other, kind, t } = event
     const to = seats.indexOf(seat)
     const step = Math.round(t / dt)
     if (kind === 'attack') moves.set(step * seats.length + to, event.move)
-    if (event.strength && kind !== 'fall') contactsOnRoad.push({ ...event, i: to, step })
     if (kind === 'kick' || kind === 'block') {
       // A block is logged against the defender. A hit is logged against the kicker.
       const attacker = kind === 'kick' ? to : seats.indexOf(other)
@@ -122,28 +118,15 @@ export function combat({ samples, dt, seats, course }, events, path) {
       const contact = contacts.get(k * seats.length + i)
       if (!contact) continue
       const { kind, to } = contact
-      const [s, x] = at(k - 1, i)
-      const [otherS, otherX] = at(k - 1, to)
-      const elapsed = t / dt - (k - 1)
-      const travel = (at(k, i)[0] - s) * elapsed
-      const separation = s + travel - otherS - (at(k, to)[0] - otherS) * elapsed
-      const scale = k === 1 ? gridScale : 1
-      // In a chain of simultaneous kicks the other rider is also leaning
-      // away. Follow that movement rather than aiming at the empty saddle.
-      const lead = at(k, to)[6] === side ? 0.27 : 0
-      const flank = otherX * scale + side * (lead - 0.23)
-      strike.reach = clamp((flank - x * scale) * side, 0.55, 1.65)
+      const { s, x } = lines[i](t)
+      const other = lines[to](t)
+      const delta = s - other.s
+      const flank = other.x - side * 0.23
+      strike.reach = clamp((flank - x) * side, 0.55, 1.65)
       // At close quarters strike low into the side fairing. Reach higher
       // towards the other rider when there is room to extend the leg.
       strike.y = 0.5 + 0.41 * ease(strike.reach, 0.57, 1.13)
-      // Allow a short longitudinal reach only when adjacent lanes are clear.
-      // The leader stays ahead and a reciprocal attack uses a single offset.
-      const surge =
-        -sign(separation) *
-        clamp((abs(separation) - 1.06) / 2, 0, 0.42) *
-        ease(abs(otherX - x) * scale, 0.78, 1.16)
-      const delta = separation + 2 * surge
-      strike.z = delta - clamp(delta, -0.71, 0.71)
+      strike.z = clamp(delta - clamp(delta, -0.71, 0.71), -0.86, 0.86)
       strike.blocked = kind === 'block'
       // Opposing boots take different lines. The trailing rider drives
       // forward and high, the leader catches the lower fairing behind.
@@ -154,8 +137,7 @@ export function combat({ samples, dt, seats, course }, events, path) {
         strike.z += high ? -0.14 : 0.25
         strike.reach = Math.max(strike.reach, high ? 0.72 : 0.76)
       }
-      if (surge && (!reciprocal || i < to)) Object.assign(strike, { surge, to })
-      const point = path(s + travel + surge - strike.z, flank, strike.y).pos
+      const point = path(s - strike.z, flank, strike.y).pos
       hits.push({ kind, t, point, from: i, to, side, move: strike.move, power: strike.blocked ? 0.42 : 1 })
     }
   }
@@ -181,6 +163,23 @@ export function combat({ samples, dt, seats, course }, events, path) {
     }
   }
 
+  // Integrate the free-spinning wheels through each crash. At remount,
+  // rolling resumes from their resting phase, not the bike's new road metre.
+  const offsets = seats.map(() => [0, 0])
+  for (const c of crashes) {
+    c.spinSpeed = at(Math.floor(c.contact / dt), c.i)[2]
+    if (c.push) continue
+    c.offset = offsets[c.i] = offsets[c.i].map((phase, j) => {
+      const decay = j ? 5 : 1.74
+      return (
+        phase +
+        c.frames[0][0] -
+        c.frames.at(-1)[0] +
+        (c.spinSpeed * (1 - exp(-decay * (c.end - c.contact)))) / decay
+      )
+    })
+  }
+
   return (t) => {
     const tick = t / dt
     const k = Math.floor(tick)
@@ -202,23 +201,10 @@ export function combat({ samples, dt, seats, course }, events, path) {
         yaw: 0,
         jolt: 0,
         pitch: 0,
-        lunge: 0,
-        surge: 0,
+        contact: lines[i](t),
       }
     })
     const impacts = []
-    // While both feet are in contact, prevent a one-tick sideways shove
-    // from pulling the bikes apart before the rider has taken the hit.
-    if (gridKick && tick < 4) {
-      let start = 0
-      while (start < 3 && t > startTime(start + 1)) start++
-      const phase = ease(t, startTime(start), startTime(start + 1))
-      poses.forEach((p, i) => {
-        const x = center + (at(start, i)[1] - center) * (start === 0 ? gridScale : 1)
-        const target = x + (at(start + 1, i)[1] - x) * phase
-        p.lunge = target - (at(k, i)[1] * (1 - mix) + at(k + 1, i)[1] * mix)
-      })
-    }
     for (const { i, t: start } of guards) {
       if (t < start - 0.31 || t > start + 0.18) continue
       const stance = beat(t - start, -0.31, -0.19, 0.025, 0.18)
@@ -240,27 +226,13 @@ export function combat({ samples, dt, seats, course }, events, path) {
       // Weight transfer into a long strike and a fast kickback on a parry.
       const lunge = side * (clamp(reach - 1.21, 0, 0.31) * thrust - 0.075 * counter)
       p.strike = { ...strike, chamber, drive, twist, thrust, counter, lunge }
-      p.lunge += lunge
-      if (strike.surge) {
-        const surge = strike.surge * beat(age, -0.117, 0, 0.027, 0.213)
-        const other = poses[strike.to]
-        p.surge = clamp(p.surge + surge, -0.42, 0.42)
-        other.surge = clamp(other.surge - surge, -0.42, 0.42)
-      }
       p.roll += side * (0.12 * twist - (0.27 * ease(reach, 0.58, 1.46) - 0.035) * thrust + 0.19 * counter)
     }
-    let recoiling = 0
     for (const h of hits) {
       const age = t - h.t
       if (age < 0 || age > 0.6) continue
       if (!h.silent) impacts.push({ ...h, age })
       const p = poses[h.to]
-      if (age < dt && h.kind === 'kick' && (!gridKick || h.t >= 4 * dt) && !(recoiling & (1 << h.to))) {
-        recoiling |= 1 << h.to
-        const sample = Math.round(h.t / dt)
-        const hold = ease(age, 0.04, dt) - age / dt
-        p.lunge += (at(sample + 1, h.to)[1] - at(sample, h.to)[1]) * hold
-      }
       const amount = h.side * h.power
       // Suspension compresses first. Shoulders, head and steering trail
       // the applied force, then correct in the opposite direction.
@@ -274,25 +246,15 @@ export function combat({ samples, dt, seats, course }, events, path) {
       p.pitch +=
         (h.kind === 'barrier' || h.kind === 'traffic' ? 1 : -0.56) * h.power * (snap - 0.46 * whiplash)
     }
-    // Split the 200 ms sample at the measured impact. Interpolating across
-    // the whole tick would brake before contact and miss the bumper or rail.
-    for (const c of contactsOnRoad) {
-      if (c.step !== k + 1) continue
-      const a = at(k, c.i),
-        b = at(k + 1, c.i)
-      const before = t <= c.contact
-      const u = before
-        ? (t - k * dt) / Math.max(0.00001, c.contact - k * dt)
-        : (t - c.contact) / Math.max(0.00001, c.step * dt - c.contact)
-      const pos = (j, value) => (before ? a[j] + u * (value - a[j]) : value + u * (b[j] - value))
-      poses[c.i].contact = { s: pos(0, c.s), x: pos(1, c.x), speed: before ? a[2] : b[2] }
-    }
     for (const c of crashes) {
-      if (t < c.contact || (t >= c.end && !c.push)) continue
+      if (t < c.contact) continue
       const p = poses[c.i]
+      if (t >= c.end && !c.push) {
+        p.wheelOffset = c.offset
+        continue
+      }
       p.wreck = wreck(c, t, queues)
-      p.wreck.spinSpeed = at(Math.floor(c.contact / dt), c.i)[2]
-      p.surge = p.lunge = 0
+      p.wreck.spinSpeed = c.spinSpeed
       const age = t - c.contact
       if (age > p.wreck.stop) continue
       for (let n = Math.floor(age * 18); n > (age - 0.29) * 18 && n / 18 >= c.strikes[0]; n--) {

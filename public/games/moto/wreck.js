@@ -29,20 +29,62 @@ export function trajectory(c, age) {
   return row
 }
 
-// Approach from the accessible side, with short acceleration and braking
-// ramps. If the bike is hit again, split the path at that exact instant.
-function approach(target, begin, age, s, x) {
+// A new impact changes the destination, not the runner's momentum. Integrate
+// the incoming velocity into the first ramp, then solve the cruising velocity
+// for the remaining distance so both feet arrive on the server's lift tick.
+function approach(target, start, age) {
+  const { s, x, begin, vs, vx } = start
   const ds = target.s + sin(target.yaw) * target.side * 1.24 - s
   const dx = target.x + cos(target.yaw) * target.side * 1.24 - x
   const metres = hypot(ds, dx)
   const duration = Math.max(0.001, target.lift - begin)
   const u = unit((age - begin) / duration)
-  const ramp = Math.min(0.27, 0.26 / duration)
+  const ramp = start.redirect ? Math.min(0.32, 0.48 / duration) : Math.min(0.27, 0.26 / duration)
+  const accelerating = unit(u / ramp)
+  const braking = unit((1 - u) / ramp)
+  const carry = (duration * ramp) / 2
+  const coast = carry * accelerating * (2 - accelerating)
+  const along = ds - vs * carry
+  const across = dx - vx * carry
   const travel =
     (u < ramp ? (u * u) / (2 * ramp) : u > 1 - ramp ? 1 - (1 - u) ** 2 / (2 * ramp) - ramp : u - ramp / 2) /
     (1 - ramp)
-  const running = ease(u, 0, ramp) * (1 - ease(u, 1 - ramp, 1)) * unit(metres / 1.1)
-  return { ds, dx, metres, travel, running }
+  const cruiseS = along / (duration * (1 - ramp))
+  const cruiseX = across / (duration * (1 - ramp))
+  const running = mix(start.running, unit(metres / 1.1), ease(u, 0, ramp)) * (1 - ease(u, 1 - ramp, 1))
+  const vxNow = mix(vx, cruiseX, accelerating) * braking
+  const vsNow = mix(vs, cruiseS, accelerating) * braking
+  const direction = atan2(-across, along)
+  const turn = start.redirect ? ease(u, 0, ramp) : ease(age, start.turnAt, start.turnEnd)
+  const course = angle(start.heading, direction, turn)
+  // Lock the turning arc to the parked heading. Re-evaluating the shortest
+  // arc while the bike rotates can make a rider reverse through 180 degrees.
+  const face = target.yaw + target.side * (PI / 2)
+  const align = ease(age, Math.max(begin + duration * ramp, target.lift - 0.38), target.lift + 0.24)
+  const heading = angle(course, face, align)
+  const moveS = vs * coast + along * travel
+  const moveX = vx * coast + across * travel
+  let covered = metres * travel
+  if (start.redirect) {
+    // Integrate speed over the curved part with Simpson's rule. A second
+    // impact during this turn must inherit the actual stride rate, too.
+    const speed = (u) => hypot(mix(vs, cruiseS, u), mix(vx, cruiseX, u))
+    const curve = (speed(0) + 4 * speed(accelerating / 2) + speed(accelerating)) / 6
+    const straight = Math.max(0, travel - ramp / (2 * (1 - ramp)))
+    covered = curve * duration * ramp * accelerating + straight * hypot(along, across)
+  }
+  return {
+    s: s + moveS,
+    x: x + moveX,
+    vs: vsNow,
+    vx: vxNow,
+    covered: start.covered + covered,
+    running,
+    heading,
+    ds,
+    dx,
+    metres,
+  }
 }
 
 // A second hit can send the motorcycle past a queue that is already
@@ -69,8 +111,43 @@ function passQueue(s, x, fromS, fromX, ds, dx, amount, cars, t) {
   return { s, x }
 }
 
+const lifting = (age, c) => ease(age, c.lift + 0.26, c.mount - 0.04)
+const pivot = (age, c) => 1 - ease(age, c.lift + 0.6, c.mount + (c.push ? 0.45 : 0.78))
+const distanceToBike = (pull) => mix(1.24, 0.54, pull) + 0.1 * sin(PI * pull)
+
+// Alternate support while lifting and turning a heavy bike. A planted boot
+// uses a fixed pose on the road, transformed back into the moving pilot's
+// frame. Sampling the same path for the swing foot keeps it outside the bike.
+function pickupFeet(c, age, parked, yaw, lateral) {
+  const start = c.lift + 0.26
+  if (age < start || age >= c.mount) return null
+  const steps = 2 + Math.ceil(Math.abs(parked) / 1.1)
+  const phase = ((age - start) * steps) / (c.mount - start)
+  const index = Math.floor(phase)
+  const lead = Math.sign(parked) || 1
+  const anchor = (i) => (i <= 0 ? 0 : i >= steps - 1 ? steps : i + 0.5)
+  const feet = {}
+  for (const d of [-1, 1]) {
+    const moving = d === ((index + steps) % 2 ? lead : -lead)
+    const u = phase - index
+    const beat = moving ? mix(anchor(index - 1), anchor(index + 1), ease(u, 0, 1)) : anchor(index)
+    const at = mix(start, c.mount, beat / steps)
+    const pull = lifting(at, c)
+    const angle = parked * pivot(at, c) - yaw
+    const x = d * (0.15 + 0.085 * (1 - pull))
+    const z = distanceToBike(pull) + d * 0.1 * (1 - pull)
+    feet[d] = {
+      x: x * cos(angle) + z * sin(angle),
+      z: z * cos(angle) - x * sin(angle) - c.side * lateral,
+      y: 0.101 + (moving ? 0.09 * sin(PI * u) ** 2 : 0),
+      angle,
+    }
+  }
+  return feet
+}
+
 export function wreck(c, t, queues = []) {
-  const { side, contact, land, lift, mount, run, frames, fps } = c
+  const { contact, land, lift, mount, run, frames, fps } = c
   const age = t - contact
   const end = c.end - contact
   const stop = (frames.length - 1) / fps
@@ -88,12 +165,13 @@ export function wreck(c, t, queues = []) {
   )
   const stand = ease(age, run - 0.54, run)
   const reach = ease(age, lift - 0.23, lift + 0.26)
-  const pull = ease(age, lift + 0.23, mount - 0.04)
+  const pull = lifting(age, c)
   const seated = (c.ignition?.[0] ?? c.end) - contact
   const step = c.push ? 0 : ease(age, mount, seated - 0.12)
   const sit = c.push ? 0 : ease(age, mount + 0.28, seated)
-  const walking = c.push ? ease(t, c.push - 0.29, c.push) : 0
+  const walking = c.push ? ease(t, contact + mount, c.push) : 0
   const pastLine = c.push ? Math.max(0, t - c.cross) : 0
+  const pushSpeed = c.push && t >= c.push ? 2.25 / (1 + 0.32 * pastLine) ** 2 : 0
   const pushDistance = c.push
     ? 2.25 * (Math.max(0, Math.min(c.cross, t) - c.push) + pastLine / (1 + 0.32 * pastLine))
     : 0
@@ -104,54 +182,54 @@ export function wreck(c, t, queues = []) {
   }, 0)
   const stagger =
     (c.severity || 0) ** 2 * ease(age, run - 0.74, run - 0.27) * (1 - ease(age, run, run + 0.52))
-  const yaw = (rig ? atan2(sin(spin), cos(spin)) : spin) * (1 - ease(age, lift + 0.43, mount + 0.39))
-  const bank = -side * roll * (1 - pull)
+  const yaw = (rig ? atan2(sin(spin), cos(spin)) : spin) * pivot(age, c)
   // Run along the actual separation vector. Keep a planted foot near
   // the fallen side as the frame rotates back onto its tyres.
   const [parkS, parkX, , parkedYaw, , restS, restX] = frames.at(-1)
-  let fromS = restS,
-    fromX = restX,
-    begin = run,
-    covered = 0
-  let target = { s: parkS, x: parkX, yaw: parkedYaw, side, lift }
-  for (const leg of c.redirects || []) {
-    if (age < leg.at) {
-      target = leg
-      break
-    }
-    const prev = approach(leg, begin, leg.at, fromS, fromX)
-    fromS += prev.ds * prev.travel
-    fromX += prev.dx * prev.travel
-    covered += prev.metres * prev.travel
-    begin = leg.at
-  }
-  const { ds, dx, metres, travel, running: runSpeed } = approach(target, begin, age, fromS, fromX)
-  const stride = ((covered + travel * metres) * PI) / RUN_STEP + (pushDistance * PI) / PUSH_STEP
-  const running = runSpeed + walking / (1 + pastLine * 0.32) ** 2
-  const lateral = side * (mix(1.24, 0.54, pull) + 0.24 * sin(PI * pull)) * (1 - step)
-  let rs = age < run ? bodyS : age < lift ? fromS + ds * travel : s + sin(yaw) * lateral
-  let rx = age < run ? bodyX : age < lift ? fromX + dx * travel : x + cos(yaw) * lateral
-  if (queues.length && age > rise && step < 1) {
-    const amount = ease(age, rise, rise + 0.4) * (1 - step)
-    const clear = passQueue(rs, rx, fromS, fromX, ds, dx, amount, queues, t)
-    rs = clear.s
-    rx = clear.x
-  }
   let restYaw = 0
   if (rig) {
     const [qx, qy, qz, qw] = frames.at(-1).slice(16, 20)
     // Project the head-to-hips axis into the road plane.
     restYaw = atan2(qz * qw - qx * qy, -qy * qz - qx * qw)
   }
-  const heading = angle(
-    angle(
-      restYaw,
-      atan2(-dx, ds),
-      rig ? ease(age, run - 0.55, run + 0.16) : ease(age, land + 0.05, run - 0.42),
-    ),
-    yaw + side * (PI / 2) * (1 - step) * (1 - walking),
-    ease(age, lift - 0.34, lift + 0.09),
-  )
+  let start = {
+    s: restS,
+    x: restX,
+    vs: 0,
+    vx: 0,
+    begin: run,
+    covered: 0,
+    running: 0,
+    heading: restYaw,
+    turnAt: rig ? run - 0.55 : land + 0.05,
+    turnEnd: rig ? run + 0.16 : run - 0.42,
+  }
+  let target = { s: parkS, x: parkX, yaw: parkedYaw, side: c.side, lift }
+  for (const leg of c.redirects || []) {
+    if (age < leg.at) {
+      target = leg
+      break
+    }
+    start = { ...approach(leg, start, leg.at), begin: leg.at, redirect: true }
+  }
+  const { side } = target
+  const bank = -side * roll * (1 - pull)
+  const route = approach(target, start, age)
+  const { ds, dx, metres, covered } = route
+  const stride = (covered * PI) / RUN_STEP + (pushDistance * PI) / PUSH_STEP
+  const pushing = c.push ? ease(t, c.push - 0.12, c.push + 0.13) : 0
+  const running = route.running + pushing / (1 + pastLine * 0.32) ** 2
+  const lateral = side * distanceToBike(pull) * (1 - step)
+  let rs = age < run ? bodyS : age < lift ? route.s : s + sin(yaw) * lateral
+  let rx = age < run ? bodyX : age < lift ? route.x : x + cos(yaw) * lateral
+  if (queues.length && age > rise && step < 1) {
+    const amount = ease(age, rise, rise + 0.4) * (1 - step)
+    const clear = passQueue(rs, rx, start.s, start.x, ds, dx, amount, queues, t)
+    rs = clear.s
+    rx = clear.x
+  }
+  const parked = rig ? atan2(sin(parkedYaw), cos(parkedYaw)) : parkedYaw
+  const heading = route.heading + (age >= lift ? yaw - parked : 0) - side * (PI / 2) * (step + walking)
   const pitch = rig ? 0 : frontal ? -0.34 * sin(PI * unit(age / c.strikes[0])) : -0.09 * sin(PI * air)
   const phase =
     age < land
@@ -165,14 +243,16 @@ export function wreck(c, t, queues = []) {
             : age < mount
               ? 'lift'
               : 'mount'
+  const followStart = rig ? Math.max(0.57, land * 0.59) : land + 0.13
   const followRun =
-    frontal &&
-    metres > 6 &&
-    age > (rig ? Math.max(0.57, land * 0.59) : land + 0.13) &&
-    age < lift - 0.49 &&
-    (!rig || ds < 0)
+    frontal && metres > 6 && (!rig || ds < 0)
+      ? ease(age, followStart, followStart + 0.48) * (1 - ease(age, lift - 1.03, lift - 0.49))
+      : 0
   return {
     walking,
+    pickupFeet: pickupFeet(c, age, parked, yaw, lateral),
+    pushDistance,
+    pushSpeed,
     pastLine,
     starter,
     stagger,

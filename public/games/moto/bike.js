@@ -95,8 +95,13 @@ export function motorcycle(scene, index, paint = index, hide) {
     const { accel, spill, roll, yaw, jolt, pitch, wreck: w } = motion
     const life = motion.life
     root.position.copy(frame.pos)
-    root.rotation.set(Math.atan(frame.slope), -frame.yaw + (w ? w.yaw : -steer * 0.05 + yaw), 0, 'YXZ')
-    const bank = T.MathUtils.clamp(-frame.turn * speed * 1.12 - steer * 0.15, -0.66, 0.66)
+    // Align the wheels to travel, then lean into the net acceleration of
+    // the racing line. Unload the lean as the rider comes to a stop.
+    const rolling = T.MathUtils.smoothstep(speed, 0, 6)
+    const heading = rolling * T.MathUtils.clamp(Math.atan2(sample.vx, Math.max(speed, 4)), -0.36, 0.36)
+    const lateral = sample.ax + frame.turn * speed * speed
+    const bank = -rolling * T.MathUtils.clamp(Math.atan2(lateral, 9.81), -0.78, 0.78)
+    root.rotation.set(Math.atan(frame.slope), -frame.yaw + (w ? w.yaw : -heading + yaw), 0, 'YXZ')
     const angle = T.MathUtils.clamp(bank + roll + life.wobble * 0.135, -0.85, 0.85)
     lean.rotation.y = 0
     lean.rotation.z = T.MathUtils.lerp(angle, -1.22 * Math.sign(spill), Math.abs(spill))
@@ -110,7 +115,9 @@ export function motorcycle(scene, index, paint = index, hide) {
     lean.position.y += 0.73 * Math.abs(Math.sin(lean.rotation.x)) - compression
     wheels[1].position.y = 0.328 + compression
     wheels[1].rotation.order = 'YXZ'
-    wheels[1].rotation.y = (wheels[1].userData.skew || 0) + (w ? 0 : life.wobble * 0.29)
+    const lock =
+      rolling * T.MathUtils.clamp(Math.atan2(1.46 * lateral, Math.max(16, speed * speed)), -0.35, 0.35)
+    wheels[1].rotation.y = (wheels[1].userData.skew || 0) + (w ? 0 : life.wobble * 0.29 - lock)
     foot.visible = !!w
     const flat = Math.abs(Math.sin(w?.bank || 0))
     shadow.position.x = (w?.side || 0) * flat * 0.48
@@ -181,11 +188,10 @@ export function motorcycle(scene, index, paint = index, hide) {
     }
     for (const [i, wheel] of wheels.entries()) {
       const decay = i ? 5 : 1.74
-      const free = w && !w.walking
-      const roll = free ? Math.exp(-decay * w.age) : 1
-      const spin = free ? w.spinDistance + (w.spinSpeed * (1 - roll)) / decay : distance
-      wheel.rotation.x = -spin / 0.328
-      tires[i].update(free ? w.spinSpeed * roll : speed, wet)
+      const roll = w ? Math.exp(-decay * w.age) : 0
+      const spin = w ? w.spinDistance + (w.spinSpeed * (1 - roll)) / decay + w.pushDistance : distance
+      wheel.rotation.x = -(spin + (motion.wheelOffset?.[i] || 0)) / 0.328
+      tires[i].update(w ? w.spinSpeed * roll + w.pushSpeed : speed, wet)
     }
     const braking = w ? 0 : flags & 8 || accel < -0.45 ? 1 : T.MathUtils.clamp(-life.pitch * 1.3, 0, 1)
     finish(wet, braking)

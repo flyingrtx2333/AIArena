@@ -21,7 +21,8 @@ import { raceLife } from '../public/games/moto/story.js'
 import { gearAt, relative, revs, soundscape } from '../public/games/moto/soundscape.js'
 
 const path = (s, x, y) => ({ pos: { s, x, y } })
-const exhibition = new URL('../games/moto/exhibition.json.gz', import.meta.url)
+// Keep the recorded pileup, double restart and photo finish as legacy regressions.
+const exhibition = new URL('./fixtures/moto-pre-handling.json.gz', import.meta.url)
 const [frame, events] = JSON.parse(gunzipSync(readFileSync(exhibition)))
 const play = combat(frame, events, path)
 
@@ -169,7 +170,9 @@ test('seeking across crashes preserves replay state and bounded rider positions'
   for (let tick = frame.samples.length * 12 - 1; tick >= 0; tick--) {
     const { poses } = play(tick / 60)
     for (const p of poses) {
-      assert.ok(Math.abs(p.surge) <= 0.42)
+      assert.ok(Number.isFinite(p.contact.x) && Number.isFinite(p.contact.s))
+      assert.equal(p.surge, undefined)
+      assert.equal(p.lunge, undefined)
       assert.ok(Math.abs(p.spill) <= 1)
       for (const n of Object.values(p)) if (typeof n === 'number') assert.ok(Number.isFinite(n))
     }
@@ -500,9 +503,10 @@ test('old single-seat rail events without a normal retain finite steering throug
 
 test('outbound traffic changes lanes, stops and rejoins without moving backwards on rewind', () => {
   const car = { s: 120, x: 5, v: 24, change: 10, waits: [[2, 24, 4, 192, 6]] }
-  assert.deepEqual([0, 2, 3, 4, 5, 6, 7, 10, 11].map((t) => carDistance(car, t)), [
-    120, 168, 186, 192, 192, 192, 195, 240, 264,
-  ])
+  assert.deepEqual(
+    [0, 2, 3, 4, 5, 6, 7, 10, 11].map((t) => carDistance(car, t)),
+    [120, 168, 186, 192, 192, 192, 195, 240, 264],
+  )
   assert.equal(carDistance(car, 3), 186)
   assert.equal(carLane(car, 10), 5)
   assert.ok(Math.abs(carLane(car, 14.5) - 1.8) < 1e-6)

@@ -1,9 +1,9 @@
 import * as T from '/three.module.min.js'
 export { carDistance, carLane } from './damage.js'
-import { carDistance, carLane, damageUpdates, dentCar, fragment } from './damage.js'
+import { carDistance, carLane, carMotion, damageUpdates, dentCar, fragment } from './damage.js'
 import { attachment, flexMesh, shellAt } from './flex.js'
 import { freight } from './freight.js'
-import { coachwork, hardware, lacquer, plates } from './coachwork.js'
+import { chassis, coachwork, hardware, lacquer, plates } from './coachwork.js'
 import { halo } from './textures.js'
 
 const paint = ['#ede9dd', '#21405a', '#ae2516', '#a1adb8', '#d2e1e5', '#242730', '#ae7443', '#09629a']
@@ -42,7 +42,7 @@ function windshield(root, { belt, roof, canopy }) {
       return p
     }
     for (const hit of hits) {
-      if (hit.power < 0.54) continue
+      if (hit.rear || hit.power < 0.54) continue
       const x = hit.offset * 0.57
       const ray = (a, r) =>
         point(x + cos(a) * r, T.MathUtils.clamp(0.33 + (sin(a) * r) / (roof - belt), 0.05, 0.9))
@@ -101,10 +101,12 @@ function panel(mesh, lamp = false) {
 function vehicle(shape, model, probe) {
   const { tyre, axle, beam } = shape
   const root = new T.Group()
+  const suspension = chassis(root, shape.wheels, tyre, 0.835, [axle, -axle])
+  const { body } = suspension
   function part(geometry, material) {
     const mesh = new T.Mesh(geometry, material)
     mesh.castShadow = mesh.receiveShadow = true
-    root.add(mesh)
+    body.add(mesh)
     return mesh
   }
   const shellMesh = part(shape.body, lacquer(probe))
@@ -112,7 +114,7 @@ function vehicle(shape, model, probe) {
   const driver = part(shape.driver, grille.material)
   const glass = part(shape.glass, lacquer(probe, true))
   const markings = plates(model)
-  root.add(...markings)
+  body.add(...markings)
   const intensity = new T.Vector2(4.3, 1.25)
   const lightMesh = part(shape.lights, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.17 }))
   lightMesh.material.onBeforeCompile = (shader) => {
@@ -126,10 +128,7 @@ function vehicle(shape, model, probe) {
   }
   const bar = bumper()
   bar.position.set(0, 0.242, 2.345)
-  root.add(bar)
-  const rims = hardware()
-  const axles = [part(shape.wheels, rims), part(shape.wheels, rims)]
-  axles.forEach((a, i) => a.position.set(0, tyre, i ? axle : -axle))
+  body.add(bar)
   const fade = halo()
   const shadow = new T.Mesh(
     new T.PlaneGeometry(3.26, 6.36),
@@ -164,22 +163,24 @@ function vehicle(shape, model, probe) {
     beams.push(g)
     g.position.set(d * 0.6, beam, 2.342)
     g.scale.set(0.59, 0.179, 1)
-    root.add(g)
+    body.add(g)
   }
-  const { draw, cracks } = windshield(root, shape)
+  const { draw, cracks } = windshield(body, shape)
   const surfaces = [shellMesh, grille, lightMesh, glass]
   const panels = surfaces.map((m) => panel(m, m === lightMesh))
   const updateDamage = damageUpdates((hits, field) => {
     for (const update of panels) update(hits, field)
     draw(hits)
-    bar.visible = !hits.some((h) => h.power > 0.57)
+    bar.visible = !hits.some((h) => !h.rear && h.power > 0.57)
     for (const [index, g] of beams.entries())
-      g.visible = !hits.some((h) => h.power > 0.37 && Math.abs((index ? 0.48 : -0.48) - h.offset) < 0.64)
+      g.visible = !hits.some(
+        (h) => !h.rear && h.power > 0.37 && Math.abs((index ? 0.48 : -0.48) - h.offset) < 0.64,
+      )
   })
   let previous
   return {
     root,
-    update(car, p, t, facing, s, hits) {
+    update(car, p, t, facing, motion, hits) {
       updateDamage(hits, t)
       const pose = shellAt(hits?.field, t)
       if (pose !== previous) {
@@ -190,34 +191,16 @@ function vehicle(shape, model, probe) {
         beams.forEach((g, i) => g.position.set(...attachment(pose, i ? 0.6 : -0.6, beam, 2.342)))
         bar.position.set(...attachment(pose, 0, 0.242, 2.345))
         const [x, y, z] = attachment(pose, 0, tyre, axle)
-        axles[1].position.set(x, Math.max(tyre, y), z)
+        suspension.front.set(x, Math.max(tyre, y), z)
       }
-      root.position.copy(p.pos)
-      root.rotation.set(p.slope, -p.yaw, 0, 'YXZ')
-      if (car.v > 0)
-        root.rotateY(PI - Math.atan2((carLane(car, t + 0.03) - carLane(car, t - 0.03)) / 0.06, car.v))
-      if (car.angle) root.rotateY(car.angle)
-      for (const [start, dv] of car.impulses || []) {
-        const age = t - start
-        if (age >= 0 && age < 1) root.rotateX(0.014 * dv * sin(age * 21) * Math.exp(-age * 5))
-      }
+      suspension.update(motion, p.yaw)
       shellMesh.material.color.set(paint[car.paint])
       const age = t - car.brake
-      const wait = car.waits?.findLast((row) => row[0] <= t && t < row[4])
-      const braking = (age >= 0 && age < 0.65) || !!wait
-      if (wait && t < wait[2]) {
-        root.rotateX(0.041 * sin((PI * (t - wait[0])) / (wait[2] - wait[0])))
-      }
-      const flash = braking && car.horn && age % 0.32 < 0.165
-      intensity.set(flash ? 13 : 4.3, braking ? 7.5 : 1.25)
+      const flash = car.horn && age >= 0 && age < 0.65 && age % 0.32 < 0.165
+      intensity.set(flash ? 13 : 4.3, motion.braking ? 7.5 : 1.25)
       driver.visible = !!car.v
       if (!car.v) intensity.set(0, 0)
       glow.opacity = facing && car.v !== 0 ? (flash ? 0.9 : 0.248) : 0
-      if (age >= 0 && age <= 1.6) {
-        root.rotateY(car.swerve * 0.096 * sin((2 * PI * age) / 1.6))
-        root.rotateX(braking ? 0.032 * sin((PI * age) / 0.65) : 0)
-      }
-      for (const a of axles) a.rotation.x = (car.s - s) / tyre
     },
   }
 }
@@ -229,7 +212,7 @@ export function traffic(scene, light, probe) {
   return (vehicles, length, path, t, follow, mode, eye, damage) => {
     let count = 0
     for (const hits of damage) {
-      const hit = hits.find((h) => h.power > 0.57)
+      const hit = hits.find((h) => !h.rear && h.power > 0.57)
       if (!hit || t < hit.t || Math.abs(hit.s - follow[0]) > 100) continue
       if (!loose[count]) {
         const mesh = bumper()
@@ -242,7 +225,9 @@ export function traffic(scene, light, probe) {
       const piece = fragment(hit, t, true)
       const p = path(piece.s, piece.x, piece.h)
       mesh.position.copy(p.pos)
-      mesh.rotation.set(p.slope + piece.spin * 8, hit.side * piece.spin * 2.9, 0, 'YXZ')
+      mesh.rotation.set(Math.atan(p.slope), -p.yaw, 0, 'YXZ')
+      mesh.rotateY(hit.side * piece.spin * 2.9)
+      mesh.rotateX(piece.spin * 8)
     }
     for (let i = count; i < loose.length; i++) loose[i].visible = false
     const used = pool.map(() => 0)
@@ -270,7 +255,14 @@ export function traffic(scene, light, probe) {
       v.root.visible =
         eye.distanceToSquared(p.pos) > 7 &&
         !(mode === 0 && ahead < 0 && ahead > -7 && Math.abs(follow[1] - lane) < 1.27)
-      if (v.root.visible) v.update(car, p, t, car.v > 0 ? !facing : facing, s, damage[id])
+      if (v.root.visible) {
+        const motion = carMotion(car, t, s, lane, p)
+        v.root.position.copy(p.pos)
+        v.root.rotation.set(Math.atan(p.slope), -p.yaw, 0, 'YXZ')
+        const reverse = car.v > 0 && bucket < 3
+        v.root.rotateY((reverse ? PI : 0) + motion.heading + (car.angle || 0))
+        v.update(car, p, t, car.v > 0 ? !facing : facing, motion, damage[id])
+      }
     }
     pool.forEach((type, m) => {
       for (let i = used[m]; i < type.length; i++) type[i].root.visible = false

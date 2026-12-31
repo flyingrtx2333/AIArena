@@ -26,7 +26,9 @@ export function buildPath(course) {
     }
     const grade = course.world === 'coast' ? 0.13 : course.world === 'city' ? 0.25 : 1
     const y = grade * (sin(s / 68 + course.sun) * 2.8 + sin(s / 146) * 5 + sin(s / 37) * 0.65)
-    points.push({ x, y, z, angle, curvature })
+    const slope =
+      grade * ((cos(s / 68 + course.sun) * 2.8) / 68 + (cos(s / 146) * 5) / 146 + (cos(s / 37) * 0.65) / 37)
+    points.push({ x, y, z, angle, curvature, slope })
     angle += curvature
     x += sin(angle)
     z -= cos(angle)
@@ -35,14 +37,19 @@ export function buildPath(course) {
     const i = Math.max(0, Math.min(points.length - 2, Math.floor(s) + 100))
     const a = points[i],
       b = points[i + 1],
-      fraction = s - Math.floor(s)
+      fraction = Math.max(0, Math.min(1, s + 100 - i))
     const yaw = a.angle + a.curvature * fraction
     const pos = vec(
       a.x + (b.x - a.x) * fraction + side * cos(yaw),
       a.y + (b.y - a.y) * fraction + up,
       a.z + (b.z - a.z) * fraction + side * sin(yaw),
     )
-    return { pos, yaw, slope: b.y - a.y, turn: a.curvature }
+    return {
+      pos,
+      yaw,
+      slope: a.slope + (b.slope - a.slope) * fraction,
+      turn: a.curvature + (b.curvature - a.curvature) * fraction,
+    }
   }
 }
 

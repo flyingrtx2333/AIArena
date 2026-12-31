@@ -81,7 +81,14 @@ attack进攻、danger危险、pit进站、hold守位之一，每2秒一次。下
 在同一份代码中另写两个短函数，赛后在沙盒执行，不影响计分。interview(r)返回一句中文赛后感言，
 r含stage、seat、place、time(未完赛null)、hits、points、falls、blocks。comment(e)根据真实事件
 {kind,seat,other,move,t,voice}写一句简短中文转播，voice为play主讲或分析analyst。只说有依据的事实，保留席位字母。"""
-    return (task.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
+    contact = DUELS if "rivals" in view else CLASSIC
+    if view.get("handling"):
+        contact = contact.replace("横推0.9米", "施加横向冲量")
+        task = (task.replace("横移最多1.1米/步", "转向受惯性和抓地力限制")
+                .replace("刹车约每秒30", "最大制动约15米/秒²，转弯或低抓地时减弱")
+                .replace("可停车4秒整备", "会自动减速靠右，停稳后整备4秒"))
+        task += "\ng.handling=1。me和others的vx为向右横向速度(米/秒)。x是目标位置，反打需先抵消已有横向速度，静止不能平移。"
+    return (task.replace("{contact}", contact)
             .replace("{traffic}", traffic if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
             .replace("{minimum}", "0" if physics else "10")
             .replace("{fall}", fall))
@@ -109,7 +116,7 @@ def execute(worker, code, view):
         n = a.get(field)
         # A gust or a pit exit can put the bike beyond the legal target.
         # Holding that exact lane should steer back to the edge, never disqualify it.
-        if ("mode" in view and field == "x" and type(n) in (int, float)
+        if (("mode" in view or view.get("handling")) and field == "x" and type(n) in (int, float)
                 and n == view["me"]["x"] and abs(n) > limit):
             a[field] = math.copysign(limit, n)
             continue

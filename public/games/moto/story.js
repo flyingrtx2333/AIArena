@@ -246,13 +246,21 @@ export function raceLife(frame, events) {
     const elapsed = t - result.time,
       age = t - end
     const slot = slots.indexOf(i)
-    const parked = 80 - 5 * Math.floor(slot / 4)
+    const parked = 224 - 6 * Math.floor(slot / 4)
     const lane = 0.96 + 1.58 * (slot % 4)
     if (pushed[i]) return p
     const v = samples.at(-1)[i][2]
     const u = unit((elapsed * v) / (parked * 2))
     r[0] = course.length + parked * (2 * u - u * u)
-    r[1] += (lane - r[1]) * ease(u * 1.23)
+    // Start at the finish-line location even if that was between ticks.
+    // Use a fixed starting lane so seeking to a later sample cannot steer it.
+    const x = samples.at(-1)[i][1]
+    const dx = lane - x
+    const rate = Math.min(0.32, (v * 1.23) / (2 * parked))
+    const f = unit(elapsed * rate)
+    r[1] = x + dx * ease(f)
+    r.vx = dx * 6 * f * (1 - f) * rate
+    r.ax = f < 1 ? dx * 6 * (1 - 2 * f) * rate * rate : 0
     r[2] = v * (1 - u)
     r[5] = 0
     p.pitch = -0.25 * sin(u * Math.PI)

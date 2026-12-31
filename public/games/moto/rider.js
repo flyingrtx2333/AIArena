@@ -673,22 +673,35 @@ function articulated(body, head, w, free) {
     else body.quaternion.slerp(midway, 2 * weight)
   } else body.quaternion.slerp(chest, weight)
   head.quaternion.slerp(neck, weight)
+  // The neck joint can flex independently of the chest in the simulation.
+  // Support the helmet at the rendered neck socket while rolling upright.
+  const helmet = head.position.clone().applyQuaternion(body.quaternion).add(body.position)
+  body.position.y += Math.max(0, 0.155 - helmet.y)
+  // A loose pelvis or shoulder can rest beyond the reach of the upright
+  // IK chain. Blend towards that chain's limit instead of snapping the
+  // joint to full extension on the first frame of the get-up.
+  function recoverJoint(point, socket, min, max) {
+    socket.applyQuaternion(body.quaternion).add(body.position)
+    const offset = point.sub(socket)
+    const length = offset.length()
+    return offset.setLength(lerp(length, clamp(length, min, max), blend)).add(socket)
+  }
   const hand = free.hand,
     foot = free.foot
   Object.assign(free, {
     weight,
-    physical: blend === 0,
+    physical: true,
     joint,
     shoe: (d) => inverse.clone().multiply(q(index(d) + 12)),
     hand(d) {
       const palm = hand(d)
       if (d === support) palm.lerp(v(d * 0.36, 0.07, -0.34), turn)
-      return palm.lerp(joint(d, 3), weight)
+      return recoverJoint(palm.lerp(joint(d, 3), weight), v(d * 0.204, 0.494, -0.002), 0.08, 0.615)
     },
     foot(d) {
       const ankle = foot(d)
       if (d !== support) ankle.z -= 0.31 * turn
-      return ankle.lerp(joint(d, 9), weight)
+      return recoverJoint(ankle.lerp(joint(d, 9), weight), v(d * 0.135, 0.004, 0.002), 0.23, 0.794)
     },
   })
 }
@@ -716,7 +729,14 @@ function recovery(body, head, w, grip) {
     legs.hip - 0.33 * squat + 0.145 * vault,
     stand,
   )
-  body.position.set(0.018 * swing, lerp(hip, 0.926, sit), 0.192 * sit)
+  body.position.set(0.018 * swing, lerp(hip, 0.926, sit), 0.192 * sit - 0.18 * squat)
+  if (w.pickupFeet) {
+    for (const d of [-1, 1]) {
+      const foot = w.pickupFeet[d]
+      const span = (foot.x - d * 0.135) ** 2 + (foot.z - body.position.z) ** 2
+      body.position.y = Math.min(body.position.y, foot.y + sqrt(Math.max(0, 0.787 ** 2 - span)))
+    }
+  }
   body.rotation.set(
     pitch,
     roll - (w.walking ? 0.073 : 0.198) * swing,
@@ -751,12 +771,28 @@ function recovery(body, head, w, grip) {
       const support = d === side ? v(0.326 * side, 1.01, -0.37) : v(0.18 * side, 0.835, 0.4)
       if (w.walking && d !== side) support.lerp(v(0.08 * side, 1.01, -0.37), w.walking)
       support.lerp(v(d * 0.326, 1.01, -0.37), step)
-      if (reach) hand.lerp(grip(support), reach)
+      if (reach) {
+        const hold = grip(support)
+        // Against the barrier the bars may face away. Start the lift by
+        // the lower fork and swingarm, moving up to the grips as they rise.
+        const shoulder = transform(v(d * 0.204, 0.494, -0.002))
+        const gap = shoulder.distanceTo(hold)
+        if (gap > 0.58 && pull < 1) {
+          const low = grip(v(0.16 * side, 0.28, d === side ? -0.57 : 0.51))
+          const nearer = smoothstep(gap - shoulder.distanceTo(low), -0.1, 0.44)
+          hold.lerp(low, nearer * smoothstep(gap, 0.58, 1.15) * (1 - smoothstep(pull, 0.42, 1)))
+        }
+        hand.lerp(hold, reach)
+      }
       hand.y = Math.max(0.058, hand.y)
       return hand
     },
     elbow: (d) => v(d * (0.33 + 0.68 * (1 - stand)), lerp(0.22, -0.85, stand), 1),
     foot(d) {
+      if (w.pickupFeet) {
+        const { x, y, z } = w.pickupFeet[d]
+        return v(x, y, z)
+      }
       const foot = transform(v(d * (0.23 + 0.08 * flight), -0.66 + 0.34 * tuck, 0.18 + 0.15 * d * flight))
       foot.lerp(v(d * 0.282, 0.452, 0.37), 1 - release)
       const front = side === d
@@ -794,6 +830,8 @@ function recovery(body, head, w, grip) {
         0.11,
         sit,
       ),
-    plant: (d) => ((-side * PI) / 2) * (1 - step) * smoothstep(step, 0, d === side ? 0.38 : 0.75),
+    plant: (d) =>
+      w.pickupFeet?.[d].angle ??
+      ((-side * PI) / 2) * (1 - step) * smoothstep(step, 0, d === side ? 0.38 : 0.75),
   }
 }

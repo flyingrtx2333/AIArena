@@ -50,19 +50,29 @@ def prepare_traffic(track):
     # Stagger a few pairs. Leave at least 67 metres before the next group.
     cars = []
     for i, car in enumerate(track.get("traffic", ())):
+        if track.get("handling"):
+            car["handling"] = 1
         cars.append(car)
         if i % 4 == 2 and car["v"] < 0:
             cars.append(dict(car, s=car["s"] + 32, paint=(car["paint"] + 3) % 8))
     track["traffic"] = cars
 
 
+def manoeuvre_time(car, t, start):
+    if not car.get("handling"):
+        return t - start
+    if t <= start or not car["v"]:
+        return 0.
+    return abs((traffic_at(car, t)[0] - traffic_at(car, start)[0]) / car["v"])
+
+
 def lane_at(car, t):
     if "change" in car:
-        u = clamp((t - car["change"]) / 9, 0, 1)
+        u = clamp(manoeuvre_time(car, t, car["change"]) / 9, 0, 1)
         return car["x"] - 3.2 * math.sin(math.pi * u) ** 2
     if not car.get("swerve"):
         return car["x"]
-    u = clamp((t - car["brake"]) / 1.6, 0, 1)
+    u = clamp(manoeuvre_time(car, t, car["brake"]) / 1.6, 0, 1)
     return car["x"] + car["swerve"] * math.sin(math.pi * u) ** 2
 
 
@@ -137,6 +147,21 @@ def give_way(car, lead, zones, t):
     stop = t + 2 * distance / speed
     car.setdefault("waits", []).append([t, v * sign, stop, (s - distance) * sign, max(stop, release)])
     return True
+
+
+def hold_queue(track, s, x, when):
+    """Keep a queue from driving through a fresh crash before its pose is known.
+
+    The ragdoll solver snapshots traffic and runs up to nine seconds ahead
+    of the race clock. Reserve that interval before the snapshot, then let
+    avoid() extend it for the rider's actual walk back and pickup.
+    """
+    for car in track.get("traffic", ()):
+        if not car.get("waits"):
+            continue
+        wait = car["waits"][-1]
+        if wait[0] <= when <= wait[4] and abs(wait[3] - s) <= 24 and abs(lane_at(car, when) - x) <= 3.6:
+            wait[4] = max(wait[4], when + 9.)
 
 
 def avoid(track, riders, t):
@@ -371,6 +396,7 @@ def recover(b, now):
     a, z = rows[i], rows[i + 1]
     b.s, b.x = (a[j] + (z[j] - a[j]) * (pos - i) for j in (0, 1))
     b.v = abs(z[0] - a[0]) * c["fps"] if pos < len(rows) - 1 else 0
+    b.vx = (z[1] - a[1]) * c["fps"] if pos < len(rows) - 1 else 0.
     b.fall = round((c["end"] - now) / DT)
     if "push" in c and now >= c["push"]:
         b.s += (min(now, c["cross"]) - c["push"]) * 2.25
@@ -431,9 +457,26 @@ def wreck_contact(m, c, t, left):
         dt += span
 
 
-def resolve(track, tick, moving, event, solver=None, wrecks=None):
+def contact(track, when, bike, before, before_x):
+    """Sparse knots preserve sub-tick changes of velocity without changing sample rows."""
+    row = [round(when, 5), bike.seat, round(bike.s, 4), round(bike.x, 4), round(before, 3), round(bike.v, 3),
+           round(before_x, 3), round(bike.vx, 3)]
+    rows = track.setdefault("contacts", [])
+    # Multiple simultaneous constraints can act on the same rider.
+    for previous in reversed(rows):
+        if previous[0] < row[0]:
+            break
+        if previous[1] == bike.seat:
+            previous[5], previous[7] = row[5], row[7]
+            return
+    rows.append(row)
+
+
+def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, duration=DT):
     """Advance up to the next contact, apply its impulses, re-sweep the remaining time."""
-    start, now = tick * DT, round((tick + 1) * DT, 1)
+    start, now = tick * DT + step * duration, round((tick + 1) * DT, 1)
+    dynamic = track.get("handling")
+    end = start + duration if dynamic else now
     elapsed = 0.
     touched = set()
     deformable = solver and solver.soft
@@ -441,10 +484,19 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
     def fall(m, cause, side, strength, car=None):
         b = m.bike
         if solver:
+            if dynamic:
+                hold_queue(track, b.s, b.x, start + elapsed)
             crash = solver.launch(track, m, cause, side, strength, start + elapsed, car, wrecks.values())
             wrecks[b.seat] = b
         else:
             crash = tumble(track, m, cause, side, strength, start + elapsed)
+        if dynamic:
+            b.pitting = 0
+            # The first two wreck knots encode the outgoing chassis speed.
+            a, z = crash["frames"][:2]
+            before, b.v = b.v, (z[0] - a[0]) * crash["fps"]
+            b.vx = (z[1] - a[1]) * crash["fps"]
+            contact(track, start + elapsed, b, before, m.vx)
         b.shake = 0.
         b.flags, b.hp, b.recoil = FALL | HIT, 0, 0.
         b.crash = event("fall", b.seat, **crash)
@@ -458,8 +510,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
         elif track.get("reactions") and m.bike.shake > 1.15:
             fall(m, "wobble", 1 if m.vx >= 0 else -1, 9 + m.bike.shake)
 
-    while moving and elapsed < DT - EPS:
-        left = DT - elapsed
+    while moving and elapsed < duration - EPS:
+        left = duration - elapsed
         choices = []
         for k, m in moving.items():
             b = m.bike
@@ -468,7 +520,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             if abs(m.vx) > EPS:
                 side = 1 if m.vx > 0 else -1
                 time = max(0, (side * EDGE - b.x) / m.vx)
-                if time <= left and (k, side) not in touched:
+                if time <= left and (dynamic or (k, side) not in touched):
                     choices.append((time, "edge", k, side))
             if solver:
                 for other, down in wrecks.items():
@@ -485,8 +537,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                     # Sweep the expanded footprint. Include lateral entries
                     # beside long vehicles, not just bumper contact.
                     lane = lane_at(car, start+elapsed)
-                    end_lane = lane_at(car, now)
-                    end_s = traffic_at(car, now)[0]
+                    end_lane = lane_at(car, end)
+                    end_s = traffic_at(car, end)[0]
                     lo, hi = 0., 1.
                     for offset, change, radius in (
                             (position-b.s, end_s-position-left*m.vs, car["half"]+.81),
@@ -497,9 +549,23 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                             continue
                         a, z = sorted(((-radius-offset)/change, (radius-offset)/change))
                         lo, hi = max(lo, a), min(hi, z)
-                    if lo <= hi:
+                    if lo <= hi and (not dynamic or hi > EPS):
                         choices.append((lo * left, "traffic", k, i))
                     continue
+                if (dynamic and (k, "car", i) not in touched
+                        and -3.15 <= position - b.s <= 3.15 + left * (m.vs - car["v"])):
+                    # A rider can miss the front bumper and still turn into the flank
+                    # of an approaching or stopped car before its tail clears.
+                    lane = lane_at(car, start + elapsed)
+                    offset = b.x - lane
+                    side = 1 if offset >= 0 else -1
+                    approach = side * ((lane_at(car, end) - lane) / left - m.vx)
+                    if approach > EPS and abs(offset) >= 1.31 - EPS:
+                        delay = max(0., abs(offset) - 1.31) / approach
+                        if delay <= left:
+                            centre = traffic_at(car, start + elapsed + delay)[0]
+                            if abs(centre - b.s - delay * m.vs) < 3.15:
+                                choices.append((delay, "traffic", k, i, "flank"))
                 gap = position - b.s - 3.15
                 crushed = deformable and i in solver.noses
                 if crushed and -.65 <= gap <= left * (m.vs - car["v"]) + .08:
@@ -543,9 +609,12 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                 if time <= left and abs(b.x + time * m.vx - lane) <= 1.31 and (k, "car", i) not in touched:
                     choices.append((time, "traffic", k, i))
         for a, b in combinations(sorted(moving), 2):
-            if (a, b) not in touched:
-                hit = touch(moving[a], moving[b], left)
+            if dynamic or (a, b) not in touched:
+                first, second = moving[a], moving[b]
+                hit = touch(first, second, left)
                 if hit:
+                    if dynamic and (first.vs - second.vs) * hit[1] + (first.vx - second.vx) * hit[2] < 1e-4:
+                        continue
                     choices.append((hit[0], "bump", a, b, *hit[1:]))
         time, kind, k, *args = min(choices) if choices else (left, "", "")
         for m in moving.values():
@@ -556,10 +625,14 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             break
         m = moving[k]
         b = m.bike
+        before, before_x = b.v, m.vx
         when = round(start + elapsed, 5)
         point = dict(contact=when, s=round(b.s, 4), x=round(b.x, 4))
         if kind == "finish":
             b.finish, b.s = round(when, 4), track["length"]
+            if dynamic:
+                b.vx = m.vx
+                contact(track, when, b, before, before_x)
             event("finish", k, time=b.finish)
             del moving[k]
         elif kind == "edge":
@@ -569,8 +642,9 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             cause = "rail" if hard else "shoulder"
             normal = abs(m.vx)
             force = normal * (1 + .005 * b.v)
-            event(cause, k, **point, side=-side, strength=round(force, 3))
-            b.hp -= round((3 + force * 2.3) if hard else force * .85)
+            if not dynamic or force > .5:
+                event(cause, k, **point, side=-side, strength=round(force, 3))
+                b.hp -= round((3 + force * 2.3) if hard else force * .85)
             b.flags |= HIT if hard else SKID
             if b.hp <= 0 or force >= (7.1 if hard else 12.5):
                 fall(m, cause, -side, force)
@@ -588,6 +662,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             event(kind, k, **point, other=other, side=side, strength=round(closing, 3))
             # Loaded bike versus a loose 205 kg chassis, restitution .16.
             impulse = min(3800., 1.16 * closing / (1 / 285 + 1 / 205))
+            if dynamic:
+                hold_queue(track, b.s, b.x, when)
             solver.hit(down, when, impulse, ns, nx, track.get("traffic", ()))
             recover(down, now)
             b.v = m.vs = clamp(m.vs - impulse * ns / 285, 0, 78)
@@ -604,6 +680,27 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
             offset = b.x - lane_at(car, when)
             side = 1 if offset >= 0 else -1
             _, velocity = traffic_at(car, when)
+            if dynamic and (car["v"] > 0 or len(args) > 1):
+                # A bumper hit exchanges longitudinal momentum; a sideswipe
+                # deflects with the moving flank. Do not jump to its edge.
+                position = traffic_at(car, when)[0]
+                lane_speed = (lane_at(car, when + .001) - lane_at(car, when)) * 1000
+                bumper = car["v"] > 0 and abs(position - b.s) >= car["half"] + .80
+                force = abs(m.vs - velocity) if bumper else abs(m.vx - lane_speed)
+                if bumper:
+                    b.v = m.vs = max(0., velocity - .16 * (m.vs - velocity))
+                if force > .5:
+                    event(kind, k, **point, side=side, strength=round(force, 3), car=index)
+                    b.hp -= round(2 + force * .8)
+                    b.flags |= HIT
+                m.vx = lane_speed + side * min(5., 1.2 + .12 * force)
+                b.vx = m.vx
+                contact(track, when, b, before, before_x)
+                if force >= 31 or b.hp <= 0:
+                    if deformable and car["v"] <= 0:
+                        solver.car_contact(index, car.get("model", 0), when, offset, force)
+                    fall(m, kind, side, force, car)
+                continue
             if car["v"] > 0:
                 force = max(3., abs(m.vs-velocity) * clamp((1.65-abs(offset))/.8, .25, 1), abs(m.vx))
                 event(kind, k, **point, side=side, strength=round(force, 3), car=index)
@@ -651,11 +748,15 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                 event(kind, k, **point, other=other, side=side, strength=round(closing, 3))
             for obj, direction in ((m, -1), (n, 1)):
                 bike = obj.bike
+                old_v, old_vx = bike.v, obj.vx
                 if m.bike.mass != n.bike.mass:
                     impulse = 1.24 * closing / (1 + bike.mass / (n.bike if obj is m else m.bike).mass)
                 obj.vs = max(0, obj.vs + direction * impulse * ns)
-                bike.v = clamp(bike.v + direction * impulse * ns, 0, 78)
+                bike.v = clamp(bike.v + direction * impulse * ns, 0, math.inf if dynamic else 78)
                 obj.vx += direction * impulse * nx
+                if dynamic:
+                    bike.vx = obj.vx
+                    contact(track, when, bike, old_v, old_vx)
                 if closing > 5:
                     if track.get("reactions"):
                         bike.shake += .065 * (closing - 4)
@@ -664,3 +765,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None):
                     bike.recoil = direction * impulse * nx * .26
                     if bike.hp <= 0 or closing >= 14.5 + 6 * abs(ns):
                         fall(obj, kind, direction * side, closing)
+            continue
+        if dynamic and k in moving:
+            b.vx = m.vx
+            contact(track, when, b, before, before_x)

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { readFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -169,20 +170,15 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   )
   assert.ok(state.soft && state.deformation.cars[vehicle.car].cells === 990)
   assert.ok(state.deformation.bikes[crash.seat].keys.length > 1)
-  const chain = events.find((e) => e.cause === 'pileup')
-  assert.ok(chain && chain.rest && chain.frames[0].length === 56)
-  await seek(p, chain.contact + 0.15)
-  await checkTrack(p)
-  await snap(p, 'pileup')
-  await seek(p, chain.contact + chain.rise + 0.35)
-  await snap(p, 'pileup-recovery')
+  assert.equal(state.handling, 1)
+  assert.ok(state.course.contacts.some(([t, seat]) => seat === crash.seat && t === crash.contact))
   const rider = p.locator('.rank').nth(state.seats.indexOf(crash.seat))
   for (const [time, status, file] of [
     [crash.contact + 0.11, '腾空', 'impact'],
     [crash.contact + crash.land / 2, '腾空', 'airborne'],
     [crash.contact + crash.land + 0.38, '滑行', 'ground'],
     [crash.contact + crash.run - 0.5, '起身', 'rise'],
-    [crash.contact + crash.run + 0.86, '回追', 'run'],
+    [crash.contact + (crash.run + crash.lift) / 2, '回追', 'run'],
     [crash.contact + crash.lift + 0.78, '扶车', 'pickup'],
     [crash.contact + crash.mount + 0.45, '上车', 'remount'],
   ]) {
@@ -214,7 +210,6 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
     assert.equal(hits, n(a, b) + ' ∶ ' + n(b, a))
   }
   assert.match(await p.innerText('.moments'), /迎面撞飞/)
-  assert.match(await p.innerText('.moments'), /连环摔车/)
   await snap(p, 'highlights')
   await p.setViewportSize({ width: 320, height: 660 })
   assert.ok(
@@ -301,11 +296,29 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   await seek(p, crash.contact + 0.68)
   await checkTrack(p)
   await snap(p, 'mobile-throw')
-  await seek(p, crash.contact + crash.run + 0.88)
+  await seek(p, crash.contact + (crash.run + crash.lift) / 2)
   await snap(p, 'mobile-run')
   assert.match(await p.innerText('h1'), /Sierra Run/i)
   await p.click('#btn-rules')
   assert.match(await p.innerText('#rules'), /Slipstream/)
+})
+
+test('legacy pileup and recovery can still be played and rewound', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  const file = new URL('./fixtures/moto-pre-handling.json.gz', import.meta.url)
+  const [state, events] = JSON.parse(gunzipSync(readFileSync(file)))
+  await p.route('**/api/games/moto/frame?*', (route) => route.fulfill({ json: { state, events, turn: 1 } }))
+  await p.reload()
+  await p.waitForSelector('#order .rank')
+  const chain = events.find((e) => e.cause === 'pileup')
+  assert.ok(chain && chain.rest && chain.frames[0].length === 56)
+  await seek(p, chain.contact + 0.15)
+  await checkTrack(p)
+  await snap(p, 'pileup')
+  await seek(p, chain.contact + chain.rise + 0.35)
+  await snap(p, 'pileup-recovery')
+  await p.click('#score')
+  assert.match(await p.innerText('.moments'), /连环摔车/)
 })
 
 test('rider materials survive probe updates, rewinding and a missing grain map on mobile', async (t) => {
