@@ -3,11 +3,12 @@ import Foundation
 // Protocol values (including ranks, commands and event outcomes) stay in Simplified
 // Chinese. Translate only when rendering a board, a hint or an event.
 enum FlagText {
-  static var general: String { tr("军长 1.3", "General 1.3") }
+  static var general: String { tr("军长 1.4", "General 1.4") }
 
   static func policyLabel(_ effort: String) -> String? {
     switch effort {
-    case "军长1.3": general
+    case "军长1.4": general
+    case "军长1.3": tr("军长 1.3", "General 1.3")
     case "军长1.2": tr("军长 1.2", "General 1.2")
     case "军长1.0": tr("军长 1.0", "General 1.0")
     default: nil
@@ -91,6 +92,7 @@ enum FlagText {
       let retry = "，请重试布阵"
       let key = detail.hasSuffix(retry) ? String(detail.dropLast(retry.count)) : detail
       let reason = switch key {
+      case "军长1.4 暂不可用，棋局已保留": "General 1.4 is unavailable. Your game was saved."
       case "军长1.3 暂不可用，棋局已保留": "General 1.3 is unavailable. Your game was saved."
       case "军长1.2 暂不可用，棋局已保留": "General 1.2 is unavailable. Your game was saved."
       case "军长1.0 暂不可用，棋局已保留": "General 1.0 is unavailable. Your game was saved."
