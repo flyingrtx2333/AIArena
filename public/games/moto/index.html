@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <link rel="icon" href="/mark.svg">
+  <title>暴力摩托</title>
+  <link rel="stylesheet" href="/shared/arena.css">
+  <link rel="stylesheet" href="/games/moto/moto.css">
+</head>
+<body>
+  <main id="shell">
+    <canvas id="race" aria-label="摩托车比赛"></canvas>
+    <div id="shade"></div>
+    <div id="labels"></div>
+    <header>
+      <a href="/" id="home" aria-label="返回大厅"><svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg></a>
+      <h1><i></i>暴力摩托</h1>
+      <nav>
+        <button id="btn-rules">规则</button>
+        <button id="strategy">策略代码</button>
+        <button id="usage">AI 用量</button>
+        <button id="btn-matches">赛事记录</button>
+        <button id="btn-new">单站赛</button>
+        <button id="cup" class="accent"><svg viewBox="0 0 24 24"><path d="M6 3h12v5c0 10-12 10-12 0zM6 5H2c0 5 2 7 5 7m11-7h4c0 5-2 7-5 7m-5 4v5m-5 0h10"/></svg>锦标赛</button>
+      </nav>
+    </header>
+    <section id="position">
+      <button id="score"><span id="stage"></span><b id="track"></b><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+      <div id="order"></div>
+    </section>
+    <section id="timing">
+      <small id="category"></small>
+      <strong id="clock">00:00.000</strong>
+      <div id="distance"></div>
+    </section>
+    <div id="events" aria-live="polite"></div>
+    <div id="feedback" role="status" hidden><span></span><button id="retry" hidden></button></div>
+    <div id="loading" role="status">正在载入赛道</div>
+    <div id="map-wrap"><canvas id="map" width="450" height="364" aria-label="路线图"></canvas></div>
+    <section id="meters" translate="no">
+      <svg id="dial" viewBox="0 0 200 164" fill="none">
+        <path d="M26 144A84 84 0 1 1 174 144" stroke="#07111d99" stroke-width="12"/>
+        <path id="rev" d="M26 144A84 84 0 1 1 174 144" pathLength="100" stroke="#fff" stroke-width="7"/>
+        <path d="M165 47A84 84 0 0 1 174 144" stroke="#ff5428" stroke-width="7"/>
+        <g id="ticks"></g>
+      </svg>
+      <div id="readout"><b id="gear">3</b><strong id="velocity">115</strong><small>KM/H</small></div>
+      <div class="resource health"><svg viewBox="0 0 20 20"><path d="M10 2 3 5v5c0 4 4 7 7 8 3-1 7-4 7-8V5z"/></svg><i><b id="hp"></b></i></div>
+      <div class="resource charge"><svg viewBox="0 0 20 20"><path d="M11 1 4 11h5l-1 8 8-11h-5z"/></svg><i><b id="nitro"></b></i></div>
+    </section>
+    <footer>
+      <div class="console">
+        <button id="play" aria-label="暂停"><svg viewBox="0 0 24 24"><path d="M7 5v14M17 5v14" stroke-width="4"/></svg></button>
+        <button id="rate">1×</button>
+        <button id="camera"><svg viewBox="0 0 24 24"><path d="M2 6h13v12H2zm13 4 7-4v12l-7-4z"/></svg><span></span></button>
+        <button id="sound" aria-label="音效" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3z"/><path id="speaker" d="M17 9l5 6m0-6-5 6"/></svg></button>
+        <button id="fullscreen" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+      </div>
+      <input id="seek" type="range" aria-label="比赛进度" min="0" max="1" value="0" step=".01">
+    </footer>
+  </main>
+  <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-labelledby="new-title">
+    <div class="ar-modal-card">
+      <div class="ar-modal-head"><h3 id="new-title">发起比赛</h3><button class="ar-modal-close">×</button></div>
+      <div class="ar-modal-body">
+        <div class="options">
+          <label>赛制<select id="stages"><option value="1">单站赛</option><option value="3">三站锦标赛</option><option value="6">六站锦标赛</option></select></label>
+          <label>车手<select id="count"></select></label>
+          <label>种子<input type="number" id="nm-seed" step="1"></label>
+        </div>
+        <div id="choices"></div>
+        <div id="setup-error" role="alert" hidden></div>
+      </div>
+      <div class="ar-modal-foot"><span id="estimate"></span><button id="launch" class="ar-btn primary">开始比赛</button></div>
+    </div>
+  </div>
+  <div class="ar-modal" id="matches-modal" hidden role="dialog" aria-modal="true" aria-label="赛事记录">
+    <div class="ar-modal-card">
+      <div class="ar-modal-head">
+        <div class="tabs"><button id="scores-tab">积分榜</button><button id="list-tab">赛事记录</button></div>
+        <button class="ar-modal-close">×</button>
+      </div>
+      <div class="ar-modal-body" id="archive"></div>
+    </div>
+  </div>
+  <div class="ar-modal" id="thought-modal" hidden role="dialog" aria-modal="true" aria-label="策略代码">
+    <div class="ar-modal-card">
+      <div class="ar-modal-head"><h3>策略代码</h3><button class="ar-modal-close">×</button></div>
+      <div class="ar-modal-body"><div id="authors" class="tabs"></div><pre id="code" translate="no"></pre></div>
+    </div>
+  </div>
+  <div class="ar-modal" id="rules-modal" hidden role="dialog" aria-modal="true" aria-label="比赛规则">
+    <div class="ar-modal-card">
+      <div class="ar-modal-head"><h3>比赛规则</h3><button class="ar-modal-close">×</button></div>
+      <div class="ar-modal-body" id="rules"></div>
+    </div>
+  </div>
+  <script type="module" src="/games/moto/game.js"></script>
+</body>
+</html>

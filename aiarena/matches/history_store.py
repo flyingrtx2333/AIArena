@@ -102,7 +102,7 @@ def headers(game, db):
     active_sql, stamp = spec.active, spec.stamp
     rows = db.execute(f"""
         SELECT m.id, m.created, m.latest, json_extract(m.config, '$.models'),
-               json_extract(m.config, '$.decision_mode'),
+               json_extract(m.config, '$.decision_mode'), json_extract(m.config, '$.rounds'),
                m.id = ({active_sql}), m.result NOT IN ('', 'null'), f.ended,
                CASE WHEN f.ended IS NULL AND m.result NOT IN ('', 'null') THEN
                    (SELECT MAX(c.{stamp}) FROM calls c
@@ -114,9 +114,11 @@ def headers(game, db):
     """)
     header = _header_builder()
     matches = []
-    for mid, created, turns, models, mode, selected, finished, ended, estimate in rows:
+    for mid, created, turns, models, mode, rounds, selected, finished, ended, estimate in rows:
         if models:
             row = header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)))
+            if game == "moto" and type(rounds) is int:
+                row["rounds"] = rounds
             row.update(selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
                        estimated=estimate is not None)
             matches.append(row)

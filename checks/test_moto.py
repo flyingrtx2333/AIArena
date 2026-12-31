@@ -1,0 +1,238 @@
+"""Real SQLite and isolated QuickJS. The provider transport is replaced before every model test."""
+
+import importlib.util
+import json
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+from aiarena import application
+from aiarena.http import games
+from aiarena.matches import history_store
+from aiarena.matches.arcade import TurnPaused
+from aiarena.matches.strategy_sandbox import BadStrategy, ScriptError
+from aiarena.models import connections, usage_audit
+from aiarena.models.catalog import MODELS
+from aiarena.paths import ROOT
+from games.moto import engine, policies
+from games.moto.runner import MotoManager
+
+
+HAS_JS = sys.platform == "darwin" and all(importlib.util.find_spec(name) for name in ("quickjs", "numpy"))
+GO = dict(x=0, gas=1, kick=0, guard=False, boost=False)
+CODE = "function decide(g){return {x:g.me.x,gas:1,boost:g.me.nitro>=4}}"
+
+
+class Race(unittest.TestCase):
+    def test_kicks_are_simultaneous_and_block_precedes_kick(self):
+        track = dict(bends=[], barriers=[], length=150)
+        for reverse in (False, True):
+            for block in (False, True):
+                bikes = engine.grid("AB", 1)
+                if reverse:
+                    bikes = dict(reversed(bikes.items()))
+                actions = {"A": dict(GO, kick=1), "B": dict(GO, kick=-1, guard=block, boost=True)}
+                events = []
+                engine.advance(track, 0, bikes, actions, events)
+                self.assertEqual([bikes[k].hp for k in "AB"], [100, 100] if block else [66, 66])
+                self.assertEqual([e["kind"] for e in events], ["block"] if block else ["kick", "kick"])
+                self.assertFalse(bikes["B"].flags & engine.BOOST)
+                self.assertEqual(bikes["A"].cooldown, 5)
+
+    def test_barrier_crossing_slipstream_and_fall_recovery(self):
+        track = dict(bends=[], barriers=[dict(s=4, x=1)], length=300)
+        a, b = engine.Bike("A", 1, hp=12), engine.Bike("B", 1, s=10)
+        actions = dict.fromkeys("AB", dict(GO, x=1))
+        events = []
+        engine.advance(track, 0, {"A": a, "B": b}, actions, events)
+        self.assertTrue(a.flags & engine.DRAFT)
+        self.assertEqual((a.hp, b.hp, a.fall), (0, 100, 8))
+        self.assertEqual([e["kind"] for e in events], ["barrier", "fall"])
+        for i in range(1, 9):
+            engine.advance(track, i, {"A": a}, {}, events)
+        self.assertEqual((a.hp, a.fall), (100, 0))
+
+    def test_ties_and_timeout(self):
+        state = engine.initial(33, list("AB"), 1)
+        flat = dict(bends=[], barriers=[], length=100)
+        with patch.object(engine, "course", return_value=flat):
+            finish, _ = engine.run(state, lambda *_: GO)
+            self.assertEqual(finish["result"], "并列")
+            self.assertEqual([r["points"] for r in finish["scores"][0]], [25, 25])
+            flat["length"] = 1300
+            slow, _ = engine.run(state, lambda *_: dict(GO, gas=-1))
+            self.assertEqual([r["points"] for r in slow["scores"][0]], [0, 0])
+            self.assertEqual(slow["riders"]["B"]["time"], 75)
+
+    def test_eight_rider_six_stage_cup_scores_all_finishes(self):
+        state = engine.initial(6314, list("ABCDEFGH"), 6)
+        for stage in range(1, 7):
+            state, events = engine.run(state, lambda k, g: dict(GO, x=g["me"]["x"]))
+            self.assertEqual(len(state["samples"][-1]), 8)
+            self.assertEqual(state["course"]["kind"], (stage - 1) % 3)
+            self.assertEqual(bool(state["result"]), stage == 6)
+            self.assertEqual(sum(e["kind"] == "finish" for e in events), 8)
+        for k in state["seats"]:
+            rows = [r for stage in state["scores"] for r in stage if r["seat"] == k]
+            self.assertEqual(state["riders"][k]["points"], sum(engine.POINTS[r["place"]-1] for r in rows))
+            self.assertAlmostEqual(state["riders"][k]["time"], sum(r["time"] for r in rows))
+
+    def test_fault_retires_only_author_and_host_error_pauses(self):
+        state = engine.initial(88, list("AB"), 1)
+
+        def decide(seat, view):
+            if seat == "A" and view["t"] >= 2:
+                raise ScriptError("策略未返回指令")
+            return GO
+
+        end, events = engine.run(state, decide)
+        self.assertEqual(end["winner"], "B")
+        self.assertEqual(end["riders"]["A"]["points"], 0)
+        self.assertEqual([e["seat"] for e in events if e["kind"] == "fault"], ["A"])
+        with patch.object(policies, "execute", side_effect=BadStrategy("编程沙盒不可用")):
+            with self.assertRaises(TurnPaused):
+                MotoManager.simulate(state, {"A": CODE, "B": CODE})
+
+    def test_observation_contains_only_public_kinematics_and_upcoming_road(self):
+        track = engine.course(9271, 1)
+        bikes = engine.grid("ABCDEFGH", 2)
+        views = {k: b.view() for k, b in bikes.items()}
+        obs = engine.observation(track, 2, 1, views, "G")
+        self.assertEqual(len(obs["others"]), 7)
+        self.assertEqual(set(obs), {"me", "others", "bends", "barriers", "stage", "t", "length"})
+        self.assertNotIn("kick", str(obs))
+        self.assertTrue(all(b["start"] <= 320 for b in obs["bends"]))
+        self.assertTrue(all(b["s"] <= 220 for b in obs["barriers"]))
+        self.assertNotEqual(engine.course(9271, 2), track)
+        self.assertEqual(engine.course(9271, 1), track)
+
+
+class Tournament(unittest.TestCase):
+    def setUp(self):
+        folder = ROOT / ".worktrees"
+        folder.mkdir(exist_ok=True)
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory(dir=folder))) / "test.db"
+        self.keys = {"A": "openai|one", "B": "openai|two", "C": "openai|one"}
+        self.enterContext(patch.dict(MODELS, {k: k for k in self.keys.values()}))
+        self.enterContext(patch.object(connections, "token_for", return_value="offline-sentinel"))
+        self.enterContext(patch.object(connections, "game_options", return_value={
+            "moto": {"*": {"budget": 16384}, "openai|two": {"budget": 8192}}}))
+        self.wire = self.enterContext(patch.object(connections, "call", side_effect=AssertionError("offline only")))
+
+    def manager(self):
+        return self.enterContext(closing(MotoManager(self.path)))
+
+    @staticmethod
+    def audit(m):
+        page = usage_audit.batch({"moto": (m.db, m.lock)})
+        return [dict(zip(page["fields"], row, strict=True)) for row in page["rows"]]
+
+    def wait(self, m):
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            with m.lock:
+                if not m.status["running"] and not m.status["busy"]:
+                    return
+            time.sleep(.02)
+        self.fail("tournament did not settle")
+
+    def test_demo_excluded_and_invalid_setup_rejected(self):
+        m = self.manager()
+        self.assertTrue(m.match_info(1)["config"]["demo"])
+        self.assertFalse(history_store.public_matches("moto", m.db))
+        self.assertFalse(self.audit(m))
+        self.wire.assert_not_called()
+        for models in ({}, {"A": "local"}, {"A": "local", "C": "local"}, {"A": "local", "B": "unknown"}):
+            with self.assertRaises(ValueError):
+                m.control(dict(action="new", models=models))
+        for rounds in (True, 0, 4, "6"):
+            with self.assertRaises(ValueError):
+                m.control(dict(action="new", stages=rounds))
+            with self.assertRaises(ValueError):
+                m.create(123, m.default_models(), stages=rounds)
+        with self.assertRaises(ValueError):
+            m.control(dict(action="seat_model", seat="A", model="local"))
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_exhibition_matches_real_local_scripts(self):
+        m = self.manager()
+        expected = m.frame(1, 1)
+        state, events = m.simulate(m.frame(1, 0)["state"], m.strategies(1))
+        self.assertEqual(expected, dict(state=state, turn=1, events=events))
+        self.assertTrue({"kick", "block", "fall", "finish"}.issubset(e["kind"] for e in events))
+        self.assertFalse(self.audit(m))
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_validation_rejects_wrong_types_and_never_echoes_arbitrary_errors(self):
+        worker = self.enterContext(closing(policies.DuelSeat()))
+        for body in ("return {x:0,gas:2}", "return {x:true,gas:1}", "return {x:0,gas:1,boost:1}",
+                     "return {x:0,gas:1,kick:2}", "throw Error('sentinel')"):
+            with self.assertRaises(ScriptError) as err:
+                policies.execute(worker, "function decide(g){" + body + "}", {})
+            self.assertNotIn("sentinel", str(err.exception))
+
+    @unittest.skipUnless(HAS_JS, "Requires isolated macOS QuickJS")
+    def test_resume_only_retries_missing_program_and_reuses_across_stages(self):
+        first = True
+
+        def offline(provider, token, request, *_):
+            bad = first and request["model"] == "two"
+            return {"choices": [{"finish_reason": "stop", "message": {"content": "invalid" if bad else CODE}}],
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 6}}
+
+        self.wire.side_effect = offline
+        m = self.manager()
+        m.start()
+        m.control(dict(action="new", models=self.keys, stages=3, seed=88))
+        mid = m.active_id()
+        self.wait(m)
+        self.assertTrue(m.status["error"])
+        self.assertEqual(m.match_info(mid)["latest"], 0)
+        self.assertEqual(m.strategies(mid), {"A": CODE, "B": None, "C": CODE})
+        self.assertEqual(self.wire.call_count, 2)
+        m.close()
+        first = False
+        m = self.manager()
+        history_store.track_finishes("moto", m.db)
+        m.start()
+        m.control(dict(action="resume", target=mid))
+        self.wait(m)
+        self.assertFalse(m.status["error"], m.status["error"])
+        self.assertEqual(m.match_info(mid)["latest"], 3)
+        self.assertEqual([r["rounds"] for r in history_store.headers("moto", m.db)], [3])
+        self.assertCountEqual([c.args[2]["model"] for c in self.wire.call_args_list], ["one", "two", "two"])
+        for c in self.wire.call_args_list:
+            self.assertEqual(c.args[2]["max_completion_tokens"], 8192)
+        frames = [m.frame(mid, i)["state"] for i in (1, 2, 3)]
+        last = frames[-1]
+        for k, row in last["riders"].items():
+            self.assertEqual(row["points"], sum(r["points"] for board in last["scores"] for r in board if r["seat"] == k))
+        self.assertEqual(len(last["scores"]), 3)
+        self.assertEqual(len({f["course"]["length"] for f in frames}), 3)
+        self.assertEqual(self.wire.call_count, 3)
+
+        public = application.viewer_status(m.status_payload(), "spectator")
+        calls = application.public_calls(m.db, "moto", mid, 0)
+        application.public_program_calls(m.db, {mid: calls})
+        for secret in (CODE, "openai|one", "openai|two", "offline-sentinel"):
+            self.assertNotIn(secret, json.dumps([public, calls, frames, self.audit(m)] if "|" not in secret else [public, calls, frames]))
+        req = SimpleNamespace(app=SimpleNamespace(sources={"moto": m}), send=lambda data, status=200, **kw: (status, data))
+        url = urlsplit(f"/?id={mid}&seq={next(r['seq'] for r in m.calls(mid) if r['seat']=='A')}")
+        for action in ("traces", "strategies"):
+            self.assertEqual(games.get(req, "spectator", "moto", action, url), (403, {}))
+            self.assertIn(CODE, str(games.get(req, "owner", "moto", action, url)))
+        for deleted in (False, True):
+            if deleted:
+                m.control(dict(action="delete", target=mid))
+                self.assertEqual(m.db.execute("SELECT count(*) FROM moto_scripts WHERE match_id=?", (mid,)).fetchone()[0], 0)
+            audit = self.audit(m)
+            self.assertEqual(len(audit), 3)
+            self.assertEqual(sum(r["failed"] for r in audit), 1)
+            self.assertEqual(sum(r["input"] + r["output"] for r in audit), 51)
+            self.assertTrue(all(bool(r["deleted"]) == deleted for r in audit))

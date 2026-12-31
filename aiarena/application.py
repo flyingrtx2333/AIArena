@@ -270,7 +270,7 @@ class Application:
         if params.get("usage") == ["1"]:
             with reader.snapshot():
                 result = usage_rows(reader.db, params, orbit=orbit, owner=role == "owner", game=game)
-                if game == "tank" and role != "owner":
+                if game in ("tank", "moto") and role != "owner":
                     public_program_calls(reader.db, result["by_match"])
                 return result
         mid = int(params["id"][0])
@@ -284,7 +284,7 @@ class Application:
             with reader.snapshot():
                 rows = public_calls(reader.db, game, mid, after)
                 router_pricing.attach(reader.db, rows, owner=False)
-                if game == "tank" and rows:
+                if game in ("tank", "moto") and rows:
                     public_program_calls(reader.db, {mid: rows})
         return viewer_calls(rows, role)
 

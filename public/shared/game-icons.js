@@ -6,6 +6,7 @@ export const games = {
   tycoon: '<circle cx="12" cy="12" r="10" fill="#ffba32"/><path fill="#fff1b6" d="m12 4 2 5 6 .5-4.5 4 1 5.5-4.5-3-4.5 3 1-5.5-4.5-4L10 9z"/>',
   bubble: '<circle cx="10" cy="14" r="8" fill="#44ddd8"/><circle cx="18" cy="5" r="4" fill="#68cfff"/><circle cx="7" cy="11" r="2" fill="white"/>',
   tetris: '<path fill="#9789ff" d="M9 5h6v6H9z"/><path fill="#50d9fc" d="M2 12h6v6H2z"/><path fill="#53e1af" d="M9 12h6v6H9z"/><path fill="#fa9862" d="M16 12h6v6h-6z"/>',
+  moto: '<g fill="none" stroke="#ff6742" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="16" r="4"/><circle cx="19" cy="16" r="4"/><path d="m19 16-5-11h-3m4 4-5 1-3-2H2l8 8H5l5-6m0 6 6-6"/></g>',
   tank: '<g fill="#f5b455"><rect x="2" y="5" width="4" height="15" rx="1.5"/><rect x="18" y="5" width="4" height="15" rx="1.5"/><path d="M7.5 9h9v9h-9zM11 2h2v6h-2z"/></g>',
   mafia: '<path fill="#fa7e84" fill-rule="evenodd" d="M2 5q10 5 20 0l-2 11-8 4-8-4zm4 5 1 3 4 1-1-3zm12 0-1 3-4 1 1-3z"/>',
   wilds: '<path fill="#79e1bd" d="M3 17l5-8 4 5 3-4 6 7z"/><circle cx="17" cy="7" r="2.2" fill="#ffd977"/><path fill="#458d72" d="M2 17h20v3H2z"/>',

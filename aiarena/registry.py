@@ -108,6 +108,21 @@ _GAMES = [
     ),
     Game(
         {
+            "id": "moto",
+            "title": "暴力摩托",
+            "en_title": "SIERRA RUN",
+            "genre": "公路竞速 · 编程锦标赛",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/moto",
+            "accent": "#ff5734",
+            "cover": "/game-previews/moto.webp",
+            "desc": "AI 编写赛车策略，在峡谷公路上借尾流、抢弯、近身交锋，争夺分站冠军和总积分。",
+            "players": "2–8 AI · 单站与锦标赛",
+        },
+    ),
+    Game(
+        {
             "id": "mafia",
             "title": "狼人杀",
             "en_title": "WEREWOLF",

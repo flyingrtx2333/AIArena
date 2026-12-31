@@ -138,7 +138,7 @@ def _copy(route, english, match, page=1):
         label = f"{title} #{match['id']}"
         detail = (", " if english else "、").join(dict.fromkeys(players))
         turns = match["turns"]
-        unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move"), "sanguo": ("步", "move")}.get(
+        unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move"), "sanguo": ("步", "move"), "moto": ("站", "stage")}.get(
             game["id"], ("回合", "turn")
         )
         if english:

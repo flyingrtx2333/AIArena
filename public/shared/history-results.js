@@ -8,6 +8,7 @@ const originals = new WeakMap()
 function stats(game, p, rank, culprit) {
   switch (game) {
     case 'mafia': return [t(p.role_name), p.alive ? tr('存活', 'Alive') : tr('出局', 'Out')]
+    case 'moto': return [tr('积分 ', 'Points ') + p.points, tr('分站冠军 ', 'Wins ') + p.wins]
     case 'tank': return [tr('击杀 ', 'KOs ') + p.kills, 'HP ' + p.hp + '/' + p.max_hp]
     case 'tetris': return ['#' + rank, p.score + tr(' 分', ' pts'), p.lines + tr(' 行', ' lines')]
     case 'junqi': return [tr('夺旗 ', 'Flags ') + p.flags, tr('余子 ', 'Pieces ') + p.count]

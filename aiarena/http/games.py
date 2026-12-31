@@ -4,7 +4,7 @@ from urllib.parse import parse_qs
 
 from aiarena.application import public_program_calls, viewer_status
 from aiarena.matches import live as spectator_live
-from aiarena.models import connections, usage_audit
+from aiarena.models import connections, program_traces, usage_audit
 from aiarena.registry import PRACTICE_POST, REGISTRY
 from aiarena.rooms import service as rooms
 
@@ -134,6 +134,14 @@ def replay(request, role, game, mgr, spec, action, url):
 def get(request, role, game, action, url):
     spec = REGISTRY[game]
     mgr = request.app.sources[game]
+    if game == "moto" and action == "strategies":
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            mid = int(parse_qs(url.query)["id"][0])
+            return request.send(mgr.strategies(mid), cache="private, no-store", compress=True)
+        except (KeyError, ValueError, OverflowError):
+            return request.send({}, 404, cache="private, no-store")
     if game == "tank" and action == "cups":
         params = parse_qs(url.query, keep_blank_values=True)
         owner = role == "owner"
@@ -151,6 +159,15 @@ def get(request, role, game, action, url):
                     data = mgr.cups.duel(cid, int(params["duel"][0]), owner)
         except (ValueError, OverflowError):
             return request.send({}, 404)
+        return request.send(data, compress=True, cache="private, no-store")
+    if game == "moto" and action == "traces":
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            params = parse_qs(url.query)
+            data = program_traces.read(mgr, int(params["id"][0]), int(params["seq"][0]))
+        except (KeyError, ValueError, OverflowError):
+            return request.send({}, 404, cache="private, no-store")
         return request.send(data, compress=True, cache="private, no-store")
     if game == "tank" and action == "traces":
         if role != "owner":

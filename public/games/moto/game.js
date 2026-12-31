@@ -1,0 +1,255 @@
+import { replayId, replayPaused, replayTurn } from '/shared/replay.js'
+import { localPath } from '/shared/locale.js'
+import { venue } from './scene.js'
+import { $, tr, api, panels } from './panels.js'
+import { hud, motor } from './hud.js'
+
+const app = { status: null, match: null, frame: null, follow: 0, load, active, render, restart }
+const speeds = [0.5, 1, 2, 4]
+const cameras = tr(['追车', '车阵', '迎面', '航拍'], ['Chase', 'Pack', 'Front', 'Aerial'])
+let stage,
+  menu,
+  display,
+  updateAudio,
+  playing = false,
+  rate = 1,
+  camera = 0,
+  stamp = 0,
+  t = 0
+let version = 0,
+  changing = false,
+  polling = false,
+  pinned = replayId
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function notice(text = '', retry = false) {
+  $('feedback').hidden = !text
+  $('feedback').firstElementChild.textContent = text
+  $('retry').hidden = !retry
+  $('retry').textContent = tr('继续比赛', 'Resume')
+}
+
+function error(e) {
+  $('loading').hidden = true
+  notice(e.message || tr('加载比赛失败', 'Could not open race'))
+}
+
+function controls() {
+  $('play').innerHTML = playing
+    ? '<svg viewBox="0 0 24 24"><path d="M7 5v14M17 5v14" stroke-width="4"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>'
+  $('play').setAttribute('aria-label', playing ? tr('暂停', 'Pause') : tr('播放', 'Play'))
+  $('camera').querySelector('span').textContent = cameras[camera]
+  $('rate').textContent = speeds[rate] + '×'
+  $('play').disabled = $('seek').disabled = !display
+  $('cup').disabled = $('btn-new').disabled = app.status.busy || app.status.running
+}
+
+function render() {
+  if (!display) return
+  const riders = stage.draw(t, app.follow, camera)
+  display(riders, t)
+  const r = riders[app.follow]
+  updateAudio(r[2], r[5], playing, t)
+}
+
+function pause() {
+  playing = false
+  controls()
+  render()
+}
+
+function restart(auto = true) {
+  t = 0
+  playing = auto
+  stamp = performance.now()
+  controls()
+  render()
+}
+
+function updateStatus() {
+  const { status, match } = app
+  if (pinned || match.result) return notice()
+  if (status.running || status.busy) {
+    if (display) return notice()
+    const count = new Set(Object.values(match.config.models).filter((k) => k !== 'local')).size
+    notice(
+      count > match.usage.count
+        ? tr('AI 正在编写策略', 'Writing strategies')
+        : tr('正在模拟本站', 'Simulating stage'),
+    )
+  } else {
+    notice(status.error || tr('赛事已暂停', 'Event paused'), !status.spectator)
+  }
+}
+
+async function load(turn, auto = true) {
+  const token = ++version,
+    id = app.match.id
+  changing = true
+  if (playing) pause()
+  try {
+    const { state, events } = await api(`frame?id=${id}&turn=${turn}`)
+    if (token !== version) return
+    if (!state.samples?.length) throw Error(tr('本站暂无回放', 'No stage replay yet'))
+    $('position').hidden = $('timing').hidden = $('meters').hidden = $('map-wrap').hidden = false
+    $('score').disabled = false
+    app.frame = state
+    const path = stage.load(state)
+    app.duration = (state.samples.length - 1) * state.dt
+    $('seek').max = app.duration
+    $('loading').hidden = true
+    display = hud(app, events, path)
+    updateStatus()
+    restart(auto)
+  } finally {
+    if (token === version) changing = false
+  }
+}
+
+async function select(status, id) {
+  const match = status.matches.find((m) => m.id === id)
+  if (!match) throw Error(tr('找不到赛事', 'Event not found'))
+  version++
+  changing = false
+  app.status = status
+  app.match = match
+  app.frame = null
+  app.follow = Math.min(1, match.config.seats.length - 1)
+  updateAudio(0, 0, false, t)
+  playing = false
+  display = null
+  $('score').disabled = true
+  $('loading').hidden = true
+  controls()
+  if (!match.latest) {
+    $('order').replaceChildren()
+    $('labels').replaceChildren()
+    $('events').replaceChildren()
+    $('position').hidden = $('timing').hidden = $('meters').hidden = $('map-wrap').hidden = true
+    updateStatus()
+    return
+  }
+  const first = pinned ? Math.max(1, replayTurn(match.latest)) : 1
+  await load(first, !replayPaused && !reduceMotion)
+}
+async function active() {
+  const status = await api('status')
+  pinned = null
+  history.replaceState(null, '', localPath('/games/moto'))
+  await select(status, status.id)
+}
+
+async function poll() {
+  if (polling || changing || document.hidden || !app.match) return
+  polling = true
+  const token = version
+  try {
+    const status = await api('status')
+    if (token !== version) return
+    if (!pinned && status.id !== app.match.id) return await select(status, status.id)
+    app.status = status
+    app.match = status.matches.find((m) => m.id === app.match.id) || app.match
+    if (app.match.latest && !display) {
+      await load(1, true)
+    } else {
+      updateStatus()
+      controls()
+    }
+  } catch (e) {
+    error(e)
+  } finally {
+    polling = false
+  }
+}
+
+function animate(now) {
+  requestAnimationFrame(animate)
+  const elapsed = Math.min(0.16, Math.max(0, now - stamp) / 1000)
+  stamp = now
+  if (!display || !playing || document.hidden) return
+  if (document.querySelector('.ar-modal:not([hidden])')) {
+    updateAudio(0, 0, false, t)
+    return
+  }
+  t = Math.min(app.duration, t + elapsed * speeds[rate])
+  render()
+  if (t < app.duration) return
+  const { match, frame } = app
+  if (frame.turn < match.latest) load(frame.turn + 1).catch(error)
+  else if (match.config.demo && !pinned) t = 0
+  else {
+    pause()
+    menu.results()
+  }
+}
+
+async function start() {
+  const status = await api('status')
+  app.status = status
+  menu = panels(app)
+  updateAudio = motor()
+  try {
+    stage = await venue($('race'))
+  } catch (e) {
+    console.error(e)
+    throw Error(
+      tr('无法载入 3D 赛道，请检查 WebGL 2 和网络后刷新', 'Check WebGL 2 and your connection, then reload'),
+    )
+  }
+  $('play').onclick = () => {
+    if (t >= app.duration) t = 0
+    playing = !playing
+    controls()
+    render()
+  }
+  $('camera').onclick = () => {
+    camera = (camera + 1) % cameras.length
+    controls()
+    render()
+  }
+  $('rate').onclick = () => {
+    rate = (rate + 1) % speeds.length
+    controls()
+  }
+  $('seek').oninput = () => {
+    t = +$('seek').value
+    render()
+  }
+  if (!document.fullscreenEnabled) $('fullscreen').hidden = true
+  $('fullscreen').onclick = () =>
+    (document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen()
+    ).catch(error)
+  window.addEventListener('resize', render)
+  document.addEventListener('visibilitychange', () => {
+    stamp = performance.now()
+    render()
+  })
+  window.addEventListener('keydown', (e) => {
+    if (
+      !display ||
+      e.target.closest('input,select,button,.ar-modal') ||
+      document.querySelector('.ar-modal:not([hidden])')
+    )
+      return
+    if (e.code === 'Space') {
+      e.preventDefault()
+      $('play').click()
+    }
+    if (e.code === 'KeyC') $('camera').click()
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      app.follow =
+        (app.follow + (e.code === 'ArrowLeft' ? -1 : 1) + app.frame.seats.length) % app.frame.seats.length
+      render()
+    }
+  })
+  await select(status, pinned ?? status.id)
+  requestAnimationFrame(animate)
+  // Follow incomplete events without repeatedly pulling the whole archive during replay.
+  setInterval(() => {
+    if (app.status.busy || app.status.running || !app.match?.result) poll()
+  }, 1000)
+}
+start().catch(error)

@@ -1,0 +1,330 @@
+import { bindGameDialogs, showError } from '/shared/dialog.js'
+import { createModelPicker, escHtml as esc, shortModelName } from '/shared/providers-modal.js'
+import { clearLineupUndo, lineupRows, openLineupPicker, validateLineup } from '/shared/lineup.js'
+import { createUsageModal } from '/shared/usage-modal.js'
+import { routeKey } from '/shared/model-names.js'
+import { english, localPath } from '/shared/locale.js'
+import { replayLink } from '/shared/replay.js'
+import { paints } from './bike.js'
+
+export const $ = (id) => document.getElementById(id)
+export const tr = (zh, en) => (english ? en : zh)
+const seats = [...'ABCDEFGH']
+const colors = Object.fromEntries(seats.map((s, i) => [s, paints[i]]))
+const localNames = english
+  ? ['Flare', 'Riptide', 'Hornet', 'Violet', 'Viper', 'Ember', 'Arctic', 'Sonic']
+  : ['赤焰', '潮汐', '黄蜂', '紫电', '青隼', '流火', '霜刃', '极光']
+export const rider = (match, k) => {
+  const route = match.config.models[k]
+  return route === 'local' ? localNames[seats.indexOf(k)] : shortModelName(route.split('|').pop())
+}
+export const raceName = (m) =>
+  m.config.demo
+    ? tr('表演赛', 'Exhibition')
+    : m.config.max_turns === 1
+      ? tr('单站赛', 'Sprint')
+      : tr(m.config.max_turns + ' 站锦标赛', m.config.max_turns + ' stages')
+export async function api(path, body, signal) {
+  const r = await fetch(
+    '/api/games/moto/' + path,
+    body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { signal },
+  )
+  const data = await r.json()
+  if (!r.ok) throw Error(data.error || tr('无法读取赛事', 'Race unavailable'))
+  return data
+}
+
+function guard(fn) {
+  return async (...args) => {
+    try {
+      await fn(...args)
+    } catch (e) {
+      await showError(e.message)
+    }
+  }
+}
+
+const rules = english
+  ? [
+      [
+        'Championship',
+        'Two to eight riders. Finish within 75 seconds for 25, 18, 15, 12, 10, 8, 6 or 4 points. Equal times share a place. Ties go to stage wins, then lower cumulative time. Non-finishers receive zero points and 75 seconds.',
+      ],
+      [
+        'Craft',
+        'Slipstream a rider 2–18 m ahead within 1.3 m of their line. Boost consumes 4 energy per tick. Cut inside bends for a shorter path. Overspeed causes a slide. Barriers cost 36 durability, rails 20.',
+      ],
+      [
+        'Contact',
+        'Kick to the left or right within 2.25 m laterally and 2.8 m longitudinally. A hit costs 34 durability and speed. Cooldown is 1.2 s. A guard blocks kicks but slows you down. At zero durability you fall for 1.6 s and recover.',
+      ],
+      [
+        'Strategy',
+        'Each model writes one JavaScript function per event. It sees a simultaneous snapshot every 0.2 s in a fresh QuickJS context. A runtime error retires only that rider for the stage. A failed submission pauses the event. Resume retries missing submissions only.',
+      ],
+      [
+        'AI view',
+        'g.me and g.others include seat, distance s (m), lateral x (m, right positive), speed v (m/s), hp, nitro, cooldown and down (seconds). g.t, stage and length describe the race. g.bends covers 320 m with start, end, angle (right positive) and safe speed. g.barriers covers 220 m with s and x.',
+      ],
+      [
+        'Orders',
+        'Target x is −6 to 6. Gas is −1 (brake) to 1 (full). Kick is −1, 0 or 1. Guard, kick and boost have descending priority.',
+      ],
+    ]
+  : [
+      [
+        '赛制',
+        '2 至 8 名车手同时发车。75 秒内冲线，按名次得 25、18、15、12、10、8、6、4 分，同秒数并列。未完赛得 0 分，用时按 75 秒计。总分相同先比夺冠次数，再比累计用时。',
+      ],
+      [
+        '走线',
+        '跟在前车 2 至 18 米内、横向偏差小于 1.3 米，可借尾流加速、补充氮气。氮气加速每步消耗 4 点。弯道内线更短，超速会向外滑。撞路障损失 36 点耐久，撞护栏损失 20 点。',
+      ],
+      [
+        '交锋',
+        '向左或向右踢击横距 2.25 米内、前后相差不超过 2.8 米的最近车手。命中扣 34 点耐久，推开对手并减速，冷却 1.2 秒。格挡免踢但会减速。耐久归零倒地 1.6 秒后恢复。',
+      ],
+      [
+        '策略编程',
+        '每个模型赛前写一次 JavaScript，整届复用。每 0.2 秒，各车在独立 QuickJS 环境读取同一时刻的局面。生成失败时暂停，继续只重试未交卷模型。运行中指令出错，该车本站退赛。',
+      ],
+      [
+        'AI 能看到什么',
+        'g.me 和 g.others 提供席位 seat、里程 s、横坐标 x、速度 v（米/秒）、耐久 hp、氮气 nitro、冷却 cooldown 和倒地剩余秒数 down。另有时间 t、分站 stage、全长 length、前方 320 米弯道 bends（起止里程 start、end，转角 angle，安全速度 safe）及 220 米内路障 barriers（s、x）。',
+      ],
+      [
+        '指令',
+        'x 为目标横坐标，范围 −6 到 6 米，向右为正。gas 从 −1 刹车到 1 满油门。kick 为 −1 左踢、0 不踢或 1 右踢。格挡、侧踢、氮气依次优先。',
+      ],
+    ]
+
+export function panels(app) {
+  bindGameDialogs()
+  const picker = createModelPicker()
+  const usage = createUsageModal({ game: 'moto', seatColors: colors })
+  const setup = $('new-modal'),
+    history = $('matches-modal')
+  for (const modal of document.querySelectorAll('#new-modal,#matches-modal,#rules-modal,#thought-modal')) {
+    modal.querySelector('.ar-modal-close').onclick = () => {
+      modal.hidden = true
+    }
+    modal.onclick = (e) => {
+      if (e.target === modal) modal.hidden = true
+    }
+  }
+  $('rules').innerHTML =
+    rules.map(([heading, body]) => `<h4>${heading}</h4>${body}`).join('') +
+    '<code translate="no">function decide(g) { return { x: 0, gas: 1, kick: 0, guard: false, boost: false } }</code>'
+  $('btn-rules').onclick = () => {
+    $('rules-modal').hidden = false
+  }
+  const count = $('count'),
+    stages = $('stages'),
+    seed = $('nm-seed'),
+    launch = $('launch')
+  count.replaceChildren(...seats.slice(1).map((_, i) => new Option(i + 2, i + 2)))
+
+  function create(n) {
+    const { match, status } = app
+    clearLineupUndo()
+    const draft = { ...match.config.models }
+    count.value = String(match.config.seats.length)
+    stages.value = String(n)
+    seed.value = String(Math.floor(Math.random() * 1000000))
+    const keys = () => seats.slice(0, +count.value)
+    const models = () => Object.fromEntries(keys().map((k) => [k, draft[k]]))
+    function render() {
+      const players = keys()
+      for (const k of players) draft[k] ??= 'local'
+      $('choices').innerHTML = lineupRows(players, draft, status, colors)
+      for (const b of $('choices').children) {
+        const k = b.dataset.pickSeat
+        if (draft[k] === 'local') {
+          b.querySelector('strong').textContent = localNames[seats.indexOf(k)]
+          const face = b.querySelector('img,.model-logo')
+          if (face) face.remove()
+        }
+        b.onclick = () =>
+          openLineupPicker({
+            picker,
+            seat: k,
+            seats: players,
+            draft,
+            status,
+            render,
+            localName: tr('本地策略', 'Local rider'),
+            title: tr('选择车手 · ', 'Rider · ') + k,
+          })
+      }
+      const writers = new Set(
+        Object.values(models())
+          .filter((k) => k !== 'local')
+          .map(routeKey),
+      ).size
+      $('estimate').textContent = writers
+        ? tr(
+            `${writers} 个模型各写 1 次 · ${stages.value} 站复用`,
+            `${writers} submissions · ${stages.value} stage(s)`,
+          )
+        : tr('本地策略 · 0 次模型调用', 'Offline · No model calls')
+      validateLineup(draft, status)
+    }
+    $('setup-error').hidden = true
+    count.onchange = () => {
+      clearLineupUndo()
+      render()
+    }
+    stages.onchange = render
+    seed.oninput = () => validateLineup(draft, status)
+    launch.onclick = async () => {
+      if (!validateLineup(draft, status)) return
+      launch.disabled = true
+      launch.setAttribute('aria-busy', 'true')
+      try {
+        await api('control', {
+          action: 'new',
+          seed: seed.valueAsNumber,
+          models: models(),
+          stages: +stages.value,
+        })
+        setup.hidden = true
+        await app.active()
+      } catch (e) {
+        $('setup-error').hidden = false
+        $('setup-error').textContent = e.message
+      } finally {
+        launch.removeAttribute('aria-busy')
+        launch.disabled = false
+      }
+    }
+    render()
+    setup.hidden = false
+  }
+
+  $('btn-new').onclick = () => create(1)
+  $('cup').onclick = () => create(3)
+  $('strategy').onclick = guard(async () => {
+    const { match } = app
+    const codes = await api('strategies?id=' + match.id)
+    function select(k) {
+      for (const b of $('authors').children) b.setAttribute('aria-selected', b.dataset.seat === k)
+      $('code').textContent = codes[k] || tr('尚未交卷', 'No submission yet')
+    }
+    $('authors').replaceChildren(
+      ...match.config.seats.map((k) => {
+        const b = document.createElement('button')
+        b.textContent = k + ' · ' + rider(match, k)
+        b.dataset.seat = k
+        b.onclick = () => select(k)
+        return b
+      }),
+    )
+    select(match.config.seats[app.follow])
+    $('thought-modal').hidden = false
+  })
+
+  function view(tab) {
+    const { status, match } = app
+    $('scores-tab').setAttribute('aria-selected', tab === 'scores')
+    $('list-tab').setAttribute('aria-selected', tab === 'list')
+    const box = $('archive')
+    if (tab === 'list') {
+      box.innerHTML = status.matches
+        .map((m) => {
+          const running = m.id === status.id && (status.running || status.busy)
+          const action = !m.result && !running && !status.spectator
+          const label = running
+            ? tr('进行中', 'Racing')
+            : m.result
+              ? tr('完赛', 'Finished')
+              : tr('已暂停', 'Paused')
+          const entrants = m.config.seats.map((k) => esc(rider(m, k))).join(' · ')
+          return `<div class="record">
+          <div><strong>#${m.id}　${raceName(m)}　${m.latest}/${m.config.max_turns}</strong>
+          <small>${entrants}</small><small>${new Date(m.created * 1000).toLocaleString()} · ${label} · ${tr('种子', 'Seed')} ${m.seed}</small></div>
+          ${m.latest ? `<button data-watch="${m.id}">${tr('回放', 'Replay')}</button>` : ''}
+          ${action ? `<button data-resume="${m.id}">${tr('继续', 'Resume')}</button>` : ''}
+          ${running && !status.spectator ? `<button data-pause>${tr('本站后暂停', 'Pause after stage')}</button>` : ''}
+        </div>`
+        })
+        .join('')
+    } else if (!match.latest) {
+      box.textContent = tr('等待首站结算', 'Waiting for the first result')
+    } else {
+      const f = app.frame
+      const board = f.scores.at(-1) || []
+      const label = (k) => `<b style="--bike:${colors[k]}">${k}</b>${esc(rider(match, k))}`
+      const tabs = Array.from(
+        { length: match.latest },
+        (_, i) =>
+          `<button data-turn="${i + 1}" class="${i + 1 === f.turn ? 'active' : ''}">${tr(`第 ${i + 1} 站`, `Stage ${i + 1}`)}</button>`,
+      ).join('')
+      box.innerHTML = `<h3>#${match.id}　${raceName(match)}</h3>
+        <div class="stages">${tabs}</div>
+        <table><thead><tr><th>${tr('分站名次', 'Place')}</th><th>${tr('命中', 'Hits')}</th><th>${tr('用时', 'Time')}</th><th>${tr('积分', 'Points')}</th></tr></thead>
+        <tbody>${board.map((r) => `<tr><td>${r.place}　${label(r.seat)}</td><td>${r.hits}</td><td>${r.time ? r.time.toFixed(4) + ' s' : esc(r.fault || tr('超时', 'Timeout'))}</td><td>+${r.points}</td></tr>`).join('')}</tbody></table>
+        <h4>${f.result ? tr('最终排名', 'Final results') : tr('截至本站', 'Through this stage')}</h4>
+        <table><thead><tr><th>${tr('车手', 'Rider')}</th><th>${tr('分站冠军', 'Wins')}</th><th>${tr('累计用时', 'Time')}</th><th>${tr('总分', 'Total')}</th></tr></thead>
+        <tbody>${f.standings
+          .map((k) => {
+            const r = f.riders[k]
+            return `<tr><td>${label(k)}</td><td>${r.wins}</td><td>${r.time.toFixed(4)} s</td><td>${r.points}</td></tr>`
+          })
+          .join('')}</tbody></table>
+        <div class="stages"><button data-replay>${tr('重看本站', 'Replay stage')}</button>
+        ${f.turn < match.latest ? `<button data-next>${tr('下一站', 'Next stage')}</button>` : ''}</div>`
+    }
+    history.hidden = false
+  }
+  $('archive').onclick = guard(async (e) => {
+    const b = e.target.closest('button')
+    if (!b) return
+    const d = b.dataset
+    if (d.watch) return location.assign(replayLink('moto', d.watch))
+    if (d.turn) {
+      await app.load(+d.turn, false)
+      view('scores')
+      return
+    }
+    if (d.resume || 'pause' in d) {
+      await api('control', d.resume ? { action: 'resume', target: +d.resume } : { action: 'pause' })
+      history.hidden = true
+      return app.active()
+    }
+    history.hidden = true
+    if ('replay' in d) return app.restart()
+    await app.load(app.frame.turn + 1, true)
+  })
+  $('score').onclick = $('scores-tab').onclick = () => view('scores')
+  $('btn-matches').onclick = $('list-tab').onclick = guard(async () => {
+    app.status = await api('status')
+    view('list')
+  })
+  async function usageData() {
+    const { status, match } = app
+    const { rows } = await api('calls?id=' + match.id)
+    return {
+      match,
+      matches: status.matches,
+      models: status.models,
+      calls: rows,
+      refresh: usageData,
+      usageOnly: status.spectator,
+      loadDetail: status.spectator
+        ? null
+        : (seq, signal) => api('traces?id=' + match.id + '&seq=' + seq, null, signal),
+    }
+  }
+  $('usage').onclick = guard(async () => usage.open(await usageData()))
+  $('retry').onclick = guard(async () => {
+    await api('control', { action: 'resume', target: app.match.id })
+    await app.active()
+  })
+  if (app.status.spectator) {
+    for (const id of ['btn-new', 'cup', 'strategy']) $(id).hidden = true
+  }
+  if (location.search.includes('replay')) $('home').href = localPath('/games/moto')
+  return { results: () => view('scores') }
+}

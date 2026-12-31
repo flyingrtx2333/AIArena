@@ -6,6 +6,7 @@ import { games as icons } from './game-icons.js'
 const text = (zh, en) => english ? en : zh
 const platformDefault = text('平台默认','Provider default')
 const program = 'tank-program'
+const codeGames = [program, 'moto']
 const fields = {
   budget: text('输出上限 · Token','Max tokens'),
   mode: text('推理模式','Reasoning'),
@@ -52,9 +53,9 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
     const source = !base && upstreamSource(model)
     const channel = source ? provider + ' · ' + (upstreamVendors.get(source)?.[1] || source) : provider
     const name = base ? defaults : shortModelName(model)
-    const initial = game === program ? data.programDefaults : data.routes[route]
+    const initial = codeGames.includes(game) ? data.programDefaults : data.routes[route]
     const inherited = base ? initial || {} : {...initial, ...settings['*']}
-    const limitedLan = lan && game !== program
+    const limitedLan = lan && !codeGames.includes(game)
     if (limitedLan) inherited.budget = Math.min(4096, inherited.budget || 4096)
     const own = settings[route] || {}
     const mode = own.mode || inherited.mode
@@ -62,8 +63,8 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
       const singleEffort = game === 'junqi' && field === 'effort'
       const title = fields[field]
       const fallback = inherited[field]
-      const from = !base ? text('继承','Inherit') : game===program ? text('默认','Default') : text('模型中心','Models')
-      const usePolicy = field==='budget' && settings['*']?.budget==null && !['mafia','junqi','tank',program].includes(game)
+      const from = !base ? text('继承','Inherit') : codeGames.includes(game) ? text('默认','Default') : text('模型中心','Models')
+      const usePolicy = field==='budget' && settings['*']?.budget==null && !['mafia','junqi','tank',...codeGames].includes(game)
       const hint = singleEffort ? platformDefault : usePolicy ? text('游戏策略','Game policy')
         : fallback!=null ? from+' · '+label(fallback) : from
       const disabled = !singleEffort && field === 'effort' && (lan || mode === 'off')
