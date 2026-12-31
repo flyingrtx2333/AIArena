@@ -5,6 +5,7 @@ import re
 
 from games.starorbit.simulation import civilization, industries, technology, statecraft
 from games.starorbit.simulation.world import alliance, pair, pact
+from . import envoys
 
 
 def _field(value):
@@ -22,6 +23,14 @@ def _enum(value, choices):
 
 def _normalize(obj, ruleset):
     """Normalize optional fields without inventing extra mandates or authorizing ambiguous charges."""
+    if ruleset >= 33:
+        note = obj.get("信")
+        if isinstance(note, dict) and len(note) == 1:
+            seat, body = next(iter(note.items()))
+            if re.fullmatch(r"[A-ZΓΔΘΛΣΩ]", seat) and isinstance(body, str):
+                obj["信"] = seat + " " + body
+        elif isinstance(note, str):
+            obj["信"] = re.sub(r"^([A-ZΓΔΘΛΣΩ])\s*[：:]\s*", r"\1 ", note.strip())
     for key in ("交", "外交"):
         if isinstance(obj.get(key), list) and len(obj[key]) == 1:
             obj[key] = obj[key][0]
@@ -277,7 +286,10 @@ def _diplomacy(s, c, view):
     n, age = s["nations"][c], s["age"]
     a = n["agent"]
     yield "接触 " + " ".join(view["contacts"])
-    if s["ruleset"] >= 32:
+    if s["ruleset"] >= 33:
+        yield "交=动作+国字母。盟共享视野共敌日+2合，和停8天清疲，贸/长贸换特产3/12天兼停战，长贸共+18研。互/通/战/解/援。"
+        yield from envoys.brief(s, c, view.get("conversation"))
+    elif s["ruleset"] >= 32:
         yield "交=动作 国字母。贸/长贸换特产3/12天，战时停战。长贸6/9/12日各+6研。盟共享侦察，共敌日+2合。疲8/16矿能减1/2成，和停8天清疲。互/通/战/解/援/信，称国名。"
     elif s["ruleset"] >= 30 and (age["mode"] != "civil" or len(s["nations"]) > 8):
         yield "交=动作 国字母 可选短信。贸按特产互换3天加工+3合金繁荣，盟互补+2研，共享侦察。和8天/互/通/密/战/解/援/制裁/信，称国名。"
@@ -338,6 +350,11 @@ def brief(s, c, reason, view):
     from games.starorbit.simulation.epochs import GOALS
     day = s["turn"]
     lean=admiralty.long_game(s)
+    if s["ruleset"] >= 33 and view["contacts"]:
+        if target := envoys.focus(s, c):
+            view = dict(view, conversation=target, contacts=sorted(
+                view["contacts"], key=lambda label: label[0] != target[0]
+            ))
     short = s["ruleset"] >= 27
     stocks = f"己星{view['land']}舰{view['fleets']} 矿能晶粮合金稀有{view['stores']}"
     yard = "可造 " + " ".join(technology.available(n))
@@ -441,4 +458,11 @@ def brief(s, c, reason, view):
             + "/".join(civilization.POLICIES)
             + "。选填研(路线或专项，专项持续)、星(编号)、装(光束/动能/鱼雷 装甲/力场 甲/乙)、舰、计、议及上述字段。"
         )
+        if s["ruleset"] >= 33 and day:
+            lines[-1] = (
+                '只回JSON，"策"必选' + "/".join(civilization.POLICIES)
+                + "。另可填研(路线或专项)、星、装、舰、议及上述字段。"
+            )
+    if discussion := view.get("conversation"):
+        lines[-1] += f'必填私信"信":"{discussion[0]} 正文"，可同时签交或复，光说不生效。'
     return "\n".join(lines)

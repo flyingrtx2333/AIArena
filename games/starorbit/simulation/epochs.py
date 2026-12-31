@@ -299,9 +299,13 @@ def succession(s):
         baseline=[1, 5, n["research"]["count"]],
         strategy=dict(doctrine="均衡", name="复兴舰队", admiral="海军部", since=day),
     )
+    if s["ruleset"] >= 33:
+        n["governmentSince"] = day
     for other in s["nations"].values():
         other.get("first_contacts", {}).pop(c, None)
         other["agent"]["relations"].pop(c, None)
+        if s["ruleset"] >= 33:
+            other["agent"].get("letters", {}).pop(c, None)
     for key in ("truces", "objectives", "contracts"):
         for k in list(s.get(key, {})):
             if c in k:

@@ -1,3 +1,4 @@
+import { conversations } from './conversations.js'
 import { formatTokens, tokenHTML } from '../../shared/token-format.js'
 import { createModelPicker, describeModel, shortModelName, probeProvider, probeBatch, showModelPrices } from '../../shared/providers-modal.js'
 import { openingGet } from '/shared/opening.js'
@@ -156,6 +157,7 @@ let status,
   frames = [],
   at = 0,
   fog = '',
+  governmentSince = 0,
   encounters = new Map(),
   settled = false,
   panel = '',
@@ -167,6 +169,7 @@ let status,
   shot = null,
   speed = 1
 let correspondents = '',
+  conversation = '',
   timer = 0,
   syncing = false,
   shown = '',
@@ -183,7 +186,7 @@ const stats = (s, c) => s.stars.filter((x) => x.owner === c).length
 const visible = (s, e) => {
   if (s.deadline && e.kind === 'extra') return false
   if (!fog) return true
-  if (e.private) return e.private.includes(fog)
+  if (e.private) return s.turn >= governmentSince && e.private.includes(fog)
   return (
     ['war', 'fall', 'pact', 'extra', 'end', 'broadcast', 'race', 'council', 'crisis', 'wonder'].includes(e.kind) ||
     [e.c, e.old, ...(e.participants || [])].includes(fog) ||
@@ -326,7 +329,7 @@ function compactDay(s) {
   state.ships = s.ships.map(({of})=>({of}))
   state.age = pick(s.age,['arrayDay','crisis','history','mode','shape','epoch'])
   state.nations = Object.fromEntries(Object.entries(s.nations).map(([c,n])=>{
-    const summary = pick(n,['home','nick','progress','income','bank','tech','branches','dead','first_contacts','civil'])
+    const summary = pick(n,['home','nick','progress','income','bank','tech','branches','dead','first_contacts','civil','governmentSince'])
     summary.discoveries = n.research.count
     summary.known = Object.fromEntries(Object.entries(n.known).filter(([,v])=>v.turn===s.turn)
       .map(([i,{turn,owner}])=>[i,{turn,owner}]))
@@ -547,6 +550,10 @@ const resolveNames = (text, n = nations()) => {
 }
 function displayEvent(e) {
   const t = e.text
+  if (e.kind === 'mail' && e.body && e.to?.length === 1 && state().ruleset >= 33) {
+    const roster = frames[e.turn ?? at]?.state.nations
+    return empireName(e.c, roster) + ' → ' + empireName(e.to, roster) + '　' + e.body
+  }
   if (e.kind === 'invalid' && t.includes(' · ')) {
     const [command,...issues]=t.split(' · ')
     const [cmd]=parseCommands(command)
@@ -575,7 +582,7 @@ function displayEvent(e) {
           (u === '无' ? nb + ' → ' + na + '　' + what(v) : na + ' → ' + nb + '　' + what(u)) +
           ' · 单向交付'
         )
-      return na + ' 的' + what(u) + ' ⇄ ' + nb + ' 的' + what(v) + (e.installment?' · 商约 '+e.installment+'/3':'')
+      return na + ' 的' + what(u) + ' ⇄ ' + nb + ' 的' + what(v) + (e.installment?' · 商约 '+e.installment+'/'+(e.term || 3):'')
     }
   }
   if (e.kind === 'move')
@@ -1067,9 +1074,11 @@ function render(animate = true) {
   const justEnded = !!s.result && !settled
   settled = !!s.result
   encounters = fog ? firstContacts(frames, at, fog) : new Map()
+  governmentSince = s.nations[fog]?.governmentSince || 0
   if (!settled && panel === 'settlement') close()
   const n = s.nations,
     events = s.events.filter((e) => visible(s, e))
+  document.querySelector('#nav [data-open="mail"]').classList.toggle('has-letter', events.some(e => e.kind === 'mail'))
   soundDay(mid, s, events, animate)
   if (panel === 'star' && arg < 0 && !events.some(e => e.at === arg && e.lane)) close()
   ids = Object.keys(n)
@@ -1227,6 +1236,7 @@ function open(name, value, view='orbit') {
   arg = value
   filter = ''
   correspondents = ''
+  conversation = ''
   $('drawer').hidden = false
   document.body.classList.add('open')
   drawPanel()
@@ -1437,10 +1447,60 @@ function galaxyHistory(events) {
     (columns.length?'<div class="era-lands">'+columns.join('')+'</div><div class="era-axis"><span>开局</span>疆域占比<span>第 '+at+' 天</span></div>':'')+
     branch+seal+(items?'<div class="era-events">'+items+'</div>':'')+'</section>'
 }
+function diplomaticChat(threads, overview) {
+  const country = (c, e) => {
+    const n = frames[e.turn].state.nations
+    return `<b style="--c:${color(c)}">${crest(c)}${esc(empireName(c, n))}</b>`
+  }
+  const card = ({ key, last: e, count }) =>
+    `<button class="talk-preview" data-act="conversation" data-key="${esc(key)}">
+      <span>${country(e.c, e)} → ${country(e.to, e)}<time>第 ${e.turn} 天</time></span>
+      <span><span>${esc(e.body)}</span><small>${count} 条</small></span>
+    </button>`
+  if (overview) return threads.length ? card(threads[0]) : ''
+  const current = threads.find(t => t.key === conversation)
+  if (!current) return threads.map(card).join('') || info('尚无可见的外交会谈')
+  const { messages, pair, last } = current
+  const title = `<div class="talk-heading">${action('conversation', '‹ 全部会谈')}
+    <span>${country(pair[0], last)} · ${country(pair[1], last)}</span></div>`
+  const right = fog || pair[1]
+  const rows = messages.map(e => {
+    const link = `data-act="event" data-key="${e.turn}::${e.kind}"`
+    if (e.kind !== 'mail') {
+      const offer = e.text.match(/ · (提议|拒绝)(互|通|密|和|盟|保护|附庸)$/)
+      const text = offer ? offer[1] + offerNames[offer[2]] : e.text.split(' · ').slice(1).join(' · ')
+      const label = e.kind === 'offer'
+        ? empireName(e.c, frames[e.turn].state.nations) + ' · ' + text
+        : resolveNames(e.text, frames[e.turn].state.nations)
+      return `<button class="talk-outcome" ${link}>第 ${e.turn} 天 · ${esc(label)}</button>`
+    }
+    const reply = e.replyTo ? ' · 回复第 ' + e.replyTo + ' 天' : ''
+    return `<button class="talk-line ${e.c === right ? 'reply' : ''}" style="--c:${color(e.c)}" ${link}>
+      <span>${country(e.c, e)}<time>第 ${e.turn} 天${reply}</time></span>
+      <span>${esc(e.body)}</span></button>`
+  })
+  return title + '<div class="talk-log">' + rows.join('') + '</div>'
+}
+
 function eventPanel(mail) {
   const events = history().filter((e) => !mail || diplomatic.includes(e.kind))
   let html = mail || filter ? '' : recap(events.map(e=>({...e,text:displayEvent(e)})), row, action, stardate)
   if(!filter && !mail && state().age?.mode)html=galaxyHistory(events)+html
+  const threads = mail && state().age && state().ruleset >= 33 ? conversations(events, fog) : null
+  const filters = mail
+    ? { '': '全部', mail: threads ? '会谈 ' + threads.length : '密谈', offer: '提案', trade: '交割', pact: '条约' }
+    : { '': '全部', story: '战史', fronts: '战役', moments: '转折', battle: '战斗', move: '调动', claim: '领土', build: '建设', anomaly: '事件', invalid: '未执行' }
+  const tabs =
+    '<div class="tabs">' +
+    Object.entries(filters)
+      .map(([k, v]) => action('filter', v, k, k === filter ? 'active' : ''))
+      .join('') +
+    '</div>'
+  if (threads) {
+    html += tabs
+    if (filter === 'mail') return html + diplomaticChat(threads, false)
+    if (!filter) html += diplomaticChat(threads, true)
+  }
   if (mail) {
     if (state().ruleset >= 24) html += reliefReport(state()) + openProposals(state())
     if (state().ruleset >= 32) html += warReport(state())
@@ -1488,15 +1548,7 @@ function eventPanel(mail) {
         .join('') +
       '</select></label>'
   }
-  const filters = mail
-    ? { '': '全部', mail: '密谈', offer: '提案', trade: '交割', pact: '条约' }
-    : { '': '全部', story: '战史', fronts: '战役', moments: '转折', battle: '战斗', move: '调动', claim: '领土', build: '建设', anomaly: '事件', invalid: '未执行' }
-  html +=
-    '<div class="tabs">' +
-    Object.entries(filters)
-      .map(([k, v]) => action('filter', v, k, k === filter ? 'active' : ''))
-      .join('') +
-    '</div>'
+  if (!threads) html += tabs
   if (!mail && filter === 'story') return html + chronicle()
   if (!mail && filter === 'fronts') {
     const campaigns = [...shot.actions.entries()]
@@ -1540,7 +1592,7 @@ function eventPanel(mail) {
           '　' +
           esc(names[e.kind] || e.kind) +
           '　' +
-          (e.c ? '<span class="event-source" title="'+esc(label(e.c))+'">'+crest(e.c)+esc(empireName(e.c))+'</span>' : '') +
+          (e.c ? '<span class="event-source" title="'+esc(identified(e.c) ? seatModelName(e.c) : '')+'">'+crest(e.c)+esc(empireName(e.c, frames[e.turn]?.state.nations))+'</span>' : '') +
           (e.kind === 'trade' ? '　#' + esc(resolveNames(e.offer)) : '') +
           '</b><span>' +
           esc(displayEvent(e)) +
@@ -3849,7 +3901,15 @@ document.addEventListener('click', async (e) => {
     drawPanel()
     return
   }
+  if (act === 'conversation') {
+    conversation = key
+    filter = 'mail'
+    drawPanel()
+    $('body').scrollTop = 0
+    return
+  }
   if (act === 'filter') {
+    conversation = ''
     filter = key
     drawPanel()
     $('body').scrollTop = 0

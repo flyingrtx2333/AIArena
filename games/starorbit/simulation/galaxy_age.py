@@ -610,9 +610,14 @@ def performance(s):
             c, d = e["c"], e["other"]
             for a, b in ((c, d), (d, c)):
                 remember(s["nations"][a], b, 12, "商约履行", s["turn"])
+                if s["ruleset"] >= 33:
+                    s["nations"][a]["agent"]["relations"][b]["renewUntil"] = s["turn"] + 24
         if e.get("defaulters"):
             key = pair(e["c"], e["other"])
             s["age"].setdefault("embargo", {})[key] = s["turn"] + 8
+            if s["ruleset"] >= 33:
+                for a, b in (key, key[::-1]):
+                    s["nations"][a]["agent"]["relations"].get(b, {}).pop("renewUntil", None)
             for c in e["defaulters"]:
                 remember(
                     s["nations"][key.replace(c, "")], c, -25, "商约违约", s["turn"]

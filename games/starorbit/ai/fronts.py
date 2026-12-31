@@ -49,6 +49,23 @@ def objective(s, c, default, seq):
     if home in intel and (threat(home) or danger(home) >= max(3, garrison + 1)):
         a["relieve"] = home
         return home
+    if s["ruleset"] >= 33 and wars and not danger(home):
+        # Meet an advancing fleet on the capital's approaches. Never follow a
+        # stale sighting or abandon the capital to chase a distant raider.
+        screens = []
+        for i in s["stars"][home]["links"]:
+            if i not in land or i not in intel:
+                continue
+            force = max(
+                (threat(j) for j in s["stars"][i]["links"] if j in intel),
+                default=0,
+            )
+            here = intel[i]["ships"].get(c, 0)
+            if force >= 4 and force > here:
+                screens.append((force - here, intel[i]["guard"], -i))
+        if screens:
+            a["relieve"] = -max(screens)[2]
+            return a["relieve"]
     if a["policy"] == "固守":
         return (
             home

@@ -205,6 +205,15 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     age.crisis.topped = { A:2 }
     age.treaties.E = { op:'贸', to:'F', goods:{ E:'矿8', F:'晶3' }, until:9 }
     age.embargo = { CD:11 }
+    data.frame.state.events.push({
+      kind: 'trade', c: 'C', other: 'E', private: 'CE', at: null,
+      installment: 5, term: 12, offer: '合同', text: 'C 交付 晶3，E 交付 矿8',
+    })
+    data.frame.state.events.push(
+      {kind:'mail', c:'A', to:'B', private:'AB', at:null, body:'守住北境 <北门>', text:'A → B　守住北境 <北门>'},
+      {kind:'mail', c:'B', to:'A', private:'BA', at:null, body:'主力正在赶来', text:'B → A　主力正在赶来'},
+      {kind:'mail', c:'D', to:'F', private:'DF', at:null, body:'绕道西翼', text:'D → F　绕道西翼'}
+    )
     await goto()
     await click('#tech-tab')
     await p.waitForSelector('.rd-hangar canvas')
@@ -259,12 +268,23 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     assert.equal(own.match(/募捐/g)?.length, 1)
     assert.doesNotMatch(own, /秘密同盟|认缴 16|备付 18|矿8换晶3|暂停商约/)
     await shot('private-relief')
+    assert.doesNotMatch(own, /绕道西翼/)
+    await click('[data-act="filter"][data-key="mail"]')
+    assert.equal(await p.locator('.talk-preview').count(), 1)
+    await click('.talk-preview')
+    assert.equal(await p.locator('.talk-line').count(), 2)
+    assert.match(await p.locator('.talk-log').innerText(), /守住北境 <北门>[\s\S]*主力正在赶来/)
+    assert.ok(await p.locator('#body').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await click('.talk-heading button')
+    assert.equal(await p.locator('.talk-preview').count(), 1)
     await goto()
     await click('header [data-open="mail"]')
     await click('.front-report summary')
     const all = await p.locator('#body').innerText()
     assert.match(all, /损失 34 艘 · 厌战 17 · 矿能 −20%/)
     assert.match(all, /长期商路余 11 天/)
+    assert.match(all, /会谈 2/)
+    assert.match(all, /商约 5\/12/)
     assert.equal(await p.locator('.industry-list .row').count(), 6)
     assert.match(all, /互补/)
     assert.match(all, /秘密同盟/)
