@@ -8,8 +8,8 @@ export const paints = ['#ff321a', '#01baff', '#ffbf00', '#b44bff', '#38e381', '#
 
 // Additive tapered plumes start inside the pipes. Their axes follow the
 // mufflers through lean and pitch, rather than facing the camera.
-function afterburners(lean) {
-  const cone = new T.CylinderGeometry(0.002, 0.052, 1, 12, 6, true).translate(0, 0.5, 0)
+function afterburners(fixtures) {
+  const cone = new T.CylinderGeometry(0.002, 0.04, 1, 12, 6, true).translate(0, 0.5, 0)
   const material = new T.ShaderMaterial({
     blending: T.AdditiveBlending,
     depthWrite: false,
@@ -27,14 +27,15 @@ function afterburners(lean) {
         #include <colorspace_fragment>
       }`,
   })
-  return [-1, 1].map((d) => {
+  return fixtures.map(({ pipe }, i) => {
+    const d = i ? 1 : -1
     const jet = new T.Mesh(cone, material)
     jet.position.set(d * 0.272, 0.54, 0.814)
     jet.quaternion.setFromUnitVectors(
       new T.Vector3(0, 1, 0),
       new T.Vector3(-d * 0.014, 0.176, 0.435).normalize(),
     )
-    lean.add(jet)
+    pipe.add(jet)
     return jet
   })
 }
@@ -46,7 +47,7 @@ export function motorcycle(scene, index, paint = index, hide) {
   root.add(lean, pilot)
   scene.add(root)
   const number = String(index + 1).padStart(2, '0')
-  const { wheels, damage, reset } = chassis(lean, paints[paint], number, scene)
+  const { wheels, tires, fixtures, damage, finish, reset } = chassis(lean, paints[paint], number, scene)
   const rider = racer(pilot, paints[paint], number, hide)
   const soft = halo()
 
@@ -85,9 +86,10 @@ export function motorcycle(scene, index, paint = index, hide) {
     return sprite
   }
   const brake = glow('#ff2713', 0, 0.94, 0.98, 0.59, 0.28)
-  const jets = afterburners(lean)
+  const jets = afterburners(fixtures)
   function pose(sample, frame, t, steer, motion, path, damageList, rain) {
-    rider.dampen(Math.max(rain ? 0.75 : 0, motion.life.wet))
+    const wet = Math.max(rain ? 0.75 : 0, motion.life.wet)
+    rider.dampen(wet, motion.life.scuffs)
     damage(damageList, t, path, motion.life)
     const [distance, , speed, , , flags] = sample
     const { accel, spill, roll, yaw, jolt, pitch, wreck: w } = motion
@@ -178,14 +180,20 @@ export function motorcycle(scene, index, paint = index, hide) {
       rider.pose(bank, steer, motion, distance, speed, t)
     }
     for (const [i, wheel] of wheels.entries()) {
-      const spin =
-        w && !w.walking
-          ? w.spinDistance + (w.spinSpeed * (1 - Math.exp(-(i ? 5 : 1.74) * w.age))) / (i ? 5 : 1.74)
-          : distance
+      const decay = i ? 5 : 1.74
+      const free = w && !w.walking
+      const roll = free ? Math.exp(-decay * w.age) : 1
+      const spin = free ? w.spinDistance + (w.spinSpeed * (1 - roll)) / decay : distance
       wheel.rotation.x = -spin / 0.328
+      tires[i].update(free ? w.spinSpeed * roll : speed, wet)
     }
-    brake.visible = life.damage.some((x) => x < 0.84) && !w
-    brake.material.opacity = flags & 8 || accel < -0.45 ? 0.35 : 0.063
+    const braking = w ? 0 : flags & 8 || accel < -0.45 ? 1 : T.MathUtils.clamp(-life.pitch * 1.3, 0, 1)
+    finish(wet, braking)
+    const half = Number(fixtures[1].lamp.visible) - Number(fixtures[0].lamp.visible)
+    brake.visible = (fixtures[0].lamp.visible || fixtures[1].lamp.visible) && !w
+    brake.position.x = half * 0.083
+    brake.scale.x = half ? 0.32 : 0.59
+    brake.material.opacity = 0.062 + 0.29 * braking
     for (const [i, jet] of jets.entries()) {
       jet.visible = !w && !!(flags & 2) && life.damage[i] < 0.5
       jet.scale.y = 0.29 + 0.065 * Math.sin(t * 56 + i * 2 + index) + 0.058 * Math.sin(t * 105 + i)

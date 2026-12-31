@@ -132,11 +132,21 @@ export function shutter(renderer) {
         float sides=smoothstep(.217,.535,abs(d.x));
         float ground=1.-smoothstep(.04,.35,coord.y);
         float speed=strength*max(sides,ground*.52)*(1.-smoothstep(5.,46.,-point.z));
-        vec3 col=texture2D(image,coord).rgb*2.;
-        if(speed>.0001){
-          for(int i=1;i<=8;i++) col+=texture2D(image,coord-d*speed*float(i)).rgb;
-          col*=.1;
-        }else col*=.5;
+        // Opaque bikes write zero alpha into the HDR buffer. Their relative
+        // motion is much smaller than the road's. Also reject them from
+        // background taps to avoid streaks off a passing helmet or wheel.
+        vec4 centre=texture2D(image,coord);
+        vec3 col=centre.rgb;
+        if(speed>.0001 && centre.a>.5){
+          vec3 sum=col*2.;
+          float weight=2.;
+          for(int i=1;i<=8;i++){
+            vec4 tap=texture2D(image,coord-d*speed*float(i));
+            sum+=tap.rgb*tap.a;
+            weight+=tap.a;
+          }
+          col=mix(col,sum/weight,centre.a);
+        }
         col*=contact();
         vec4 dust=texture2D(airLight,coord);
         // Suppress low-resolution light leaking across the rider silhouette.

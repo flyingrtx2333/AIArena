@@ -139,13 +139,22 @@ function applyCascades(root, skyDrift, probe) {
     if (!(m?.isMeshStandardMaterial || m?.isMeshLambertMaterial || m?.isMeshPhongMaterial) || done.has(m))
       return
     done.add(m)
+    const garment = probe && m.name === 'racing-suit'
     const polished =
       probe && (m.userData.bikeFinish || m.name === 'helmet-lacquer' || m.name === 'helmet-shield')
     const compile = m.onBeforeCompile
     const key = m.customProgramCacheKey()
     function inject(shader, renderer) {
       compile.call(this, shader, renderer)
-      if (polished) {
+      if (probe && !m.transparent) {
+        // In the HDR chase pass alpha is a velocity mask. Keep the bikes and
+        // riders sharp even at the edge of the frame, including the visor.
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          '#include <opaque_fragment>\ngl_FragColor.a=0.;',
+        )
+      }
+      if (garment || polished) {
         shader.uniforms.vergeCube = { value: probe.texture }
         // Supply local radiance *before* the physical BRDF. The roughness,
         // Fresnel and damaged clearcoat masks still control each layer.
@@ -156,7 +165,18 @@ function applyCascades(root, skyDrift, probe) {
             `
           vec3 reflected=(vec4(reflect(-geometryViewDir,geometryNormal),0.)*viewMatrix).xyz;
           vec3 bank=textureLod(vergeCube,reflected,.42+4.6*material.roughness).rgb;
-          radiance=mix(radiance,bank, .84*(1.-smoothstep(.27,.75,material.roughness)));
+          #ifdef RACING_SUIT
+            // Coarse mips integrate a broad lobe of road, shopfronts and sky.
+            // Light only nearby riders from this camera-local capture.
+            vec3 worldN=(vec4(geometryNormal,0.)*viewMatrix).xyz;
+            float nearBike=1.-smoothstep(8.,24.,length(geometryPosition));
+            vec3 bounce=textureLod(vergeCube,worldN,5.6).rgb;
+            iblIrradiance=mix(iblIrradiance,PI*min(bounce,vec3(1.4)),.56*nearBike);
+            float mirror=.24+.34*cap+.34*exposed;
+            radiance=mix(radiance,min(bank,vec3(4.)),mirror*nearBike);
+          #else
+            radiance=mix(radiance,bank, .84*(1.-smoothstep(.27,.75,material.roughness)));
+          #endif
           #ifdef USE_CLEARCOAT
             vec3 surfaceRay=(vec4(reflect(-geometryViewDir,geometryClearcoatNormal),0.)*viewMatrix).xyz;
             vec3 coat=textureLod(vergeCube,surfaceRay,.31+4.1*material.clearcoatRoughness).rgb;
@@ -172,7 +192,8 @@ function applyCascades(root, skyDrift, probe) {
         shader.fragmentShader.replace('#include <lights_fragment_begin>', cascades)
     }
     m.onBeforeCompile = inject
-    m.customProgramCacheKey = () => key + (polished ? '/cascades/local' : '/cascades')
+    m.customProgramCacheKey = () =>
+      key + '/cascades' + (polished || garment ? '/local' : probe ? '/bike' : '')
   })
 }
 

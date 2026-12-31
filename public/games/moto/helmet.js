@@ -39,10 +39,10 @@ function profile(angle, row, lift = 0) {
 // R = clear coat, G = roughness, B = metalness.
 function lacquer(team, number, finish = false) {
   const map = paint(768, 384, (c) => {
-    c.fillStyle = finish ? '#efa54a' : team
+    c.fillStyle = finish ? '#f59275' : new T.Color(team).multiplyScalar(0.77).getStyle()
     c.fillRect(0, 0, 768, 384)
     c.translate(384, 0)
-    const dark = finish ? '#9dcc1d' : '#10151d',
+    const dark = finish ? '#66da22' : '#10151d',
       silver = finish ? '#e682ad' : '#e1e1d8'
     function panel(color, path) {
       c.fillStyle = finish && color !== dark && color !== silver ? '#c39863' : color
@@ -71,6 +71,16 @@ function lacquer(team, number, finish = false) {
       // Foil catches light along the lower edge of the neck roll.
       panel(silver, 'M8 337L36 333 110 309 38 337Z')
       panel('#252936', 'M320 321L384 299V351L364 338Z')
+      panel(silver, 'M58 216L120 175 136 175 93 195Z')
+      panel(dark, 'M66 222L128 182 164 176 106 196Z')
+      panel(silver, 'M15 255L92 218 119 210 70 236Z')
+      // Lacquer sweeps round the shell, thinning to a foil keyline.
+      panel(dark, 'M88 105L177 38 271 52 155 78Z')
+      panel(silver, 'M91 107L140 81 203 73 149 87Z')
+      for (let k = 0; k < 5; k++) {
+        const x = 23 + 13 * k
+        panel('#454e57', `M${x} ${292 - k * 6} l7 -4 -6 16 -7 3Z`)
+      }
       c.restore()
     }
     if (finish) {
@@ -114,6 +124,41 @@ function lacquer(team, number, finish = false) {
   if (finish) map.colorSpace = T.NoColorSpace
   map.wrapT = T.ClampToEdgeWrapping
   return map
+}
+
+// A thin, interrupted water film changes only the clearcoat normal.
+// Pre-filter the slopes in the mip chain to keep distant highlights stable.
+function waterFilm(width, height) {
+  const bytes = new Uint8Array(width * height * 4)
+  const rng = seeded(9851)
+  for (let i = 0; i < bytes.length; i += 4) {
+    bytes[i] = bytes[i + 1] = 128
+    bytes[i + 2] = bytes[i + 3] = 255
+  }
+  for (let i = 0; i < (width * height) / 99; i++) {
+    const r = 0.85 + 2.2 * rng() ** 3,
+      h = r * (1 + 0.75 * rng())
+    const x = width * rng(),
+      y = height * rng()
+    for (let j = Math.max(0, Math.floor(y - h)); j <= Math.min(height - 1, y + h); j++)
+      for (let k = Math.floor(x - r); k <= x + r; k++) {
+        const a = (k - x) / r,
+          b = (j - y) / h,
+          rr = a * a + b * b
+        if (rr >= 1) continue
+        const n = 4 * (width * j + ((k + width) % width))
+        bytes[n] = 128 + 106 * a
+        bytes[n + 1] = 128 + 106 * b
+        bytes[n + 2] = 128 + 127 * Math.sqrt(1 - 0.69 * rr)
+      }
+  }
+  const film = new T.DataTexture(bytes, width, height)
+  film.wrapS = T.RepeatWrapping
+  film.generateMipmaps = true
+  film.minFilter = T.LinearMipmapLinearFilter
+  film.magFilter = T.LinearFilter
+  film.needsUpdate = true
+  return film
 }
 
 // Each family of panels shares a draw call, including small vents and visor pivots.
@@ -173,6 +218,7 @@ function buildHelmet() {
       clearcoatMap: finish,
       clearcoatRoughness: 0.255,
       clearcoatRoughnessMap: finish,
+      clearcoatNormalMap: waterFilm(768, 384),
       specularIntensity: 0.69,
     }),
   )
@@ -299,6 +345,7 @@ function buildHelmet() {
       specularColor: 0xadcfff,
       clearcoat: 0.91,
       clearcoatRoughness: 0.062,
+      clearcoatNormalMap: waterFilm(384, 96),
     }),
   )
   visor.grid(48, 10, (u, v) => shield(u, v, false))
@@ -350,9 +397,13 @@ export function racingHelmet(parent, color, number) {
     parts.drops.length,
   )
   parts.drops.forEach((matrix, i) => beads.setMatrixAt(i, matrix))
-  parent.add(shell, parts.trim.clone(), parts.visor.clone(), beads)
+  const shield = parts.visor.clone()
+  shield.material = parts.visor.material.clone()
+  parent.add(shell, parts.trim.clone(), shield, beads)
   return (wet) => {
-    shell.material.clearcoatRoughness = 0.255 - wet * 0.106
+    shell.material.clearcoatRoughness = 0.216 - wet * 0.103
+    shell.material.clearcoatNormalScale.setScalar(0.68 * wet)
+    shield.material.clearcoatNormalScale.setScalar(0.47 * wet)
     beads.visible = wet > 0.02
     beads.material.opacity = 0.73 * wet
   }

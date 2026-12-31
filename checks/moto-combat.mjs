@@ -370,6 +370,27 @@ test('a secondary impact redirects a running rider without teleporting or antici
   assert.ok(Math.hypot(newS - oldS + 4, newX - oldX) < 1e-6)
 })
 
+test('suit abrasions begin at landing, follow the supporting side and rewind with the race', () => {
+  const fall = events.find((e) => e.kind === 'fall' && e.frames && e.land > 0)
+  const seat = frame.seats.indexOf(fall.seat)
+  const land = fall.contact + fall.land
+  for (const [rest, side, active] of [
+    ['left', 1, 0],
+    ['right', -1, 1],
+    ['front', -1, 0],
+    [undefined, 1, 1],
+  ]) {
+    const life = raceLife(frame, [{ ...fall, rest, side }])
+    const at = (t) => life.pose(seat, t, [0, 0, 0, 100, 25, 0, 0]).scuffs
+    assert.deepEqual(at(land - 0.01), [0, 0])
+    const end = at(fall.end)
+    assert.ok(end[active] > at(land + 0.14)[active] && at(land + 0.14)[active] > 0)
+    assert.equal(end[1 - active], 0)
+    assert.deepEqual(at(0), [0, 0])
+    assert.deepEqual(at(fall.end), end)
+  }
+})
+
 test('race cues follow contacts and retain per-side damage across an arbitrary seek', () => {
   const before = JSON.stringify([frame, events])
   const life = raceLife(frame, events)

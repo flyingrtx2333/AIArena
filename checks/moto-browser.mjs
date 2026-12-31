@@ -741,9 +741,26 @@ test('compact eight-rider grid skips failures and replays the retained seat numb
   // Inspect the actual prints before the suit canvases are uploaded to WebGL.
   await p.addInitScript(() => {
     const ctx = CanvasRenderingContext2D.prototype
-    const { drawImage, fillText } = ctx
+    const { drawImage, fillText, putImageData } = ctx
     const printed = new WeakMap()
     window.suitPrints = {}
+    window.printMasks = []
+    ctx.putImageData = function (pixels, ...args) {
+      if (printed.has(this) && pixels.width === 1024) {
+        // Preserve both the transfer and the surrounding perforated leather
+        // when the per-rider colour atlas is uploaded.
+        const counts = [0, 0]
+        for (let y = 110; y < 212; y++) {
+          for (let x = 384; x < 640; x++) {
+            const coverage = pixels.data[(y * pixels.width + x) * 4 + 3]
+            if (coverage < 132) counts[0]++
+            if (coverage > 249) counts[1]++
+          }
+        }
+        window.printMasks.push(counts)
+      }
+      return putImageData.call(this, pixels, ...args)
+    }
     ctx.drawImage = function (img, ...args) {
       drawImage.call(this, img, ...args)
       if (img.src?.startsWith('data:image/svg+xml,')) printed.set(this, decodeURIComponent(img.src))
@@ -761,6 +778,8 @@ test('compact eight-rider grid skips failures and replays the retained seat numb
   assert.deepEqual(Object.keys(prints).sort(), ['01', '04'])
   assert.ok(prints['01'].includes(BRAND_SVGS.deepseek.body))
   assert.ok(prints['04'].includes(BRAND_SVGS.openai.body))
+  const masks = await p.evaluate(() => window.printMasks)
+  assert.ok(masks.length >= 2 && masks.every(([base, ink]) => base > 500 && ink > 500))
   assert.equal(await p.locator('.rank').count(), 6)
   assert.deepEqual(
     await p.locator('.rank').evaluateAll((rows) => rows.map((r) => r.style.getPropertyValue('--bike'))),
