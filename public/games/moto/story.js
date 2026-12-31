@@ -102,9 +102,6 @@ export function raceLife(frame, events) {
       if (prior && prior.hits + prior.taken > hits[i][j] + hits[j][i]) firstContact[i][j] = 0
     }),
   )
-  for (const car of course.traffic || []) {
-    if (car.horn) sounds.push({ i: seats.indexOf(car.horn), t: car.brake, kind: 'horn' })
-  }
 
   for (let k = 1; k < samples.length; k++) {
     const t = k * dt,

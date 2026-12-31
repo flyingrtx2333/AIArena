@@ -15,6 +15,7 @@ import signIn from './owner.cjs'
 let host, browser, url, dir, session
 const output = process.env.ARENA_SCREENSHOTS
 const base = '/games/moto'
+const audioAsset = /\/moto\/audio\/[^/?]+\.mp3(?:\?.*)?$/
 const errors = []
 before(async () => {
   mkdirSync('.worktrees', { recursive: true })
@@ -869,7 +870,7 @@ test('mixer loads on demand, retries just the missing stem and keeps levels acro
     false,
   )
   const requests = []
-  await p.route('**/moto/audio/*.mp3', (route) => {
+  await p.route(audioAsset, (route) => {
     const name = route.request().url().split('/').pop()
     const missing = name === 'overdrive.mp3' && !requests.includes(name)
     requests.push(name)
@@ -902,7 +903,7 @@ test('mixer loads on demand, retries just the missing stem and keeps levels acro
 test('cold start stays audible before any MP3 arrives and switches to the full soundtrack', async (t) => {
   const p = await game(t, base + '?match=1&replay&paused=1')
   const pending = []
-  await p.route('**/moto/audio/*.mp3', (route) => pending.push(route))
+  await p.route(audioAsset, (route) => pending.push(route))
   await p.evaluate(() => {
     const compressor = AudioContext.prototype.createDynamicsCompressor
     const start = AudioBufferSourceNode.prototype.start
