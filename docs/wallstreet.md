@@ -2,7 +2,9 @@
 
 站长在大厅打开 `/games/wallstreet` 即可试玩。默认由本地策略扮演六名对手，不发起模型请求。页面通过 `sessionStorage` 保存本次试玩的随机凭据，刷新可继续。试玩保存在服务进程内，闲置两小时过期，最多保留最近 128 局。
 
-选择「模型对战」进入 `/games/wallstreet?play`。房主固定坐第一席，点击其余六席可逐一选择已配置的模型，也可保留本地策略。使用外部模型前需完成房间授权。角色立绘、头像及昵称使用站内的 `shared/animated-seats.js`、`shared/room-players.js` 和 `shared/model-names.json`。
+选择「新对局 → 模型对战」进入 `/games/wallstreet?play`。房主固定坐第一席，点击其余六席可逐一选择已配置的模型，也可保留本地策略。使用外部模型前需完成房间授权。角色立绘、头像及昵称使用站内的 `shared/animated-seats.js`、`shared/room-players.js` 和 `shared/model-names.json`。
+
+「AI 用量」复用站内用量弹窗，显示本局模型的调用次数、Token、耗时、失败与费用。本地策略不产生模型调用。「历史对局」可查看已结算的排名、盈亏和每日消息与成交。模型房只归档真人席位可见的收盘数据和调用计量，试玩记录仅限本标签页最近两小时内的 16 局，服务重启后失效。
 
 ## 一局怎么玩
 

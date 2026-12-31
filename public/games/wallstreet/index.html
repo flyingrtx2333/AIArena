@@ -13,16 +13,22 @@
 <body>
   <div id="shell">
     <header class="mast">
-      <a class="back" href="/" aria-label="返回大厅"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>大厅</a>
-      <h1>AI华尔街</h1><span class="subtitle">假新闻操盘战</span>
-      <nav>
+      <a class="back" href="/" aria-label="返回大厅"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5 3 12l7 7M3 12h18"/></svg><span>大厅</span></a>
+      <h1>AI华尔街</h1>
+      <nav aria-label="对局工具">
+        <button class="tool" id="btn-new" title="新对局" aria-label="新对局">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>新对局</span>
+        </button>
+        <button class="tool" id="btn-usage" title="AI 用量" aria-label="AI 用量">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-7m5 7V5m6 15V9m5 11V3"/></svg><span>AI 用量</span>
+        </button>
+        <button class="tool" id="btn-matches" title="历史对局" aria-label="历史对局">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v6l4 2"/></svg><span>历史对局</span>
+        </button>
+        <button class="tool" id="rules" title="规则介绍" aria-label="规则介绍">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1v14M5 9h4m6 0h4"/></svg><span>规则介绍</span>
+        </button>
         <!--locale-->
-        <button id="rules">玩法</button>
-        <button id="restart">新局</button>
-        <button id="room-resume" hidden>恢复对局</button>
-        <button id="room-reset" hidden>返回选人</button>
-        <button id="room-exit" hidden>返回试玩</button>
-        <a id="btn-rooms" href="/games/wallstreet?play">模型对战</a>
       </nav>
     </header>
     <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
@@ -50,6 +56,7 @@
           <div id="chart" role="img" tabindex="0"></div>
         </div>
         <div id="action"></div>
+        <button class="primary" id="room-resume" hidden>恢复对局</button>
       </section>
       <aside id="wire">
         <header><h2>交易大厅</h2><span id="mode"></span></header>
@@ -63,6 +70,15 @@
         <div id="feed" tabindex="0"></div>
       </aside>
     </main>
+    <dialog id="new-modal" aria-labelledby="new-title">
+      <header><h2 id="new-title">新对局</h2><button aria-label="关闭">×</button></header>
+      <div class="choices">
+        <button id="restart">本地试玩<small>六名本地对手</small></button>
+        <a id="btn-rooms" href="/games/wallstreet?play">模型对战<small>选择六席模型</small></a>
+        <button id="room-reset" hidden>重新选人<small>返回模型房</small></button>
+        <button id="room-exit" hidden>返回试玩</button>
+      </div>
+    </dialog>
     <dialog id="sheet" aria-labelledby="title">
       <header><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></header>
       <div id="details"></div>

@@ -364,7 +364,11 @@ class ViewerHTTP(unittest.TestCase):
         self.addCleanup(proc.terminate)
         for _ in range(80):
             try:
-                self.assertEqual(self.request("/api/hub/summary")[0], 200)
+                code, _, body = self.request("/api/hub/summary")
+                self.assertEqual(code, 200)
+                if json.loads(body).get("starting"):
+                    time.sleep(0.05)
+                    continue
                 self.key = key.with_suffix(".initial").read_text().strip()
                 self.auth = {"username": "arena", "password": self.key}
                 self.credentials = {

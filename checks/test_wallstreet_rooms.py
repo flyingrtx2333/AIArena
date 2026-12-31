@@ -72,8 +72,13 @@ class TradingRoom(unittest.TestCase):
         self.assertEqual(view["phase"], "finished")
         self.assertTrue(view["state"]["result"])
         self.assertEqual(self.audit(), [])
+        self.assertEqual(self.send("wallstreet_usage", replay=view["replay_id"])["calls"], [])
+        self.assertEqual(self.api.room_history("wallstreet", self.host, "another"), [])
+        with self.assertRaises(ValueError):
+            self.api.room_history("wallstreet", self.host, "another", view["replay_id"], view["state"]["turn"])
 
     def test_parallel_privacy_consent_retry_and_room_audit(self):
+        self.enterContext(patch.object(engine, "DAYS", 1))
         self.enterContext(patch.dict(service.MODELS, {"fixture|one": "Mock"}, clear=True))
         lineup = self.send("model", ticket=self.lobby["ticket"], seat="B", model="fixture|one", all=True)
         with self.assertRaisesRegex(ValueError, "第三方 AI"):
@@ -124,6 +129,26 @@ class TradingRoom(unittest.TestCase):
         self.assertEqual({(r["game"], r["category"], r["match"]) for r in rows},
                          {("wallstreet", "room", "R" + trade["match"][:10].upper())})
         self.assertNotIn("不公开", str(rows))
+        calls = self.send("wallstreet_usage", match=trade["match"])["calls"]
+        self.assertEqual(len(calls), 13)
+        self.assertEqual([c["seat"] for c in calls if c["failed"]], ["C"])
+        self.assertEqual(sum(c["input_tokens"] + c["output_tokens"] for c in calls), 325)
+        self.assertNotIn("不公开", str(calls))
+        self.assertNotIn("私聊", str(calls))
+        with self.assertRaises(PermissionError):
+            self.send("wallstreet_usage", match="wrong")
+        closed = self.act(trade, dict(stock="NVA", qty=0))
+        mid = closed["replay_id"]
+        self.assertEqual(self.api.room_history("wallstreet", self.host, "owner")[0]["id"], mid)
+        frame = self.api.room_history("wallstreet", self.host, "owner", mid, 2)
+        self.assertIn("甲乙私聊", str(frame))
+        self.assertNotIn("丙乙私聊", str(frame))
+        self.assertNotIn("不公开", str(frame))
+        self.assertNotIn("positions", frame["state"]["players"]["C"])
+        self.send("reset", closeVersion=closed["closeVersion"])
+        self.assertNotIn("market_calls", self.api._load(self.rid))
+        self.assertEqual(self.send("wallstreet_usage", replay=mid)["calls"], calls)
+        self.assertEqual(len(self.audit()), 13)
 
     def test_reset_discards_pending_bot_answers(self):
         first = self.send("start", ticket=self.lobby["ticket"])

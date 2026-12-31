@@ -176,6 +176,7 @@ _GAMES = [
         },
         rooms=True,
         room_hooks=True,
+        room_history=True,
         practice="POST",
         info="rules",
     ),

@@ -1,10 +1,25 @@
 """The host and six AI seats submit to one barrier per market phase."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
 
 from aiarena.models import model_names
 from aiarena.rooms.state import _RoomPause, _desk, _settle
 from games.wallstreet import engine
+
+match_fields = ("market_calls",)
+
+
+def _receipt(room, seat, model, record):
+    # The private usage modal needs seat metadata, never an action, prompt or reply.
+    calls = room.setdefault("market_calls", [])
+    state = room["state"]
+    for row in (*record.get("attempts", ()), record):
+        metrics = {k: row.get(k) for k in ("input_tokens", "output_tokens", "cached_tokens",
+                                           "reasoning_tokens", "seconds", "billing")}
+        calls.append(dict(metrics, seq=len(calls) + 1, seat=seat, model=model, created=int(time.time()),
+                          turn=state["turn"] + 1, day=state["day"], phase=state["phase"],
+                          failed="调用失败" if row.get("failed") else ""))
 
 
 def after_lobby_edit(room):
@@ -43,15 +58,17 @@ def run_batch(service, room, jobs, models, task):
             except Exception:  # Do not expose provider errors in the room.
                 failed.append(slot)
                 continue
-            if record and record.get("failed"):
-                failed.append(slot)
-                continue
             with service.lock:
                 latest = service._load(room["id"])
                 if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
                     return True
-                latest["answers"][slot] = answer
-                _settle(latest)
+                if record and models[slot] != "local":
+                    _receipt(latest, slot, models[slot], record)
+                if record and record.get("failed"):
+                    failed.append(slot)
+                else:
+                    latest["answers"][slot] = answer
+                    _settle(latest)
                 service._save(latest)
     if failed:
         seats = "、".join(sorted(failed))

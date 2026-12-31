@@ -5,6 +5,7 @@ import { mountRoom } from '/shared/room-table.js'
 import { roomPlayers, portrait } from '/shared/room-players.js'
 import { chart, quoteButtons, money, signed, tone } from './market.js'
 import { rank, drawSeats } from './seats.js'
+import { rememberClose, showHistory, showUsage } from './records.js'
 
 const $ = id => document.getElementById(id)
 const home = localPath('/games/wallstreet')
@@ -22,11 +23,12 @@ function notice(text) {
 function sheet(title, html) {
   $('title').textContent = title
   $('details').innerHTML = html
+  $('details').scrollTop = 0
   $('sheet').showModal()
 }
 $('close').onclick = () => $('sheet').close()
 $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close() }
-$('rules').onclick = () => sheet('假新闻操盘战',`
+$('rules').onclick = () => sheet('规则介绍',`
   <p>你和 6 名 AI 各带 10 万虚拟资金入场，12 个交易日后按净资产排名。三只股票都是虚构的。</p>
   <h3>开盘前 · 传消息</h3>
   <p>每天两席提前拿到同一份真实公告。选一只股票，可以在公屏发利好、利空或喊单，同时给一人发私信。大家同时亮出发言，消息可真可假，也能保持沉默。</p>
@@ -47,6 +49,8 @@ const room = mountRoom({
   update(next, old, table) {
     $('setup').hidden = !!next.state
     $('floor').hidden = !next.state
+    $('btn-rooms').hidden = !!next.state
+    $('restart').hidden = true
     if (!next.state) {
       state = null
       const count = Object.values(next.models || {}).filter(m => m && m !== 'local').length
@@ -57,6 +61,27 @@ const room = mountRoom({
     render(next.state, table.people, next.me, next.match, next.prompt?.ticket)
   },
 })
+
+$('btn-usage').onclick = async () => {
+  const {id,match} = room.data || {}
+  try { await showUsage(match ? {id,match} : null,room.people || people) }
+  catch (err) { notice(err.message) }
+}
+$('btn-matches').onclick = async () => {
+  try { await showHistory(api,sheet) }
+  catch (err) { notice(err.message) }
+}
+const newModal = $('new-modal')
+$('btn-new').onclick = () => newModal.showModal()
+$('btn-rooms').onclick = e => {
+  if (!room.active) return
+  e.preventDefault()
+  $('room-panel').querySelector('[data-model]')?.focus()
+}
+newModal.querySelector('header button').onclick = () => newModal.close()
+newModal.addEventListener('click', e => {
+  if (e.target===newModal || e.target.closest('.choices > *')) newModal.close()
+}, true)
 
 async function api(path, body) {
   const response = await fetch('/api/games/wallstreet/'+path, {
@@ -72,6 +97,7 @@ async function practice(action, order) {
   const result = await api('practice',{action, token, turn:state?.turn, order})
   token = result.token
   try { sessionStorage.setItem(storage,token) } catch {}
+  rememberClose(result.state, token)
   const seats = {A:{human:true,name:'我'}}
   for (const [s,avatar] of Object.entries(result.cast))
     seats[s] = {model:'local',avatar,name:result.state.players[s].name}
@@ -277,7 +303,7 @@ function render(next, cast, human, key, prompt) {
   const changed = !state || key!==match || next.turn!==state.turn
   if (!changed && ticket===prompt && !paused && !state.result && !!$('action').querySelector('form')) return
   if (changed) {
-    $('sheet').close()
+    if ($('details').querySelector('[data-recipient]')) $('sheet').close()
     if (!state || key!==match) selected = 'NVA'
     tab = 'all'
     side = 'flat'
@@ -346,7 +372,6 @@ $('restart').onclick = () => {
 async function init() {
   $('btn-rooms').href = home+'?play'
   if (room.requested) {
-    $('restart').hidden = $('btn-rooms').hidden = true
     const status = await api('status')
     profiles = status.profiles
     providers.setProfiles(profiles)
