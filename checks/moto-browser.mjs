@@ -204,6 +204,72 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   assert.match(await p.innerText('#rules'), /Slipstream/)
 })
 
+test('championship roster filters, caps at eight and reindexes riders', async (t) => {
+  const p = await browser.newPage({ storageState: session, viewport: { width: 1440, height: 900 } })
+  t.after(() => p.close())
+  p.setDefaultTimeout(8000)
+  p.on('pageerror', (e) => errors.push(e.message))
+  // Display-only fixtures. No provider is contacted or added to the server.
+  await p.route('**/api/games/moto/status', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const keys = [
+      'openrouter|nvidia/nemotron-3.5-super-120b-a12b:free',
+      'openrouter|bytedance-seed/seed-2.0-mini',
+      'openrouter|bytedance-seed/seed-2.0-lite',
+      'openrouter|qwen/qwen4-35b-a3b',
+      'openrouter|tencent/hy4.1-flash',
+      'openrouter|moonshotai/kimi-k3.2-flash',
+      'openai|gpt-6-luna',
+      'openai|gpt-6-mini',
+      'openrouter|xiaomi/mimo-v2.6-flash',
+      'openrouter|deepseek/deepseek-v4-pro',
+      'openrouter|z-ai/glm-5.4',
+      'openrouter|google/gemini-3-flash-preview',
+    ]
+    data.models = Object.fromEntries(keys.map((k) => [k, k]))
+    await route.fulfill({ response, json: data })
+  })
+  await p.goto(url + base + '?cup=new')
+  await p.waitForSelector('#cup-all')
+  await p.fill('#cup-name', '锦标赛第一期')
+  await p.fill('#nm-seed', '815304')
+  await p.check('[data-model*="kimi-k3"]')
+  await p.check('[data-model*="gpt-6-luna"]')
+  await p.locator('#mc h1').click()
+  await snap(p, 'roster')
+  for (const width of [1024, 905, 390, 320]) {
+    await p.setViewportSize({ width, height: 844 })
+    await snap(p, 'roster-' + width)
+    assert.ok(
+      await p.evaluate(() =>
+        ['#mc', '#mc-models'].every((s) => {
+          const el = document.querySelector(s)
+          return el.scrollWidth <= el.clientWidth + 1
+        }),
+      ),
+    )
+  }
+  await p.click('[data-rules]')
+  await p.waitForSelector('#rules-modal:visible')
+  await p.keyboard.press('Escape')
+  await p.click('#cup-all')
+  assert.equal(await p.locator('#mc-lineup li').count(), 8)
+  assert.ok(await p.isDisabled('#mc-local'))
+  await p.click('[data-remove="0"]')
+  assert.match(await p.innerText('#mc-lineup li:first-child'), /^A\s*gpt-6-luna/)
+  await p.click('#cup-clear')
+  assert.ok(await p.isDisabled('#launch'))
+  await p.click('#mc-local')
+  await p.click('#mc-local')
+  assert.match(await p.innerText('#estimate'), /0 次模型调用/)
+  assert.ok(await p.isEnabled('#launch'))
+  await p.fill('#nm-seed', '1.5')
+  assert.ok(await p.isDisabled('#launch'))
+  await p.click('#mc-roll')
+  assert.ok(await p.isEnabled('#launch'))
+})
+
 test('two offline model submissions, three stages, standings, history and usage', async (t) => {
   const p = await game(t, base)
   await p.click('#cup')
@@ -212,23 +278,27 @@ test('two offline model submissions, three stages, standings, history and usage'
   await snap(p, 'lobby')
   await p.click('#cup-new')
   await p.fill('#cup-name', '峡谷挑战赛')
+  assert.equal(await p.locator('#count').count(), 0)
+  assert.ok(await p.isDisabled('#launch'))
   assert.equal(await p.inputValue('#stages'), '3')
   await p.selectOption('#stages', '6')
   assert.equal(await p.locator('#mc-preview .mc-leg').count(), 6)
+  await p.fill('#cup-search', 'offline-1')
+  await p.click('#cup-all')
+  assert.equal(await p.locator('#mc-lineup li').count(), 1)
+  assert.ok(await p.isDisabled('#launch'))
+  await p.fill('#cup-search', 'offline-2')
+  await p.check('[data-model="openai|offline-2"]')
+  await p.fill('#cup-search', '')
+  assert.ok(await p.isEnabled('#launch'))
+  await p.click('[data-copy="0"]')
+  await p.click('#mc-local')
+  assert.equal(await p.locator('#mc-lineup li').count(), 4)
   await p.setViewportSize({ width: 390, height: 844 })
   await snap(p, 'create-mobile')
   await p.setViewportSize({ width: 1440, height: 900 })
   await p.selectOption('#stages', '3')
-  await p.selectOption('#count', '4')
   await p.fill('#nm-seed', '6314')
-  for (const [seat, route] of [
-    ['A', '1'],
-    ['B', '2'],
-    ['C', '1'],
-  ]) {
-    await p.click('[data-pick-seat="' + seat + '"]')
-    await p.click('dialog[open] [data-mp=pick][data-key="openai|offline-' + route + '"]')
-  }
   assert.match(await p.innerText('#estimate'), /2 个模型各写 1 次/)
   await snap(p, 'grid')
   await p.click('#launch')

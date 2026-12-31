@@ -9,9 +9,9 @@ import { paints } from './bike.js'
 
 export const $ = (id) => document.getElementById(id)
 export const tr = (zh, en) => (english ? en : zh)
-const seats = [...'ABCDEFGH']
+export const seats = [...'ABCDEFGH']
 const colors = Object.fromEntries(seats.map((s, i) => [s, paints[i]]))
-const localNames = english
+export const localNames = english
   ? ['Flare', 'Riptide', 'Hornet', 'Violet', 'Viper', 'Ember', 'Arctic', 'Sonic']
   : ['赤焰', '潮汐', '黄蜂', '紫电', '青隼', '流火', '霜刃', '极光']
 export const rider = (match, k) => {
@@ -100,12 +100,8 @@ const rules = english
       ],
     ]
 
-export function panels(app) {
+export function bindModals() {
   bindGameDialogs()
-  const picker = createModelPicker()
-  const usage = createUsageModal({ game: 'moto', seatColors: colors })
-  const setup = $('new-modal'),
-    history = $('matches-modal')
   for (const modal of document.querySelectorAll(
     '#new-modal.ar-modal,#matches-modal,#rules-modal,#thought-modal',
   )) {
@@ -122,21 +118,26 @@ export function panels(app) {
   $('btn-rules').onclick = () => {
     $('rules-modal').hidden = false
   }
+}
+
+export function panels(app) {
+  bindModals()
+  const picker = createModelPicker()
+  const usage = createUsageModal({ game: 'moto', seatColors: colors })
+  const setup = $('new-modal'),
+    history = $('matches-modal')
   const count = $('count'),
     stages = $('stages'),
     seed = $('nm-seed'),
     launch = $('launch')
   count.replaceChildren(...seats.slice(1).map((_, i) => new Option(i + 2, i + 2)))
 
-  function create(n) {
-    const championship = n > 1
+  function create() {
     const { match, status } = app
     clearLineupUndo()
     const draft = { ...match.config.models }
     count.value = String(match.config.seats.length)
-    stages.closest('label').hidden = !championship
-    for (const o of stages.options) o.disabled = +o.value > 1 !== championship
-    stages.value = String(n)
+    stages.closest('label').hidden = true
     seed.value = String(Math.floor(Math.random() * 1000000))
     const keys = () => seats.slice(0, +count.value)
     const models = () => Object.fromEntries(keys().map((k) => [k, draft[k]]))
@@ -181,21 +182,13 @@ export function panels(app) {
       clearLineupUndo()
       render()
     }
-    stages.onchange = render
     seed.oninput = () => validateLineup(draft, status)
     launch.onclick = async () => {
       if (!validateLineup(draft, status)) return
       launch.disabled = true
       launch.setAttribute('aria-busy', 'true')
       try {
-        const result = await api('control', {
-          action: championship ? 'cup_new' : 'new',
-          name: championship ? $('cup-name').value.trim() : undefined,
-          seed: seed.valueAsNumber,
-          models: models(),
-          stages: +stages.value,
-        })
-        if (championship) return location.replace('?cup=' + result.cup)
+        await api('control', { action: 'new', seed: seed.valueAsNumber, models: models(), stages: 1 })
         setup.hidden = true
         await app.active()
       } catch (e) {
@@ -210,7 +203,7 @@ export function panels(app) {
     setup.hidden = false
   }
 
-  $('btn-new').onclick = () => create(1)
+  $('btn-new').onclick = create
   $('cup').onclick = () => location.assign('?cup')
   async function strategy(index = app.follow) {
     const { match } = app
@@ -338,5 +331,5 @@ export function panels(app) {
     for (const id of ['btn-new', 'cup', 'strategy']) $(id).hidden = true
   }
   if (location.search.includes('replay')) $('home').href = localPath('/games/moto')
-  return { results: () => view('scores'), create, strategy: guard(strategy) }
+  return { results: () => view('scores'), strategy: guard(strategy) }
 }

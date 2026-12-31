@@ -1,6 +1,7 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { replayLink } from '/shared/replay.js'
 import { $, api, panels, rider, tr } from './panels.js'
+import { setupCup } from './cup-form.js'
 import { paints } from './bike.js'
 
 const tracks = tr(['赤岩峡谷', '风蚀山脊', '落日山口'], ['Red Canyon', 'Wind Ridge', 'Sunset Pass'])
@@ -65,43 +66,6 @@ function events({ cups, busy }) {
     </div>`
 }
 
-function setup(app) {
-  const block = $('new-modal')
-  // The shared lineup picker and its validation use #new-modal as their root.
-  // Mount the same fields inline, without modal focus trapping or a backdrop.
-  block.className = 'mc-editor'
-  block.removeAttribute('role')
-  block.removeAttribute('aria-modal')
-  const body = block.querySelector('.ar-modal-body')
-  const foot = block.querySelector('.ar-modal-foot')
-  body.className = ''
-  foot.className = 'ar-modal-foot mc-submit'
-  block.replaceChildren(body, foot)
-  body.insertAdjacentHTML(
-    'afterbegin',
-    `<div class="options"><label>${tr('赛事名称', 'Event name')}
-    <input id="cup-name" maxlength="60" placeholder="${tr('摩托锦标赛', 'Sierra Cup')}" autocomplete="off"></label></div>`,
-  )
-  $('choices').insertAdjacentHTML('beforebegin', `<h2>${tr('参赛车手', 'Riders')}</h2>`)
-  $('stages').querySelector('option[value="1"]').remove()
-  $('launch').textContent = tr('创建并编写策略', 'Create and prepare')
-  $('mc-content').innerHTML = `<div class="mc-wrap mc-config">
-    <div><h1 id="new-title">${newLabel}</h1><div id="mc-fields"></div></div>
-    <aside><img src="/games/moto/championship.jpg" alt="">
-      <h2>${tr('分站赛程', 'Stage schedule')}</h2><div id="mc-preview"></div>
-      <button data-rules>${tr('比赛规则', 'Rules')}</button>
-    </aside></div>`
-  $('mc-fields').append(block)
-  const preview = () => {
-    $('mc-preview').innerHTML = schedule(+$('stages').value)
-  }
-  app.match = app.status.matches.find((m) => m.config.max_turns > 1) || app.status.matches[0]
-  const menu = panels(app)
-  menu.create(3)
-  $('stages').addEventListener('change', preview)
-  preview()
-}
-
 function schedule(n, c) {
   return Array.from({ length: n }, (_, i) => {
     const stage = i + 1
@@ -111,8 +75,9 @@ function schedule(n, c) {
       .map((row) => esc(rider(c, row.seat)))
       .join(' · ')
     const name = `<b>${String(stage).padStart(2, '0')}</b><span>${tracks[i % 3]}<small>${lengths[i % 3]} m</small></span>`
+    if (!c) return `<div class="mc-leg">${name}</div>`
     if (!result)
-      return `<div class="mc-leg">${name}<small>${!c ? '' : c.latest === i && ['racing', 'pausing'].includes(c.phase) ? tr('比赛中', 'Racing') : tr('待发车', 'Upcoming')}</small></div>`
+      return `<div class="mc-leg">${name}<small>${c.latest === i && ['racing', 'pausing'].includes(c.phase) ? tr('比赛中', 'Racing') : tr('待发车', 'Upcoming')}</small></div>`
     return `<a class="mc-leg" href="${replayLink('moto', c.id)}&turn=${stage}">${name}
       <span>${win || tr('无人完赛', 'DNF')}<small>${tr('观看回放', 'Replay')} ▸</small></span></a>`
   }).join('')
@@ -256,7 +221,7 @@ export async function openCups(app, route) {
   if (app.status.spectator) return fail(Error(tr('仅站长可用', 'Owner access required')))
   if (route === 'new') {
     try {
-      setup(app)
+      setupCup(app.status, newLabel, schedule)
     } catch (e) {
       fail(e)
     }
