@@ -103,20 +103,92 @@ def pledge(s, c, amount):
         return
     paid = event["aid"].get(c, 0)
     event["pledges"][c] = max(paid, min(amount, event["need"]))
+    if not amount and "standby" in event:
+        event["standby"].pop(c, None)
 
 
-def relief_due(s, c):
+def reserve(s, c, amount):
+    event = s["age"]["crisis"]
+    if event and "standby" in event and amount >= 0 and amount % 2 == 0:
+        event["standby"][c] = min(amount, event["need"])
+
+
+def share(s, c):
+    """Split unpaid lots equally; count previous contributions against each share."""
+    event = s["age"]["crisis"]
+    live = [d for d in s["nations"] if active(s, d)]
+    if not live or c not in live:
+        return 0
+    paid = event["aid"]
+    targets = {d: paid.get(d, 0) for d in live}
+    for _ in range((event["need"] - sum(paid.values())) // 2):
+        targets[min(live, key=targets.get)] += 2
+    return targets[c]
+
+
+def appeal(s, c):
+    event = s["age"]["crisis"]
+    total = sum(event["aid"].values())
+    callers = [
+        d
+        for d, target in event.get("appeals", {}).items()
+        if target == c and active(s, d) and can_address(s, c, d)
+    ]
+    requested = "、".join(callers) + "向我募捐。" if callers else ""
+    paid = event["aid"].get(c, 0)
+    return (
+        f"{event['name']}至{event['end']}日，缺{event['need'] - total}合金。{requested}"
+        f"我交{paid}/认{event['pledges'].get(c, 0)}，均摊建议累计{share(s, c)}。"
+        f"救=认缴总额(救灾策默认加12)，补=末2天额外上限(现{event.get('standby', {}).get(c, 0)})，"
+        "均填偶数，0拒捐。募=向一国求援填字母。末日缺料每3矿补1合金限2。"
+        "每交2得1分，成功增繁荣，失败损8晶5合金。"
+    )
+
+
+def _appeals(s, orders):
+    event = s["age"]["crisis"]
+    for c in orders:
+        d = s["nations"][c]["agent"].pop("solicit", None)
+        if (
+            not d
+            or not event
+            or c in event["appeals"]
+            or not active(s, d)
+            or not can_address(s, c, d)
+        ):
+            continue
+        event["appeals"][c] = d
+        emit(
+            s,
+            "relief",
+            f"{c} 向 {d} 募捐 · {event['name']}",
+            c,
+            private=c + d,
+            to=d,
+            request=True,
+        )
+
+
+def relief_due(s, c, *, standby=None):
     event = s["age"]["crisis"]
     if not event or "pledges" not in event:
         return 0
     target = event["pledges"].get(c, 0)
+    if standby is None:
+        # Hold the last two days' authorized buffer before issuing ship orders.
+        standby = s["turn"] + 1 >= event["end"] - 1
+    if standby:
+        available = event.get("standby", {}).get(c, 0) - event.get("topped", {}).get(
+            c, 0
+        )
+        target = max(target, event["aid"].get(c, 0)) + max(0, available)
     return min(
         max(0, target - event["aid"].get(c, 0)),
         event["need"] - sum(event["aid"].values()),
     )
 
 
-def _collect(s, event, live):
+def _collect(s, event, live, *, standby=False):
     # Split the remaining bill in two-alloy lots. The rotating first donor
     # prevents the first seat from always paying for the final lot.
     if not live:
@@ -128,22 +200,47 @@ def _collect(s, event, live):
         eligible = []
         for c in donors:
             e = s["nations"][c]["economy"]
-            if e["alloy"] < 2 or relief_due(s, c) < 2:
+            if relief_due(s, c, standby=standby) < 2:
                 continue
+            if e["alloy"] < 2:
+                if "standby" not in event or s["turn"] != event["end"]:
+                    continue
+                # Emergency smelting is charged only for a lot that is delivered.
+                forged = event.setdefault("forged", {})
+                gap = 2 - e["alloy"]
+                bank = s["nations"][c]["bank"]
+                if forged.get(c, 0) + gap > 2 or bank[0] < 3 * gap:
+                    continue
+                bank[0] -= 3 * gap
+                forged[c] = forged.get(c, 0) + gap
+                e["alloy"] += gap
+                emit(
+                    s,
+                    "relief",
+                    f"应急冶炼 · {3 * gap} 矿换 {gap} 合金",
+                    c,
+                    private=c,
+                    forged=gap,
+                )
             e["alloy"] -= 2
             e["relief"] += 1
             event["aid"][c] = event["aid"].get(c, 0) + 2
+            if standby:
+                event["topped"][c] = event["topped"].get(c, 0) + 2
             grants[c] = grants.get(c, 0) + 2
             eligible.append(c)
         donors = eligible
     for c, amount in grants.items():
+        extra = amount if standby else 0
+        action = "补缴" if extra else "交付"
         emit(
             s,
             "relief",
-            f"{event['name']} · 交付 {amount} 合金，本国累计 {event['aid'][c]}",
+            f"{event['name']} · {action} {amount} 合金，本国累计 {event['aid'][c]}",
             c,
             private=c,
             amount=amount,
+            **({"extra": extra} if extra else {}),
         )
 
 
@@ -158,6 +255,8 @@ def crisis(s):
         )
         if s.get("ruleset", 1) >= 24:
             age["crisis"]["pledges"] = {}
+        if s.get("ruleset", 1) >= 25:
+            age["crisis"].update(appeals={}, standby={}, topped={})
         emit(
             s,
             "crisis",
@@ -177,6 +276,8 @@ def crisis(s):
             ):
                 pledge(s, c, 12)
         _collect(s, event, live)
+        if "standby" in event and day >= event["end"] - 1:
+            _collect(s, event, live, standby=True)
     for c in live:
         n = s["nations"][c]
         e = n["economy"]
@@ -243,6 +344,33 @@ def remember(n, d, change, text, day):
     rel["history"] = (rel["history"] + [f"{day}日{text}"])[-5:]
 
 
+def _accept(s, orders):
+    """Bind assent to the exact offer seen yesterday, before processing new offers."""
+    treaties = s["age"]["treaties"]
+    actions = {c: s["nations"][c]["agent"].get("mandate") for c in orders}
+    for c, action in actions.items():
+        if not action or action[0] != "允":
+            continue
+        agent = s["nations"][c]["agent"]
+        agent["mandate"] = None
+        d = action[1]
+        offer = treaties.get(d)
+        if not offer or offer["to"] != c:
+            continue
+        op = offer["op"]
+        other = actions.get(d)
+        goods = offer.get("goods")
+        if other and other[0] in (*ACCORDS, "贸", "战", "独立", "解"):
+            # A replacement offer or withdrawal cannot inherit a stale acceptance.
+            signed = [op, c] + ([goods[d], goods[c]] if goods else [])
+            if other != signed:
+                continue
+        if goods:
+            agent["mandate"] = ["贸", d, goods[c], goods[d]]
+        else:
+            agent["mandate"] = [{"附庸": "保护", "保护": "附庸"}.get(op, op), d]
+
+
 def diplomacy(s, orders):
     """Signed proposals remain valid for 12 days; silence never constitutes assent."""
     age = s["age"]
@@ -251,6 +379,9 @@ def diplomacy(s, orders):
     for c, offer in list(treaties.items()):
         if day > offer["until"] or not active(s, c) or not active(s, offer["to"]):
             del treaties[c]
+    if s.get("ruleset", 1) >= 25:
+        _appeals(s, orders)
+        _accept(s, orders)
     modern = s.get("ruleset", 1) >= 24
     declined = set()
     if modern:
@@ -282,6 +413,29 @@ def diplomacy(s, orders):
         if not can_address(s, c, d) or not active(s, d):
             continue
         key = pair(c, d)
+        if op == "贸" and s.get("ruleset", 1) >= 25:
+            from games.starorbit.simulation.frontier import valid_goods
+
+            if len(target) != 2 or not valid_goods(*target) or (c, d, op) in declined:
+                continue
+            if (
+                key in s.get("contracts", {})
+                or age.get("embargo", {}).get(key, 0) >= day
+            ):
+                continue
+            goods = {c: target[0], d: target[1]}
+            if treaties.get(c, {}).get("goods") != goods:
+                treaties[c] = dict(op=op, to=d, goods=goods, until=day + 11)
+                emit(
+                    s,
+                    "offer",
+                    f"{c} → {d} · 提议三日商约 · 每日{target[0]}换{target[1]}",
+                    c,
+                    private=key,
+                    to=d,
+                    goods=goods,
+                )
+            continue
         if modern:
             old = treaties.get(c, {})
             if op in ACCORDS:
@@ -344,10 +498,15 @@ def diplomacy(s, orders):
             c >= d
             or d not in treaties
             or treaties[d]["to"] != c
-            or pair(c, d) in s["truces"]
+            or (op != "贸" and pair(c, d) in s["truces"])
         ):
             continue
         reply = treaties[d]["op"]
+        if op == "贸":
+            if proposal["goods"] == treaties[d].get("goods"):
+                age.setdefault("ratified", []).append(proposal["goods"])
+                del treaties[c], treaties[d]
+            continue
         if {op, reply} == {"保护", "附庸"}:
             subject, patron = (d, c) if op == "保护" else (c, d)
             if not any(
@@ -369,6 +528,44 @@ def diplomacy(s, orders):
         orders[c].append(f"{op} {d}")
         orders[d].append(f"{op} {c}")
         del treaties[c], treaties[d]
+
+
+def ratify(s):
+    from games.starorbit.simulation import frontier
+    from games.starorbit.simulation.world import Invalid
+
+    for goods in s["age"].pop("ratified", []):
+        c, d = sorted(goods)
+        try:
+            frontier.subscribe(
+                s, c, d, goods[c], goods[d], f"{s['turn']}{c}{d}", signed=True
+            )
+        except Invalid as exc:
+            emit(
+                s,
+                "trade",
+                f"{c} 与 {d} 未签约 · {exc}",
+                c,
+                private=c + d,
+                other=d,
+                relation="未签约",
+            )
+
+
+def performance(s):
+    """Only the defaulting party loses credit. Termination by defeat is not default."""
+    for e in s["events"]:
+        if e["kind"] == "trade" and e.get("installment") == 3:
+            c, d = e["c"], e["other"]
+            for a, b in ((c, d), (d, c)):
+                remember(s["nations"][a], b, 12, "商约履行", s["turn"])
+        if e.get("defaulters"):
+            key = pair(e["c"], e["other"])
+            s["age"].setdefault("embargo", {})[key] = s["turn"] + 8
+            for c in e["defaulters"]:
+                remember(
+                    s["nations"][key.replace(c, "")], c, -25, "商约违约", s["turn"]
+                )
 
 
 def relations(s):

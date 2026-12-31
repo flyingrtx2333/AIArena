@@ -261,13 +261,30 @@ def contacted(s, c, d):
     )
 
 
-def subscribe(s, c, d, give, take, oid):
+def subscribe(s, c, d, give, take, oid, *, signed=False):
     """The recipient explicitly accepted both the delivery schedule and any new treaty."""
     key = target(s, c, d)
     require(valid_goods(give, take), "商约需每日互换不同资源，至少8矿、8能或3晶")
-    require(contacted(s, c, d), "发起商约需先发现对方星系")
-    require(key not in s["wars"] and key not in s["truces"], "交战或停战保护中")
     require(key not in s.get("contracts", {}), "已有商约")
+    if signed:
+        from games.starorbit.simulation.world import RES
+
+        require(can_address(s, d, c), "尚未双向接触")
+        if key in s["truces"]:
+            require(s["truces"][key]["until"] >= s["turn"] + 3, "停战期不足三天")
+        require(s["age"].get("embargo", {}).get(key, 0) < s["turn"], "商约违约期")
+        require(
+            all(
+                s["nations"][who]["bank"][RES.index(item[0])] >= int(item[1:])
+                for who, item in ((c, give), (d, take))
+            ),
+            "首期库存不足",
+        )
+        if key in s["wars"]:
+            cease(s, key, negotiated=True)
+    else:
+        require(contacted(s, c, d), "发起商约需先发现对方星系")
+        require(key not in s["wars"] and key not in s["truces"], "交战或停战保护中")
     if not pact(s, c, d):
         s["pacts"][key] = "互"
         emit(s, "pact", f"{c} 与 {d} 缔结互不侵犯条约", c, other=d, relation="互不侵犯")
@@ -275,6 +292,7 @@ def subscribe(s, c, d, give, take, oid):
         "goods": {c: give, d: take},
         "start": s["turn"],
         "offer": oid,
+        **({"signed": True} if signed else {}),
     }
     emit(
         s,
@@ -296,11 +314,12 @@ def deliveries(s, record_exchange):
         a, b = key
         goods = deal["goods"]
         reason = ""
+        short = []
         if (
             not all(active(s, c) for c in key)
             or not pact(s, a, b)
             or key in s["wars"]
-            or key in s["truces"]
+            or (key in s["truces"] and not deal.get("signed"))
             or any(
                 e.get("relation") in ("退出", "毁约")
                 and {e["c"], e["other"]} == set(key)
@@ -308,10 +327,14 @@ def deliveries(s, record_exchange):
             )
         ):
             reason = "条约终止"
-        elif any(
-            balances[c][RES.index(item[0])] < int(item[1:]) for c, item in goods.items()
-        ):
+        elif short := [
+            c
+            for c, item in goods.items()
+            if balances[c][RES.index(item[0])] < int(item[1:])
+        ]:
             reason = "交割库存不足"
+            if deal.get("signed"):
+                reason = "、".join(short) + " 库存不足，暂停签约8日"
         if reason:
             del s["contracts"][key]
             emit(
@@ -322,6 +345,7 @@ def deliveries(s, record_exchange):
                 private=key,
                 other=b,
                 relation="中止",
+                **({"defaulters": short} if short and deal.get("signed") else {}),
             )
             continue
         for c, item in goods.items():

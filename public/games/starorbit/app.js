@@ -149,7 +149,7 @@ const names = {
   extra: '加时',
   end: '终局',
 }
-const diplomatic = ['tribute', 'mail', 'broadcast', 'offer', 'trade', 'cede', 'pact', 'war', 'council']
+const diplomatic = ['relief', 'tribute', 'mail', 'broadcast', 'offer', 'trade', 'cede', 'pact', 'war', 'council']
 let status,
   mid,
   frames = [],
@@ -532,7 +532,7 @@ function displayEvent(e) {
     return (cmd ? cmd.tag+' · '+cmd.text : resolveNames(command))+' · '+resolveNames(reason)
   }
   if (e.kind === 'offer' && state().ruleset >= 24) {
-    const offer = t.match(/^(.) → (.) · (提议|拒绝)(互|通|密|和|盟|保护|附庸)$/)
+    const offer = t.match(/^(.) → (.) · (提议|拒绝)(互|通|密|和|盟|保护|附庸|贸)$/)
     if (offer) return empireName(offer[1]) + ' → ' + empireName(offer[2]) + ' · ' + offer[3] + offerNames[offer[4]]
   }
   if (e.kind === 'trade') {
@@ -1204,7 +1204,7 @@ function open(name, value, view='orbit') {
   $('body').scrollTop = 0
 }
 const pactLabel = {互:'互不侵犯', 通:'军事通行', 密:'秘密同盟'}
-const offerNames = { ...pactLabel, 和:'停战', 盟:'组建联邦', 保护:'提供保护', 附庸:'成为附庸' }
+const offerNames = { ...pactLabel, 贸:'三日商约', 和:'停战', 盟:'组建联邦', 保护:'提供保护', 附庸:'成为附庸' }
 function accords(s, seat) {
   return Object.entries(s.pacts || {})
     .filter(([k, kind]) => (!seat || k.includes(seat)) && (kind !== '密' || !fog || k.includes(fog)))
@@ -1310,16 +1310,22 @@ function reliefReport(s, seat = '') {
     const summary = event.resolved
       ? '第 ' + event.resolved + ' 日 · ' + (event.success ? '联合救援成功' : '救援失败')
       : '至第 ' + event.end + ' 日 · 缺 ' + left + ' 合金'
-    const members = seat ? [seat] : Object.keys(event.aid).filter(identified)
+    const members = seat ? [seat] : Object.keys(s.nations).filter(c =>
+      identified(c) && (event.aid[c] || ((!fog || fog === c) && (event.pledges?.[c] || event.standby?.[c]))))
     const lines = members.map(c => {
       const pledged = event.pledges?.[c]
       const amount = event.aid[c] || 0
       const promise = pledged != null && (!fog || fog === c) ? ' / 认缴 ' + pledged : ''
-      return row(seat ? '本国救援' : empireName(c), '已交 ' + amount + promise, c)
+      const limit = (!fog || fog === c) && event.standby?.[c] ? ' · 备付 ' + event.standby[c] : ''
+      const extra = event.topped?.[c] ? ' · 含补缴 ' + event.topped[c] : ''
+      return row(seat ? '本国救援' : empireName(c), '已交 ' + amount + promise + limit + extra, c)
     }).join('')
+    const calls = Object.entries(event.appeals || {}).filter(([from, to]) =>
+      (!fog || [from, to].includes(fog)) && (!seat || [from,to].includes(seat)))
+      .map(([from, to]) => row('募捐', empireName(from) + ' → ' + empireName(to), from)).join('')
     return '<div class="relief-report">' + row(event.name, summary) +
       '<div class="relief-meter"><progress aria-label="已交合金" value="' + paid + '" max="' + event.need + '"></progress>' +
-      '<b>' + paid + ' / ' + event.need + '</b></div>' + lines + '</div>'
+      '<b>' + paid + ' / ' + event.need + '</b></div>' + lines + calls + '</div>'
   }).join('')
   return seat ? cards : '<details class="relief-history"' + (active ? ' open' : '') +
     '><summary>联合救援 · ' + (active ? '进行中' : s.age.history.filter(e => e.success).length + ' / ' + rounds.length + ' 次成功') +
@@ -1333,8 +1339,10 @@ function openProposals(s) {
       (!correspondents || pair.every(k => correspondents.includes(k)))
   })
   if (!list.length) return ''
-  return section('待回复') + list.map(([c, offer]) =>
-    row(empireName(c) + ' → ' + empireName(offer.to), (offerNames[offer.op] || offer.op) + ' · 至第 ' + offer.until + ' 日', c)).join('')
+  return section('待回复') + list.map(([c, offer]) => {
+    const terms = offer.goods ? ' · 每日' + offer.goods[c] + '换' + offer.goods[offer.to] : ''
+    return row(empireName(c) + ' → ' + empireName(offer.to), (offerNames[offer.op] || offer.op) + terms + ' · 至第 ' + offer.until + ' 日', c)
+  }).join('')
 }
 
 function eventPanel(mail) {
@@ -1352,6 +1360,10 @@ function eventPanel(mail) {
     for(const [pair, deal] of Object.entries(state().contracts || {})) {
       if (fog && !pair.includes(fog)) continue
       html += row('商约余 '+(deal.start+2-at)+' 天', [...pair].map(c=>empireName(c)+'付'+deal.goods[c]).join(' · '))
+    }
+    for (const [pair, until] of Object.entries(state().age?.embargo || {})) {
+      if (until <= at || (fog && !pair.includes(fog))) continue
+      html += row(formatPairs([pair]), '暂停商约至第 ' + until + ' 日')
     }
     const council = state().council
     if (Object.keys(council?.ballots || {}).length) {

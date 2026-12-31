@@ -183,6 +183,11 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     const age = data.frame.state.age
     age.crisis = { name: '裂隙入侵', start: 27, end: 36, need: 36, aid: { A: 4, C: 6 }, pledges: { A: 12, C: 16 } }
     age.treaties = { A: { op: '通', to: 'B', until: 12 }, C: { op: '密', to: 'D', until: 10 } }
+    age.crisis.appeals = { A:'B', C:'D' }
+    age.crisis.standby = { A:4, C:18 }
+    age.crisis.topped = { A:2 }
+    age.treaties.E = { op:'贸', to:'F', goods:{ E:'矿8', F:'晶3' }, until:9 }
+    age.embargo = { CD:11 }
     await goto()
     await click('#fresh')
     assert.equal(await p.locator('#era').inputValue(), 'civil')
@@ -204,13 +209,19 @@ test('StarOrbit opening, rules, identity, landmarks, provider settings and mobil
     const own = await p.locator('#body').innerText()
     assert.match(own, /军事通行/)
     assert.match(own, /缺 26 合金/)
-    assert.doesNotMatch(own, /秘密同盟|认缴 16/)
+    assert.match(own, /备付 4/)
+    assert.match(own, /含补缴 2/)
+    assert.equal(own.match(/募捐/g)?.length, 1)
+    assert.doesNotMatch(own, /秘密同盟|认缴 16|备付 18|矿8换晶3|暂停商约/)
     await shot('private-relief')
     await goto()
     await click('header [data-open="mail"]')
     const all = await p.locator('#body').innerText()
     assert.match(all, /秘密同盟/)
     assert.match(all, /认缴 16/)
+    assert.match(all, /三日商约 · 每日矿8换晶3/)
+    assert.match(all, /暂停商约至第 11 日/)
+    assert.equal(all.match(/募捐/g)?.length, 2)
     assert.deepEqual(errors, [])
   } finally {
     await b.close()
