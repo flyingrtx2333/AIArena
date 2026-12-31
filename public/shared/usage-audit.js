@@ -33,7 +33,14 @@ const tabs = {
   provider: tr('按渠道', 'Providers'),
   calls: tr('调用明细', 'Calls'),
 }
+const categories = {
+  arena: 'AI VS AI',
+  room: tr('真人 VS AI', 'Human vs AI'),
+  debug: tr('调试测试', 'Tests & debugging'),
+  other: tr('其他用量', 'Other usage'),
+}
 const fields = {
+  category: tr('全部分类', 'All categories'),
   time: tr('时间范围', 'Period'),
   game: tr('全部来源', 'All sources'),
   provider: tr('全部渠道', 'All providers'),
@@ -256,6 +263,7 @@ function compileShell() {
       month: tr('近 30 天', 'Last 30 days'),
       custom: tr('自定义日期', 'Custom dates'),
     })}
+    ${select('category', { '': fields.category, ...categories })}
     ${select('game', { '': fields.game })}${select('provider', { '': fields.provider })}
     ${select('status', { '': fields.status, ...states })}
     <label class="au-exclude"><input type="checkbox" name="excludeDebug" value="1">${tr('排除调试', 'Exclude tests')}</label>
@@ -355,7 +363,10 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
   }
   showCharts(view.charts ?? !compact.matches)
   function filterCount() {
-    const count = ['game','provider','status','query'].filter(key=>controls[key].value).length +
+    const tests = controls.category.value === 'debug'
+    if (tests) controls.excludeDebug.checked = false
+    controls.excludeDebug.disabled = tests
+    const count = ['category','game','provider','status','query'].filter(key=>controls[key].value).length +
       Number(controls.time.value!=='all') + Number(controls.excludeDebug.checked)
     filterButton.textContent = tr('筛选','Filter') + (count ? ' · ' + count : '')
     $('.au-dates').hidden = controls.time.value !== 'custom'
@@ -407,6 +418,11 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
       return (b.total ?? -1) - (a.total ?? -1) || (b.count || 0) - (a.count || 0)
     }
     return [...rows].sort((a, b) => {
+      if (currentTab === 'matchKey') {
+        // Keep historical totals without a match number below individual games.
+        const unlinked = Number(a.sample.match == null) - Number(b.sample.match == null)
+        if (unlinked) return unlinked
+      }
       const av = val(a)
       const bv = val(b)
       if (av == null && bv == null) return tie(a, b)
@@ -547,7 +563,12 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
     if (by === 'model') return r.name + ' · ' + r.provider
     if (by === 'provider') return r.provider
     if (by === 'day') return r.day || tr('时间未知', 'Undated')
-    if (by !== 'matchKey' || r.match == null) return gameName(r)
+    if (by !== 'matchKey') return gameName(r)
+    if (r.category === 'room') {
+      const number = r.match == null ? tr('未关联对局', 'Unlinked') : '#' + r.matchNumber
+      return gameName(r) + ' · ' + categories.room + ' ' + number
+    }
+    if (r.match == null) return gameName(r) + ' · ' + categories[r.category]
     if (r.game === 'tank' && r.match < 0) return tr('坦克锦标赛', 'Tank tournament') + ' #' + (-r.match)
     return gameName(r) + ' #' + r.match + (r.deleted ? ' · ' + states.deleted : '')
   }
@@ -572,7 +593,9 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
   function groupName(row, i) {
     const r = row.sample
     if (tab === 'matchKey') {
-      const title = `<span class="au-match-title">${esc(label(r, tab))} <i>›</i></span>`
+      const time = r.category === 'room' && r.match != null && r.day
+        ? `<small>${esc(r.day)} ${esc(r.clock)}</small>` : ''
+      const title = `<span class="au-match-title">${esc(label(r, tab))} <i>›</i></span>${time}`
       return `<button class="au-group au-group-match" data-group="${i}">${title}${matchModels(row.models)}</button>`
     }
     const mark = tab === 'model' ? brandSvg(matchModelBrand(r.name), 'au-brand') : ''

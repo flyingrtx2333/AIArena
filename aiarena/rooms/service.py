@@ -13,7 +13,7 @@ from http.cookies import CookieError, SimpleCookie
 
 from aiarena.billing import budget, metering, pricing, usage, wallet
 from aiarena.matches.replay_cache import revision
-from aiarena.models import model_names, prompt_guard
+from aiarena.models import model_names, prompt_guard, usage_audit
 from aiarena.models.catalog import MODELS as MODELS
 from aiarena.paths import database_path
 from aiarena.registry import PLAYER_GAMES, REGISTRY
@@ -544,6 +544,20 @@ class Rooms:
             self.workers.add(rid)
             self._spawn(self._run, rid)
 
+    def audit_replays(self):
+        """Only private replay numbers and hashed match keys leave the room store."""
+        with self.lock:
+            refs = {}
+            if "junqi" in ARCHIVES:
+                refs.update({("junqi", _hash(tag)): -mid for mid, tag in self.db.execute(
+                    "SELECT id,json_extract(audience,'$.matchTag') FROM junqi_replays"
+                ) if tag})
+            if "mafia" in ARCHIVES:
+                refs.update({("mafia", key): -mid for mid, key in self.db.execute(
+                    "SELECT id,trace_key FROM mafia_replays WHERE trace_key IS NOT NULL"
+                )})
+            return refs
+
     def meter_credit(self, room, model, row):
         if room.get("charge") and model != "local":
             with self.lock, self.db:
@@ -572,7 +586,8 @@ class Rooms:
         if row and model != "local" and self.meter:
             for entry in (*row.get("attempts", ()), row):
                 try:
-                    self.meter(room["game"], model, entry)
+                    with usage_audit.room_scope(room.get("matchTag")):
+                        self.meter(room["game"], model, entry)
                 except sqlite3.Error:
                     if not getattr(adapter, "continue_on_meter_error", False):
                         raise

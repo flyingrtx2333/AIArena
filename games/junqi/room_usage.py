@@ -19,7 +19,8 @@ def scope(service, room, seat, phase, turn):
     binding = _target.set((service, key, seat, phase, turn, room["id"]))
     ticket = _ticket.set(room.get("ticket"))
     try:
-        yield
+        with usage_audit.room_scope(key):
+            yield
     finally:
         _target.reset(binding)
         _ticket.reset(ticket)

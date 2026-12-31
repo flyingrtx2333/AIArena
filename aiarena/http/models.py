@@ -14,12 +14,13 @@ def usage(request, role, url):
     if role != "owner":
         return request.send({"error": "仅限站主"}, 403)
     store = request.app.usage
+    replays = request.app.private_rooms.audit_replays()
     params = parse_qs(url.query)
     cursor = params.get("cursor", [""])[0]
     try:
         if params.get("snapshot") != ["1"]:
-            return request.send(usage_audit.batch(store.sources, cursor))
-        body, tag = store.snapshots.read(cursor, request.headers.get("If-None-Match"))
+            return request.send(usage_audit.batch(store.sources, cursor, replays))
+        body, tag = store.snapshots.read(cursor, request.headers.get("If-None-Match"), replays)
     except ValueError:
         return request.send({"error": "无效分页参数"}, 400)
     if body is None:

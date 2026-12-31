@@ -356,3 +356,21 @@ test('average time weights games by timed attempts and leaves missing durations 
   assert.equal(valueRows(data, 'tank')[0].latency, 5)
   assert.equal(valueRows(data, 'mafia')[0].latency, null)
 })
+
+test('audit separates room replays, live matches, unlinked usage and debug calls', () => {
+  const { normalizeCall, filterCalls, groupCalls, auditCsv } = require('../public/shared/audit-data.js')
+  const base = {game:'junqi',category:'room',model:terra,match:-7,input:11,output:3}
+  const rows = [base, {...base,failed:1}, {...base,match:'R123ABC'}, {...base,match:null},
+    {...base,category:'debug',match:null,debug:1}, {...base,category:'arena',match:7},
+    {...base,category:'other',game:'strike',match:null}].map(normalizeCall)
+  assert.equal(groupCalls(rows,'matchKey').length,6)
+  assert.equal(filterCalls(rows,{category:'room'}).length,4)
+  assert.equal(filterCalls(rows,{category:'debug'}).length,1)
+  assert.equal(filterCalls(rows,{category:'other'}).length,1)
+  assert.equal(filterCalls(rows,{category:'room',query:'#r123abc'}).length,1)
+  const replay = filterCalls(rows,{category:'room',query:'#7',game:'junqi',excludeDebug:true})
+  assert.equal(replay.length,2)
+  assert.equal(groupCalls(replay,'matchKey')[0].total,28)
+  assert.equal(filterCalls(rows,{category:'arena',query:'#7'}).length,1)
+  assert.match(auditCsv(replay),/category,matchNumber/)
+})

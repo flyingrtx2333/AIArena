@@ -232,6 +232,7 @@ class Application:
             record["seconds"],
             bool(record["failed"]),
             billing=usage.get("billing", record.get("billing")),
+            match_key=usage_audit.room_match.get(),
         )
 
     def guest_status(self, game, can_login):

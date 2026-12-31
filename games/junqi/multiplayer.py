@@ -333,14 +333,15 @@ def _perform(service, room, state, answers, current):
     allowed = _models(room)
     active = {s: m for s, m in models.items() if m in allowed}
     turn = state["turn"] if answers is None else state["turn"] + 1
-    with room_usage.scope(service, room, None, "互动", turn), metering.capture(service, room) as record:
-        performance, calls = junqi.reactions(state, answers, active, current)
-        if record:
-            for s, entry in calls:
-                record(models[s], entry)
-    for s, entry in calls:
+    with room_usage.scope(service, room, None, "互动", turn):
+        with metering.capture(service, room) as record:
+            performance, calls = junqi.reactions(state, answers, active, current)
+            if record:
+                for s, entry in calls:
+                    record(models[s], entry)
         if service.meter:
-            service.meter("junqi", models[s], entry)
+            for s, entry in calls:
+                service.meter("junqi", models[s], entry)
     return performance
 
 
