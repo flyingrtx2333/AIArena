@@ -19,9 +19,16 @@ cooldown 距下次可踢秒数、down 倒地剩余秒数。g.bends 按顺序含�
 右侧通行，x>0 为顺向车道，x<0 可借道超车。g.traffic 是前方320米内按距离排序的对向车数组 {s,x,v}，
 s 为当前绝对里程，v 为负的纵向速度，恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。
 引擎自动沿路前进，横移最多1.1米/步。速度10至78，正常极速约66，刹车约每秒30。内线缩短路程，出界损伤减速。
-同线前方2至18米有车可借尾流加速补氮。氮气每步耗4。格挡优先，减速免踢。其次侧踢相应方向横距不超过2.25米、
-纵距不超过2.8米的最近一车，伤34、推开并减速，冷却1.2秒。否则允许加速。耐久归零倒地1.6秒后恢复。
+{contact}氮气每步耗4。格挡优先，减速免踢。其次侧踢相应方向横距不超过2.25米、
+纵距不超过2.8米的最近一车，冷却1.2秒。否则允许加速。耐久归零倒地1.6秒后恢复。
 75秒未冲线不得分。按冲线先后得25、18、15、12、10、8、6、4分。同分比较分站冠军数、总用时。"""
+
+CLASSIC = "同线前方2至18米有车可借尾流加速补氮。侧踢伤34、推开并减速。"
+DUELS = """前方2至40米、横差小于2.5米可借尾流加速补氮，脱离后延续1秒。侧踢伤15，横推0.9米，减速3.5米/秒。
+成功格挡后冷却2秒，车手字段guardCooldown为剩余秒数，冷却中guard无效，仍可踢或加速。
+g.points按席位给出赛前累计积分。g.rivals[对手席位]为本届截至上一步的交手次数，hits我踢中他、taken他踢中我、
+blocks我挡住他、blocked他挡住我。g.recent为本站最近6秒与我相关的最多8次交锋，按时间升序，每项包含t、kind、
+seat、other；kick表示seat踢中other，block表示seat挡住other。"""
 
 
 @lru_cache(maxsize=8)
@@ -52,7 +59,8 @@ def execute(worker, code, view):
 
 def generate(model, view, stages, save, budget, *, draft=None, trial=None, review=None):
     """Exactly one metered submission, validated inside the same sandbox as race decisions."""
-    task = TASK + f"\n本次共{stages}站，整届复用同一函数。输入样例：{json.dumps(view, ensure_ascii=False)}"
+    task = TASK.replace("{contact}", DUELS if "rivals" in view else CLASSIC)
+    task += f"\n本次共{stages}站，整届复用同一函数。输入样例：{json.dumps(view, ensure_ascii=False)}"
 
     def check(code):
         worker = DuelSeat()

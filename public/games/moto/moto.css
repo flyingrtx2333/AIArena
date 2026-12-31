@@ -406,6 +406,14 @@ footer {
 #shell .console #camera {
   padding: 0 12px;
 }
+#shell #director[aria-pressed="true"] {
+  color: var(--accent);
+  background: #ffcc211c;
+  box-shadow: inset 0 -2px currentColor;
+}
+#shell #rate {
+  font-variant-numeric: tabular-nums;
+}
 #play {
   color: var(--accent);
 }
@@ -620,6 +628,70 @@ footer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+#archive .moments {
+  display: grid;
+  gap: 4px;
+}
+#archive .moments button {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  font-size: 12px;
+  padding: 8px 10px;
+}
+#archive .moments strong {
+  color: var(--accent);
+}
+#archive .moments span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#archive .moments time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#archive .duels {
+  margin: 10px 0;
+}
+#archive .duels summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-weight: 700;
+}
+#archive .duels small {
+  display: block;
+  color: var(--muted);
+  margin-top: 6px;
+}
+#archive .duels td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#archive .moments b, #archive .duels td:first-child b {
+  color: var(--bike);
+  padding-right: 4px;
+}
+@media (max-width: 540px) {
+  #archive .moments button {
+    grid-template-columns: 1fr auto;
+    gap: 3px;
+  }
+  #archive .moments span {
+    grid-area: 2 / 1 / 3 / -1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #shell .console #camera {
+    padding: 0 5px;
+    gap: 3px;
+  }
+  #shell .console #camera svg {
+    display: none;
+  }
 }
 @media (max-width: 900px) {
   #shell nav button {

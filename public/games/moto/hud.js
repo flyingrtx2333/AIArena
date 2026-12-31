@@ -134,10 +134,7 @@ export function hud(app, events, path) {
     b.innerHTML = '<b></b><span></span><small></small>'
     b.children[1].textContent = names[i]
     b.title = tr('跟随 ', 'Follow ') + k + ' · ' + names[i]
-    b.onclick = () => {
-      app.follow = i
-      app.render()
-    }
+    b.onclick = () => app.followRider(i)
     return b
   })
   const tags = names.map((n, i) => {

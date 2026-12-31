@@ -5,8 +5,20 @@ import { venue } from './scene.js'
 import { suitLogos } from './leathers.js'
 import { $, tr, api, panels } from './panels.js'
 import { hud, motor } from './hud.js'
+import { direct } from './director.js'
 
-const app = { status: null, match: null, frame: null, follow: 0, load, active, render, restart }
+const app = {
+  status: null,
+  match: null,
+  frame: null,
+  follow: 0,
+  load,
+  active,
+  render,
+  restart,
+  followRider,
+  highlight,
+}
 const speeds = [0.5, 1, 2, 4]
 const cameras = tr(['追车', '车阵', '迎面', '航拍'], ['Chase', 'Pack', 'Front', 'Aerial'])
 let stage,
@@ -23,6 +35,27 @@ let version = 0,
   polling = false,
   pinned = replayId
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+let automatic = !reduceMotion,
+  clip = null
+
+function followRider(i) {
+  automatic = false
+  clip = null
+  app.follow = i
+  controls()
+  render()
+}
+
+function highlight(index) {
+  const cut = app.director.clips[index]
+  if (!cut) return
+  clip = { ...cut, returnTo: clip?.returnTo ?? t, follow: clip?.follow ?? app.follow }
+  t = clip.start
+  stamp = performance.now()
+  playing = true
+  controls()
+  render()
+}
 
 function notice(text = '', retry = false) {
   $('feedback').hidden = !text
@@ -41,7 +74,10 @@ function controls() {
     ? '<svg viewBox="0 0 24 24"><path d="M7 5v14M17 5v14" stroke-width="4"/></svg>'
     : '<svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>'
   $('play').setAttribute('aria-label', playing ? tr('暂停', 'Pause') : tr('播放', 'Play'))
-  $('camera').querySelector('span').textContent = cameras[camera]
+  $('camera').querySelector('span').textContent = cameras[clip ? 0 : camera]
+  $('director').textContent = clip ? tr('回放', 'Clip') : tr('导播', 'Auto')
+  $('director').setAttribute('aria-pressed', String(automatic || !!clip))
+  $('director').disabled = !display
   $('rate').textContent = speeds[rate] + '×'
   $('play').disabled = $('seek').disabled = !display
   $('btn-new').disabled = app.status.busy || app.status.running
@@ -49,7 +85,12 @@ function controls() {
 
 function render() {
   if (!display) return
-  const riders = stage.draw(t, app.follow, camera)
+  const cut = (automatic || clip) && app.director.at(t, clip)
+  if (cut) app.follow = cut.follow
+  const slow = playing && cut?.slow && !reduceMotion && speeds[rate] === 1
+  const speed = slow ? '0.4×' : speeds[rate] + '×'
+  if ($('rate').textContent !== speed) $('rate').textContent = speed
+  const riders = stage.draw(t, app.follow, cut ? 0 : camera, cut?.partner)
   display(riders, t)
   const r = riders[app.follow]
   updateAudio(r[2], r[5], playing, t, r.sound)
@@ -62,6 +103,7 @@ function pause() {
 }
 
 function restart(auto = true) {
+  clip = null
   t = 0
   playing = auto
   stamp = performance.now()
@@ -100,6 +142,7 @@ async function load(turn, auto = true) {
     $('position').hidden = $('timing').hidden = $('meters').hidden = $('map-wrap').hidden = false
     $('score').disabled = false
     app.frame = state
+    app.director = direct(state, events)
     const path = stage.load(state, events, logos)
     app.duration = (state.samples.length - 1) * state.dt
     $('seek').max = app.duration
@@ -183,8 +226,17 @@ function animate(now) {
     updateAudio(0, 0, false, t)
     return
   }
-  t = Math.min(app.duration, t + elapsed * speeds[rate])
+  const slow = !reduceMotion && speeds[rate] === 1 && (automatic || clip) && app.director.at(t, clip).slow
+  t = Math.min(clip?.end ?? app.duration, t + elapsed * (slow ? 0.4 : speeds[rate]))
   render()
+  if (clip && t >= clip.end) {
+    t = clip.returnTo
+    app.follow = clip.follow
+    clip = null
+    pause()
+    menu.results()
+    return
+  }
   if (t < app.duration) return
   const { match, frame } = app
   if (frame.turn < match.latest) load(frame.turn + 1).catch(error)
@@ -216,7 +268,17 @@ async function start() {
     controls()
     render()
   }
+  $('director').title = tr('自动跟拍交锋与冲线', 'Follow duels and close finishes')
+  $('director').onclick = () => {
+    automatic = !(automatic || clip)
+    clip = null
+    camera = 0
+    controls()
+    render()
+  }
   $('camera').onclick = () => {
+    automatic = false
+    clip = null
     camera = (camera + 1) % cameras.length
     controls()
     render()
@@ -226,6 +288,10 @@ async function start() {
     controls()
   }
   $('seek').oninput = () => {
+    if (clip) {
+      clip = null
+      controls()
+    }
     t = +$('seek').value
     render()
   }
@@ -253,9 +319,9 @@ async function start() {
     }
     if (e.code === 'KeyC') $('camera').click()
     if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
-      app.follow =
-        (app.follow + (e.code === 'ArrowLeft' ? -1 : 1) + app.frame.seats.length) % app.frame.seats.length
-      render()
+      followRider(
+        (app.follow + (e.code === 'ArrowLeft' ? -1 : 1) + app.frame.seats.length) % app.frame.seats.length,
+      )
     }
   })
   // Keep an unfinished championship on its own desk, out of the sprint viewer.
