@@ -30,6 +30,50 @@ CODE = "function decide(g){return {x:g.me.x,gas:1,boost:g.me.nitro>=4}}"
 
 
 class Race(unittest.TestCase):
+    def test_duels_tail_guard_and_recovery(self):
+        road = dict(length=500, bends=[])
+        a, b = engine.Bike("A", 1), engine.Bike("B", 3.4, s=39)
+        engine.advance(road, 0, dict(A=a, B=b), dict(A=dict(GO, x=1), B=dict(GO, x=3.4)), [], duels=True)
+        self.assertTrue(a.flags & engine.DRAFT)
+        for tick in range(1, 7):
+            engine.advance(road, tick, dict(A=a), dict(A=dict(GO, x=1)), [], duels=True)
+            self.assertEqual(bool(a.flags & engine.DRAFT), tick <= 5)
+        bikes = engine.grid("AB", 1)
+        events = []
+        actions = dict(A=dict(GO, x=2.41, kick=1), B=dict(GO, x=3.99, guard=True))
+        for tick in range(7):
+            engine.advance(road, tick, bikes, actions, events, duels=True)
+        self.assertEqual([v["kind"] for v in events], ["block", "kick"])
+        self.assertEqual(bikes["B"].hp, 85)
+        self.assertEqual(engine.grid_views(bikes, 7, True)["B"]["guardCooldown"], .6)
+        self.assertEqual(engine.grid_views(bikes, 10, True)["B"]["guardCooldown"], 0)
+
+    def test_duel_memory_is_causal_per_opponent_and_persists_only_totals(self):
+        start = engine.initial(12, list("ABC"), 3)
+        seen = {}
+        def decide(k, g):
+            if g["t"] in (0, .2, 6.2, 6.4):
+                seen[k, g["t"]] = g
+            return dict(GO, x=g["me"]["x"], kick=int(k == "A" and g["t"] == 0))
+        result, _ = engine.run(start, decide)
+        self.assertEqual(seen["B", 0]["recent"], [])
+        self.assertEqual(seen["B", 0]["rivals"]["A"]["taken"], 0)
+        self.assertEqual(seen["A", .2]["rivals"]["B"]["hits"], 1)
+        self.assertEqual(seen["B", .2]["recent"][0]["seat"], "A")
+        self.assertEqual(seen["C", .2]["recent"], [])
+        self.assertTrue(seen["B", 6.2]["recent"])
+        self.assertFalse(seen["B", 6.4]["recent"])
+        self.assertEqual(start["rivals"]["B"]["A"]["taken"], 0)
+        engine.run(json.loads(json.dumps(result)), decide)
+        self.assertEqual(seen["B", 0]["recent"], [])
+        self.assertEqual(seen["B", 0]["rivals"]["A"]["taken"], 1)
+        self.assertEqual(seen["B", 0]["points"]["A"], result["riders"]["A"]["points"])
+        classic = engine.initial(12, list("ABC"), 3, duels=False)
+        legacy, _ = engine.run(classic, decide)
+        self.assertNotIn("rivals", legacy)
+        self.assertNotIn("guardCooldown", seen["B", 0]["me"])
+        self.assertEqual(legacy["samples"][1][1][3], 66)
+
     def test_kicks_are_simultaneous_and_block_precedes_kick(self):
         track = dict(bends=[], barriers=[], length=150)
         for reverse in (False, True):

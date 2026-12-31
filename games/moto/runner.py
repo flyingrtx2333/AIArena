@@ -28,7 +28,8 @@ class MotoManager(ArcadeManager):
         # Only the built-in exhibition follows engine updates. Never resimulate
         # or rewrite a player's completed race or an unfinished championship.
         for (mid,) in self.db.execute("""SELECT id FROM matches
-                WHERE json_extract(config,'$.demo')=1 AND json_extract(config,'$.traffic') IS NULL""").fetchall():
+                WHERE json_extract(config,'$.demo')=1 AND (json_extract(config,'$.traffic') IS NULL
+                    OR json_extract(config,'$.duels') IS NULL)""").fetchall():
             self._load_exhibition(mid)
         with self.db:
             if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
@@ -53,7 +54,7 @@ class MotoManager(ArcadeManager):
         start = engine.initial(state["seed"], state["seats"], state["max_turns"])
         with self.db:
             self.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0", (json.dumps(start), mid))
-            self.db.execute("UPDATE matches SET config=json_set(config,'$.traffic',1) WHERE id=?", (mid,))
+            self.db.execute("UPDATE matches SET config=json_set(config,'$.traffic',1,'$.duels',1) WHERE id=?", (mid,))
             self.db.execute("INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,1,?,?)",
                             (mid, json.dumps(state), json.dumps(events)))
             self.db.execute("UPDATE matches SET latest=1,winner=?,result=? WHERE id=?",
@@ -81,7 +82,7 @@ class MotoManager(ArcadeManager):
             except BadStrategy as exc:
                 raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
         mid = super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
-                             rounds=stages, traffic=True, budget=strategy.common_budget("moto", models))
+                             rounds=stages, traffic=True, duels=True, budget=strategy.common_budget("moto", models))
         if cup_name is not None:
             with self.db:
                 self.db.execute("INSERT INTO moto_cups(match_id,name) VALUES(?,?)", (mid, cup_name))
@@ -89,7 +90,7 @@ class MotoManager(ArcadeManager):
 
     @staticmethod
     def new_state(seed, seats, max_turns, **kwargs):
-        return engine.initial(seed, seats, max_turns)
+        return engine.initial(seed, seats, max_turns, duels=bool(kwargs.get("duels")))
 
     def control(self, body):
         with self.lock:
@@ -152,9 +153,6 @@ class MotoManager(ArcadeManager):
                 writers.setdefault(route_key(key), seat)
         # All riders receive the same rule text and one sample from their own grid position.
         if writers:
-            bikes = engine.grid(state["seats"], 1)
-            views = {k: b.view() for k, b in bikes.items()}
-
             errors = {}
 
             def submit(seat, limit):
@@ -162,7 +160,7 @@ class MotoManager(ArcadeManager):
                     self.save_submission(mid, seat, row, code, trace)
 
                 try:
-                    view = engine.observation(state["course"], 1, 0, views, seat)
+                    view = engine.opening_view(state, seat)
                     policies.generate(models[seat], view, config["max_turns"], save, limit)
                 except BadStrategy as exc:
                     with self.lock:

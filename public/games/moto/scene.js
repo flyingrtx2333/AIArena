@@ -77,7 +77,7 @@ export async function venue(canvas) {
     return path
   }
 
-  function draw(t, follow, mode) {
+  function draw(t, follow, mode, partner = -1) {
     const { samples, dt, course } = frame
     const tick = clamp(t / dt, 0, samples.length - 1)
     const step = Math.floor(tick),
@@ -113,7 +113,19 @@ export async function venue(canvas) {
     const lag = clamp(lerp(input[1], at(step, follow)[1], mix) - x, -0.6, 0.6)
     const race = primary.point
     let fov = narrow ? 67 : 52
-    if (mode === 1) {
+    const other = riders[partner]
+    if (other) {
+      // Keep both bikes in frame through the wind-up, hit and brief recovery.
+      // If one falls away, stay with the subject instead of following empty road.
+      const ds = clamp(other.visualS - s, -5, 5)
+      const dx = other.visualX - x
+      const mid = x + dx * 0.5
+      const span = Math.abs(dx) + 1.85
+      const distance = Math.max(5.35, span / (1.72 * camera.aspect * Math.tan((fov * Math.PI) / 360)))
+      const offset = clamp(mid * -0.22, -0.9, 0.9)
+      eye = path(s + Math.min(0, ds) - distance, mid + offset, 2.48 + distance * 0.07).pos
+      aim = path(s + ds * 0.5 + 1.8, mid, 1.06).pos
+    } else if (mode === 1) {
       eye = path(s - 9, x * 0.53, 5.16).pos
       aim = path(s + 8, x * 0.28, 0.35).pos
     } else if (mode === 2) {
@@ -153,7 +165,8 @@ export async function venue(canvas) {
         mode === 2 ? x - 0.61 : x * 0.94 + lag * 0.33,
         clamp(offset / 4.7, 0, 1),
       )
-      const hidden = close && offset > 1.24 && offset < 6 && Math.abs(r.visualX - crossing) < 0.75
+      const hidden =
+        i !== partner && close && offset > 1.24 && offset < 6 && Math.abs(r.visualX - crossing) < 0.75
       bikes[i].root.visible = !hidden
       if (hidden) continue
       pin.copy(r.point.pos)

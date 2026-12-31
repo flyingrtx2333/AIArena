@@ -3,11 +3,63 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
 import { combat } from '../public/games/moto/combat.js'
+import { direct } from '../public/games/moto/director.js'
 
 const path = (s, x, y) => ({ pos: { s, x, y } })
 const exhibition = new URL('../games/moto/exhibition.json.gz', import.meta.url)
 const [frame, events] = JSON.parse(gunzipSync(readFileSync(exhibition)))
 const play = combat(frame, events, path)
+
+test('director retains both seats, anticipates hits and returns identical cuts after a seek', () => {
+  const original = JSON.stringify([frame, events])
+  const desk = direct(frame, events)
+  assert.equal(desk.clips.length, 3)
+  const first = desk.clips[0]
+  const start = desk.at(first.t - 0.7)
+  assert.deepEqual(
+    [start.follow, start.partner],
+    [frame.seats.indexOf(first.a), frame.seats.indexOf(first.b)],
+  )
+  assert.equal(start.slow, false)
+  assert.equal(desk.at(first.t).slow, true)
+  const last = desk.clips.at(-1)
+  assert.equal(last.kind, 'photo')
+  assert.ok(last.end <= (frame.samples.length - 1) * frame.dt)
+  assert.equal(desk.at(last.t).slow, true)
+  assert.deepEqual(desk.at(first.t - 0.7), start)
+  assert.equal(JSON.stringify([frame, events]), original)
+})
+
+test('rivalries separate simultaneous hits, counters, passes and blocks on a sparse grid', () => {
+  const d = direct(
+    {
+      seats: ['C', 'H'],
+      dt: 0.2,
+      scores: [
+        [
+          { seat: 'C', time: 9 },
+          { seat: 'H', time: 10 },
+        ],
+      ],
+      samples: Array.from({ length: 51 }, (_, i) => [
+        [i * 10],
+        [i * 10 + (i < 5 ? -4 : i < 7 ? 1 : i < 9 ? -1 : 4)],
+      ]),
+    },
+    [
+      { kind: 'kick', seat: 'C', other: 'H', t: 1 },
+      { kind: 'kick', seat: 'H', other: 'C', t: 1 },
+      { kind: 'kick', seat: 'C', other: 'H', t: 2.2 },
+      { kind: 'kick', seat: 'C', other: 'H', t: 3.6 },
+      { kind: 'block', seat: 'H', other: 'C', t: 5 },
+      { kind: 'kick', seat: 'H', other: 'C', t: 7 },
+    ],
+  )
+  assert.deepEqual(d.rivals[0].C, { hits: 3, counters: 1, passes: 0 })
+  assert.deepEqual(d.rivals[0].H, { hits: 2, counters: 0, passes: 1 })
+  assert.equal(d.clips[0].kind, 'mutual')
+  assert.equal(d.at(1).partner, 1)
+})
 
 test('first contact follows wind-up, a block belongs to the defending seat', () => {
   const first = play(0.16)

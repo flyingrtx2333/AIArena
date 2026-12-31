@@ -41,10 +41,16 @@ def course(seed, stage):
     return dict(kind=kind, length=length, bends=bends, traffic=traffic, sun=rng.randrange(10000))
 
 
-def initial(seed, seats, stages):
+def initial(seed, seats, stages, *, duels=True):
     riders = {k: dict(points=0, wins=0, time=0, hits=0, alive=True) for k in seats}
-    return dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
-                course=course(seed, 1), standings=list(seats), scores=[])
+    state = dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
+                 course=course(seed, 1), standings=list(seats), scores=[])
+    if duels:
+        state["rivals"] = {
+            k: {o: dict(hits=0, taken=0, blocks=0, blocked=0) for o in seats if o != k}
+            for k in seats
+        }
+    return state
 
 
 @dataclass
@@ -62,6 +68,8 @@ class Bike:
     fault: str = ""
     flags: int = 0
     kick: int = 0
+    guard_until: int = 0
+    slip_until: int = -1
 
     def sample(self):
         return [round(self.s, 3), round(self.x, 3), round(self.v, 2),
@@ -92,24 +100,42 @@ def pack(bikes):
     return [b.sample() for b in bikes.values()]
 
 
-def observation(track, stage, tick, views, seat):
+def observation(track, stage, tick, views, seat, *, rivals=None, points=None, recent=()):
     me = views[seat]
     traffic = []
     for car in track.get("traffic", ()):
         s = car["s"] + tick * DT * car["v"]
         if me["s"] <= s <= me["s"] + 320:
             traffic.append(dict(s=round(s, 3), x=car["x"], v=car["v"]))
-    return dict(me=me, others=[v for k, v in views.items() if k != seat], stage=stage,
+    view = dict(me=me, others=[v for k, v in views.items() if k != seat], stage=stage,
                 t=round(tick * DT, 1), length=track["length"],
                 bends=[p for p in track["bends"] if me["s"] <= p["end"] and p["start"] <= me["s"] + 320],
-                traffic=sorted(traffic, key=lambda car: car["s"]), barriers=[])  # older scripts read barriers
+                traffic=sorted(traffic, key=lambda car: car["s"]), barriers=[])
+    if rivals is not None:
+        view.update(points=points, rivals={k: dict(v) for k, v in rivals[seat].items()},
+                    recent=[e for e in recent if seat in (e["seat"], e["other"])][-8:])
+    return view
+
+
+def grid_views(bikes, tick, duels):
+    views = {k: b.view() for k, b in bikes.items()}
+    if duels:
+        for k, b in bikes.items():
+            views[k]["guardCooldown"] = round(max(0, b.guard_until - tick) * DT, 1)
+    return views
+
+
+def opening_view(state, seat):
+    bikes = grid(state["seats"], 1)
+    return observation(state["course"], 1, 0, grid_views(bikes, 0, "rivals" in state), seat,
+                       rivals=state.get("rivals"), points=dict.fromkeys(bikes, 0))
 
 
 def clamp(value, low, high):
     return min(high, max(low, value))
 
 
-def advance(track, tick, riders, actions, events):
+def advance(track, tick, riders, actions, events, *, duels=False):
     """Resolve reach, blocks, pushes and slipstreams first. Then integrate all the bikes."""
     now = round((tick + 1) * DT, 1)
 
@@ -117,6 +143,7 @@ def advance(track, tick, riders, actions, events):
         events.append(dict(t=now, kind=kind, seat=seat, **extra))
 
     impacts = {k: [] for k in riders}
+    reach, width = (40, 2.5) if duels else (18, 1.3)
     for k, b in riders.items():
         b.kick = b.flags = 0
         if b.fall:
@@ -124,9 +151,11 @@ def advance(track, tick, riders, actions, events):
             continue
         a = actions[k]
         nearby = [o for o in riders.values() if o is not b and not o.fall]
-        if any(2 < o.s - b.s < 18 and abs(o.x - b.x) < 1.3 for o in nearby):
+        if any(2 < o.s - b.s < reach and abs(o.x - b.x) < width for o in nearby):
+            b.slip_until = tick + (5 if duels else 0)
+        if tick <= b.slip_until:
             b.flags |= DRAFT
-        if a["guard"]:
+        if a["guard"] and tick >= b.guard_until:
             b.flags |= BLOCK
         elif not b.cooldown and a["kick"]:
             b.kick = a["kick"]
@@ -157,16 +186,18 @@ def advance(track, tick, riders, actions, events):
         boost, draft = bool(b.flags & BOOST), bool(b.flags & DRAFT)
         b.nitro = min(100, b.nitro + (-4 if boost else 1.4 if draft else .38))
         accel = a["gas"] * (12 if a["gas"] >= 0 else 23) - 10 * (b.v / 60) ** 2
-        accel += 11 * boost + 4 * draft - 5 * bool(b.flags & BLOCK) - 2.2 * abs(movement)
+        accel += 11 * boost + (8 if duels else 4) * draft - 5 * bool(b.flags & BLOCK) - 2.2 * abs(movement)
         b.v = clamp(b.v + accel * DT, 10, 78)
         for o in impacts[k]:
             if b.flags & BLOCK:
+                if duels:
+                    b.guard_until = tick + 10
                 event("block", k, other=o.seat)
                 continue
             o.hits += 1
-            b.hp -= 34
-            b.v -= 6.5
-            b.x += 1.25 * o.kick
+            b.hp -= 15 if duels else 34
+            b.v -= 3.5 if duels else 6.5
+            b.x += (.9 if duels else 1.25) * o.kick
             b.flags |= HIT
             event("kick", o.seat, other=k)
         inside = 0
@@ -235,23 +266,41 @@ def run(state, decide):
     track = course(state["seed"], stage)
     bikes = grid(state["seats"], stage)
     samples, events = [pack(bikes)], []
+    # Absence of the ledger pins old championships to their original physics and JS input.
+    duels = "rivals" in state
+    rivals = {k: {o: dict(v) for o, v in row.items()} for k, row in state.get("rivals", {}).items()}
+    points = {k: row["points"] for k, row in state["riders"].items()}
+    recent = []
     for tick in range(round(TIMEOUT / DT)):
         active = {k: b for k, b in bikes.items() if b.finish is None and not b.fault}
         if not active:
             break
-        views = {k: b.view() for k, b in active.items()}
+        views = grid_views(active, tick, duels)
         actions = {}
         for k, b in list(active.items()):
             if b.fall:
                 continue
             try:
-                actions[k] = decide(k, observation(track, stage, tick, views, k))
+                actions[k] = decide(k, observation(track, stage, tick, views, k,
+                                                   rivals=rivals if duels else None, points=points, recent=recent))
             except ScriptError as exc:
                 b.fault = str(exc)
                 b.v = 0
                 del active[k]
                 events.append(dict(t=round(tick * DT, 1), kind="fault", seat=k, reason=b.fault))
-        advance(track, tick, active, actions, events)
+        before = len(events)
+        advance(track, tick, active, actions, events, duels=duels)
+        if duels:
+            # Update only after the entire tick. A block names the defender first.
+            recent = [e for e in recent if tick + 1 - round(e["t"] / DT) <= 30]
+            for e in events[before:]:
+                if e["kind"] not in ("kick", "block"):
+                    continue
+                a, b = e["seat"], e["other"]
+                active_key, passive_key = ("hits", "taken") if e["kind"] == "kick" else ("blocks", "blocked")
+                rivals[a][b][active_key] += 1
+                rivals[b][a][passive_key] += 1
+                recent.append(e)
         samples.append(pack(bikes))
 
     def rank(b):
@@ -281,6 +330,8 @@ def run(state, decide):
     winner = standings[0] if score(standings[0]) != score(standings[1]) else ""
     done = stage == state["max_turns"]
     result = ("总积分冠军" if stage > 1 else "率先冲线") if winner else "并列"
+    if duels:
+        state = dict(state, rivals=rivals)
     return dict(state, turn=stage, course=track, samples=samples, dt=DT, riders=total,
                 standings=standings, scores=state["scores"] + [results],
                 winner=winner if done else "", result=result if done else ""), events

@@ -47,7 +47,7 @@ class Championships:
             raise ValueError("至少需要 2 名已就绪车手才能开赛")
         skipped = {k: config["models"][k] for k in missing}
         config = dict(config, seats=list(models), models=models)
-        start = engine.initial(info["seed"], config["seats"], config["max_turns"])
+        start = engine.initial(info["seed"], config["seats"], config["max_turns"], duels=bool(config.get("duels")))
         with m.db:
             m.db.execute("UPDATE moto_cups SET skipped=?, started=1 WHERE match_id=?", (json.dumps(skipped), mid))
             m.db.execute("UPDATE matches SET config=? WHERE id=?", (json.dumps(config), mid))
@@ -135,7 +135,7 @@ class Championships:
         return {"action": "resume", "target": mid}
 
     def _practice(self, state, codes):
-        practice = engine.initial(state["seed"] ^ 0x51E77A, state["seats"], 1)
+        practice = engine.initial(state["seed"] ^ 0x51E77A, state["seats"], 1, duels="rivals" in state)
         result, _ = self.manager.simulate(practice, codes)
         return result["scores"][0]
 
@@ -143,8 +143,7 @@ class Championships:
         seat = self.revising
         models = config["models"]
         group = [k for k, v in models.items() if v != "local" and route_key(v) == route_key(models[seat])]
-        bikes = engine.grid(state["seats"], 1)
-        view = engine.observation(state["course"], 1, 0, {k: b.view() for k, b in bikes.items()}, seat)
+        view = engine.opening_view(state, seat)
         retest = None
 
         def review(code):

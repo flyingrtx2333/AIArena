@@ -46,61 +46,76 @@ function guard(fn) {
   }
 }
 
-const rules = english
-  ? [
-      [
-        'Championship',
-        'Two to eight riders. Finish within 75 seconds for 25, 18, 15, 12, 10, 8, 6 or 4 points. Equal times share a place. Ties go to stage wins, then lower cumulative time. Non-finishers receive zero points and 75 seconds.',
-      ],
-      [
-        'Craft',
-        'Slipstream a rider 2–18 m ahead within 1.3 m of their line. Boost consumes 4 energy per tick. Cut inside bends for a shorter path. Overspeed causes a slide. Keep right. Oncoming traffic in the left lanes costs 48 durability on impact and leaves 46% speed. Rails cost 20 durability.',
-      ],
-      [
-        'Contact',
-        'Kick to the left or right within 2.25 m laterally and 2.8 m longitudinally. A hit costs 34 durability and speed. Cooldown is 1.2 s. A guard blocks kicks but slows you down. At zero durability you fall for 1.6 s and recover.',
-      ],
-      [
-        'Strategy',
-        'Each model writes one JavaScript function. One optional revision is available after the trial. Starting the championship locks the code. It sees a simultaneous snapshot every 0.2 s in a fresh QuickJS context. A runtime error retires only that rider for the stage. A failed submission pauses the event. Resume retries missing submissions only.',
-      ],
-      [
-        'AI view',
-        'g.me and g.others include seat, distance s (m), lateral x (m, right positive), speed v (m/s), hp, nitro, cooldown and down (seconds). g.t, stage and length describe the race. g.bends covers 320 m with start, end, angle (right positive) and safe speed. g.traffic lists oncoming cars within 320 m, nearest first, with s, x and negative v. At 3.15 m longitudinal separation, keep over 1.31 m lateral clearance.',
-      ],
-      [
-        'Orders',
-        'Target x is −6 to 6. Gas is −1 (brake) to 1 (full). Kick is −1, 0 or 1. Guard, kick and boost have descending priority.',
-      ],
-    ]
-  : [
-      [
-        '赛制',
-        '2 至 8 名车手同时发车。75 秒内冲线，按名次得 25、18、15、12、10、8、6、4 分，同秒数并列。未完赛得 0 分，用时按 75 秒计。总分相同先比夺冠次数，再比累计用时。',
-      ],
-      [
-        '走线',
-        '跟在前车 2 至 18 米内、横向偏差小于 1.3 米，可借尾流加速、补充氮气。氮气加速每步消耗 4 点。弯道内线更短，超速会向外滑。右侧通行，越过双黄线需避让来车。相撞扣 48 点耐久，速度降至 46%。擦碰护栏扣 20 点耐久。',
-      ],
-      [
-        '交锋',
-        '向左或向右踢击横距 2.25 米内、前后相差不超过 2.8 米的最近车手。命中扣 34 点耐久，推开对手并减速，冷却 1.2 秒。格挡免踢但会减速。耐久归零倒地 1.6 秒后恢复。',
-      ],
-      [
-        '策略编程',
-        '每个模型赛前写一份 JavaScript。锦标赛试跑后可主动修改一次，开赛后整届复用。每 0.2 秒，各车在独立 QuickJS 环境读取同一时刻的局面。生成失败时暂停，继续只重试未交卷模型。运行中指令出错，该车本站退赛。',
-      ],
-      [
-        'AI 能看到什么',
-        'g.me 和 g.others 提供席位 seat、里程 s、横坐标 x、速度 v（米/秒）、耐久 hp、氮气 nitro、冷却 cooldown 和倒地剩余秒数 down。另有时间 t、分站 stage、全长 length、前方 320 米弯道 bends（起止里程 start、end，转角 angle，安全速度 safe）及 320 米内对向车辆 traffic（s、x、负速度 v），纵距 3.15 米时横距须大于 1.31 米。',
-      ],
-      [
-        '指令',
-        'x 为目标横坐标，范围 −6 到 6 米，向右为正。gas 从 −1 刹车到 1 满油门。kick 为 −1 左踢、0 不踢或 1 右踢。格挡、侧踢、氮气依次优先。',
-      ],
-    ]
+const rules = (duels) =>
+  english
+    ? [
+        [
+          'Championship',
+          'Two to eight riders. Finish within 75 seconds for 25, 18, 15, 12, 10, 8, 6 or 4 points. Equal times share a place. Ties go to stage wins, then lower cumulative time. Non-finishers receive zero points and 75 seconds.',
+        ],
+        [
+          'Craft',
+          (duels
+            ? 'Slipstream 2–40 m behind a rider within 2.5 m of their line. The effect lasts 1 s after leaving.'
+            : 'Slipstream a rider 2–18 m ahead within 1.3 m of their line.') +
+            ' Boost consumes 4 energy per tick. Cut inside bends for a shorter path. Overspeed causes a slide. Keep right. Oncoming traffic in the left lanes costs 48 durability on impact and leaves 46% speed. Rails cost 20 durability.',
+        ],
+        [
+          'Contact',
+          'Kick within 2.25 m laterally and 2.8 m longitudinally. Cooldown is 1.2 s. ' +
+            (duels
+              ? 'A hit costs 15 durability and 3.5 m/s, pushing the target 0.9 m. A successful guard has a 2 s cooldown.'
+              : 'A hit costs 34 durability and speed.') +
+            ' Guarding slows you down. At zero durability you fall for 1.6 s and recover.',
+        ],
+        [
+          'Strategy',
+          'Each model writes one JavaScript function. One optional revision is available after the trial. Starting the championship locks the code. It sees a simultaneous snapshot every 0.2 s in a fresh QuickJS context. A runtime error retires only that rider for the stage. A failed submission pauses the event. Resume retries missing submissions only.',
+        ],
+        [
+          'AI view',
+          'g.me and g.others include seat, distance s (m), lateral x (m, right positive), speed v (m/s), hp, nitro, cooldown and down (seconds). g.t, stage and length describe the race. g.bends covers 320 m with start, end, angle (right positive) and safe speed. g.traffic lists oncoming cars within 320 m, nearest first, with s, x and negative v. At 3.15 m longitudinal separation, keep over 1.31 m lateral clearance.',
+        ],
+        [
+          'Orders',
+          'Target x is −6 to 6. Gas is −1 (brake) to 1 (full). Kick is −1, 0 or 1. Guard, kick and boost have descending priority.',
+        ],
+      ]
+    : [
+        [
+          '赛制',
+          '2 至 8 名车手同时发车。75 秒内冲线，按名次得 25、18、15、12、10、8、6、4 分，同秒数并列。未完赛得 0 分，用时按 75 秒计。总分相同先比夺冠次数，再比累计用时。',
+        ],
+        [
+          '走线',
+          (duels
+            ? '跟在前车 2 至 40 米内、横向偏差小于 2.5 米，可借尾流加速补氮，脱离后延续 1 秒。'
+            : '跟在前车 2 至 18 米内、横向偏差小于 1.3 米，可借尾流加速、补充氮气。') +
+            '氮气加速每步消耗 4 点。弯道内线更短，超速会向外滑。右侧通行，越过双黄线需避让来车。相撞扣 48 点耐久，速度降至 46%。擦碰护栏扣 20 点耐久。',
+        ],
+        [
+          '交锋',
+          '向左或向右踢击横距 2.25 米内、前后相差不超过 2.8 米的最近车手，冷却 1.2 秒。' +
+            (duels
+              ? '命中扣 15 点耐久，横推 0.9 米，减速 3.5 米/秒。成功格挡后冷却 2 秒。'
+              : '命中扣 34 点耐久，推开对手并减速。') +
+            '格挡免踢但会减速。耐久归零倒地 1.6 秒后恢复。',
+        ],
+        [
+          '策略编程',
+          '每个模型赛前写一份 JavaScript。锦标赛试跑后可主动修改一次，开赛后整届复用。每 0.2 秒，各车在独立 QuickJS 环境读取同一时刻的局面。生成失败时暂停，继续只重试未交卷模型。运行中指令出错，该车本站退赛。',
+        ],
+        [
+          'AI 能看到什么',
+          'g.me 和 g.others 提供席位 seat、里程 s、横坐标 x、速度 v（米/秒）、耐久 hp、氮气 nitro、冷却 cooldown 和倒地剩余秒数 down。另有时间 t、分站 stage、全长 length、前方 320 米弯道 bends（起止里程 start、end，转角 angle，安全速度 safe）及 320 米内对向车辆 traffic（s、x、负速度 v），纵距 3.15 米时横距须大于 1.31 米。',
+        ],
+        [
+          '指令',
+          'x 为目标横坐标，范围 −6 到 6 米，向右为正。gas 从 −1 刹车到 1 满油门。kick 为 −1 左踢、0 不踢或 1 右踢。格挡、侧踢、氮气依次优先。',
+        ],
+      ]
 
-export function bindModals() {
+export function bindModals(app) {
   bindGameDialogs()
   for (const modal of document.querySelectorAll(
     '#new-modal.ar-modal,#matches-modal,#rules-modal,#thought-modal',
@@ -112,16 +127,80 @@ export function bindModals() {
       if (e.target === modal) modal.hidden = true
     }
   }
-  $('rules').innerHTML =
-    rules.map(([heading, body]) => `<h4>${heading}</h4>${body}`).join('') +
-    '<code translate="no">function decide(g) { return { x: 0, gas: 1, kick: 0, guard: false, boost: false } }</code>'
   $('btn-rules').onclick = () => {
+    const duels = !app?.match || !!app.match.config.duels
+    const rows = rules(duels)
+    if (duels)
+      rows.push([
+        tr('交手记忆', 'Race memory'),
+        tr(
+          'g.points 为站前积分，g.rivals 按对手记录本届累计命中、受击和格挡，g.recent 为最近 6 秒内自己的 8 次交手。guardCooldown 为格挡剩余冷却秒数。',
+          'g.points holds pre-stage points, g.rivals counts hits and blocks per opponent across stages, and g.recent lists up to 8 personal contacts from the last 6 seconds. guardCooldown is in seconds.',
+        ),
+      ])
+    rows.push([
+      tr('观战', 'Spectating'),
+      tr(
+        '开启导播可自动跟拍交锋，原速播放时关键时刻会放慢。点击排名锁定车手。在分站积分榜点名场面可回看。',
+        'Auto follows duels and slows key moments at 1×. Pick a rider to follow manually. Replay highlights from the stage standings.',
+      ),
+    ])
+    $('rules').innerHTML =
+      rows.map(([heading, body]) => `<h4>${heading}</h4>${body}`).join('') +
+      '<code translate="no">function decide(g) { return { x: 0, gas: 1, kick: 0, guard: false, boost: false } }</code>'
     $('rules-modal').hidden = false
   }
 }
 
+function recap({ clips, rivals }, label) {
+  const titles = tr(
+    {
+      photo: '冲线决胜',
+      mutual: '同时互踢',
+      counter: '还击',
+      fall: '倒地',
+      lead: '夺得领先',
+      kick: '侧踢',
+      block: '格挡',
+      pass: '超车',
+    },
+    {
+      photo: 'Photo finish',
+      mutual: 'Trading blows',
+      counter: 'Counter',
+      fall: 'Crash',
+      lead: 'Lead change',
+      kick: 'Kick',
+      block: 'Block',
+      pass: 'Pass',
+    },
+  )
+  const pair = (a, b) => `${label(a)}${b ? ' / ' + label(b) : ''}`
+  const moments = clips
+    .map(
+      ({ kind, t, a, b }, i) =>
+        `<button data-clip="${i}"><strong>▶ ${titles[kind]}</strong><span>${pair(a, b)}</span><time>${t.toFixed(1)} s</time></button>`,
+    )
+    .join('')
+  const rows = rivals
+    .map((p) => {
+      const [a, b] = p.keys
+      const score = (key) => `<td>${p[a][key]} ∶ ${p[b][key]}</td>`
+      return `<tr><td>${pair(a, b)}</td>${score('hits')}${score('counters')}${score('passes')}</tr>`
+    })
+    .join('')
+  return (
+    (moments ? `<h4>${tr('本站名场面', 'Stage highlights')}</h4><div class="moments">${moments}</div>` : '') +
+    (rows
+      ? `<details class="duels"><summary>${tr('宿敌统计', 'Rivalries')} · ${rivals.length}</summary>
+      <table><thead><tr><th>${tr('交手车手', 'Riders')}</th><th>${tr('命中', 'Hits')}</th><th>${tr('还击', 'Counters')}</th><th>${tr('超车', 'Passes')}</th></tr></thead><tbody>${rows}</tbody></table>
+      <small>${tr('还击计入命中，指在被踢中后 3 秒内踢回同一对手。超车只计双方前后位置互换且各领先过 2 米。', 'Counters are hits returned within 3 s. Passes require each rider to have led the other by 2 m.')}</small></details>`
+      : '')
+  )
+}
+
 export function panels(app) {
-  bindModals()
+  bindModals(app)
   const picker = createModelPicker()
   const usage = createUsageModal({ game: 'moto', seatColors: colors })
   const setup = $('new-modal'),
@@ -266,6 +345,7 @@ export function panels(app) {
       ).join('')
       box.innerHTML = `<h3>#${match.id}　${raceName(match)}</h3>
         <div class="stages">${tabs}</div>
+        ${recap(app.director, label)}
         <table><thead><tr><th>${tr('分站名次', 'Place')}</th><th>${tr('命中', 'Hits')}</th><th>${tr('用时', 'Time')}</th><th>${tr('积分', 'Points')}</th></tr></thead>
         <tbody>${board.map((r) => `<tr><td>${r.place}　${label(r.seat)}</td><td>${r.hits}</td><td>${r.time ? r.time.toFixed(4) + ' s' : esc(r.fault || tr('超时', 'Timeout'))}</td><td>+${r.points}</td></tr>`).join('')}</tbody></table>
         <h4>${f.result ? tr('最终排名', 'Final results') : tr('截至本站', 'Through this stage')}</h4>
@@ -298,6 +378,7 @@ export function panels(app) {
       return app.active()
     }
     history.hidden = true
+    if ('clip' in d) return app.highlight(+d.clip)
     if ('replay' in d) return app.restart()
     await app.load(app.frame.turn + 1, true)
   })
