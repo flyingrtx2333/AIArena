@@ -9,7 +9,6 @@ import * as T from '/three.module.min.js'
 import { roadMirror } from './reflections.js'
 import { daylight } from './daylight.js'
 import { combat } from './combat.js'
-import { loadCanyon } from './canyon.js'
 import { buildPath, buildRoad } from './road.js'
 import { motorcycle, bikeIndex } from './bike.js'
 import { debris, tyreSmoke } from './impact.js'
@@ -19,7 +18,35 @@ import { disposeGroup } from './textures.js'
 const { clamp, lerp } = T.MathUtils
 const folder = '/games/moto/'
 const mobile = () => innerWidth < 670
-export async function venue(canvas) {
+
+function placeholderCanvas(rgba) {
+  const c = document.createElement('canvas')
+  c.width = c.height = 2
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = rgba
+  ctx.fillRect(0, 0, 2, 2)
+  return c
+}
+
+const FALLBACKS = {
+  baja: 'rgba(0,0,0,0)',
+  canopy: 'rgba(0,0,0,0)',
+  treeline: 'rgba(0,0,0,0)',
+  'asphalt-normal': 'rgb(128,128,255)',
+  cliff_side_nor_gl: 'rgb(128,128,255)',
+  leather_red_02_nor_gl: 'rgb(128,128,255)',
+  forest_ground_04_nor_gl: 'rgb(128,128,255)',
+  asphalt_04_arm: 'rgb(255,190,0)',
+  cliff_side: 'rgb(141,116,96)',
+  sandy_gravel_02: 'rgb(165,141,114)',
+  forest_ground_04_diff: 'rgb(78,93,62)',
+  village: 'rgb(138,132,122)',
+  district: 'rgb(112,118,128)',
+  ridge: 'rgb(112,128,148)',
+}
+
+export async function venue(canvas, hooks = {}) {
+  const { onProgress, onTexture, onBatch } = hooks
   const gentle = matchMedia('(prefers-reduced-motion: reduce)').matches
   const lightweight = mobile() || matchMedia('(pointer: coarse)').matches
   const renderer = new T.WebGLRenderer({
@@ -43,59 +70,116 @@ export async function venue(canvas) {
   resize()
   window.addEventListener('resize', resize)
   const loader = new T.TextureLoader()
-  const [plate, atlas, asphalt, normal, scans, hide] = await Promise.all([
-    ...['sierra', 'baja', 'asphalt', 'asphalt-normal'].map((id) => loader.loadAsync(folder + id + '.webp')),
-    loadCanyon(loader),
-    // A failed optional micro-normal must never block an existing replay.
-    loader.loadAsync(folder + 'leather_red_02_nor_gl.webp').catch(() => {
-      const flat = new T.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1)
-      flat.needsUpdate = true
-      return flat
-    }),
-  ])
-  plate.colorSpace = atlas.colorSpace = T.SRGBColorSpace
+  const imageLoader = new T.ImageLoader()
+
+  // Batch 1 (blocking): only the two core textures (~680 KB total) needed for a clean first frame.
+  let coreDone = 0
+  const loadCore = (id) =>
+    loader.loadAsync(folder + id + '.webp').then((tex) => {
+      onProgress?.(++coreDone, 2)
+      return tex
+    })
+  const [plate, asphalt] = await Promise.all([loadCore('sierra'), loadCore('asphalt')])
+  plate.colorSpace = T.SRGBColorSpace
   plate.wrapS = T.MirroredRepeatWrapping
-  atlas.anisotropy = 4
-  hide.wrapS = hide.wrapT = T.RepeatWrapping
-  hide.anisotropy = 4
+  asphalt.colorSpace = T.SRGBColorSpace
+
+  // Background progressive queue: stream secondary textures in small batches without blocking play.
+  const assets = new Map()
+  const queue = []
+  let active = 0, queuedTotal = 0, queuedDone = 0
+  const notifyBatch = () => onBatch?.(queuedDone, queuedTotal)
+  function pump() {
+    while (active < 2 && queue.length) {
+      const job = queue.shift()
+      active++
+      imageLoader
+        .loadAsync(folder + job.id + '.webp')
+        .then((img) => {
+          job.tex.image = img
+          job.tex.needsUpdate = true
+          job.onLoad?.(job.tex)
+          onTexture?.(job.id)
+        })
+        .catch(() => {})
+        .finally(() => {
+          active--
+          queuedDone++
+          if (active === 0 && queue.length === 0) {
+            onBatch?.(queuedTotal, queuedTotal)
+            queuedTotal = queuedDone = 0
+          } else notifyBatch()
+          pump()
+        })
+    }
+  }
+  function streamTexture(id, { srgb = true, wrap = T.RepeatWrapping, anisotropy = 4, priority = 1, onLoad } = {}) {
+    if (assets.has(id)) return assets.get(id)
+    const tex = new T.Texture(placeholderCanvas(FALLBACKS[id] || 'rgb(128,128,128)'))
+    tex.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace
+    tex.wrapS = tex.wrapT = wrap
+    tex.anisotropy = anisotropy
+    tex.needsUpdate = true
+    assets.set(id, tex)
+    queuedTotal++
+    const job = { id, tex, priority, onLoad }
+    const at = queue.findIndex((item) => item.priority > priority)
+    if (at < 0) queue.push(job)
+    else queue.splice(at, 0, job)
+    notifyBatch()
+    pump()
+    return tex
+  }
+
+  // Secondary base textures stream in the background right after first paint.
+  const atlas = streamTexture('baja', { srgb: true, wrap: T.ClampToEdgeWrapping, anisotropy: 4, priority: 2 })
+  const normal = streamTexture('asphalt-normal', { srgb: false, anisotropy: 4, priority: 1 })
+  const scans = [
+    streamTexture('cliff_side', { srgb: true, anisotropy: 4, priority: 2 }),
+    streamTexture('cliff_side_nor_gl', { srgb: false, anisotropy: 4, priority: 3 }),
+    streamTexture('sandy_gravel_02', { srgb: true, anisotropy: 4, priority: 2 }),
+  ]
+  const hide = streamTexture('leather_red_02_nor_gl', { srgb: false, anisotropy: 4, priority: 3 })
+
   const light = daylight(scene, renderer, plate, lightweight, hdr)
   const probe = hdr && !lightweight ? roadProbe(renderer, scene) : null
   const mirror = roadMirror(renderer, lightweight, hdr)
-  // Cache decodes across legs, but only upload the current landscape.
-  const assets = new Map()
+  let currentWorld = null, currentKind = 0, currentRidge = null
+
+  // Non-blocking: return placeholder textures immediately and stream world art in priority batches.
   async function environment({ world }) {
-    const ids = { arm: 'asphalt_04_arm' }
-    if (world === 'city') Object.assign(ids, { district: 'district', treeline: 'treeline' })
-    else if (world !== 'coast') {
-      ids.village = 'village'
+    const specs = [{ slot: 'arm', id: 'asphalt_04_arm', srgb: false, priority: 0 }]
+    if (world === 'city') {
+      specs.push(
+        { slot: 'district', id: 'district', srgb: true, priority: 1 },
+        { slot: 'treeline', id: 'treeline', srgb: true, priority: 2 },
+      )
+    } else if (world !== 'coast') {
+      specs.push({ slot: 'village', id: 'village', srgb: true, priority: 1 })
       if (world && world !== 'dunes') {
-        ids.ridge = 'ridge'
-        ids.treeline = 'treeline'
-        ids.canopy = 'canopy'
-        ids.soil = 'forest_ground_04_diff'
-        ids.soilNormal = 'forest_ground_04_nor_gl'
+        specs.push(
+          { slot: 'ridge', id: 'ridge', srgb: true, priority: 0 },
+          { slot: 'soil', id: 'forest_ground_04_diff', srgb: true, priority: 1 },
+          { slot: 'canopy', id: 'canopy', srgb: true, priority: 2 },
+          { slot: 'treeline', id: 'treeline', srgb: true, priority: 2 },
+          { slot: 'soilNormal', id: 'forest_ground_04_nor_gl', srgb: false, priority: 3 },
+        )
       }
     }
-    return Object.fromEntries(
-      await Promise.all(
-        Object.entries(ids).map(async ([slot, id]) => {
-          if (!assets.has(id)) {
-            assets.set(
-              id,
-              loader.loadAsync(folder + id + '.webp').catch((e) => {
-                assets.delete(id)
-                throw e
-              }),
-            )
-          }
-          const map = await assets.get(id)
-          map.anisotropy = 8
-          map.wrapS = map.wrapT = T.RepeatWrapping
-          map.colorSpace = slot === 'arm' || slot === 'soilNormal' ? T.NoColorSpace : T.SRGBColorSpace
-          return [slot, map]
-        }),
-      ),
-    )
+    const out = {}
+    for (const { slot, id, srgb, priority } of specs) {
+      out[slot] = streamTexture(id, {
+        srgb,
+        anisotropy: 8,
+        priority,
+        onLoad: slot === 'ridge'
+          ? (tex) => {
+              if (currentRidge === tex) light.set(currentKind, currentWorld, tex)
+            }
+          : undefined,
+      })
+    }
+    return out
   }
   const cars = traffic(scene, light, probe)
   const garage = new Map(),
@@ -124,7 +208,10 @@ export async function venue(canvas) {
         mirror.uniforms,
       )
       mirror.uniforms.mirrorStrength.value = 0
-      light.set(data.course.kind, data.course.world, art.ridge)
+      currentKind = data.course.kind
+      currentWorld = data.course.world
+      currentRidge = art.ridge || null
+      light.set(currentKind, currentWorld, currentRidge)
       light.prepare(road)
     }
     tricks?.dispose()
