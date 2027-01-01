@@ -183,3 +183,18 @@ class DuelTests(unittest.TestCase):
         state_raw, = self.db.execute("SELECT state FROM frames WHERE match_id=? AND turn=1", (mid,)).fetchone()
         state = json.loads(state_raw)
         self.assertEqual(len(state["samples"]), 2)
+
+    @unittest.skipUnless(HAS_JS, "requires the macOS QuickJS sandbox")
+    def test_duel_local_supports_multiple_opponents(self):
+        other = "another|offline"
+        self.save(1, [25], model=MODEL)
+        self.save(2, [25], model=other)
+        data = self.command(dict(
+            action="duel_local", seed=6727, world="coast",
+            opponents=[dict(model=MODEL, source=1), dict(model=other, source=2)],
+        ))
+        self.assertNotIn(CODE, json.dumps(data))
+        frame = data["frame"]
+        self.assertEqual(frame["seats"], ["A", "B", "C"])
+        self.assertEqual(len(frame["ais"]), 2)
+        self.assertEqual(len(frame["samples"][0]), 3)

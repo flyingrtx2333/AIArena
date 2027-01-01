@@ -164,78 +164,94 @@ class Duel:
                     cooldown=round(bikes["A"].cooldown * engine.DT, 1))
 
 
-def local_race(code, seed, world):
-    """Run the archived AI once up to its finish so the browser can simulate locally at 120 Hz."""
-    rules = series.options(dict(mode="race", world=world), dict.fromkeys("AB"))
-    state = engine.initial(seed, ["A", "B"], 1, rules=rules, ragdoll=False, soft=False)
+def local_race(opponents, seed, world):
+    """Run 1-7 archived AIs once so the browser can simulate locally at 120 Hz."""
+    seats = list(engine.SEATS[:1 + len(opponents)])
+    ai_seats = seats[1:]
+    rules = series.options(dict(mode="race", world=world), dict.fromkeys(seats))
+    state = engine.initial(seed, seats, 1, rules=rules, ragdoll=False, soft=False)
     opening_course = deepcopy(state["course"])
-    worker = DuelSeat()
+    workers = {}
+    code_by_seat = {}
+    for seat, (model, code) in zip(ai_seats, opponents):
+        code_by_seat[seat] = code
+        workers[seat] = DuelSeat()
     steps = None
     try:
         def decide(seat, view):
-            if seat == "B":
-                return policies.execute(worker, code, view)
-            # Keep seat A out of the racing line on the left shoulder so seat B runs cleanly.
+            if seat in workers:
+                return policies.execute(workers[seat], code_by_seat[seat], view)
+            # Keep seat A out of the racing line on the left shoulder so AIs run cleanly.
             return dict(x=-6.0, gas=-1, kick=0, guard=False, boost=False)
 
         steps = engine.stage_steps(state, decide, None)
         track, bikes, samples, _ = next(steps)
         opening_course = deepcopy(track)
         for track, bikes, samples, _ in steps:
-            if bikes["B"].fault:
-                raise ValueError("该历史策略运行失败，本局已停止，未重新生成策略")
-            if bikes["B"].finish is not None:
+            if any(bikes[s].fault for s in ai_seats):
+                raise ValueError("所选历史策略运行失败，本局已停止，未重新生成策略")
+            if all(bikes[s].finish is not None for s in ai_seats):
                 break
-        ai = [
-            [
-                round(row[1][0], 3),
-                round(row[1][1], 3),
-                round(row[1][2], 2),
-                row[1][5],
-                row[1][6],
-                round(row[1][10] if len(row[1]) > 10 else row[1][7], 2),
-            ]
-            for row in samples
-        ]
+        ais = []
+        for idx, _ in enumerate(ai_seats, start=1):
+            ais.append([
+                [
+                    round(row[idx][0], 3),
+                    round(row[idx][1], 3),
+                    round(row[idx][2], 2),
+                    row[idx][5],
+                    row[idx][6],
+                    round(row[idx][10] if len(row[idx]) > 10 else row[idx][7], 2),
+                ]
+                for row in samples
+            ])
         opening_course["contacts"] = []
+        finishes = {s: bikes[s].finish for s in ai_seats}
         return dict(
             live=True,
             course=opening_course,
-            seats=["A", "B"],
+            seats=seats,
             series=rules,
             dt=engine.DT,
-            ai=ai,
-            finish=bikes["B"].finish,
+            ai=ais[0],
+            ais=ais,
+            finish=finishes[ai_seats[0]],
+            finishes=finishes,
             samples=[samples[0]],
             ragdoll=False,
             handling=1,
-            scores=[[dict(seat="A", time=None), dict(seat="B", time=None)]],
+            scores=[[dict(seat=s, time=None) for s in seats]],
         )
     finally:
         if steps is not None:
             steps.close()
-        worker.close()
+        for worker in workers.values():
+            worker.close()
 
 
 def save_local_replay(manager, body, player="玩家"):
-    """Persist a finished local human-vs-AI race as an archive-only replay."""
+    """Persist a finished local human-vs-AI race (1-7 opponents) as an archive-only replay."""
     seed, world = body.get("seed"), body.get("world")
-    model = body.get("model")
+    raw_models = body.get("opponents")
+    if raw_models is None and isinstance(body.get("model"), str):
+        raw_models = [body["model"]]
     raw_samples = body.get("samples")
     times = body.get("times")
     if (
         type(seed) is not int or not 0 <= seed < 2**31
         or world not in series.WORLDS
-        or not isinstance(model, str) or "|" not in model
+        or not isinstance(raw_models, list) or not 1 <= len(raw_models) <= 7
+        or any(not isinstance(m, str) or "|" not in m for m in raw_models)
         or not isinstance(raw_samples, list) or not 2 <= len(raw_samples) <= 700
         or not isinstance(times, dict)
     ):
         raise ValueError("无效的对局回放数据")
+    seats = list(engine.SEATS[:1 + len(raw_models)])
     clean_samples = []
     for frame_row in raw_samples:
-        if not isinstance(frame_row, list) or len(frame_row) != 2:
+        if not isinstance(frame_row, list) or len(frame_row) != len(seats):
             raise ValueError("无效的采样帧")
-        pair = []
+        row_bikes = []
         for bike_row in frame_row:
             if not isinstance(bike_row, list) or len(bike_row) != 8:
                 raise ValueError("无效的车辆采样")
@@ -244,8 +260,8 @@ def save_local_replay(manager, body, player="玩家"):
                 if type(v) not in (int, float) or not math.isfinite(v):
                     raise ValueError("无效的采样数值")
                 vals.append(int(v) if idx in (3, 5, 6) else round(float(v), 3))
-            pair.append(vals)
-        clean_samples.append(pair)
+            row_bikes.append(vals)
+        clean_samples.append(row_bikes)
 
     def valid_time(key):
         v = times.get(key)
@@ -255,11 +271,13 @@ def save_local_replay(manager, body, player="玩家"):
             raise ValueError("无效的完赛时间")
         return round(float(v), 4)
 
-    ta, tb = valid_time("A"), valid_time("B")
+    seat_times = {s: valid_time(s) for s in seats}
     clean_player = "".join(ch for ch in str(player or "玩家").strip() if ch >= " ")[:24] or "玩家"
-    models = {"A": f"human|{clean_player}", "B": model}
-    rules = series.options(dict(mode="race", world=world), dict.fromkeys("AB"))
-    base = engine.initial(seed, ["A", "B"], 1, rules=rules, ragdoll=False, soft=False)
+    models = {"A": f"human|{clean_player}"}
+    for seat, m in zip(seats[1:], raw_models):
+        models[seat] = m
+    rules = series.options(dict(mode="race", world=world), dict.fromkeys(seats))
+    base = engine.initial(seed, seats, 1, rules=rules, ragdoll=False, soft=False)
     course = base["course"]
     course["contacts"] = []
     timeout = course.get("timeLimit", engine.TIMEOUT)
@@ -267,8 +285,8 @@ def save_local_replay(manager, body, player="玩家"):
     def rank_key(seat, t_val, s_val):
         return (t_val is None, t_val or timeout, -s_val)
 
-    last_a, last_b = clean_samples[-1][0], clean_samples[-1][1]
-    order = sorted([("A", ta, last_a[0]), ("B", tb, last_b[0])], key=lambda r: rank_key(*r))
+    last_row = clean_samples[-1]
+    order = sorted([(s, seat_times[s], last_row[i][0]) for i, s in enumerate(seats)], key=lambda r: rank_key(*r))
     scores = []
     riders = {}
     for idx, (seat, t_val, _) in enumerate(order):
@@ -278,31 +296,30 @@ def save_local_replay(manager, body, player="玩家"):
         riders[seat] = dict(points=pts, wins=int(place == 1 and t_val is not None),
                             time=round(t_val or timeout, 4), hits=0, alive=True)
     standings = [r["seat"] for r in scores]
-    if ta is None and tb is None:
-        winner, result = "", "draw"
-    elif ta == tb:
+    t0, t1 = seat_times[standings[0]], seat_times[standings[1]]
+    if t0 is None or t0 == t1:
         winner, result = "", "draw"
     else:
         winner = standings[0]
         result = f"{winner} win"
 
     state = dict(
-        turn=1, max_turns=1, seed=seed, seats=["A", "B"],
+        turn=1, max_turns=1, seed=seed, seats=seats,
         course=course, series=rules, dt=engine.DT, samples=clean_samples,
         handling=1, impact=1, collisions=True, duels=True, extended=True,
         scores=[scores], riders=riders, standings=standings,
         winner=winner, result=result,
     )
     cfg = dict(
-        models=models, max_turns=1, rounds=1, seats=["A", "B"],
+        models=models, max_turns=1, rounds=1, seats=seats,
         archive_only=True, human_duel=True,
         traffic=True, duels=True, collisions=True, handling=True, impact=True,
         extended=True, series=rules,
     )
     now = int(time.time())
     with manager.lock, manager.db:
-        choices = best_programs(manager.db)
-        if not any(r["model"] == model for r in choices):
+        valid_models = {r["model"] for r in best_programs(manager.db)}
+        if any(m not in valid_models for m in raw_models):
             raise ValueError("对手策略不存在")
         cur = manager.db.execute(
             "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,1,?,?,?)",
@@ -363,17 +380,30 @@ class Duels:
             return save_local_replay(self.manager, body, player=player)
         if action == "duel_local":
             seed, world = body.get("seed"), body.get("world")
-            if type(seed) is not int or not 0 <= seed < 2**31 or world not in series.WORLDS:
-                raise ValueError("请选择有效路线和种子")
+            raw_opps = body.get("opponents")
+            if raw_opps is None and body.get("model") is not None:
+                raw_opps = [dict(model=body.get("model"), source=body.get("source"))]
+            if (
+                type(seed) is not int or not 0 <= seed < 2**31
+                or world not in series.WORLDS
+                or not isinstance(raw_opps, list) or not 1 <= len(raw_opps) <= 7
+                or any(not isinstance(o, dict) for o in raw_opps)
+            ):
+                raise ValueError("请选择有效路线、种子和 1 至 7 位对手")
+            selected = []
             with self.manager.lock:
-                choices = best_programs(self.manager.db)
-                best = next((r for r in choices if r["model"] == body.get("model")), None)
-                if not best or best["source"] != body.get("source"):
-                    raise ValueError("历史策略不可用或已更新，请重新选择")
-                code, = self.manager.db.execute("SELECT code FROM moto_scripts WHERE match_id=? AND seat=?",
-                                                (best["source"], best["author"])).fetchone()
+                choices = {r["model"]: r for r in best_programs(self.manager.db)}
+                for item in raw_opps:
+                    best = choices.get(item.get("model"))
+                    if not best or best["source"] != item.get("source"):
+                        raise ValueError("历史策略不可用或已更新，请重新选择")
+                    code, = self.manager.db.execute(
+                        "SELECT code FROM moto_scripts WHERE match_id=? AND seat=?",
+                        (best["source"], best["author"]),
+                    ).fetchone()
+                    selected.append((best["model"], code))
             try:
-                return dict(frame=local_race(code, seed, world))
+                return dict(frame=local_race(selected, seed, world))
             except (BadStrategy, rig.SimulationError) as exc:
                 raise ValueError("对战模拟中断，请重新开赛") from exc
         with self.lock:

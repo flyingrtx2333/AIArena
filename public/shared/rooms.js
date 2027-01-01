@@ -278,7 +278,7 @@ function renderGames(index) {
     `<button type="button" data-direct="${localPath('/games/moto?duel=1')}">` +
       `<img src="/game-previews/moto.webp" alt="" width="840" height="496">` +
       `<span class="room-caption"><strong>${esc(english ? 'Sierra Run' : '暴力摩托')}</strong>` +
-      `<small>${english ? '1v1 instant race' : '1v1 即开即玩'}</small>` +
+      `<small>${english ? 'Instant AI race' : '1~8 人即开即玩'}</small>` +
       `<span class="room-action">${english ? 'Race now' : '立即对战'} ${arrow}</span></span></button>`,
   )
   $('room-games').innerHTML = cards.join('')

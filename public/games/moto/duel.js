@@ -1,6 +1,4 @@
 import { escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
-import { upstreamSource, upstreamVendors } from '/shared/model-text.js'
-import { english } from '/shared/locale.js'
 import { $, api, tr } from './panels.js'
 import { regions } from './series.js'
 import { drivingControls, bendCue } from './ghost.js'
@@ -28,22 +26,35 @@ export function duelMenu(start, pause) {
         .map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
       <label>${tr('种子', 'Seed')}<input name="seed" required type="number" min="0" max="2147483647"></label>
     </div>
-    <div class="duel-head"><b>${tr('选择对手', 'Opponent')}</b><small>${tr('每站均分', 'Avg points')}</small></div>
+    <div class="duel-head"><b id="duel-count">${tr('选择对手', 'Opponents')}</b><small>${tr('最多 7 位 · 每站均分', 'Up to 7 · Avg points')}</small></div>
     <div id="duel-options"></div>
     <div class="duel-head duel-foot">
       <button class="ar-btn primary" disabled type="submit">${tr('开始对战', 'Start duel')}</button></div></form>`
   document.body.append(dialog)
   const options = q('#duel-options')
+  const countLabel = q('#duel-count')
   const launch = q('[type=submit]')
   q('[type=button]').onclick = () => dialog.close()
   button.hidden = false
   button.textContent = title
   const seedField = q('[name=seed]')
   let list = [], version = 0
+  function syncSelection(changed) {
+    const picked = [...options.querySelectorAll('input[type=checkbox]:checked')]
+    if (picked.length > 7 && changed) {
+      changed.checked = false
+      picked.pop()
+    }
+    const n = picked.length
+    countLabel.textContent = `${tr('选择对手', 'Opponents')} (${n}/7)`
+    launch.disabled = n < 1
+  }
+  options.onchange = (e) => syncSelection(e.target)
   button.onclick = async () => {
     pause()
     const id = ++version
     launch.disabled = true
+    countLabel.textContent = tr('选择对手', 'Opponents')
     options.textContent = tr('正在读取历史成绩…', 'Loading results…')
     seedField.value = Math.floor(Math.random() * 1000000)
     dialog.showModal()
@@ -55,17 +66,14 @@ export function duelMenu(start, pause) {
         options.textContent = tr('暂无可用策略，请先完成一场 AI 比赛。', 'No saved programs. Finish an AI race first.')
         return
       }
-      options.innerHTML = list.map((r, i) => {
-        const [provider, route] = r.model.split('|')
-        const upstream = upstreamSource(route)
-        const source = (!english && upstreamVendors.get(upstream)?.[1]) || upstream || provider
-        return `<label title="${esc(r.model)}"><input type="radio" name="opponent" value="${i}" ${i ? '' : 'checked'}>
+      options.innerHTML = list.map((r, i) =>
+        `<label><input type="checkbox" name="opponent" value="${i}" ${i ? '' : 'checked'}>
           ${modelLogoSvg(r.model)}<span><b>${esc(name(r.model))}</b>
-          <small>${esc(source)} · ${tr('赛事', 'Race')} #${r.source} · ${r.wins}/${r.runs} ${tr('胜', 'wins')}</small></span>
+          <small>${tr('赛事', 'Race')} #${r.source} · ${r.wins}/${r.runs} ${tr('胜', 'wins')}</small></span>
           <strong>${r.average.toFixed(2)}</strong></label>`
-      }).join('')
+      ).join('')
       options.scrollTop = 0
-      launch.disabled = false
+      syncSelection()
     } catch (e) {
       options.textContent = e.message
     }
@@ -73,11 +81,15 @@ export function duelMenu(start, pause) {
   q('form').onsubmit = (e) => {
     e.preventDefault()
     if (launch.disabled) return
-    const { model, source } = list[+q(':checked[type=radio]').value]
+    const opponents = [...options.querySelectorAll('input[type=checkbox]:checked')].map((el) => {
+      const { model, source } = list[+el.value]
+      return { model, source }
+    })
+    if (!opponents.length) return
     const world = q('select').value
     const seed = seedField.valueAsNumber
     dialog.close()
-    start({ model, source, world, seed })
+    start({ opponents, world, seed })
   }
   const params = new URLSearchParams(location.search)
   if (params.get('duel') === '1') {
@@ -99,7 +111,11 @@ export function duelDriver(options, stage, sound, leave) {
     left: '←', right: '→', kickLeft: tr('左踢', 'Kick L'), guard: tr('格挡', 'Guard'),
     kickRight: tr('右踢', 'Kick R'), brake: tr('刹车', 'Brake'), throttle: tr('油门', 'Gas'), boost: tr('氮气', 'Boost'),
   }
-  panel.innerHTML = `<div><b>01 ${tr('你', 'You')}　VS　02 ${esc(name(options.model))}</b>
+  const opps = options.opponents || [{ model: options.model, source: options.source }]
+  const heading = opps.length === 1
+    ? `01 ${tr('你', 'You')}　VS　02 ${esc(name(opps[0].model))}`
+    : `01 ${tr('你', 'You')}　VS　${opps.length} AI`
+  panel.innerHTML = `<div><b>${heading}</b>
       <span class="ghost-actions"><button data-gyro aria-pressed="false">${tr('陀螺仪', 'Gyro')}</button>
       <button data-exit>${tr('退出', 'Exit')}</button></span></div>
     <strong></strong><output></output><span class="duel-gap"></span><span class="duel-bend" hidden></span>
@@ -115,7 +131,8 @@ export function duelDriver(options, stage, sound, leave) {
   const title = q('strong'), info = q('output'), gap = q('.duel-gap'), bendEl = q('.duel-bend')
   const endBar = q('.duel-end-actions'), retry = q('[data-restart]'), replayLink = q('[data-replay]'), gyroBtn = q('[data-gyro]')
   const buttons = [...panel.querySelectorAll('[data-hold]')]
-  const colors = ['A', 'B'].map((k) => paints[bikeIndex(k)])
+  const seats = 'ABCDEFGH'.slice(0, 1 + opps.length).split('')
+  const colors = seats.map((k) => paints[bikeIndex(k)])
   if (!gyro.supported) gyroBtn.hidden = true
   gyroBtn.onclick = async () => {
     const on = await gyro.toggle()
@@ -124,12 +141,12 @@ export function duelDriver(options, stage, sound, leave) {
   }
 
   let frame, path, countdown, time, done, pending, started
-  let me, ai, result, finishTime, contacts, recorded, nextRecord
+  let me, ais, result, finishTime, contacts, recorded, nextRecord
   const disposed = () => controller.signal.aborted
 
-  function initBike(seat, x) {
+  function initBike(seat, x, aiIndex = -1) {
     return {
-      seat, s: 0, x, v: 32, vx: 0, lean: 0, ax: 0, hp: 100, nitro: 65,
+      seat, aiIndex, s: 0, x, v: 32, vx: 0, lean: 0, ax: 0, hp: 100, nitro: 65,
       cooldown: 0, guardUntil: 0, down: 0, side: 1, hit: -2,
       kickSide: 0, kickUntil: 0, finish: null,
     }
@@ -159,7 +176,8 @@ export function duelDriver(options, stage, sound, leave) {
   function saveReplay() {
     if (!recorded || recorded.length < 2 || !result) return
     const payload = {
-      seed: options.seed, world: options.world, model: options.model,
+      seed: options.seed, world: options.world,
+      opponents: opps.map((o) => o.model),
       samples: recorded, times: result,
     }
     request('save', payload)
@@ -191,23 +209,25 @@ export function duelDriver(options, stage, sound, leave) {
     bendEl.hidden = true
     q('aside').hidden = q('small').hidden = false
     title.textContent = tr('准备发车', 'Preparing')
-    info.textContent = regions[options.world] + ' · #' + options.source
+    info.textContent = regions[options.world] + (opps.length === 1 ? ' · #' + opps[0].source : ` · ${opps.length} AI`)
     gap.textContent = ''
     try {
-      const data = await request('local', options)
+      const data = await request('local', { opponents: opps, world: options.world, seed: options.seed })
       if (disposed()) return
+      const modelMap = { A: 'local' }
+      opps.forEach((o, i) => { modelMap[seats[i + 1]] = o.model })
       const [logos, art] = await Promise.all([
-        suitLogos({ A: 'local', B: options.model }), stage.environment(data.frame.course),
+        suitLogos(modelMap), stage.environment(data.frame.course),
       ])
       if (disposed()) return
       const events = []
       const scene = stage.load(data.frame, events, logos, art)
       path = scene.path
       frame = data.frame
-      const [s0a, s0b] = frame.samples[0]
-      me = initBike('A', s0a[1])
-      ai = initBike('B', s0b[1])
-      recorded = [[sampleRow(me, true), sampleRow(ai, false)]]
+      const grid = frame.samples[0]
+      me = initBike('A', grid[0][1])
+      ais = opps.map((_, i) => initBike(seats[i + 1], grid[i + 1][1], i))
+      recorded = [[sampleRow(me, true), ...ais.map((b) => sampleRow(b, false))]]
       sound.load(frame, events, scene.life)
       $('map-wrap').hidden = false
     } catch (e) {
@@ -215,8 +235,8 @@ export function duelDriver(options, stage, sound, leave) {
     }
   }
 
-  function aiRef(t) {
-    const list = frame.ai
+  function aiRef(idx, t) {
+    const list = (frame.ais && frame.ais[idx]) || frame.ai
     const u = clamp(t / frame.dt, 0, list.length - 1)
     const i = Math.floor(u), j = Math.min(list.length - 1, i + 1), f = u - i
     const a = list[i], b = list[j]
@@ -271,17 +291,21 @@ export function duelDriver(options, stage, sound, leave) {
         me.cooldown = 1.1
         me.kickSide = kick
         me.kickUntil = time + 0.34
-        if (ai.down <= 0 && Math.abs(ai.s - me.s) <= 2.9 && (ai.x - me.x) * kick > 0 && Math.abs(ai.x - me.x) <= 2.35) {
-          const blocked = ai.guardUntil > time
+        const targets = ais
+          .filter((b) => b.down <= 0 && Math.abs(b.s - me.s) <= 2.9 && (b.x - me.x) * kick > 0 && Math.abs(b.x - me.x) <= 2.35)
+          .sort((a, b) => Math.hypot(a.s - me.s, a.x - me.x) - Math.hypot(b.s - me.s, b.x - me.x))
+        const target = targets[0]
+        if (target) {
+          const blocked = target.guardUntil > time
           if (blocked) {
             me.vx -= kick * 1.4
             me.hit = time
           } else {
-            ai.hp -= 18
-            ai.v = Math.max(8, ai.v - 4.2)
-            ai.vx += kick * 4.4
-            ai.hit = time
-            if (ai.hp <= 0) knockDown(ai, kick)
+            target.hp -= 18
+            target.v = Math.max(8, target.v - 4.2)
+            target.vx += kick * 4.4
+            target.hit = time
+            if (target.hp <= 0) knockDown(target, kick)
           }
         }
       }
@@ -363,79 +387,91 @@ export function duelDriver(options, stage, sound, leave) {
     }
     taps.clear()
 
-    // 2. Update AI bike (follows archived strategy line + reacts to player combat/contact)
-    ai.cooldown = Math.max(0, ai.cooldown - dt)
-    if (ai.down > 0) {
-      ai.down = Math.max(0, ai.down - dt)
-      ai.v = Math.max(0, ai.v - 14 * dt)
-      ai.vx *= Math.exp(-5 * dt)
-      ai.s = Math.min(course.length, ai.s + ai.v * dt)
-      ai.x = clamp(ai.x + ai.vx * dt, -6.86, 6.86)
-      if (ai.down === 0) {
-        ai.hp = 100
-        ai.v = Math.max(ai.v, 24)
-      }
-    } else if (ai.finish == null) {
-      const ref = aiRef(time)
-      const targetV = clamp(ref.v + clamp((ref.s - ai.s) * 0.45, -6, 10), 10, 78)
-      ai.v += clamp((targetV - ai.v) * 4.5, -16, 14) * dt
-      const desiredVx = clamp((ref.x - ai.x) * 4.5 + ref.vx * 0.4, -6, 6)
-      const ax = clamp((desiredVx - ai.vx) * 7.5, -11, 11)
-      ai.ax += (ax - ai.ax) * (1 - Math.exp(-8 * dt))
-      ai.vx += ax * dt
-      ai.x = clamp(ai.x + ai.vx * dt, -6.6, 6.6)
-      ai.s += ai.v * dt
-      // Close-quarters AI kick / guard
-      if (me.down <= 0 && Math.abs(me.s - ai.s) <= 2.6 && Math.abs(me.x - ai.x) <= 2.2) {
-        if (ref.flags & 4) ai.guardUntil = time + 0.25
-        else if (ai.cooldown <= 0 && ((ref.kick && Math.sign(me.x - ai.x) === ref.kick) || Math.abs(me.x - ai.x) < 1.5)) {
-          const dir = Math.sign(me.x - ai.x) || 1
-          ai.cooldown = 1.4
-          ai.kickSide = dir
-          ai.kickUntil = time + 0.34
-          if (me.guardUntil > time) {
-            ai.vx -= dir * 1.4
-            ai.hit = time
-          } else {
-            me.hp -= 14
-            me.v = Math.max(8, me.v - 3.2)
-            me.vx += dir * 3.8
-            me.hit = time
-            if (me.hp <= 0) knockDown(me, dir)
+    // 2. Update all AI bikes (each follows its archived strategy line + reacts to player combat)
+    for (const ai of ais) {
+      ai.cooldown = Math.max(0, ai.cooldown - dt)
+      if (ai.down > 0) {
+        ai.down = Math.max(0, ai.down - dt)
+        ai.v = Math.max(0, ai.v - 14 * dt)
+        ai.vx *= Math.exp(-5 * dt)
+        ai.s = Math.min(course.length, ai.s + ai.v * dt)
+        ai.x = clamp(ai.x + ai.vx * dt, -6.86, 6.86)
+        if (ai.down === 0) {
+          ai.hp = 100
+          ai.v = Math.max(ai.v, 24)
+        }
+      } else if (ai.finish == null) {
+        const ref = aiRef(ai.aiIndex, time)
+        const targetV = clamp(ref.v + clamp((ref.s - ai.s) * 0.45, -6, 10), 10, 78)
+        ai.v += clamp((targetV - ai.v) * 4.5, -16, 14) * dt
+        const desiredVx = clamp((ref.x - ai.x) * 4.5 + ref.vx * 0.4, -6, 6)
+        const ax = clamp((desiredVx - ai.vx) * 7.5, -11, 11)
+        ai.ax += (ax - ai.ax) * (1 - Math.exp(-8 * dt))
+        ai.vx += ax * dt
+        ai.x = clamp(ai.x + ai.vx * dt, -6.6, 6.6)
+        ai.s += ai.v * dt
+        if (me.down <= 0 && Math.abs(me.s - ai.s) <= 2.6 && Math.abs(me.x - ai.x) <= 2.2) {
+          if (ref.flags & 4) ai.guardUntil = time + 0.25
+          else if (ai.cooldown <= 0 && ((ref.kick && Math.sign(me.x - ai.x) === ref.kick) || Math.abs(me.x - ai.x) < 1.5)) {
+            const dir = Math.sign(me.x - ai.x) || 1
+            ai.cooldown = 1.4
+            ai.kickSide = dir
+            ai.kickUntil = time + 0.34
+            if (me.guardUntil > time) {
+              ai.vx -= dir * 1.4
+              ai.hit = time
+            } else {
+              me.hp -= 14
+              me.v = Math.max(8, me.v - 3.2)
+              me.vx += dir * 3.8
+              me.hit = time
+              if (me.hp <= 0) knockDown(me, dir)
+            }
           }
         }
-      }
-      if (ai.s >= course.length) {
-        ai.finish = time - (ai.s - course.length) / Math.max(1, ai.v)
-        ai.s = course.length
+        if (ai.s >= course.length) {
+          ai.finish = time - (ai.s - course.length) / Math.max(1, ai.v)
+          ai.s = course.length
+        }
       }
     }
 
-    // 3. Bike-to-bike side bump separation
-    if (me.down <= 0 && ai.down <= 0 && Math.abs(me.s - ai.s) < 1.85 && Math.abs(me.x - ai.x) < 0.88) {
-      const side = me.x >= ai.x ? 1 : -1
-      const mid = clamp((me.x + ai.x) * 0.5, -6.2, 6.2)
-      me.x = mid + side * 0.44
-      ai.x = mid - side * 0.44
-      const rel = (me.vx - ai.vx) * side
-      if (rel < 0) {
-        me.vx -= side * rel * 0.65
-        ai.vx += side * rel * 0.65
+    // 3. Pairwise bike-to-bike side bump separation
+    const allBikes = [me, ...ais]
+    for (let i = 0; i < allBikes.length; i++) {
+      const a = allBikes[i]
+      if (a.down > 0) continue
+      for (let j = i + 1; j < allBikes.length; j++) {
+        const b = allBikes[j]
+        if (b.down > 0 || Math.abs(a.s - b.s) >= 1.85 || Math.abs(a.x - b.x) >= 0.88) continue
+        const side = a.x >= b.x ? 1 : -1
+        const mid = clamp((a.x + b.x) * 0.5, -6.2, 6.2)
+        a.x = mid + side * 0.44
+        b.x = mid - side * 0.44
+        const rel = (a.vx - b.vx) * side
+        if (rel < 0) {
+          a.vx -= side * rel * 0.65
+          b.vx += side * rel * 0.65
+        }
       }
     }
 
     if (recorded && time + 1e-6 >= nextRecord && recorded.length < 699) {
-      recorded.push([sampleRow(me, true), sampleRow(ai, false)])
+      recorded.push([sampleRow(me, true), ...ais.map((b) => sampleRow(b, false))])
       nextRecord += 0.2
     }
 
     const limit = course.timeLimit || 120
-    if (me.finish != null || ai.finish != null || time >= limit) {
-      if (recorded && recorded.length < 700) recorded.push([sampleRow(me, true), sampleRow(ai, false)])
+    const finished1v1 = ais.length === 1 && ais[0].finish != null
+    if (me.finish != null || finished1v1 || time >= limit) {
+      if (recorded && recorded.length < 700) recorded.push([sampleRow(me, true), ...ais.map((b) => sampleRow(b, false))])
       result = {}
       if (me.finish != null) result.A = me.finish
-      if (ai.finish != null) result.B = ai.finish
-      finishTime = Math.min(limit, ...Object.values(result))
+      for (const b of ais) {
+        if (b.finish != null) result[b.seat] = b.finish
+      }
+      const vals = Object.values(result)
+      finishTime = vals.length ? Math.min(limit, ...vals) : limit
     }
   }
 
@@ -473,27 +509,31 @@ export function duelDriver(options, stage, sound, leave) {
 
   function draw() {
     if (!frame || done) return
-    const live = [packLive(me, true), packLive(ai, false)]
+    const live = [packLive(me, true), ...ais.map((b) => packLive(b, false))]
     const riders = stage.draw(time, 0, 0, -1, null, null, null, live)
     if (path) mapTrace(path, riders, 0, frame.course, time, colors)
-    const inRange = !countdown && me.down <= 0 && ai.down <= 0 && me.cooldown <= 0 && Math.abs(ai.s - me.s) <= 2.9
-    const dx = ai.x - me.x
+    const canKick = !countdown && me.down <= 0 && me.cooldown <= 0
+    const rightReady = canKick && ais.some((b) => b.down <= 0 && Math.abs(b.s - me.s) <= 2.9 && b.x > me.x && b.x - me.x <= 2.35)
+    const leftReady = canKick && ais.some((b) => b.down <= 0 && Math.abs(b.s - me.s) <= 2.9 && b.x < me.x && me.x - b.x <= 2.35)
     for (const button of buttons) {
       const role = button.dataset.hold
       button.classList.toggle('held', held(role))
-      button.classList.toggle(
-        'ready',
-        inRange && ((role === 'kickRight' && dx > 0 && dx <= 2.35) || (role === 'kickLeft' && dx < 0 && dx >= -2.35)),
-      )
+      button.classList.toggle('ready', (role === 'kickRight' && rightReady) || (role === 'kickLeft' && leftReady))
     }
     if (countdown > 0) {
       title.textContent = Math.ceil(countdown)
       return
     }
-    const diff = me.s - ai.s
+    const ahead = ais.filter((b) => (b.finish != null && (me.finish == null || b.finish < me.finish)) || (me.finish == null && b.s > me.s)).length
+    const place = ahead + 1
+    const total = 1 + ais.length
+    const leaderS = Math.max(...ais.map((b) => b.s))
+    const diff = me.s - leaderS
     title.textContent = me.down > 0 ? tr('摔车恢复中', 'Recovering') : Math.round(me.v * 3.6) + ' km/h'
     info.textContent = `${Math.max(0, Math.ceil(frame.course.length - me.s))} m · HP ${Math.max(0, Math.round(me.hp))} · N₂O ${Math.round(me.nitro)}%`
-    const distance = `${diff >= 0 ? tr('领先', 'Ahead') : tr('落后', 'Behind')} ${Math.abs(diff).toFixed(1)} m`
+    const distance = ais.length === 1
+      ? `${diff >= 0 ? tr('领先', 'Ahead') : tr('落后', 'Behind')} ${Math.abs(diff).toFixed(1)} m`
+      : `P${place}/${total} · ${diff >= 0 ? tr('领跑', 'Lead') + ' +' + diff.toFixed(1) + ' m' : tr('距头名', 'Gap') + ' ' + Math.abs(diff).toFixed(1) + ' m'}`
     gap.textContent = `${time.toFixed(1)} s · ${distance}` +
       (me.cooldown > 0.05 ? ` · ${tr('踢击', 'Kick')} ${me.cooldown.toFixed(1)} s` : '')
     const cue = me.down <= 0 && bendCue(frame.course, me.s, me.v, tr)
@@ -503,12 +543,19 @@ export function duelDriver(options, stage, sound, leave) {
       bendEl.classList.toggle('danger', cue.danger)
     }
     if (result) {
-      const { A, B } = result
-      finish(!A && !B ? tr('双方超时', 'Time limit') : A === B ? tr('平局', 'Draw') :
-        A && (!B || A < B) ? tr('你赢了', 'You win') : tr('AI 获胜', 'AI wins'))
-      info.textContent = finishTime.toFixed(A || B ? 4 : 0) + ' s'
-      gap.textContent = A && B
-        ? tr('冲线时差 ', 'Finish gap ') + Math.abs(A - B).toFixed(4) + ' s'
+      const myTime = result.A
+      const bestAi = Math.min(...ais.map((b) => result[b.seat] ?? Infinity))
+      const label = myTime == null && !Number.isFinite(bestAi)
+        ? tr('全员超时', 'Time limit')
+        : place === 1 && myTime != null
+          ? tr('你夺冠了！', 'You win!')
+          : ais.length === 1
+            ? tr('AI 获胜', 'AI wins')
+            : tr(`完赛 · 第 ${place} / ${total} 名`, `Finished · P${place} / ${total}`)
+      finish(label)
+      info.textContent = (myTime ?? finishTime).toFixed(myTime || Number.isFinite(bestAi) ? 4 : 0) + ' s'
+      gap.textContent = myTime != null && Number.isFinite(bestAi)
+        ? (myTime <= bestAi ? tr('领先次席 ', 'Ahead by ') : tr('落后冠军 ', 'Behind by ')) + Math.abs(myTime - bestAi).toFixed(4) + ' s'
         : distance
       saveReplay()
       return
