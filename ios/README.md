@@ -87,6 +87,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、反弹点及音频解码和停止。[游戏界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐沿用项目媒体。
 
+## TestFlight 1.0 (36)
+
+2027-01-02 从提交 `a7e03c2` 构建。更新「我的」和房间大厅的登录、注册页，支持显示或隐藏密码。Apple 未提供已验证邮箱时也能登录，已有邮箱账号仍需先登录再绑定。
+
+交付编号 `1d534cec-4c62-4ed3-9d8c-6bdac74ecf16`。Apple 返回 `BUILD-STATUS: VALID`，签名包与交付文件匹配（`ARTIFACT_MATCH`）。内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`，简体中文、繁体中文和英文测试说明已回读。回执和模拟器截图见 `build/TestFlight-1.0-36/`。无邮箱登录使用本地签名测试身份验证，公网已核对 Apple 登录预检，未在真机完成授权，未提交正式审核。
+
 ## TestFlight 1.0 (35)
 
 2027-01-01 从提交 `e4dd3e4` 构建。历史对局支持「只看我的」，房间选人布局更紧凑并隐藏积分倍率。同一账号跨游戏、跨设备复用已确认的 AI 服务授权，可在房间成员中撤回。
