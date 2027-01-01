@@ -1,4 +1,6 @@
 import { carLane, carDistance } from './damage.js'
+import { mapTrace } from './hud.js'
+import { paints, bikeIndex } from './bike.js'
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 const commands = {
@@ -6,9 +8,30 @@ const commands = {
   ArrowLeft: 'left',
   KeyD: 'right',
   ArrowRight: 'right',
+  KeyW: 'throttle',
+  ArrowUp: 'throttle',
   KeyS: 'brake',
   ArrowDown: 'brake',
   Space: 'boost',
+}
+
+export function bendCue(course, s, v, tr) {
+  const bend = (course.bends || []).find((b) => b.end > s && b.start - s < 135)
+  if (!bend) return null
+  const dist = Math.max(0, Math.round(bend.start - s))
+  const sharp = Math.abs(bend.angle) >= 0.8
+  const right = bend.angle > 0
+  const arrow = right ? '↱' : '↰'
+  const kind = right
+    ? sharp ? tr('右急弯', 'Sharp R') : tr('右弯', 'Right')
+    : sharp ? tr('左急弯', 'Sharp L') : tr('左弯', 'Left')
+  const safeKmh = Math.round(bend.safe * 3.6)
+  const over = v > bend.safe * 1.06
+  const where = dist > 0 ? `${dist} m` : tr('弯中', 'In bend')
+  return {
+    text: `${arrow} ${kind} · ${where} · ${tr('建议', 'Safe')} ${safeKmh} km/h`,
+    danger: over && dist < 85,
+  }
 }
 
 export function drivingControls(panel, leave, extra = {}) {
@@ -17,20 +40,60 @@ export function drivingControls(panel, leave, extra = {}) {
   const q = (sel) => panel.querySelector(sel)
   const keys = new Map()
   const taps = new Set()
+  let lastDir = 0
+  let lastTapDir = 0
+  let dirSince = 0
   function press(id, key) {
-    if (!keys.has(id)) taps.add(key)
+    if (!keys.has(id)) {
+      taps.add(key)
+      if (key === 'left') {
+        lastTapDir = -1
+        if (lastDir !== -1) dirSince = performance.now()
+      } else if (key === 'right') {
+        lastTapDir = 1
+        if (lastDir !== 1) dirSince = performance.now()
+      }
+    }
     keys.set(id, key)
+    if (key === 'left') lastDir = -1
+    else if (key === 'right') lastDir = 1
   }
-  const clear = () => { keys.clear(); taps.clear() }
+  const release = (id) => {
+    keys.delete(id)
+    if (!held('left') && !held('right')) {
+      lastDir = 0
+      dirSince = 0
+    }
+  }
+  const clear = () => {
+    keys.clear()
+    taps.clear()
+    lastDir = lastTapDir = dirSince = 0
+  }
   const held = (value) => [...keys.values()].includes(value)
+  function steer() {
+    const l = held('left'), r = held('right')
+    const dir = l && r ? lastDir : Number(r) - Number(l)
+    if (!dir) return 0
+    const age = dirSince ? performance.now() - dirSince : 120
+    const ramp = clamp(0.58 + 0.42 * (age / 110), 0.58, 1)
+    return dir * ramp
+  }
+  function steerTap() {
+    const dir = lastTapDir
+    lastTapDir = 0
+    return dir ? dir * 0.38 : 0
+  }
   const listen = (target, name, fn) => target.addEventListener(name, fn, { signal: controller.signal })
   for (const el of panel.querySelectorAll('[data-hold]')) {
     listen(el, 'pointerdown', (e) => {
       e.preventDefault()
-      el.setPointerCapture(e.pointerId)
+      try { el.setPointerCapture(e.pointerId) } catch {}
       press(e.pointerId, el.dataset.hold)
     })
-    listen(el, 'lostpointercapture', (e) => keys.delete(e.pointerId))
+    listen(el, 'pointerup', (e) => release(e.pointerId))
+    listen(el, 'pointercancel', (e) => release(e.pointerId))
+    listen(el, 'lostpointercapture', (e) => release(e.pointerId))
   }
   listen(window, 'keydown', (e) => {
     if (e.code === 'Escape') return leave()
@@ -40,29 +103,38 @@ export function drivingControls(panel, leave, extra = {}) {
       press(e.code, bindings[e.code])
     }
   })
-  listen(window, 'keyup', (e) => keys.delete(e.code))
+  listen(window, 'keyup', (e) => release(e.code))
   listen(window, 'blur', clear)
   listen(document, 'visibilitychange', clear)
   q('[data-exit]').onclick = leave
-  return { held, clear, controller, taps }
+  return { held, clear, controller, taps, steer, steerTap }
 }
 
 // A separate local clock and bike. Recorded opponents, collisions and scores stay read-only.
-export function challenge(frame, shell, tr, leave) {
+export function challenge(frame, shell, tr, leave, path) {
   const course = frame.course,
     rows = frame.scores.at(-1)
+  const colors = [...frame.seats.map((k) => paints[bikeIndex(k)]), '#ffffff']
   const panel = document.createElement('section')
   panel.className = 'ghost'
-  panel.innerHTML = `<div><b></b><button data-exit>${tr('退出挑战', 'Exit')}</button></div>
- <strong></strong><output></output>
+  panel.innerHTML = `<div><b></b><span class="ghost-actions"><button data-assist aria-pressed="true">${tr('弯道辅助：开', 'Corner assist: On')}</button><button data-exit>${tr('退出挑战', 'Exit')}</button></span></div>
+ <strong></strong><output></output><span class="duel-bend" hidden></span>
  <aside><button data-hold="left" aria-label="${tr('左转', 'Turn left')}">←</button><button data-hold="right" aria-label="${tr('右转', 'Turn right')}">→</button>
  <button data-hold="brake">${tr('刹车', 'Brake')}</button><button data-hold="boost" class="accent">${tr('氮气', 'Boost')}</button></aside>
- <small>${tr('自动油门 · A/D 转向 · S 刹车 · 空格加速', 'Auto throttle · A/D steer · S brake · Space boost')}</small>
+ <small>${tr('自动油门 · A/D 或 ←/→ 转向 · S 刹车 · 空格加速', 'Auto throttle · A/D or ←/→ steer · S brake · Space boost')}</small>
  <button data-restart hidden>${tr('再跑一次', 'Restart')}</button>`
   const q = (sel) => panel.querySelector(sel)
   shell.append(panel)
   shell.classList.add('driving')
-  const { held, clear, controller } = drivingControls(panel, leave)
+  const { held, clear, controller, steer: steerDir } = drivingControls(panel, leave)
+  const assistBtn = q('[data-assist]'), bendEl = q('.duel-bend')
+  const buttons = [...panel.querySelectorAll('[data-hold]')]
+  let assist = true
+  assistBtn.onclick = () => {
+    assist = !assist
+    assistBtn.setAttribute('aria-pressed', String(assist))
+    assistBtn.textContent = assist ? tr('弯道辅助：开', 'Corner assist: On') : tr('弯道辅助：关', 'Corner assist: Off')
+  }
   q('[data-restart]').onclick = reset
   const contacts = new Set()
   let s, x, v, fuel, steer, ax, pending, time, hit, impact, impactPower, done, reason, boost, brake
@@ -101,15 +173,27 @@ export function challenge(frame, shell, tr, leave) {
     const pulse = bend ? Math.sin((Math.PI * (s - bend.start)) / (bend.end - bend.start)) : 0
     const curvature = bend ? (Math.PI * bend.angle * pulse) / (2 * (bend.end - bend.start)) : 0
     const excess = bend ? Math.max(0, v - bend.safe * grip - 18 * (1 - pulse)) : 0
-    const demand = Number(held('right')) - Number(held('left'))
+    const demand = steerDir()
     const limit = 10.5 * grip * (1 - 0.53 * Math.min(1, (Math.abs(curvature) * v * v) / (17 * grip)))
-    const target = demand * Math.min(5.5 * grip, 0.38 * Math.abs(v))
-    const force = clamp(7 * (target - steer), -limit, limit)
+    const target = demand * Math.min(6.2 * grip, 0.4 * Math.abs(v))
+    const centering = Math.abs(demand) < 0.05
+    const cap = Math.min(14.4 * grip, limit * (centering ? 1.75 : 1.35))
+    const force = clamp((centering ? 16 : 11) * (target - steer), -cap, cap)
     const slip = clamp(-curvature * excess * (2 * v - excess), -8, 8)
     const lateral = force + slip + (wind * v) / 32
-    const traction = Math.sqrt((15 * grip) ** 2 - force * force)
-    const thrust =
-      (brake ? -traction : 12 + 11 * boost) - 10 * (v / 60) ** 2 - 0.44 * Math.abs(steer) - 1.65 * excess
+    const traction = Math.sqrt(Math.max(0, (15 * grip) ** 2 - force * force))
+    let gas = 1
+    if (assist && !brake && !boost && !held('throttle')) {
+      const nextBend = course.bends.find((b) => b.end > s && b.start - s < 65)
+      if (nextBend) {
+        const delta = nextBend.start - s
+        const u = Math.max(0, (s - nextBend.start) / (nextBend.end - nextBend.start))
+        const targetV = nextBend.safe * grip + 12 * (1 - Math.sin(Math.PI * u)) + Math.max(0, delta * 0.14)
+        if (v > targetV) gas = clamp((targetV - v) * 0.35 + 0.45, -0.85, 1)
+      }
+    }
+    const drive = brake ? -traction : gas >= 0 ? 12 * gas + 11 * boost : gas * traction
+    const thrust = drive - 10 * (v / 60) ** 2 - 0.44 * Math.abs(steer) - 1.65 * excess
     const old = v,
       start = s,
       lane = x
@@ -211,6 +295,18 @@ export function challenge(frame, shell, tr, leave) {
         : time - hit < 1
           ? reason
           : `${Math.ceil(course.length - s)} m · N₂O ${Math.round(fuel)}%`
+      const cue = !done && bendCue(course, s, v, tr)
+      bendEl.hidden = !cue
+      if (cue) {
+        bendEl.textContent = cue.text
+        bendEl.classList.toggle('danger', cue.danger)
+      }
+      if (path) {
+        const me = [s, x, v]
+        me.point = path(s, x)
+        mapTrace(path, [...riders, me], riders.length, course, time, colors)
+      }
+      for (const button of buttons) button.classList.toggle('held', held(button.dataset.hold))
       q('[data-restart]').hidden = !done
       q('aside').hidden = q('small').hidden = done
     },

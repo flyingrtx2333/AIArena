@@ -23,6 +23,7 @@ class Control:
     lateral_limit: float
     grip: float
     shove: int
+    steer: float | None = None
 
 
 def motion(control, bends, wind):
@@ -56,8 +57,15 @@ def motion(control, bends, wind):
     load = min(1., abs(curvature) * b.v * b.v / (17. * grip))
     lateral = 10.5 * grip * (1 - .53 * load)
     limit = min(control.lateral_limit, .38 * b.v)
-    desired = clamp(4. * error, -limit, limit)
-    steer = clamp((desired - b.vx) * 7., -lateral, lateral)
+    if not b.pitting and control.steer is not None:
+        centering = abs(control.steer) < .05
+        desired = clamp(control.steer, -1., 1.) * limit * 1.15
+        gain = 16. if centering else 11.
+        cap = min(14.4 * grip, lateral * (1.75 if centering else 1.35))
+        steer = clamp((desired - b.vx) * gain, -cap, cap)
+    else:
+        desired = clamp(4. * error, -limit, limit)
+        steer = clamp((desired - b.vx) * 7., -lateral, lateral)
     ax = steer + clamp(slip, -5.6, 5.6) + wind * b.v / 32
     vx = b.vx + ax * STEP
     mid_x = (b.vx + vx) * .5
@@ -76,9 +84,7 @@ def motion(control, bends, wind):
     return physics.Motion(b, vs, mid_x, control.shove)
 
 
-def integrate(track, tick, controls, road, event, solver, wrecks):
-    wind = road["wind"] if road else 0.
-    now = round((tick + 1) * DT, 1)
+def prepare_integrate(track, tick, controls, event):
     for k, control in controls.items():
         b = control.bike
         if track.get("reactions"):
@@ -88,19 +94,25 @@ def integrate(track, tick, controls, road, event, solver, wrecks):
                 b.shake *= .36
                 event("brace", k, side=1 if b.vx > 0 else -1)
 
-    for step in range(STEPS):
-        if track.get("arsenal") == 2:
-            wild.couple(controls, tick*DT + step*STEP, STEP)
-        moving = {k: motion(c, track["bends"], wind) for k, c in controls.items()}
-        physics.resolve(track, tick, moving, event, solver, wrecks, step=step, duration=STEP)
-        for k in list(controls):
-            c = controls[k]
-            if k not in moving:
-                del controls[k]
-                continue
-            c.shove = 0
-            b = c.bike
-            b.recoil = 0.
+
+def integrate_step(track, tick, step, controls, road, event, solver, wrecks):
+    wind = road["wind"] if road else 0.
+    if track.get("arsenal") == 2:
+        wild.couple(controls, tick * DT + step * STEP, STEP)
+    moving = {k: motion(c, track["bends"], wind) for k, c in controls.items()}
+    physics.resolve(track, tick, moving, event, solver, wrecks, step=step, duration=STEP)
+    for k in list(controls):
+        c = controls[k]
+        if k not in moving:
+            del controls[k]
+            continue
+        c.shove = 0
+        b = c.bike
+        b.recoil = 0.
+
+
+def finish_integrate(tick, controls, event):
+    now = round((tick + 1) * DT, 1)
     for k, c in controls.items():
         b = c.bike
         if b.pitting and b.v == 0 and abs(b.vx) < .1 and abs(b.x - 6.45) <= .06:
@@ -108,3 +120,10 @@ def integrate(track, tick, controls, road, event, solver, wrecks):
             b.wear = b.heat = b.shake = b.vx = 0.
             b.hp = b.stamina = b.nitro = 100
             event("pit", k, end=b.service)
+
+
+def integrate(track, tick, controls, road, event, solver, wrecks):
+    prepare_integrate(track, tick, controls, event)
+    for step in range(STEPS):
+        integrate_step(track, tick, step, controls, road, event, solver, wrecks)
+    finish_integrate(tick, controls, event)

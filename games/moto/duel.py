@@ -1,5 +1,6 @@
 """Short-lived human races. Only completed, stored programs enter the sandbox."""
 import json
+import math
 import secrets
 import threading
 import time
@@ -8,7 +9,7 @@ from copy import deepcopy
 
 from aiarena.matches.strategy_sandbox import BadStrategy, DuelSeat
 from aiarena.models.model_names import route_key
-from games.moto import engine, policies, rig, series
+from games.moto import engine, handling, policies, rig, series
 
 
 def best_programs(db):
@@ -44,8 +45,13 @@ def best_programs(db):
 
 
 class Duel:
-    def __init__(self, code, seed, world):
+    def __init__(self, code, seed, world, *, substeps=False):
         self.code = code
+        self.substeps = bool(substeps)
+        self.dt = handling.STEP if self.substeps else engine.DT
+        self.steer = 0.0
+        self.kick = 0
+        self.brake = self.boost = self.guard = self.assist = False
         self.worker = DuelSeat()
         self.resources = ExitStack()
         self.resources.callback(self.worker.close)
@@ -54,33 +60,86 @@ class Duel:
         self.tick = 0
         rules = series.options(dict(mode="race", world=world), dict.fromkeys("AB"))
         state = engine.initial(seed, ["A", "B"], 1, rules=rules)
-        self.steps = engine.stage_steps(state, self.decide, self.solver)
+        self.steps = engine.stage_steps(
+            state, self.decide, self.solver,
+            substeps=self.substeps, on_substep=self.update_human if self.substeps else None,
+        )
         track, self.bikes, samples, self.events = next(self.steps)
         self.track = track
         self.cars = deepcopy(track["traffic"])
         self.opening = dict(live=True, course=deepcopy(track), seats=state["seats"], series=rules,
-                            dt=engine.DT, samples=deepcopy(samples), ragdoll=True, handling=1,
+                            dt=self.dt, samples=deepcopy(samples), ragdoll=True, handling=1,
                             scores=[[dict(seat=k, time=None) for k in state["seats"]]])
 
     def close(self):
         self.steps.close()
         self.resources.close()
 
+    def _bend_gas(self, bike, track, grip):
+        if self.brake:
+            return -1.0
+        if not self.assist or self.boost:
+            return 1.0
+        for bend in track["bends"]:
+            if bend["end"] <= bike.s:
+                continue
+            delta = bend["start"] - bike.s
+            if delta >= 65:
+                break
+            u = max(0.0, (bike.s - bend["start"]) / (bend["end"] - bend["start"]))
+            target = bend["safe"] * grip + 12.0 * (1.0 - math.sin(math.pi * u)) + max(0.0, delta * 0.14)
+            if bike.v > target:
+                return engine.clamp((target - bike.v) * 0.35 + 0.45, -0.85, 1.0)
+            break
+        return 1.0
+
+    def update_human(self, track, bikes, moving, road, tick, step):
+        c = moving.get("A")
+        if not c:
+            return
+        b = c.bike
+        c.steer = self.steer
+        c.target = engine.clamp(b.x + 2.5 * self.steer, -6, 6)
+        gas = self._bend_gas(b, track, c.grip)
+        _, torque, _, _ = series.BIKES[b.spec]
+        boost = bool(self.boost and not self.brake and not (b.flags & engine.BLOCK) and not b.kick and b.nitro >= 4)
+        if boost:
+            b.flags |= engine.BOOST
+        else:
+            b.flags &= ~engine.BOOST
+        accel = gas * (torque if gas >= 0 else 23 * c.grip) - 10 * (b.v / 60) ** 2
+        draft = bool(b.flags & engine.DRAFT)
+        other = bikes.get("B")
+        gap = other.s - b.s if other and not other.fall and other.s > b.s and abs(other.x - b.x) < .78 else math.inf
+        clearance = engine.clamp((gap - 2.25) / 1.5, 0., 1.)
+        tow = draft * clearance * min(7., 6. * (b.v / 60) ** 2)
+        if not boost and gap < 2.25:
+            accel -= min(3., 10 * (2.25 - gap))
+        accel += 11 * boost + tow - 5 * bool(b.flags & engine.BLOCK) - 2.2 * abs(b.vx * engine.DT)
+        c.accel = accel
+
     def decide(self, seat, view):
         if seat == "B":
             return policies.execute(self.worker, self.code, view)
         me = view["me"]
-        target = me["x"] + (2.5 * self.steer if self.steer else .06 * me["vx"])
-        return dict(x=engine.clamp(target, -6, 6), gas=-1 if self.brake else 1,
+        grip = view.get("road", {}).get("grip", 1.0) * (1 - .00065 * (100 - me["hp"]))
+        gas = self._bend_gas(self.bikes["A"], self.track, grip)
+        target = me["x"] + 2.5 * self.steer
+        return dict(x=engine.clamp(target, -6, 6), steer=self.steer, gas=gas,
                     kick=self.kick, guard=self.guard, boost=self.boost and not self.brake)
 
     def step(self, body):
         if type(body.get("tick")) is not int or body["tick"] != self.tick:
             raise ValueError("对战进度已变化，请重试")
-        if any(type(body.get(k)) is not int or abs(body[k]) > 1 for k in ("steer", "kick")) or any(
-                type(body.get(k)) is not bool for k in ("brake", "boost", "guard")):
+        steer = body.get("steer")
+        kick = body.get("kick")
+        assist = body.get("assist", False)
+        if (type(steer) not in (int, float) or not math.isfinite(steer) or abs(steer) > 1
+                or type(kick) is not int or abs(kick) > 1
+                or type(assist) is not bool
+                or any(type(body.get(k)) is not bool for k in ("brake", "boost", "guard"))):
             raise ValueError("无效的驾驶指令")
-        self.steer, self.kick = body["steer"], body["kick"]
+        self.steer, self.kick, self.assist = float(steer), kick, assist
         self.brake, self.boost, self.guard = body["brake"], body["boost"], body["guard"]
         start, contact = len(self.events), len(self.track["contacts"])
         # A secondary strike may replace an earlier fall's rig trajectory.
@@ -99,7 +158,7 @@ class Duel:
         # Soft-body patches are private solver inputs. Replay uses contact damage.
         updates = {i: {k: v for k, v in e.items() if k != "impacts"} for i, e in changes.items()}
         times = {k: b.finish for k, b in bikes.items() if b.finish is not None}
-        done = bool(times) or self.tick * engine.DT >= self.track["timeLimit"]
+        done = bool(times) or self.tick * self.dt >= self.track["timeLimit"]
         return dict(tick=self.tick, sample=samples[-1], cars=cars, events=deepcopy(updates),
                     contacts=self.track["contacts"][contact:], done=done, times=times,
                     cooldown=round(bikes["A"].cooldown * engine.DT, 1))
@@ -149,7 +208,8 @@ class Duels:
                 if len(self.games) >= 4:
                     raise ValueError("有多场对战进行中，请先退出旧对战")
                 seed, world = body.get("seed"), body.get("world")
-                if type(seed) is not int or not 0 <= seed < 2**31 or world not in series.WORLDS:
+                hz = body.get("hz", 5)
+                if type(seed) is not int or not 0 <= seed < 2**31 or world not in series.WORLDS or hz not in (5, 20):
                     raise ValueError("请选择有效路线和种子")
                 with self.manager.lock:
                     choices = best_programs(self.manager.db)
@@ -159,7 +219,7 @@ class Duels:
                     code, = self.manager.db.execute("SELECT code FROM moto_scripts WHERE match_id=? AND seat=?",
                                                     (best["source"], best["author"])).fetchone()
                 key = secrets.token_urlsafe(24)
-                self.games[key] = game = Duel(code, seed, world)
+                self.games[key] = game = Duel(code, seed, world, substeps=(hz == 20))
                 self.schedule()
                 return dict(session=key, frame=game.opening)
             key = body.get("session")

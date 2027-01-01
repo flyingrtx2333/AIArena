@@ -114,3 +114,25 @@ class DuelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "历史策略运行失败"):
             self.command(dict(action="duel_step", session=session, tick=0, **INPUT))
         self.assertFalse(self.duels.games)
+
+    @unittest.skipUnless(HAS_JS, "requires the macOS QuickJS sandbox")
+    def test_20hz_substep_fractional_steer_and_corner_assist(self):
+        self.save(1, [25])
+        game = self.command(dict(action="duel_start", source=1, model=MODEL, seed=6727, world="city", hz=20))
+        self.assertAlmostEqual(game["frame"]["dt"], 0.05)
+        step = dict(action="duel_step", session=game["session"], **INPUT, assist=True)
+        # Reject bool or out-of-range float steer and invalid assist.
+        for bad in (dict(steer=True), dict(steer=1.2), dict(steer=float("nan")), dict(assist=1)):
+            with self.assertRaises(ValueError):
+                self.command({**step, "tick": 0, **bad})
+        # Fractional left steer responds within 50 ms, then centers rapidly on release.
+        vx_hist = []
+        for tick in range(18):
+            steer = -0.5 if tick < 8 else 0.0
+            packet = self.command(dict(step, tick=tick, steer=steer))
+            vx_hist.append(packet["sample"][0][10])
+        self.assertLess(vx_hist[0], -0.2)
+        self.assertLess(vx_hist[7], -2.0)
+        self.assertGreater(vx_hist[15], -0.3)
+        self.command(dict(action="duel_exit", session=game["session"]))
+        self.assertFalse(self.duels.games)

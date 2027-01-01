@@ -239,12 +239,14 @@ def clamp(value, low, high):
     return min(high, max(low, value))
 
 
-def advance(track, tick, riders, actions, events, *, duels=False, collisions=False, solver=None):
+def advance(track, tick, riders, actions, events, *, duels=False, collisions=False, solver=None,
+            step_only=False, event_time=None):
     """Resolve reach, blocks, pushes and slipstreams first. Then integrate all the bikes."""
     now = round((tick + 1) * DT, 1)
+    stamp = now if event_time is None else event_time
 
     def event(kind, seat, **extra):
-        events.append(dict(t=now, kind=kind, seat=seat, **extra))
+        events.append(dict(t=stamp, kind=kind, seat=seat, **extra))
         return events[-1]
 
     wrecks = {k: b for k, b in riders.items() if b.crash}
@@ -441,7 +443,8 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
                 wild.connect(round(tick*DT, 1), o, b, event)
         shove = knockout or shove
         if dynamic:
-            moving[k] = dynamics.Control(b, a["x"], accel, ceiling, turn_rate / DT, grip, shove)
+            moving[k] = dynamics.Control(b, a["x"], accel, ceiling, turn_rate / DT, grip, shove,
+                                         steer=a.get("steer"))
             continue
         inside = 0
         for bend in track["bends"]:
@@ -510,6 +513,9 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
             event("finish", k, time=b.finish)
 
     if dynamic:
+        if step_only:
+            dynamics.prepare_integrate(track, tick, moving, event)
+            return moving, road, event, wrecks
         dynamics.integrate(track, tick, moving, road, event, solver, wrecks)
         if track.get("freight") and track.get("loads"):
             down.extend((b, b.crash) for b in riders.values() if b.crash and b.seat not in wrecks_before)
@@ -545,7 +551,7 @@ def _run(state, decide, solver):
         return result.value
 
 
-def stage_steps(state, decide, solver):
+def stage_steps(state, decide, solver, *, substeps=False, on_substep=None):
     """Expose the same simultaneous decisions and contacts to interactive and batch races."""
     stage = state["turn"] + 1
     extended = bool(state.get("extended"))
@@ -601,6 +607,36 @@ def stage_steps(state, decide, solver):
                 del active[k]
                 events.append(dict(t=round(tick * DT, 1), kind="fault", seat=k, reason=b.fault))
         before = len(events)
+        if substeps and collisions and track.get("handling"):
+            sub_stamp = round((tick * dynamics.STEPS + 1) * dynamics.STEP, 2)
+            moving, road, event, wrecks = advance(
+                track, tick, active, actions, events, duels=duels, collisions=collisions,
+                solver=solver, step_only=True, event_time=sub_stamp,
+            )
+            for step in range(dynamics.STEPS):
+                if step > 0:
+                    for b in bikes.values():
+                        b.kick = 0
+                    if on_substep:
+                        on_substep(track, bikes, moving, road, tick, step)
+                dynamics.integrate_step(track, tick, step, moving, road, event, solver, wrecks)
+                if step == dynamics.STEPS - 1:
+                    dynamics.finish_integrate(tick, moving, event)
+                    if tour:
+                        tour.update(round((tick + 1) * DT, 1), bikes, actions, events, before)
+                    if duels:
+                        recent = [e for e in recent if tick + 1 - round(e["t"] / DT) <= 30]
+                        for e in events[before:]:
+                            if e["kind"] not in ("kick", "block"):
+                                continue
+                            a, b = e["seat"], e["other"]
+                            active_key, passive_key = ("hits", "taken") if e["kind"] == "kick" else ("blocks", "blocked")
+                            rivals[a][b][active_key] += 1
+                            rivals[b][a][passive_key] += 1
+                            recent.append(e)
+                samples.append(pack(bikes, state.get("handling")))
+                yield track, bikes, samples, events
+            continue
         advance(track, tick, active, actions, events, duels=duels, collisions=collisions, solver=solver)
         if tour:
             tour.update(round((tick+1)*DT, 1), bikes, actions, events, before)

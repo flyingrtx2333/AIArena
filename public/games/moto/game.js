@@ -106,7 +106,7 @@ function drive() {
     driver = null
     clip = previous
     pause()
-  })
+  }, app.path)
   stamp = performance.now()
   render()
 }
@@ -120,6 +120,7 @@ function duel(options) {
     driver.dispose()
     driver = null
     clip = previous
+    $('map-wrap').hidden = !display
     if (display && playback) {
       const { life } = stage.load(...playback)
       app.life = life
@@ -227,6 +228,7 @@ async function load(turn, auto = true) {
     app.director = direct(state, events)
     playback = [state, events, logos, art]
     const { path, life } = stage.load(...playback)
+    app.path = path
     app.life = life
     sound.load(state, events, life)
     app.director.phone = life.phone

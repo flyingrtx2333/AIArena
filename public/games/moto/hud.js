@@ -43,7 +43,7 @@ const recovery = {
   mount: tr('上车', 'Mount'),
 }
 
-function mapTrace(path, riders, follow, course, t, colors) {
+export function mapTrace(path, riders, follow, course, t, colors) {
   const c = $('map').getContext('2d')
   c.clearRect(0, 0, 450, 364)
   const p = riders[follow],
@@ -180,7 +180,7 @@ export function hud(app, events, path) {
     (k,i) => cuts[i] || events.find((e) => (e.kind === 'fault' || e.kind === 'out') && e.seat === k)?.t,
   )
   const action = {
-    warning:tr('惊动大运','Truck horn'), tip:tr('惊翻重卡','Truck tipped'), spill:tr('惊动水果车','Fruit spill'),
+    warning:tr('大运鸣笛','Truck horn'), tip:tr('重卡侧翻','Truck rollover'), spill:tr('惊动水果车','Fruit spill'),
     scatter:tr('撞上货物','Cargo hit'),
     windup: tr('举起','raised '), drop: tr('扔下','dropped '), miss: tr('挥空','missed with '),
     steal: tr('反抢','snatched '), spin: tr('打滑','spun on '),

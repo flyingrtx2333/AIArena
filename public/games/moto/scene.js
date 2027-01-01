@@ -154,10 +154,12 @@ export async function venue(canvas) {
       return bike
     })
     // Keep GPU resources, road and traffic identities alive between driving ticks.
-    function update() {
+    function update(changed = true) {
       fight = combat(frame, events, path)
-      damage = damageLog(frame, events)
-      Object.assign(life, raceLife(frame, events))
+      if (changed) {
+        damage = damageLog(frame, events)
+        Object.assign(life, raceLife(frame, events))
+      }
     }
     return { path, life, update }
   }

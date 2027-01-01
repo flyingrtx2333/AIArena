@@ -1171,8 +1171,19 @@ footer {
   }
 }
 
-#shell.driving > :not(#race, #shade, .ghost, footer) {
+#shell.driving > :not(#race, #shade, .ghost, #map-wrap, footer) {
   display: none !important;
+}
+#shell.driving #map-wrap {
+  top: max(62px, env(safe-area-inset-top));
+  bottom: auto;
+  left: 3vw;
+  right: auto;
+  width: min(148px, 24vw);
+  pointer-events: none;
+}
+#shell.driving #map {
+  width: 100%;
 }
 .ghost {
   position: absolute;
@@ -1284,12 +1295,24 @@ footer {
 }
 #duel-options strong { margin-left: auto; color: #ffd951; font-variant-numeric: tabular-nums }
 .duel-live div button { white-space: nowrap }
+.ghost-actions { display: flex; align-items: center; gap: 6px; flex: none }
+.ghost [data-assist][aria-pressed="true"] { border: 1px solid #ffd14699; color: #ffda60 }
+.duel-bend {
+  margin-top: 6px; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 700;
+  background: #0a101bd9; color: #ffdf73; text-shadow: 0 1px 3px #000;
+}
+.duel-bend.danger { background: #b8220ee0; color: #fff }
 .duel-live strong { margin: 8px 0 4px }
 .duel-gap { margin-top: 5px; font-size: 14px; font-weight: 700; text-shadow: 0 1px 3px #000 }
 .duel-live aside { gap: clamp(3px, 1vw, 10px); margin-bottom: 8px }
 .duel-live aside button { width: min(11vw, 86px); padding: 0; font-size: clamp(12px, 2vw, 16px) }
 .duel-live aside button:nth-child(6) { margin-left: auto }
-.duel-live button.held { background: #ffcf26; color: #101620 }
+.duel-live button.held,
+.ghost aside button.held { background: #ffcf26; color: #101620 }
+.duel-live button.ready:not(.held) {
+  box-shadow: 0 0 0 2px #ff5c27, 0 0 14px #ff5c2799;
+  color: #ffd951;
+}
 @media (max-width: 480px) {
   #shell header { gap: 6px }
   #shell #btn-duel { margin: 0 }
