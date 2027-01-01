@@ -83,6 +83,20 @@ class LocalVoice(unittest.TestCase):
         voice.manage(self.request, dict(action="preview", voice="serena"))
         self.assertEqual(speech.call_args.args[1]["voice"], "serena")
 
+    @patch.object(voice.gateway, "pcm", return_value=b"1234")
+    def test_vivi_take_is_fixed_only_for_doubao_preview(self, send):
+        voice.manage(self.request, dict(action="preview", actor="doubao", seed=1, voice="gpt"))
+        data = json.loads(send.call_args.args[0])
+        self.assertTrue(send.call_args.kwargs["preview"])
+        self.assertEqual((data["voice"], data["seed"]), ("doubao", 88685))
+        self.assertEqual(data["instructions"], "轻松自然，像跟朋友通话。带着笑意挑衅")
+        self.assertEqual(data["input"], "等一下，这一步我可不让你。轮到你啦！")
+        voice.manage(self.request, dict(action="preview", actor="grok"))
+        other = json.loads(send.call_args.args[0])
+        self.assertEqual(other["voice"], "doubao")
+        self.assertNotIn("seed", other)
+        self.assertNotIn("seed", json.loads(voice.payload(dict(self.body, voice="doubao", seed=1))))
+
     @patch.object(voice.gateway, "_request")
     def test_room_line_uses_registered_actor_shared_cache_and_audit(self, send):
         send.return_value = b"123456"

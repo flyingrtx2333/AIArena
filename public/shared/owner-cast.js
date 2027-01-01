@@ -128,6 +128,7 @@ function mountPreview(panel, key) {
 }
 
 function heading({key, name, voice, style}) {
+  const voiceName = key === 'doubao' ? 'Vivi' : voice?.replace(/^./, c => c.toUpperCase())
   return key ? `<div class="mc-preview">
     <div class="mc-stage" style="--tint:${color(key)}">
       <img alt="" src="/shared/actors/faces/${key}.webp">
@@ -139,7 +140,7 @@ function heading({key, name, voice, style}) {
     </div>
     ${expressionControls()}
     <div class="mc-sample">
-      <div><span>声线</span> <b translate="no">${voice[0].toUpperCase()+voice.slice(1)}</b><small>${esc(style)}</small></div>
+      <div><span>声线</span> <b translate="no">${esc(voiceName)}</b><small>${esc(style)}</small></div>
       <button data-page="models" data-state="qwen-tts">VoxCPM2</button>
       <button data-play>试听</button>
     </div>

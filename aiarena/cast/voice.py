@@ -86,14 +86,20 @@ def manage(request, body):
         os.replace(f.name, _SETTINGS)
     elif action == "preview":
         voice, direction = body.get("voice"), "轻松俏皮，带着笑意挑战对手。"
+        seed = None
         if "actor" in body:
             actor = body["actor"]
             if not isinstance(actor, str) or actor not in _PRESETS:
                 raise ValueError("未知角色")
             voice, style = _PRESETS[actor]
-            direction = f"{style}。像和朋友打游戏时自然接话。带着笑意挑衅"
+            if actor == "doubao":
+                # Reproduce the approved Vivi take only for this character's preview.
+                direction = f"{style}，像跟朋友通话。带着笑意挑衅"
+                seed = 88685
+            else:
+                direction = f"{style}。像和朋友打游戏时自然接话。带着笑意挑衅"
         return speech(request, dict(text="等一下，这一步我可不让你。轮到你啦！",
-                                    voice=voice, instructions=direction), preview=True)
+                                    voice=voice, instructions=direction), preview=True, seed=seed)
     elif action not in ("status", "test"):
         raise ValueError("无效操作")
     result = dict(**config, model=MODEL, node="api.flyingrtx.com")
@@ -102,7 +108,7 @@ def manage(request, body):
     return request.send(result, cache="no-store")
 
 
-def payload(body):
+def payload(body, *, seed=None):
     text = body.get("text")
     voice = body.get("voice")
     direction = body.get("instructions")
@@ -110,8 +116,11 @@ def payload(body):
             and isinstance(direction, str) and len(direction) <= 100
             and isinstance(voice, str) and (voice in _ALIASES or voice in gateway.CAST.values() or voice == "xiaoyan")):
         raise ValueError("无效台词")
-    return json.dumps(dict(input=text, voice=_ALIASES.get(voice, voice), instructions=direction,
-                           response_format="pcm", model=MODEL), ensure_ascii=False).encode()
+    data = dict(input=text, voice=_ALIASES.get(voice, voice), instructions=direction,
+                response_format="pcm", model=MODEL)
+    if seed is not None:
+        data["seed"] = seed
+    return json.dumps(data, ensure_ascii=False).encode()
 
 
 def room_speech(request, model, line):
@@ -133,10 +142,10 @@ def room_speech(request, model, line):
     return _play(request, payload({"text": text, "voice": voice, "instructions": direction}), preview=False)
 
 
-def speech(request, body, *, preview=False):
+def speech(request, body, *, preview=False, seed=None):
     if not preview and not enabled(request, body.get("game")):
         return request.send({}, 403)
-    return _play(request, payload(body), preview=preview)
+    return _play(request, payload(body, seed=seed), preview=preview)
 
 
 def _play(request, data, *, preview):

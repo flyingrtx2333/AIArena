@@ -1,3 +1,5 @@
+import { english } from './locale.js'
+
 const platform = 'qwen-tts'
 const games = {tetris:'俄罗斯方块', tank:'坦克大战', junqi:'四国军棋', mafia:'狼人杀'}
 let voiceWrites = Promise.resolve()
@@ -18,7 +20,12 @@ export function mountVoiceProvider(panel, api) {
       <small>服务离线或繁忙时，跳过配音，继续对局。</small>
     </fieldset>
     <div class="ov-sample"><b>音色试听</b>
-      <select class="ar-select" aria-label="试听音色"><option value="host">主持人</option><option value="xiaoyan">小烟</option><option value="deepseek-calm">蓝色大肥鱼</option></select>
+      <select class="ar-select" aria-label="试听音色">
+        <option value="host">主持人</option>
+        <option value="doubao">${english ? 'Doubao' : '豆包'} · Vivi</option>
+        <option value="xiaoyan">小烟</option>
+        <option value="deepseek-calm">蓝色大肥鱼</option>
+      </select>
       <button type="button" class="ar-btn" data-play>试听</button>
     </div>
     <footer><span role="status"></span></footer>`
@@ -88,7 +95,8 @@ export function mountVoiceProvider(panel, api) {
     voiceWrites = write
   }
   const select = get('select')
-  const dispose = mountSample(play, info, () => ({voice:select.value}), {select})
+  const dispose = mountSample(play, info, () => select.value === 'doubao'
+    ? {actor:'doubao'} : {voice:select.value}, {select})
   check('status')
   return () => { stop.abort(); dispose() }
 }

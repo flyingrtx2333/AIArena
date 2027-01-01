@@ -99,12 +99,14 @@ AIArena 各游戏共用这份手册。每期的素材、剪辑单和发布记录
 
 ## 配音与字幕
 
-**新录的主持人和玩家对白统一通过 FlyingrtxFast 网关调用 xjs4080 常驻 VoxCPM2。** 沿用《谁改了口》选定声线。确认过的干声直接复用。服务异常先查状态和日志，不自动切换到 Sora、OpenAI Sound、MeloTTS 或旧 CPU 脚本，不启动旧千问服务。旧 Sound 录音单和 DAT 检查只用于复核历史工程。
+**新录的主持人和玩家对白统一通过 FlyingrtxFast 网关调用 xjs4080 常驻 VoxCPM2。** 沿用《谁改了口》选定声线及下表更新。确认过的干声直接复用。服务异常先查状态和日志，不自动切换到 Sora、OpenAI Sound、MeloTTS 或旧 CPU 脚本，不启动旧千问服务。旧 Sound 录音单和 DAT 检查只用于复核历史工程。
 
 | 声线代号 | N | A | B | C | D | E | F | GLM | KIMI | MINIMAX | MIMO |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 人物 | 主持人 | 豆包 | 千问 | GPT | Gemini | 混元四 | 蓝色大肥鱼 | 智谱 | Kimi | 海螺 MiniMax | 小米 MiMo |
 | 参考音 | host | doubao | qwen | gpt | gemini | hunyuan | deepseek-calm | 旧期已选定的 fox-01 | 旧期实际选中的 fun20a | 狼人杀3定稿 defend | 狼人杀3定稿 echo |
+
+豆包（A / `doubao`）使用网关当前声线。2027-01-01 更新为[公开试听页](https://study-podcast.aquariuswing.com/voices/#seed)标为 Vivi 的原声片段，保留原有气声和尾音。新录时不要复用外放录音或经过多轮去混响、重合成的旧参考。日常接话和吐槽先按朋友聊天的音量试录，反问可放轻尾音。
 
 代号只表示音色。先把本局席位映射到人物，再选音色。GLM、KIMI、MINIMAX、MIMO 是角色专用键，不能和 A/B 等座位代号混用；2026-12-28 已加入常驻服务，原七个角色保持原参考音。海螺与小米追加自狼人杀第三期已发布定稿的独立处理干声；不能再混用豆包或混元四。新角色先试听定声。口播按模型 ID 匹配[模型口播词表](../tools/tetris-reel/model-pronunciations.json)，忽略大小写和路由前缀。DeepSeek 念「蓝色大肥鱼」、GLM 念「智谱」、HY4 念「混元四」。画面、章节和对局记录保留实际型号。
 

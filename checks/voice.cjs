@@ -23,6 +23,9 @@ test('each portrait has an explicit game voice, including MiMo', () => {
   assert.equal(inkling.voice, 'xiaoyan')
   assert.match(inkling.instructions, /知性明快/)
   assert.equal(inkling.text, '英克灵，轮到你了！')
+  const [doubao] = scriptFor('doubao', {line:dialogue('你先说。')})
+  assert.equal(doubao.voice, 'doubao')
+  assert.match(doubao.instructions, /^轻松自然/)
 })
 
 test('only public words and validated directions are sent for synthesis', () => {
