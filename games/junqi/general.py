@@ -1,4 +1,4 @@
-"""Frozen 军长 1.5 policy. The private model is installed separately from the site."""
+"""Version-pinned Junqi policies. Private assets are installed outside the site."""
 
 import hashlib
 import os
@@ -7,8 +7,9 @@ import time
 from collections import deque
 from pathlib import Path
 from statistics import median
+from typing import NamedTuple
 
-from games.junqi import engine as g, intelligence, tactics
+from games.junqi import engine as g, general16, intelligence, tactics
 
 VERSION = "1.5"
 MODEL = f"local|junqizero-general-{VERSION}"
@@ -21,6 +22,41 @@ _rank = {name: i + 1 for i, name in enumerate(g.ARMY)}
 
 def enabled():
     return bool(os.environ.get("ORBIT_JUNQI_POLICY"))
+
+
+class Policy(NamedTuple):
+    label: str
+    model: str
+    build: str
+
+    def tags(self):
+        tags = {"decisionEngine": self.label, "layoutEngine": "X2"}
+        if self == L:
+            tags["decisionBuild"] = self.build
+        return tags
+
+    def move(self, view, legal, moves):
+        if self == LEGACY:
+            return choose(view, legal, moves)
+        start = time.perf_counter()
+        result = general16.choose(view, legal, moves)
+        with _metrics_lock:
+            _recent_l.append((time.perf_counter() - start) * 1000)
+        return result
+
+
+LEGACY = Policy(LABEL, MODEL, VERSION)
+L = Policy("军长1.6", "local|junqizero-general-1.6L", "1.6L")
+
+
+def current():
+    # This setting only selects the default for newly created games.
+    return L if enabled() and os.environ.get("ORBIT_JUNQI_16L") else LEGACY
+
+
+def bound(record):
+    # Old rooms predate engine tags. Never upgrade an unlabelled game on resume.
+    return L if record.get("decisionBuild") == L.build else LEGACY
 
 
 def _rotation(side):
@@ -169,14 +205,18 @@ def session():
 
 
 _recent = deque(maxlen=256)
+_recent_l = deque(maxlen=256)
 _metrics_lock = threading.Lock()
 
 
 def performance():
+    policy = current()
+    recent = _recent_l if policy == L else _recent
     with _metrics_lock:
-        values = sorted(_recent)
-    return dict(label=LABEL, enabled=enabled(), loaded=_session is not None,
-                samples=len(values), limit=_recent.maxlen,
+        values = sorted(recent)
+    loaded = general16.loaded() if policy == L else _session is not None
+    return dict(label=policy.label, enabled=enabled(), loaded=loaded,
+                samples=len(values), limit=recent.maxlen,
                 median=round(median(values), 2) if values else None,
                 p95=round(values[(len(values)*95-1)//100], 2) if values else None)
 

@@ -38,6 +38,7 @@ def play(body, *, meter=None):
                     formations[seat] = row["action"]["pieces"]
             st = engine.create(secrets.randbits(128), human=True, formations=formations)
             if formations:
+                st.update(general.current().tags())
                 st["layoutEngines"] = dict.fromkeys(formations, general_layout.LABEL)
             st["active"] = me
             setup = True
@@ -74,10 +75,10 @@ def play(body, *, meter=None):
                     if row and row.get("decision_model") and meter:
                         meter("junqi", row["decision_model"], row)
                     if answer is None:
-                        raise ValueError(f"{general.LABEL} 暂不可用，请稍后重试")
+                        raise ValueError(f"{general.bound(st).label} 暂不可用，请稍后重试")
                     st = room.resolve(st, {seat: answer})
-                    if row and row.get("decision_model") == general.MODEL:
-                        st["decisionEngine"] = general.LABEL
+                    if row and row.get("decision_model"):
+                        st["decisionEngine"] = general.bound(st).label
                 frames.append(room.view(st, me))
                 if st["result"] or st["active"] == me:
                     break

@@ -25,7 +25,10 @@ class JunqiManager(ArcadeManager):
         # The scheduler has its own thread. Load and verify both graphs there,
         # before the four seats compete for the same cold session. No inference.
         if general.enabled():
-            for label, load in ((general_layout.LABEL, general_layout.assets), (general.LABEL, general.session)):
+            loaders = [(general_layout.LABEL, general_layout.assets), (general.LABEL, general.session)]
+            if general.current() == general.L:
+                loaders.append((general.L.label, general.general16.request))
+            for label, load in loaders:
                 start = time.monotonic()
                 try:
                     load()
@@ -40,12 +43,15 @@ class JunqiManager(ArcadeManager):
 
     def create(self, seed, models, max_turns=None, **options):
         if general.enabled():
-            options.update(decisionEngine=general.LABEL, layoutEngine=general_layout.LABEL)
+            options.update(general.current().tags())
         return super().create(seed, models, max_turns, **options)
 
     @staticmethod
-    def new_state(seed, seats, max_turns, *, decisionEngine=None, layoutEngine=None):
-        return engine.create(seed, seats, max_turns, deploying=True)
+    def new_state(seed, seats, max_turns, *, decisionEngine=None, layoutEngine=None, decisionBuild=None):
+        state = engine.create(seed, seats, max_turns, deploying=True)
+        if decisionBuild == general.L.build:
+            state.update(general.L.tags())
+        return state
 
     def _opening(self, state, match):
         # Only unopened pre-deployment matches need migration. Never mask a replay.
@@ -380,9 +386,10 @@ class JunqiManager(ArcadeManager):
             if self._spoken[0] == data["id"]:
                 data["chatTurn"] = self._spoken[1]
             if general.enabled():
-                data["decisionEngine"] = general.LABEL
-                data["layoutEngine"] = general_layout.LABEL
-            data["efforts"] = {s: ai.idle_effort(m) for s, m in models.items()}
+                data.update(general.current().tags())
+                data["efforts"] = dict.fromkeys(models, general.bound(match["config"]).label)
+            else:
+                data["efforts"] = {s: ai.idle_effort(m) for s, m in models.items()}
             for seat, stream in data["streams"].items():
                 if stream.get("effort"):
                     data["efforts"][seat] = stream["effort"]

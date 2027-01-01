@@ -25,7 +25,7 @@ def best_move(state):
         view = general.observe(state)
         board = Board(view)
         moves = list(board.menu().values())
-        return moves[general.choose(view, board.legal, moves) - 1][:2]
+        return moves[general.bound(state).move(view, board.legal, moves) - 1][:2]
     return Position(memory.project(state, state["active"], "local")).best()
 
 
@@ -282,6 +282,7 @@ def decide_turn(
     assignment = config["models"][seat]
     model = route_key(assignment)
     neural = general.enabled()
+    policy = general.bound(config if "decisionEngine" in config else state)
     view = general.observe(state) if neural else memory.project(state, seat, assignment)
     view["allow_study"] = allow_study
     position = Board(view)
@@ -302,12 +303,12 @@ def decide_turn(
     if row["forced"]:
         chosen = 1
     elif neural:
-        row["decision_model"] = general.MODEL
+        row["decision_model"] = policy.model
         try:
-            chosen = general.choose(view, position.legal, moves)
+            chosen = policy.move(view, position.legal, moves)
         except Exception as exc:
             _log_error("general", state, exc)
-            row.update(failure_kind="policy", failed=f"{general.LABEL} 暂不可用", seconds=_timing(row, start))
+            row.update(failure_kind="policy", failed=f"{policy.label} 暂不可用", seconds=_timing(row, start))
             return {seat: row}
         row["response"] = str(chosen)
     elif model == "local":
@@ -347,7 +348,7 @@ def decide_turn(
 
     effort = "forced" if row["forced"] else "local" if model == "local" else "auto"
     if neural and not row["forced"]:
-        effort = general.LABEL
+        effort = policy.label
     if row["requests"]:
         effort = row["requests"][0]["effort"]
     src, dst, _ = moves[chosen - 1]
@@ -361,7 +362,7 @@ def decide_turn(
     }
     summary = board_caption(src, dst, position)
     if neural and not row["forced"]:
-        reason = f"{general.LABEL} · {summary}"
+        reason = f"{policy.label} · {summary}"
     row.update(
         action=[src, dst],
         reason=reason,

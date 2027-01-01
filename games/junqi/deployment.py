@@ -172,7 +172,7 @@ def _intent(response):
     }
 
 
-def submit(seat, lineup, first, local=None, publish=None, *, correction=False, seed=None):
+def submit(seat, lineup, first, local=None, publish=None, *, correction=False, seed=None, policy=None):
     started = time.monotonic()
     model = lineup[seat]
     row = {"model": model, "response": "", "failed": ""}
@@ -182,14 +182,16 @@ def submit(seat, lineup, first, local=None, publish=None, *, correction=False, s
     command = {}
 
     if general.enabled():
+        policy = policy or general.current()
         effort = general_layout.LABEL
-        row["decision_model"] = general_layout.MODEL
+        row["decision_model"] = policy.model + "-x2"
         try:
-            pieces = general_layout.arrange(seat, first, secrets.randbits(128) if seed is None else seed)
+            arrange = general.general16.arrange if policy == general.L else general_layout.arrange
+            pieces = arrange(seat, first, secrets.randbits(128) if seed is None else seed)
             row["response"] = "已提交阵型"
         except Exception as exc:
             logging.getLogger(__name__).error("X2 failed (%s)", type(exc).__name__)
-            row.update(failure_kind="policy", failed=f"{general.LABEL} 布阵暂不可用")
+            row.update(failure_kind="policy", failed=f"{policy.label} 布阵暂不可用")
     elif model == "local":
         pieces = local
         g.validate(pieces)
@@ -250,7 +252,7 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
     def prepare(seat, local, seed):
         def request(correction=False):
             return submit(seat, models, state["first"], local, publish,
-                          correction=correction, seed=seed)
+                          correction=correction, seed=seed, policy=general.bound(config))
 
         row = request()
         if (

@@ -19,6 +19,8 @@ def begin(seats, *, first="A"):
         raise ValueError("请选择先手")
     state = g.create(secrets.randbits(128), seats, human=True)
     state.update(phase="deploy", active="", first=first)
+    if general.enabled():
+        state.update(general.current().tags())
     return state
 
 
@@ -106,7 +108,8 @@ def bot(state, task, models, *, correction=False, allow_study=False):
     if kind == "deploy":
         if not general.enabled() and models[seat] == "local":
             return _pieces(state, seat), None
-        row = deployment.submit(seat, lineup, state.get("first", "A"), correction=correction)
+        row = deployment.submit(seat, lineup, state.get("first", "A"),
+                                correction=correction, policy=general.bound(state))
         return row["action"], row
     row = ai.decide_turn(state, {"models": lineup}, allow_study=allow_study)[seat]
     if row["failed"]:
@@ -117,7 +120,7 @@ def bot(state, task, models, *, correction=False, allow_study=False):
 def pause_reason(state, seat, failure):
     """Never substitute a local move for a failed model decision."""
     reason = {
-        "policy": f"{general.LABEL} 暂不可用，棋局已保留",
+        "policy": f"{general.bound(state).label} 暂不可用，棋局已保留",
         "auth": "模型鉴权失败，请检查密钥或访问权限",
         "credit": "模型额度不足，请检查余额",
         "config": "模型配置无效，请检查模型和接口设置",
