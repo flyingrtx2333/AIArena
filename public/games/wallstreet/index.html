@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <link rel="icon" href="/mark.svg">
-  <title>AI华尔街 · 假新闻操盘战 | AI Arena</title>
+  <title>AI华尔街 | AI Arena</title>
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/shared/room-table.css">
   <link rel="stylesheet" href="/shared/game-loading.css">
@@ -19,17 +19,17 @@
       <h1>AI华尔街</h1>
       <span id="round-pill" hidden></span>
       <nav aria-label="对局工具">
-        <button class="tool" id="rules" title="规则介绍" aria-label="规则介绍">
+        <button class="tool" id="rules" title="规则" aria-label="规则">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1v14M5 9h4m6 0h4"/></svg><span>规则</span>
         </button>
-        <button class="tool" id="btn-matches" title="历史对局" aria-label="历史对局">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v6l4 2"/></svg><span>历史对局</span>
+        <button class="tool" id="btn-matches" title="历史" aria-label="历史">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v6l4 2"/></svg><span>历史</span>
         </button>
-        <button class="tool" id="btn-usage" title="AI 用量" aria-label="AI 用量">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-7m5 7V5m6 15V9m5 11V3"/></svg><span>AI 用量</span>
+        <button class="tool" id="btn-usage" title="用量" aria-label="用量">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-7m5 7V5m6 15V9m5 11V3"/></svg><span>用量</span>
         </button>
-        <button class="tool" id="btn-providers" title="模型中心" aria-label="模型中心">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg><span>模型中心</span>
+        <button class="tool" id="btn-providers" title="模型" aria-label="模型">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg><span>模型</span>
         </button>
         <button class="tool" id="btn-rooms" title="真人 VS AI" aria-label="真人 VS AI">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19a6.5 6.5 0 0 1 13 0M16 11a3 3 0 1 0 0-6m3 14a5 5 0 0 0-3-4.5"/></svg><span>真人 VS AI</span>
@@ -48,7 +48,7 @@
       <div class="poster">
         <img src="/shared/room-wallstreet.webp" alt="">
         <h2>假新闻操盘战</h2>
-        <p id="setup-sub">1 真人 × 多名 AI　·　12 个交易日　·　每局随机跨板块标的</p>
+        <p id="setup-sub">1 真人 × 多名 AI　·　12 个交易日</p>
         <p id="cost"></p>
       </div>
       <section id="room-panel" hidden></section>
@@ -57,9 +57,9 @@
       <section class="stage" aria-label="交易大厅主舞台">
         <section id="traders" aria-label="AI 交易员"></section>
         <section class="terminal" aria-label="行情与委托">
-          <div id="balance"></div>
+          <div id="balance" hidden></div>
           <div id="quotes" aria-label="切换股票"></div>
-          <div id="pocket"><span></span><button aria-controls="market" aria-expanded="false" id="show-chart">展开行情 ▾</button></div>
+          <div id="pocket"><span></span><button aria-controls="market" aria-expanded="false" id="show-chart">行情 ▾</button></div>
           <div class="market" id="market">
             <div class="chart-title">
               <b id="symbol"></b>
@@ -83,14 +83,16 @@
         <div id="fill-flash" hidden role="status"></div>
       </section>
       <aside id="wire">
-        <header><h2>交易电报</h2><span id="mode"></span></header>
+        <header class="wire-head">
+          <h2>电报</h2>
+          <div class="tabs" aria-label="消息分类">
+            <button data-tab="all" aria-pressed="true">全部</button>
+            <button data-tab="news">公屏</button>
+            <button data-tab="dm">私聊 <em id="unread"></em></button>
+            <button data-tab="report">收盘</button>
+          </div>
+        </header>
         <div id="tip" hidden></div>
-        <div class="tabs" aria-label="消息分类">
-          <button data-tab="all" aria-pressed="true">全部</button>
-          <button data-tab="news">公屏</button>
-          <button data-tab="dm">私聊 <em id="unread"></em></button>
-          <button data-tab="report">收盘记录</button>
-        </div>
         <div id="feed" tabindex="0">
           <div id="tape"></div>
         </div>
@@ -109,7 +111,7 @@
       </div>
       <div class="foot-options">
         <button class="foot-pill" id="btn-camera" aria-pressed="true" aria-keyshortcuts="C" title="自动特写（快捷键 C）" aria-label="开启自动特写">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="m15 10 7-4v12l-7-4z"/></svg><span>自动特写</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="m15 10 7-4v12l-7-4z"/></svg><span>特写</span>
         </button>
         <button class="foot-pill" id="btn-sound" aria-label="声音设置" title="声音设置" aria-haspopup="dialog" aria-controls="sound-panel">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="on" d="M16 8q4 4 0 8M19 5q7 7 0 14"/><path class="off" d="m16 10 5 5m-5 0 5-5"/></svg><span>声音</span>
@@ -122,11 +124,11 @@
     <div hidden><button id="room-reset">重新选人</button></div>
     <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建 AI 华尔街对局">
       <div class="ar-modal-card setup">
-        <div class="ar-modal-head"><h3>新建 AI 华尔街对局</h3><button class="ar-modal-close" id="new-close" aria-label="关闭">×</button></div>
+        <div class="ar-modal-head"><h3>新建对局</h3><button class="ar-modal-close" id="new-close" aria-label="关闭">×</button></div>
         <div class="ar-modal-body" id="new-body"></div>
         <div id="setup-error" role="alert" hidden></div>
         <div class="ar-modal-foot">
-          <span id="new-hint">全 AI 同步博弈 · 可随时暂停与回看进度</span>
+          <span id="new-hint">全 AI 同步博弈 · 可随时暂停回看</span>
           <button class="ar-btn primary" id="btn-start-match">开始对局</button>
         </div>
       </div>

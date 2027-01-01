@@ -49,7 +49,7 @@ export function drawSeats(st, people, me, key, recipient = '') {
       <span class="rank">#${rank(st, s)}</span>
       <span class="figure">${characters[name] ? `<canvas width="160" height="217" aria-hidden="true" data-actor="${name}"></canvas>` : portrait(p)}</span>
       <span class="trader-data">
-        <span class="trader-head"><b translate="no">${logo(p)}${esc(p.name)}</b></span>
+        <span class="trader-head"><b translate="no">${p.model && p.model !== 'local' ? logo(p) : ''}${esc(p.name)}</b></span>
         <strong>${Math.round(equity).toLocaleString('en-US')}</strong>
         <small class="${tone(profit)}">${alive ? signed(profit) + '%' : '爆仓'}</small>
         ${stanceBadge(st, s, me)}

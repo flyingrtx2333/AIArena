@@ -167,11 +167,11 @@ async function control(body) {
   }
   if (body.action === 'pause') {
     replayPlaying = false
-    clearTimeout(playTimer)
+    clearTimeout(playTimer); playTimer = null
   }
   await syncArena()
   schedulePoll()
-  scheduleReplay()
+  if (replayPlaying && !playTimer) scheduleReplay()
 }
 
 function currentArenaMatch() {
@@ -261,6 +261,7 @@ async function syncArena() {
 
 function scheduleReplay() {
   clearTimeout(playTimer)
+  playTimer = null
   if (isRoomMode || document.hidden || !replayPlaying) return
   const info = currentArenaMatch()
   if (!info) return
@@ -274,6 +275,7 @@ function scheduleReplay() {
   const speed = arenaStatus?.speed || 1
   const waitMs = Math.max(700, (state?.phase === 'news' ? 2400 : 2800) / speed)
   playTimer = setTimeout(async () => {
+    playTimer = null
     if (!replayPlaying || isRoomMode) return
     const cur = currentArenaMatch()
     if (cur && viewTurn < cur.latest) {
@@ -295,10 +297,10 @@ function schedulePoll() {
         await syncArena()
         if (next.error) {
           replayPlaying = false
-          clearTimeout(playTimer)
+          clearTimeout(playTimer); playTimer = null
           notice(next.error)
         }
-        if (replayPlaying) scheduleReplay()
+        if (replayPlaying && !playTimer) scheduleReplay()
       } catch (err) {
         console.error('wallstreet poll:', err)
       }
@@ -308,7 +310,7 @@ function schedulePoll() {
 }
 document.addEventListener('visibilitychange', () => {
   clearTimeout(pollTimer)
-  clearTimeout(playTimer)
+  clearTimeout(playTimer); playTimer = null
   if (!document.hidden && !isRoomMode) {
     schedulePoll()
     scheduleReplay()
@@ -316,16 +318,16 @@ document.addEventListener('visibilitychange', () => {
 })
 
 $('btn-first').onclick = () => {
-  followLive = false; replayPlaying = false; clearTimeout(playTimer)
+  followLive = false; replayPlaying = false; clearTimeout(playTimer); playTimer = null
   if (arenaMatchId != null) loadArenaFrame(arenaMatchId, 0)
 }
 $('btn-prev').onclick = () => {
-  followLive = false; replayPlaying = false; clearTimeout(playTimer)
+  followLive = false; replayPlaying = false; clearTimeout(playTimer); playTimer = null
   if (arenaMatchId != null && viewTurn > 0) loadArenaFrame(arenaMatchId, viewTurn - 1)
 }
 $('btn-live').onclick = () => {
   const info = currentArenaMatch()
-  followLive = true; replayPlaying = false; clearTimeout(playTimer)
+  followLive = true; replayPlaying = false; clearTimeout(playTimer); playTimer = null
   if (info) loadArenaFrame(info.id, info.latest)
 }
 $('btn-play').onclick = () => {
@@ -334,7 +336,7 @@ $('btn-play').onclick = () => {
   const ended = !!info?.result
   if (running || replayPlaying) {
     replayPlaying = false
-    clearTimeout(playTimer)
+    clearTimeout(playTimer); playTimer = null
     if (running) control({ action: 'pause' }).catch(e => notice(e.message))
     else updateTransport()
     return
@@ -350,7 +352,7 @@ $('btn-play').onclick = () => {
 }
 $('btn-step').onclick = () => {
   const info = currentArenaMatch()
-  replayPlaying = false; clearTimeout(playTimer)
+  replayPlaying = false; clearTimeout(playTimer); playTimer = null
   if (info && viewTurn < info.latest) {
     followLive = (viewTurn + 1) === info.latest
     loadArenaFrame(info.id, viewTurn + 1)
@@ -367,7 +369,7 @@ $('btn-speed').onclick = () => {
 $('scrub').oninput = e => {
   const info = currentArenaMatch()
   if (!info) return
-  replayPlaying = false; clearTimeout(playTimer)
+  replayPlaying = false; clearTimeout(playTimer); playTimer = null
   const turn = Number(e.target.value)
   followLive = turn === info.latest
   loadArenaFrame(info.id, turn)
@@ -509,40 +511,36 @@ const tag = r => `<button data-stock="${r.stock}" class="tag ${r.side}">${esc(st
 
 function updateChrome() {
   const day = String(state.day).padStart(2, '0')
-  const alive = state.seats.filter(s => state.players[s].alive).length
-  const stocks = Object.keys(state.stocks).length
-  const modeText = isRoomMode ? '模型房' : `${state.seats.length} AI`
   const speakerName = state.phase === 'news' && state.speaker ? (people[state.speaker]?.name || state.players[state.speaker]?.name || state.speaker) : ''
-  const phaseText = speakerName ? `轮流发言 · ${speakerName}` : phaseLabels[state.phase]
-  $('round-pill').textContent = `D${day} · ${phaseText}`
-  $('foot-status').innerHTML = `<b>第 ${day} / ${state.days} 日</b><span>${esc(phaseText)}</span><span>${stocks} 只标的 · ${alive}/${state.seats.length} 席</span><span>${modeText}</span>`
+  const phaseShort = state.phase === 'end' ? '终局' : speakerName ? `发言 · ${speakerName}` : '交易'
+  $('round-pill').textContent = `D${day} · ${phaseShort}`
+  if (isRoomMode) {
+    $('foot-status').innerHTML = `<b>${state.seats.length} 席</b><span>模型房</span>`
+  } else {
+    const latest = currentArenaMatch()?.latest ?? viewTurn
+    const cur = String(viewTurn).padStart(2, '0')
+    const tot = String(latest).padStart(2, '0')
+    $('foot-status').innerHTML = `<b>${cur} / ${tot}</b><button type="button" id="btn-standings">排名 ↗</button>`
+    $('btn-standings').onclick = standings
+  }
 }
 
 function balance() {
-  const day = String(state.day).padStart(2, '0')
-  if (state.mine) {
-    const mine = state.mine, pnl = mine.equity - state.capital
-    $('balance').innerHTML = `
-      <div class="day"><b>第 ${day} <small>/ ${state.days} 日</small></b>
-        <span>${phaseLabels[state.phase]}</span></div>
-      <div class="equity"><small>我的净资产 <button id="standings">#${rank(state, me)} / ${state.seats.length} ↗</button></small><b>${money(mine.equity)}</b></div>
-      <div><small>累计盈亏</small><b class="${tone(pnl)}">${signed(pnl)}</b></div>
-      <div><small>现金</small><b>${money(mine.cash)}</b></div>
-      <div><small>持仓杠杆</small><b>${mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—'}</b></div>`
-    $('pocket').querySelector('span').textContent = '现金 ' + money(mine.cash) + '　杠杆 ' + (mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—')
-  } else {
-    const leader = [...state.seats].sort((a, b) => state.players[b].equity - state.players[a].equity)[0]
-    const lp = state.players[leader], pnl = lp.equity - state.capital
+  if (!state.mine) {
+    $('balance').hidden = true
+    $('balance').innerHTML = ''
     const alive = state.seats.filter(s => state.players[s].alive).length
-    $('balance').innerHTML = `
-      <div class="day"><b>第 ${day} <small>/ ${state.days} 日</small></b>
-        <span>${phaseLabels[state.phase]}</span></div>
-      <div class="equity"><small>当前领跑 <button id="standings">全部排名 ↗</button></small><b>${esc(lp.name)} · ${money(lp.equity)}</b></div>
-      <div><small>领跑盈亏</small><b class="${tone(pnl)}">${signed(pnl)}</b></div>
-      <div><small>在场交易员</small><b>${alive} / ${state.seats.length}</b></div>
-      <div><small>活跃标的</small><b>${Object.keys(state.stocks).length} 只</b></div>`
-    $('pocket').querySelector('span').textContent = `领跑 ${lp.name}　在场 ${alive}/${state.seats.length}`
+    $('pocket').querySelector('span').textContent = `${state.seats.length} AI · 在场 ${alive}`
+    return
   }
+  $('balance').hidden = false
+  const mine = state.mine, pnl = mine.equity - state.capital
+  $('balance').innerHTML = `
+    <div class="equity"><small>净资产 <button id="standings">#${rank(state, me)}/${state.seats.length} ↗</button></small><b>${money(mine.equity)}</b></div>
+    <div><small>盈亏</small><b class="${tone(pnl)}">${signed(pnl)}</b></div>
+    <div><small>现金</small><b>${money(mine.cash)}</b></div>
+    <div><small>杠杆</small><b>${mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—'}</b></div>`
+  $('pocket').querySelector('span').textContent = '现金 ' + money(mine.cash) + '　杠杆 ' + (mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—')
   $('standings').onclick = standings
 }
 
@@ -599,12 +597,10 @@ function feed() {
   }
   const speakerName = state.phase === 'news' && state.speaker ? (people[state.speaker]?.name || state.players[state.speaker]?.name || '') : ''
   const empty = {
-    all: speakerName
-      ? `第 ${state.day} 日开盘前，等待 <b>${esc(speakerName)}</b> 率先发言`
-      : '暂无消息',
-    news: '各席轮流发言后会实时显示在这里',
-    dm: '还没有私聊记录',
-    report: '收盘后显示公告和成交记录',
+    all: speakerName ? `等待 <b>${esc(speakerName)}</b> 发言…` : '暂无记录',
+    news: '暂无发言',
+    dm: '暂无私聊',
+    report: '收盘后显示',
   }
   $('tape').innerHTML = html || `<p class="empty">${empty[tab]}</p>`
   $('feed').scrollTop = 0
@@ -775,7 +771,6 @@ function render(next, cast, human, key, prompt) {
   $('floor').hidden = false
   $('foot').hidden = false
   $('round-pill').hidden = false
-  $('mode').textContent = isRoomMode ? '模型对战' : 'AI 观战'
   updateChrome()
   drawSeats(state, people, me, key, recipient)
   balance()

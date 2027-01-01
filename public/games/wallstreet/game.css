@@ -1,32 +1,32 @@
 /* Ink, brass and the red/green convention of a Chinese trading arena. */
 :root {
   color-scheme:dark;
-  --bg:#091311;
-  --panel:#101e1c;
-  --surface:#142422;
-  --rule:#2b3b37;
+  --bg:#080d0e;
+  --panel:#0f1718e6;
+  --surface:#131d1f;
+  --rule:#ffffff14;
   --hover:#ffffff0c;
-  --text:#f1eee3;
-  --secondary:#a1b2ab;
-  --tint:#f2c574;
+  --text:#f0eee6;
+  --secondary:#94a4a0;
+  --tint:#e9bd6b;
   --accent:var(--tint);
-  --accent-rgb:242,197,116;
-  --bull:#ff806d;
-  --bear:#52d4ab;
+  --accent-rgb:233,189,107;
+  --bull:#ff7a68;
+  --bear:#4fd1a5;
   --font:"PingFang SC","Microsoft YaHei",sans-serif;
   --title:"Songti SC","Noto Serif CJK SC",serif;
-  --gutter:clamp(8px,1vw,16px);
-  --pad:clamp(10px,1vw,15px);
+  --gutter:clamp(8px,1vw,14px);
+  --pad:clamp(10px,1vw,14px);
   --gap:8px;
-  --bar:48px;
-  --foot:42px;
+  --bar:46px;
+  --foot:40px;
 }
 html { overflow:auto }
 body {
-  overflow:visible; height:auto; font-size:14px;
-  background:radial-gradient(circle at 58% 22%,#1b352e88,transparent 52%),var(--bg);
+  overflow:visible; height:auto; font-size:14px; font-variant-numeric:tabular-nums;
+  background:radial-gradient(ellipse at 60% 10%,#15292788,transparent 55%),var(--bg);
 }
-#shell { max-width:1800px; margin:auto; padding:0 var(--gutter) }
+#shell { max-width:1840px; margin:auto; padding:0 var(--gutter); height:100dvh; overflow:hidden; display:flex; flex-direction:column }
 #shell :is(h1,h2,h3,p) { margin:0 }
 :where(#shell) button:where(:not(#arena-locale)), .back {
   font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer;
@@ -67,8 +67,9 @@ body {
 
 /* Main 2-column arena layout */
 #floor {
-  display:grid; grid-template-columns:minmax(0,1.95fr) minmax(330px,1fr);
-  gap:var(--gap); height:calc(100dvh - var(--bar) - var(--foot) - 6px); min-height:560px;
+  flex:1; min-height:0;
+  display:grid; grid-template-columns:minmax(0,2.05fr) minmax(320px,1fr);
+  gap:var(--gap);
 }
 .stage {
   position:relative; display:flex; flex-direction:column; gap:var(--gap);
@@ -150,8 +151,9 @@ body {
 .terminal { flex:1; display:flex; flex-direction:column }
 #balance {
   display:flex; align-items:center; justify-content:space-between; gap:10px;
-  padding:7px var(--pad); border-bottom:1px solid var(--rule); background:#172825;
+  padding:7px var(--pad); border-bottom:1px solid var(--rule); background:#131d1f;
 }
+#balance[hidden] { display:none }
 #balance>div { display:grid; gap:2px }
 #balance small { font-size:11px; color:var(--secondary); white-space:nowrap }
 #balance b { font:600 clamp(13px,1.1vw,18px) var(--mono); letter-spacing:-.03em }
@@ -242,13 +244,16 @@ body {
 .estimate { color:var(--secondary); font-size:12px; min-height:19px }
 .waiting { color:var(--tint); padding:24px 0; text-align:center }
 
-/* Right Column: Trading Wire */
+/* Right Column: Trading Wire (compact single-row header + tabs) */
 #wire { display:flex; flex-direction:column }
-#wire>header { padding:10px var(--pad) 4px }
-#wire h2:before { content:''; display:inline-block; width:7px; height:7px; margin:0 8px 2px 0; border-radius:50%; background:var(--bear) }
-#mode { color:var(--secondary); font-size:12px; margin-left:auto }
-.tabs { padding:0 var(--pad); gap:clamp(12px,1.8vw,32px); border-bottom:1px solid var(--rule) }
-.tabs button { color:var(--secondary); line-height:34px; white-space:nowrap; font-size:13px }
+#wire>.wire-head {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:0 var(--pad); height:42px; border-bottom:1px solid var(--rule); flex:none;
+}
+#wire h2 { font-size:14px; white-space:nowrap }
+#wire h2:before { content:''; display:inline-block; width:6px; height:6px; margin:0 7px 2px 0; border-radius:50%; background:var(--bear) }
+.tabs { display:flex; align-items:center; gap:clamp(10px,1.2vw,18px); padding:0; border:0; height:100% }
+.tabs button { color:var(--secondary); line-height:42px; white-space:nowrap; font-size:13px; height:100% }
 .tabs [aria-pressed=true] { color:var(--tint); box-shadow:inset 0 -2px var(--tint) }
 #unread { color:var(--tint); font:600 12px var(--mono) }
 #tip { margin:6px var(--pad) 2px; background:#e9b85c12; padding:8px 12px; border-left:2px solid var(--tint); border-radius:0 6px 6px 0 }
@@ -278,6 +283,11 @@ body {
 }
 .foot-status { display:flex; align-items:center; gap:8px; min-width:0; white-space:nowrap; overflow:hidden }
 .foot-status b { color:var(--tint); font-family:var(--mono) }
+#btn-standings {
+  color:#cbd7d0; font-size:12px; padding:3px 8px; border-radius:6px;
+  border:1px solid var(--rule); background:var(--panel);
+}
+#btn-standings:hover { color:var(--tint); border-color:#f2c57466 }
 #transport { display:flex; align-items:center; gap:5px; flex:1; max-width:520px; min-width:0 }
 #transport[hidden] { display:none }
 #shell .t-btn {
@@ -376,7 +386,7 @@ body {
 #room-panel .seat-actions button { padding:6px 10px }
 #room-panel .room-top button { padding:7px 0 }
 
-@media(max-width:1400px) {
+@media(max-width:1440px) {
   .trader-head b svg { display:none }
 }
 @media(max-width:1280px) {
@@ -407,6 +417,7 @@ body {
 }
 @media(max-width:850px) {
   :root { --gap:8px; --gutter:10px; --foot:40px }
+  #shell { height:auto; overflow:visible; display:block }
   #floor { display:flex; flex-direction:column; min-height:0; height:auto; padding-bottom:6px }
   .stage { display:contents }
   #traders, #traders:is([style*="--seats: 7"],[style*="--seats: 8"]) { grid-template-columns:repeat(3,minmax(0,1fr)); order:0 }

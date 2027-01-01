@@ -86,7 +86,7 @@ async function run() {
     assert.equal(await page.locator('#traders [data-seat]').count(), 6)
     assert.equal(await page.locator('#quotes [data-stock]').count(), 4)
     assert.deepEqual(await page.locator('nav .tool:not([hidden])').allTextContents().then(a=>a.map(x=>x.trim())),
-      ['规则','历史对局','AI 用量','模型中心','真人 VS AI','新建对局'])
+      ['规则','历史','用量','模型','真人 VS AI','新建对局'])
     await checkWidth(1440,900)
     await shot('arena-desktop')
     // Create a new 8-AI, 5-stock local match
@@ -99,15 +99,14 @@ async function run() {
     await click('#btn-start-match')
     await page.waitForFunction(() => document.querySelectorAll('#traders [data-seat]').length === 8)
     assert.equal(await page.locator('#quotes [data-stock]').count(), 5)
-    // Local AI match advances sequentially turn-by-turn; pause and inspect sequential speeches
+    // Regression check: auto-play MUST advance viewTurn on its own without schedulePoll cancelling playTimer
+    await page.waitForFunction(() => Number(document.querySelector('#scrub').value) >= 1, null, { timeout: 8000 })
     await page.waitForFunction(() => Number(document.querySelector('#scrub').max) >= 4)
     if (await page.locator('#btn-play.is-playing').count()) {
       await click('#btn-play')
       await page.waitForFunction(() => !document.querySelector('#btn-play.is-playing'))
     }
-    if (!(await page.locator('#btn-first').isDisabled())) {
-      await click('#btn-first')
-    }
+    await click('#btn-first')
     await page.waitForFunction(() => document.querySelector('#scrub').value === '0')
     assert.equal(await page.locator('#tape .msg').count(), 0)
     await click('#btn-step')
@@ -238,7 +237,7 @@ async function run() {
     await page.reload()
     await page.waitForSelector('#public')
     assert.ok(await page.locator('#fill-flash').isHidden())
-    assert.match(await page.innerText('#balance'),/02/)
+    assert.match(await page.innerText('#round-pill'),/D02/)
     // Helper to finish the current day or advance until the human's next prompt/end
     const finishRoomGame = async () => {
       for (let step = 0; step < 120; step++) {
@@ -286,7 +285,7 @@ async function run() {
     await click('[data-pct="25"]')
     await click('#order')
     await page.waitForSelector('#balance')
-    await page.waitForFunction(() => document.querySelector('#balance').textContent.includes('02'))
+    await page.waitForFunction(() => document.querySelector('#round-pill').textContent.includes('D02'))
     await click('#btn-usage')
     await click('[data-um=refresh]')
     await page.waitForSelector('#shared-usage-modal .um-charts')

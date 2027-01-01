@@ -225,7 +225,7 @@ def decide(st, seat, model, publish=None):
         move = local(st, seat)
     else:
         platform, name = route_key(model).split("|", 1)
-        opts = connections.game_settings(platform, name, ceiling=512, game="wallstreet")
+        opts = connections.game_settings(platform, name, ceiling=1024, game="wallstreet")
         context = messages(st, seat)
         usage = {}
         try:
