@@ -67,7 +67,7 @@ def course(seed, stage, *, extended=True, rules=None):
 
 
 def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True,
-            extended=True, rules=None, handling=True):
+            extended=True, rules=None, handling=True, impact=True):
     riders = {k: dict(points=0, wins=0, time=0, hits=0, alive=True) for k in seats}
     state = dict(turn=0, seed=seed, seats=seats, max_turns=stages, riders=riders,
                  course=course(seed, 1, extended=extended, rules=rules), standings=list(seats), scores=[])
@@ -80,6 +80,8 @@ def initial(seed, seats, stages, *, duels=True, collisions=True, ragdoll=True, r
             state["collisions"] = True
             if handling:
                 state["handling"] = state["course"]["handling"] = 1
+                if impact:
+                    state["impact"] = state["course"]["impact"] = 1
             if ragdoll:
                 state["ragdoll"] = True
                 if soft:
@@ -172,6 +174,12 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
         s, v = physics.traffic_at(car, tick * DT)
         if me["s"] <= s <= me["s"] + 320:
             traffic.append(dict(s=round(s, 3), x=round(physics.lane_at(car, tick * DT), 4), v=round(v, 3)))
+            if track.get("impact"):
+                now = tick * DT
+                lane = physics.lane_at(car, now)
+                traffic[-1].update(vx=round((physics.lane_at(car, now + .001) - lane) * 1000, 3),
+                                   nextX=round(physics.lane_at(car, now + 1), 3),
+                                   clearance=round(physics.clearance(car, now), 4))
             if "vehicle" in car:
                 traffic[-1].update(vehicle=car["vehicle"], half=car["half"],
                                    nextX=round(physics.lane_at(car, tick * DT + 1), 3))
@@ -183,6 +191,8 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
         view["timeLimit"] = track["timeLimit"]
     if track.get("handling"):
         view["handling"] = 1
+    if track.get("impact"):
+        view["impact"] = 1
     if track.get("reactions"):
         view["reactions"] = True
     if "rails" in track:
@@ -481,6 +491,8 @@ def _run(state, decide, solver):
     if collisions:
         if state.get("handling"):
             track.update(handling=1, contacts=[])
+            if state.get("impact"):
+                track["impact"] = 1
         physics.add_rails(track)
         if state.get("reactions"):
             physics.prepare_traffic(track)
@@ -493,6 +505,8 @@ def _run(state, decide, solver):
             break
         if track.get("reactions"):
             physics.avoid(track, active, tick * DT)
+            if solver and track.get("impact"):
+                solver.refresh(active.values(), track["traffic"], tick * DT, tick * DT)
         views = grid_views(active, tick, duels, state.get("handling"))
         if tour:
             tour.snapshot(views, active, tick * DT)

@@ -749,10 +749,11 @@ class Tournament(unittest.TestCase):
         self.assertTrue(start["traffic"])
         track = m.frame(1, 1)["state"]["course"]
         self.assertTrue(start["handling"])
+        self.assertTrue(start["impact"])
         self.assertNotIn("contacts", start)
         self.assertTrue(track.pop("contacts"))
         for car in track["traffic"]:
-            for field in ("impulses", "brake", "swerve", "horn", "waits"):
+            for field in ("impulses", "kicks", "brake", "swerve", "horn", "waits"):
                 car.pop(field, None)
         self.assertEqual(start, track)
         self.wire.assert_not_called()

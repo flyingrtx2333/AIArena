@@ -242,13 +242,28 @@ class History(unittest.TestCase):
         calls.clear()
         pages.history_content("zh-CN", action, fetch, spectator=False)
         available = set(history.CATEGORIES["action"]).intersection(pages.PUBLIC_GAMES)
-        self.assertIn("moto", available)
+        self.assertIn("hideseek", available)
         self.assertCountEqual(calls, [(game, None) for game in available])
         self.assertEqual(paused.count('class="record"'), 1)
         self.assertIn("match=18&amp;replay", paused)
         live = pages.history_content("zh-CN", "game=tank&status=live", fetch)
         self.assertEqual(live.count('class="record"'), 1)
         self.assertIn('href="/games/tank"', live)
+
+    def test_strategy_tournaments_are_searchable_as_one_replay(self):
+        with self.db:
+            self.db.execute("""UPDATE matches SET config=json_set(config, '$.rounds', 4,
+                              '$.decision_mode', 'program'), result='won' WHERE id=1""")
+        for game in ("hideseek", "island"):
+            rows = history_store.headers(game, self.db)
+            self.assertEqual(rows[0]["rounds"], 4)
+            self.assertNotIn("private|", str(rows))
+            for lang, query, label in (("zh-CN", "锦标赛", "锦标赛 · 4 轮"), ("en", "tournament", "Tournament · 4 rounds")):
+                html = pages.history_content(lang, f"game={game}&q={query}&category=strategy",
+                                             lambda *a, **kw: rows, spectator=False)
+                self.assertIn(label, html)
+                self.assertIn(f"/games/{game}?match=1&amp;replay", html)
+                self.assertNotIn("?cup=", html)
 
     def test_custom_dates_include_end_day_in_viewers_zone(self):
         # The spring transition in New York makes this a 23-hour calendar day.

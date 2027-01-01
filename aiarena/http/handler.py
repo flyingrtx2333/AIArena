@@ -6,7 +6,7 @@ from aiarena.cast import voice
 from aiarena.lobby import pages as arena_pages
 from aiarena.media import gallery
 from aiarena.models import connections
-from aiarena.registry import DISABLED, PLAYER_GAMES
+from aiarena.registry import DISABLED, PLAYER_GAMES, REGISTRY
 
 from . import auth, games, library, lobby, media, members, models, rooms, static
 from .response import ResponseHandler
@@ -86,6 +86,8 @@ class HTTP(ResponseHandler):
         if name.startswith("api/hub/"):
             return lobby.get(self, role, name, url)
         parts = games.LEGACY.get(name, name).split("/")
+        if len(parts) == 4 and parts[:3] == ["api", "games", "crown"] and "crown" in REGISTRY:
+            return REGISTRY["crown"].module("service").get(self, role, parts[3], url.query)
         if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in self.app.sources:
             if role != "owner" and parts[2] not in PLAYER_GAMES:
                 return self.send({"error": "敬请期待"}, 403)

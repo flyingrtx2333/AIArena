@@ -65,6 +65,79 @@ async function physics() {
       for (const p of actors) assert(!blocked(site, p.x, p.y, p.z))
     }
   }
+  {
+    const { weatherAt, canSee, speed } = await import('../public/games/wilds/island.js')
+    const { grid, Z } = await import('../public/games/wilds/perception.js')
+    const wait = { act: 'wait' }
+    const round = (w, ps, ...ds) => {
+      const n = w.turnCount + 1
+      begin(
+        ps,
+        ps.map((_, i) => ds[i] || wait),
+        w,
+      )
+      for (let k = 0; k < steps; k++) tick(w, ps, n, k)
+    }
+    const { world: w, actors: ps } = settlement('island')
+    const [a, b, c] = ps
+    const sky = w.island.weather
+    assert.deepEqual(sky, weatherAt(906, 1))
+    assert.notDeepEqual(sky, weatherAt(907, 1))
+    const target = [-65, 4]
+    round(w, ps, { act: 'go', at: target }, { act: 'give', to: c.name, mat: '果', count: 1 })
+    assert.match(a.result, /途中/)
+    assert(!observe(w, ps, b).players.some((q) => q.name === a.name))
+    assert.deepEqual(c.fresh, [9, 9])
+    assert.equal(b.bag[fruit], 0)
+    for (let n = 0; n < 3 && a.job.n === 0; n++) round(w, ps, { act: 'go', at: target })
+    assert.deepEqual(grid(a), target)
+    assert(a.trail.length > 65)
+    assert.equal(observe(w, ps, a).ball, null)
+    while (w.turnCount < 10) round(w, ps)
+    assert.equal(c.bag[fruit], 0)
+    assert.equal(c.fresh.length, 0)
+    assert(c.history.some((e) => e.result.includes('腐坏')))
+    w.island.weather = { ...sky, wind: 10, temp: 3, rain: 1 }
+    w.set(grid(b)[0], 22, Z + grid(b)[1], B.wood)
+    w.set(1, 21, Z - 1, B.wood)
+    assert(!canSee(w, [0, -1], [2, -1]))
+    b.wet = c.wet = 1
+    round(w, ps, wait, { act: 'wait', say: '雨声' })
+    assert.equal(b.wet, 0)
+    assert.equal(c.wet, 3)
+    w.island.weather = { ...sky, temp: 3, rain: 1 }
+    assert(speed(w, c) < speed(w, b))
+    const shrub = w.island.patches.find((o) => o.at.join() === '4,6')
+    shrub.left = 0
+    shrub.growth = 0
+    round(w, ps)
+    assert.equal(shrub.left, 0)
+    w.island.weather = { ...sky, rain: 1 }
+    round(w, ps)
+    assert.equal(shrub.left, 1)
+    round(w, ps, wait, wait, { act: 'forage', at: [4, 6], eat: true })
+    assert.equal(c.job.n, 1)
+    assert.equal(c.fresh.length, 0)
+    const { world: field, actors: players } = settlement('island')
+    field.set(1, 20, Z + 2, B.brick)
+    round(field, players, { act: 'kick', at: [7, 2] })
+    assert.deepEqual(field.island.ball.at, [0, 2])
+    const { islandReplay, shoreReplay } = await import('../public/games/wilds/island-replay.js')
+    const shore = settlement('island', undefined, 916)
+    for (const row of shoreReplay) round(shore.world, shore.actors, ...row)
+    assert.equal(shore.world.island.previous.sky, '大雨')
+    assert.equal(shore.actors[2].given, 1)
+    assert.deepEqual(shore.world.island.ball.at, [3, 1])
+    const storm = settlement('island')
+    for (const row of islandReplay) round(storm.world, storm.actors, ...row)
+    assert.equal(storm.world.owners.size, 88)
+    assert.deepEqual(
+      storm.actors.map((p) => p.trail.length - 1),
+      [37, 7, 17],
+    )
+    for (const choice of [...islandReplay, ...shoreReplay].flat())
+      for (const key of ['self_note', 'impressions', 'whisper', 'note', 'plan']) assert(!(key in choice))
+  }
   for (const [id, turns] of Object.entries(replays)) {
     const { world: site, actors } = settlement(id)
     assert.equal(turns.length, duration(id))
@@ -548,8 +621,28 @@ async function browserTest() {
         if (!open) await page.click('#archiveBox summary')
         await page.click(`[data-id=${id}]`)
       }
-      await page.goto(url + '?experiment=traces')
       const ready = () => page.waitForSelector('#loading', { state: 'hidden' })
+      await page.goto(url + '?experiment=island&turn=3&view=trail')
+      await ready()
+      await page.waitForSelector('#journey:not([hidden])')
+      assert((await page.innerText('#trailNotes')).includes('湿度 4/4'))
+      assert((await page.innerText('#trailNotes')).includes('有遮蔽'))
+      await page.click('#trailPrev')
+      await page.click('#trailWatch')
+      assert((await page.innerText('#climate')).includes('小雨'))
+      assert.equal(await page.locator('#people .needs:visible').count(), 3)
+      await page.click('#end')
+      assert((await page.innerText('#evidence')).includes('步'))
+      await selectArchive('shore')
+      assert.equal(await page.locator('#track button').count(), 5)
+      await page.click('#track button:nth-child(2)')
+      await page.click('#sight')
+      await page.click('#observers button:nth-child(3)')
+      assert((await page.innerText('#findings')).includes('球送你啦'))
+      await page.click('#close')
+      await page.click('#end')
+      assert((await page.innerText('#climate')).includes('大雨'))
+      await page.goto(url + '?experiment=traces')
       const bag = (slot) =>
         page
           .locator('#slots button small')
@@ -787,11 +880,16 @@ async function browserTest() {
         await page.click('#usageBtn')
         await page.waitForSelector('#shared-usage-modal:not([hidden])')
         const usageText = await page.innerText('#shared-usage-modal')
-        assert(usageText.includes('AI 用量') && usageText.includes('1.08K') && usageText.includes('调用次数\n1'), usageText.slice(0, 300))
+        assert(
+          usageText.includes('AI 用量') && usageText.includes('1.08K') && usageText.includes('调用次数\n1'),
+          usageText.slice(0, 300),
+        )
         await page.click('#shared-usage-modal [data-um="close"]')
         await page.waitForSelector('#shared-usage-modal', { state: 'hidden' })
         await page.click('#liveFinish')
-        await page.waitForFunction(() => document.querySelector('#matchLabel').textContent.includes('手动结束'))
+        await page.waitForFunction(() =>
+          document.querySelector('#matchLabel').textContent.includes('手动结束'),
+        )
         assert.equal(controls.at(-1).action, 'finish')
         assert(!(await page.isVisible('#liveDot')))
         await page.click('#new')
@@ -804,7 +902,7 @@ async function browserTest() {
         await page.click('#launch')
         await page.waitForFunction(() => !document.querySelector('#sheet').open)
         assert.equal(controls.at(-1).action, 'new')
-        assert.equal(controls.at(-1).scenario, 'joint')
+        assert.equal(controls.at(-1).scenario, 'island')
         assert.equal(controls.at(-1).models['小栎'], defaultModel)
         await selectArchive('joint')
       }

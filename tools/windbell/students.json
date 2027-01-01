@@ -1,0 +1,257 @@
+[
+  {
+    "name": "云姐",
+    "slug": "chinese-woman-in-casual-clothes",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.115,
+      0.106,
+      0.092
+    ],
+    "slope": 0.08,
+    "centered": true,
+    "splitAnkles": true,
+    "sha256": "b7579b3adf75e0f9bbd062b8dbe77909a1c77780a22e74d9e007b1298d9ad8b0"
+  },
+  {
+    "name": "小禾",
+    "slug": "korean-woman-in-casual-clothes",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.118,
+      0.112,
+      0.1
+    ],
+    "sha256": "e0e0f373bf4f627906460e275c0c29a6d3b55b91635a5d71c9c85f7372c1b290"
+  },
+  {
+    "name": "阿岚",
+    "slug": "photographer-character",
+    "hands": "carry",
+    "skirt": false,
+    "sha256": "b1cf320d8038f10394e6a88ff205fe95793e11be65315bf330460594a95f8c34"
+  },
+  {
+    "name": "春雨",
+    "slug": "woman-in-denim-overalls",
+    "hands": "carry",
+    "skirt": false,
+    "sha256": "55d18b64937e767794f1edc0bbf09b29a4c387db29ce6b2691af6710c6415d4b"
+  },
+  {
+    "name": "石青",
+    "slug": "korean-man-in-casual-clothes",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.105,
+      0.096,
+      0.097
+    ],
+    "slope": 0.14,
+    "sha256": "c5a4e9c1559db42fd0860c15fee4443df913b33c091c9910f96983dacd7ac3dc"
+  },
+  {
+    "name": "阿树",
+    "slug": "realistic-young-asian-man",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.105,
+      0.098,
+      0.087
+    ],
+    "slope": 0.07,
+    "sha256": "3d2d09d770ea3fdb17705287b9668737debec5d09be61cd610b9be42a19537e9"
+  },
+  {
+    "name": "陆叔",
+    "slug": "man-in-baseball-cap",
+    "hands": "carry",
+    "skirt": false,
+    "sha256": "9cb337c0d25e4e559e4bb6908fe65064568f539a7e418acf874e2c365b6c8798"
+  },
+  {
+    "name": "小满",
+    "slug": "realistic-young-woman-in-hoodie",
+    "hands": "carry",
+    "skirt": false,
+    "sha256": "d0f523682f39f3785c4b7acc1d3438f24140c712127332f9d3f90e66fdad23cc"
+  },
+  {
+    "name": "麦子",
+    "slug": "woman-in-streetwear",
+    "hands": "free",
+    "skirt": false,
+    "centered": true,
+    "sha256": "34de5f3c505371df2f016a8e2cab70223b1c338cb5714777e5b0d2df8284271e"
+  },
+  {
+    "name": "白露",
+    "slug": "woman-in-casual-clothes",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.132,
+      0.107,
+      0.091
+    ],
+    "sha256": "81aadb23e9488b11f45644697c95b09cccfad418be7b507cc12ce645f6212457"
+  },
+  {
+    "name": "南星",
+    "slug": "man-in-varsity-jacket",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.113,
+      0.112,
+      0.097
+    ],
+    "sha256": "84bdfc040920aa7b800de8f0388359a436434cd0f05ad2a2cb75368d0bcbf8e4"
+  },
+  {
+    "name": "知夏",
+    "slug": "librarian-character",
+    "hands": "carry",
+    "skirt": true,
+    "sha256": "1b059934d2eba5a6783a010426543057b283d408adc6b57218aa463020d01398"
+  },
+  {
+    "name": "陈伯",
+    "slug": "elderly-asian-man",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.122,
+      0.12,
+      0.103
+    ],
+    "sha256": "ba8a8ae3e0b678a4964ead17727d71ca36180bc57fc0ebc1f7534fa86a8d1f0e"
+  },
+  {
+    "name": "冬青",
+    "slug": "woman-in-tracksuit",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.112,
+      0.103,
+      0.088
+    ],
+    "slope": 0.2,
+    "sha256": "5a81169bc57d97f2baa9317f02aac3e9f0bea935473ed540e5a57ea832637e6a"
+  },
+  {
+    "name": "许宁",
+    "slug": "chinese-man-in-casual-clothes",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.113,
+      0.108,
+      0.094
+    ],
+    "sha256": "d67318e11e84b05ebd40beb4dab1706899a96113da411dbb7e8f3a0b7d2d1cff"
+  },
+  {
+    "name": "阿茶",
+    "slug": "woman-in-sweater",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.109,
+      0.102,
+      0.084
+    ],
+    "slope": 0.12,
+    "taper": true,
+    "asymmetry": 0.003,
+    "sha256": "d7454d59184270b4612d099db093f79ac77f1ebdb3dbdc0a7516f03645817ed6"
+  },
+  {
+    "name": "小桥",
+    "slug": "student-with-backpack",
+    "hands": "carry",
+    "skirt": false,
+    "centered": true,
+    "sha256": "adc66d2918b9475cbbb27c8e2cafeb3d95fb36fb846e21fefae468287d98ec44"
+  },
+  {
+    "name": "秋白",
+    "slug": "realistic-young-asian-woman",
+    "hands": "carry",
+    "skirt": true,
+    "sha256": "380eb3a61ea1d9102c87d165603c7a14793076dc30a408110a05b51af9b951aa"
+  },
+  {
+    "name": "丁一",
+    "slug": "realistic-young-man-in-hoodie",
+    "hands": "carry",
+    "skirt": false,
+    "sha256": "a6e27db1fcede22ba0d49ad27f8ec2de2d2fe7a3369a21a67dcb38892bbf3a7c"
+  },
+  {
+    "name": "木棉",
+    "slug": "woman-in-leather-jacket",
+    "hands": "carry",
+    "skirt": false,
+    "centered": true,
+    "sha256": "28de5a9b7501e37697d055cd66c810180af156a6d1cd63d95a2f36c29127d08e"
+  },
+  {
+    "name": "江平",
+    "slug": "man-in-bomber-jacket",
+    "hands": "carry",
+    "skirt": false,
+    "sha256": "d8a62904c3cc33a581d6585d08c73e560c4a17916c33793d655e675334739387"
+  },
+  {
+    "name": "海棠",
+    "slug": "woman-in-jeans",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.105,
+      0.083,
+      0.077
+    ],
+    "slope": 0.28,
+    "taper": true,
+    "sha256": "7015db7d7c1894e93d301de3561ad9d3ac321a8b3a5bef4f11f979e0251ad20a"
+  },
+  {
+    "name": "老陶",
+    "slug": "middle-aged-man",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.123,
+      0.103,
+      0.092
+    ],
+    "sha256": "15dabe5726d2a44f91f85c8f759bedc01a3130548470e0bab95ce6a217f3125b"
+  },
+  {
+    "name": "星野",
+    "slug": "man-in-denim-jacket",
+    "hands": "free",
+    "skirt": false,
+    "profile": [
+      0.11,
+      0.11,
+      0.103
+    ],
+    "sha256": "016a345702bbab63f8ef48e7acfd0d4d8d96474d0a2b84844ff9a7c19e260909"
+  },
+  {
+    "name": "阿音",
+    "slug": "woman-in-blazer-and-jeans",
+    "hands": "pocket",
+    "skirt": false,
+    "centered": true,
+    "sha256": "19d16724bf5687c4ef2f5a5cfb2f5ddbb078d97f5e9323e542b587927132bd58"
+  }
+]

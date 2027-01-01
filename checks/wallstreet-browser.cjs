@@ -33,7 +33,8 @@ def decide(state, seat, model):
         deadline = time.monotonic() + 60
         while not (Path.home() / "release").exists() and time.monotonic() < deadline:
             time.sleep(.05)
-    move = dict(stock="NVA", public="等公告") if state["phase"] == "news" else dict(stock="NVA", qty=0)
+    code = next(iter(state["stocks"]))
+    move = dict(stock=code, side="bull", public="等公告") if state["phase"] == "news" else dict(stock=code, qty=0)
     return dict(action=move, model=model, failed="", seconds=.2, input_tokens=20, output_tokens=5)
 
 ai.decide = decide
@@ -85,6 +86,10 @@ async function run() {
     })
     assert.equal(await page.locator('#traders canvas').first().getAttribute('data-actor'),'deepseek')
     assert.match(await page.locator('#traders').innerText(),/蓝色大肥鱼/)
+    assert.equal(await page.locator('#quotes [data-stock]').count(), 4)
+    assert.equal(await page.locator('#quotes .sector-tag').count(), 4)
+    assert.ok(await page.locator('#foot #btn-camera').isVisible())
+    assert.ok(await page.locator('#foot #btn-sound').isVisible())
     const checkWidth = async (width,height) => {
       await page.setViewportSize({width,height})
       await page.waitForTimeout(160)
@@ -96,7 +101,7 @@ async function run() {
       assert.ok(await page.evaluate(()=>document.querySelector('nav').getBoundingClientRect().right<=innerWidth))
     }
     assert.deepEqual(await page.locator('nav .tool').allTextContents().then(a=>a.map(x=>x.trim())),
-      ['新对局','AI 用量','历史对局','规则介绍'])
+      ['规则','历史对局','AI 用量','模型中心','新对局'])
     await checkWidth(1440,900)
     await shot('desktop')
     await click('#arena-locale')
@@ -119,11 +124,14 @@ async function run() {
     await click('#show-chart')
     await click('[data-chart=line]')
     await click('#show-chart')
-    await click('#quotes [data-stock=TID]')
+    const secondStock = await page.locator('#quotes [data-stock]').nth(1).getAttribute('data-stock')
+    await click('#quotes [data-stock="'+secondStock+'"]')
+    assert.equal(await page.locator('.stock-pills [data-stock="'+secondStock+'"]').getAttribute('aria-pressed'), 'true')
     await click('[data-side=bull]')
-    await page.fill('#public','潮汐新单落地，今天我看涨！')
+    await page.fill('#public','新单落地，今天我看涨！')
     await click('#who')
     await click('[data-recipient=B]')
+    assert.ok(await page.locator('#traders [data-seat=B].dm-target').count() === 1)
     await page.fill('#dm','一起做空，先别告诉别人。')
     await click('#post')
     await page.waitForSelector('#broadcast[data-kind=thinking] .pensive')
@@ -137,10 +145,11 @@ async function run() {
     await shot('bubble-mobile')
     assert.equal(await page.locator('#traders .on-air').count(),1)
     assert.equal(await page.locator('#traders .is-thinking').count(),0)
+    assert.ok(await page.locator('#traders .stance').count() > 0)
     await click('#shot-skip')
     assert.ok(await page.locator('#broadcast').isHidden())
     await click('[data-tab=news]')
-    assert.match(await page.innerText('#feed'),/潮汐新单/)
+    assert.match(await page.innerText('#feed'),/新单落地/)
     assert.doesNotMatch(await page.innerText('#feed'),/先别告诉别人/)
     await click('[data-tab=dm]')
     assert.match(await page.innerText('#feed'),/先别告诉别人/)
@@ -169,7 +178,7 @@ async function run() {
     assert.ok(await page.locator('#fill-flash').isHidden())
     assert.match(await page.innerText('#balance'),/02/)
     await click('#post')
-    await click('#quotes [data-stock=TID]')
+    await click('#quotes [data-stock="'+secondStock+'"]')
     await click('#flatten')
     await click('#order')
     await page.waitForSelector('#public')
@@ -179,7 +188,7 @@ async function run() {
       await click('#hold')
     }
     await click('#reveal')
-    assert.match(await page.innerText('#details'),/潮汐新单/)
+    assert.match(await page.innerText('#details'),/新单落地/)
     await shot('settlement')
     await click('#close')
     await click('#again')
@@ -189,7 +198,7 @@ async function run() {
     await page.waitForSelector('#records-back')
     assert.match(await page.innerText('#title'),/收盘复盘/)
     await page.locator('#details summary').last().click()
-    assert.match(await page.innerText('#details'),/潮汐新单/)
+    assert.match(await page.innerText('#details'),/新单落地/)
     await click('#records-back')
     await click('#close')
     await click('#traders [data-seat=C]')
@@ -230,7 +239,7 @@ async function run() {
     await page.waitForSelector('#room-go')
     assert.equal(await page.locator('#room-panel [data-room=reserve]').count(),5)
     assert.deepEqual(errors,[])
-    console.log('PASS · two 12-day model games, portraits, private feed, close short, refresh, rematch, room · 320–1440px')
+    console.log('PASS · dynamic 4-stock market, two 12-day model games, portraits, stance/DM HUD, stage closeup, foot bar · 320–1440px')
   } catch(e) {
     if (page) {
       await shot('failure').catch(()=>{})

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <link rel="icon" href="/games/windbell/sun.svg" />
+    <title>风铃镇</title>
+    <link rel="stylesheet" href="/shared/arena.css" />
+    <link rel="stylesheet" href="/games/windbell/town.css" />
+  </head>
+  <body>
+    <div id="town">
+      <canvas id="game" aria-label="风铃镇三维场景"></canvas>
+      <div id="arrival" role="status">正在载入风铃镇</div>
+      <div id="labels"><button class="tag" id="tag0"></button><button class="tag" id="tag1"></button></div>
+      <header>
+        <div class="clock glass">
+          <a href="/" aria-label="返回大厅">‹</a
+          ><svg width="34" height="34" viewBox="0 0 40 40" fill="none">
+            <g stroke="#ef9336" stroke-width="3" stroke-linecap="round">
+              <path d="M20 3v4m0 26v4M3 20h4m26 0h4M8 8l3 3m18 18 3 3M8 32l3-3m18-18 3-3" />
+            </g>
+            <circle cx="20" cy="20" r="9" fill="#ffb934" />
+          </svg>
+          <div><strong>风铃镇</strong><small id="clock"></small></div>
+        </div>
+        <nav class="glass">
+          <button id="new" class="main">开新局</button>
+          <button id="matchesBtn">对局列表</button>
+          <button id="replay">回放</button>
+          <button id="usageBtn">AI 用量</button>
+          <button id="pause">暂停</button><button id="speed">1×</button><button id="view">俯瞰</button
+          ><button id="book">镇志</button><a id="mode" href="?mode=duo">双人生活</a>
+        </nav>
+        <div id="lens" class="glass">
+          <select id="vantage" aria-label="镜头位置">
+            <option value="" disabled hidden>自由镜头</option>
+            <option value="harbor">海港全景</option>
+            <option value="marina">临海码头</option>
+            <option value="street">喷泉街景</option>
+            <option value="square">钟楼广场</option>
+            <option value="market">鱼市街角</option>
+            <option value="inn">风铃旅舍</option>
+            <option value="orchard">柑橘园</option>
+            <option value="mill">老磨坊</option>
+            <option value="coast">海边栈桥</option>
+            <option value="map">全镇俯瞰</option>
+          </select>
+          <select id="sunlight" aria-label="预览光线" title="只改变光线，不推进实验时间">
+            <option value="">随时间</option>
+            <option value="7">晨光</option>
+            <option value="12">正午</option>
+            <option value="18">日落</option>
+            <option value="20">夜色</option>
+          </select>
+          <button id="cinema" title="隐藏界面 · 轻点画面或按 Esc 返回" aria-label="隐藏界面">
+            <svg
+              width="19"
+              height="19"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            >
+              <path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4" />
+              <circle cx="12" cy="12" r="3.8" />
+            </svg>
+          </button>
+        </div>
+      </header>
+      <aside class="glass" id="panel" hidden>
+        <button id="close" aria-label="关闭">×</button>
+        <div id="details">
+          <h2 id="who"></h2>
+          <div id="profile"></div>
+          <button id="brain"></button>
+          <div id="inventory"></div>
+          <div class="row">
+            <button class="main" id="drive">接管</button><button id="follow">跟随</button>
+          </div>
+          <h3>去哪里</h3>
+          <div id="places"></div>
+          <div id="actions"></div>
+          <form id="chat">
+            <input
+              id="message"
+              maxlength="96"
+              placeholder="对身边的人说…"
+              autocomplete="off"
+              aria-label="对话"
+            /><button class="main">说话</button>
+          </form>
+          <small id="help"></small>
+          <details>
+            <summary>近期记忆</summary>
+            <div id="memories"></div>
+          </details>
+        </div>
+        <div id="log" hidden>
+          <h2>镇志</h2>
+          <main id="events"></main>
+        </div>
+        <div id="config" hidden>
+          <h2 id="title">风铃晚会</h2>
+          <small id="summary"></small>
+          <p id="goal">云姐想在第二天 18:00 在旅舍办一场晚会。只有她知道这个打算。</p>
+          <div id="status"></div>
+          <div class="row">
+            <button id="step">推进一小时</button><button class="main" id="run">连续运行</button>
+          </div>
+          <p id="results"></p>
+          <div class="row"><button id="export">导出记录</button><button id="finish">结束本局</button></div>
+          <button id="legacy" hidden>旧版存档回放</button>
+          <h3>居民</h3>
+          <div id="list"></div>
+        </div>
+        <div id="person" hidden>
+          <h2 id="name"></h2>
+          <div id="bio"></div>
+          <button id="change"></button>
+          <button id="track" class="main">跟随</button>
+          <h3>日程</h3>
+          <div id="plan"></div>
+          <h3>个人记忆</h3>
+          <div id="recall"></div>
+        </div>
+      </aside>
+      <div id="error" role="alert" hidden></div>
+      <footer>
+        <div class="glass" id="timeline" hidden>
+          <button id="previous" aria-label="上一步">◀</button>
+          <button id="playback">播放</button>
+          <button id="next" aria-label="下一步">▶</button>
+          <input type="range" id="seek" min="0" value="0" aria-label="回放进度" />
+          <output id="offset"></output>
+          <button id="rate">1×</button>
+          <button id="back">返回现场</button>
+        </div>
+        <button class="glass" id="progress" hidden></button>
+        <div id="feed"></div>
+        <div class="glass" id="roster">
+          <button id="r0">
+            <i></i><span>小禾<small></small></span></button
+          ><button id="r1">
+            <i></i><span>阿岚<small></small></span>
+          </button>
+        </div>
+        <div id="hint">拖动旋转 · 滚轮缩放 · 右拖平移 · 点居民接管</div>
+      </footer>
+    </div>
+    <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建风铃镇对局">
+      <div class="ar-modal-card">
+        <div class="ar-modal-head">
+          <h3>新建风铃镇对局</h3>
+          <button class="ar-modal-close" aria-label="关闭">×</button>
+        </div>
+        <div class="ar-modal-body">
+          <div id="seating">
+            <label
+              >场景
+              <select id="scenario">
+                <option value="campus">清水河校园</option>
+                <option value="harbor">风铃海港</option>
+              </select></label
+            >
+            <label
+              >居民人数
+              <select id="count"></select
+            ></label>
+            <button class="ar-btn" id="shuffle">随机选人</button>
+            <label
+              >模型数量
+              <select id="model-count"></select
+            ></label>
+            <label>种子 <input id="nm-seed" type="number" value="4216" /></label>
+          </div>
+          <div id="residents"></div>
+          <div id="choices"></div>
+          <div id="setup-error" role="alert" hidden></div>
+        </div>
+        <div class="ar-modal-foot">
+          <span id="estimate"></span><button class="ar-btn" id="cancel">取消</button
+          ><button class="ar-btn primary" id="launch">创建对局</button>
+        </div>
+      </div>
+    </div>
+    <div class="ar-modal" id="matches-modal" hidden role="dialog" aria-modal="true" aria-label="历史对局">
+      <div class="ar-modal-card wide">
+        <div class="ar-modal-head">
+          <h3>对局列表</h3>
+          <button class="ar-modal-close">×</button>
+        </div>
+        <div class="ar-modal-body" id="matches-body"></div>
+      </div>
+    </div>
+    <script type="module" src="/games/windbell/game.js"></script>
+  </body>
+</html>

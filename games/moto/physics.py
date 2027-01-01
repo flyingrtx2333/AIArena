@@ -66,14 +66,41 @@ def manoeuvre_time(car, t, start):
     return abs((traffic_at(car, t)[0] - traffic_at(car, start)[0]) / car["v"])
 
 
+def recoil(car, when, offset, delta, lateral, arm):
+    """Impulse in the car frame. Positive yaw turns the oncoming nose to road right."""
+    # I_y / mass for a 4.7 x 1.95 m body, with a slightly nose-heavy load.
+    omega = (clamp(offset, -.96, .96) * delta + arm * lateral) / 2.25
+    if abs(omega) + abs(lateral) > .001:
+        car.setdefault("kicks", []).append([when, round(lateral, 5), round(clamp(omega, -2, 2), 5)])
+
+
+def deflection(car, t):
+    """Damped lateral and yaw modes. Keep in sync with damage.js."""
+    dx = yaw = 0.
+    for at, vx, omega in car["kicks"]:
+        age = t - at
+        if age <= 0 or age >= 4:
+            continue
+        yaw += omega * math.exp(-2.8 * age) * math.sin(5 * age) / 5
+        dx += (vx + 1.8 * omega * age) * age * math.exp(-2.5 * age)
+    return 1.1 * math.tanh(dx / 1.1), .32 * math.tanh(yaw / .32)
+
+
+def clearance(car, t):
+    if car["v"] > 0:
+        return 1.39
+    return 1.31 + 2.35 * abs(math.sin(deflection(car, t)[1])) if car.get("kicks") else 1.31
+
+
 def lane_at(car, t):
     if "change" in car:
         u = clamp(manoeuvre_time(car, t, car["change"]) / 9, 0, 1)
         return car["x"] - 3.2 * math.sin(math.pi * u) ** 2
-    if not car.get("swerve"):
-        return car["x"]
-    u = clamp(manoeuvre_time(car, t, car["brake"]) / 1.6, 0, 1)
-    return car["x"] + car["swerve"] * math.sin(math.pi * u) ** 2
+    x = car["x"]
+    if car.get("swerve"):
+        u = clamp(manoeuvre_time(car, t, car["brake"]) / 1.6, 0, 1)
+        x += car["swerve"] * math.sin(math.pi * u) ** 2
+    return x + deflection(car, t)[0] if car.get("kicks") else x
 
 
 def recovery_zone(c):
@@ -559,9 +586,11 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                     lane = lane_at(car, start + elapsed)
                     offset = b.x - lane
                     side = 1 if offset >= 0 else -1
+                    width = clearance(car, start + elapsed)
                     approach = side * ((lane_at(car, end) - lane) / left - m.vx)
-                    if approach > EPS and abs(offset) >= 1.31 - EPS:
-                        delay = max(0., abs(offset) - 1.31) / approach
+                    approach += (clearance(car, end) - width) / left
+                    if approach > EPS and (abs(offset) >= width - EPS or car.get("kicks")):
+                        delay = max(0., abs(offset) - width) / approach
                         if delay <= left:
                             centre = traffic_at(car, start + elapsed + delay)[0]
                             if abs(centre - b.s - delay * m.vs) < 3.15:
@@ -606,7 +635,8 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                 else:
                     time = max(0, gap) / (m.vs - velocity)
                 lane = lane_at(car, start + elapsed + time)
-                if time <= left and abs(b.x + time * m.vx - lane) <= 1.31 and (k, "car", i) not in touched:
+                if (time <= left and abs(b.x + time * m.vx - lane) <= clearance(car, start + elapsed + time)
+                        and (k, "car", i) not in touched):
                     choices.append((time, "traffic", k, i))
         for a, b in combinations(sorted(moving), 2):
             if dynamic or (a, b) not in touched:
@@ -694,6 +724,11 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                     b.hp -= round(2 + force * .8)
                     b.flags |= HIT
                 m.vx = lane_speed + side * min(5., 1.2 + .12 * force)
+                if track.get("impact") and car["v"] < 0 and force > .5:
+                    recoil(car, when, offset, 0., (before_x - m.vx) * 285 / (1600 + 200 * car.get("model", 0)),
+                           clamp(position - b.s, -2.3, 2.3))
+                    if solver:
+                        solver.refresh(wrecks.values(), track["traffic"], when, now)
                 b.vx = m.vx
                 contact(track, when, b, before, before_x)
                 if force >= 31 or b.hp <= 0:
@@ -721,6 +756,12 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
             bounce = solver.car_contact(index, model, when, offset, force) if solver and solver.soft else .13
             delta = min(-velocity * .68, (1 + bounce) * 285 / (1885 + 200 * model) * force)
             car.setdefault("impulses", []).append([when, round(delta, 5)])
+            if track.get("impact") and car["v"] < 0:
+                # Tyre deflection and the glancing component oppose the bike's kick out.
+                lateral = .14 * m.vx - .13 * delta * clamp(offset, -1, 1)
+                recoil(car, when, offset, delta, clamp(lateral, -2.8, 2.8), 2.25)
+                if solver:
+                    solver.refresh(wrecks.values(), track["traffic"], when, now)
             event(kind, k, **point, side=side, strength=round(force, 3), car=index)
             b.flags |= HIT
             b.hp -= round(9 + force * .86)

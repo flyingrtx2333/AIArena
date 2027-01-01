@@ -1,3 +1,4 @@
+import { clearCrossings } from './clearance.js'
 import { trajectory, wreck } from './wreck.js'
 import { racingLine } from './trajectory.js'
 
@@ -71,7 +72,8 @@ export function combat(frame, events, path) {
       hits.push({ kind, t: event.contact, point, from: to, to: j, side: event.side, power })
       hits.push({ kind, t: event.contact, point, from: j, to, side: -event.side, power, silent: true })
     } else if (kind === 'fall' && event.frames) {
-      crashes.push({ ...event, i: to })
+      const crash = course?.handling && !course.impact ? clearCrossings(event, course.traffic) : event
+      crashes.push({ ...crash, i: to })
       for (const [bounce, age] of event.strikes.entries()) {
         const [s, x] = trajectory(event, age)
         hits.push({

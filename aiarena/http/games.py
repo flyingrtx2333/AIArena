@@ -281,6 +281,13 @@ def post(request, control, body):
     if request.path == "/api/games/strike/plan" and "strike" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")
         return request.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))
+    if request.path == "/api/games/windbell/plan" and "windbell" in REGISTRY:
+        # A fresh site may not have recorded any platform usage yet.
+        with request.app.usage.lock, request.app.usage.db:
+            usage_audit.initialize_usage_extra(request.app.usage.db)
+        return request.send(REGISTRY["windbell"].module("guide").choose(body), cache="no-store")
+    if request.path == "/api/games/crown/start" and "crown" in REGISTRY:
+        return request.send(REGISTRY["crown"].module("service").table.start(body), cache="no-store", compress=True)
     if request.path == "/api/games/newworld/plan" and "newworld" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "newworld")
         return request.send(REGISTRY["newworld"].module("guide").choose(body, chat=chat), cache="no-store")

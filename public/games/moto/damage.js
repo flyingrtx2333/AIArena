@@ -13,10 +13,24 @@ function progress(car, t) {
   return unit(elapsed / (car.change != null ? 9 : 1.6))
 }
 
+// Same damped response as physics.deflection, evaluated at race time for
+// both the Rapier kinematic hull and every replay camera.
+function deflection(car, t) {
+  let dx = 0, yaw = 0
+  for (const [at, vx, omega] of car.kicks) {
+    const age = t - at
+    if (age <= 0 || age >= 4) continue
+    yaw += (omega * Math.exp(-2.8 * age) * Math.sin(5 * age)) / 5
+    dx += (vx + 1.8 * omega * age) * age * Math.exp(-2.5 * age)
+  }
+  return { x: 1.1 * Math.tanh(dx / 1.1), yaw: 0.32 * Math.tanh(yaw / 0.32) }
+}
+
 export function carLane(car, t) {
-  if (car.change == null && !car.swerve) return car.x
+  const x = car.x + (car.kicks ? deflection(car, t).x : 0)
+  if (car.change == null && !car.swerve) return x
   const width = car.change != null ? -3.2 : car.swerve
-  return car.x + width * Math.sin(Math.PI * progress(car, t)) ** 2
+  return x + width * Math.sin(Math.PI * progress(car, t)) ** 2
 }
 
 // Differentiate the lane excursion against metres travelled. This keeps
@@ -37,7 +51,7 @@ export function carDirection(car, t, turn = 0, lane = car.x) {
     }
   }
   const scale = Math.hypot(ratio, dx)
-  const heading = -dir * Math.atan2(dx, ratio)
+  const heading = -dir * Math.atan2(dx, ratio) + (car.kicks ? deflection(car, t).yaw : 0)
   const curvature = (-dir * (turn + (ratio * ddx + turn * dx * dx) / (scale * scale))) / scale
   return { heading, curvature }
 }
@@ -91,7 +105,7 @@ export function carMotion(car, t, s, lane, p) {
       if (age >= 0 && age < 1) pitch -= dir * 0.004 * dv * Math.sin(age * 21) * Math.exp(-age * 5)
     }
   }
-  const roll = clamp(curvature * speed * speed * 0.006, -0.04, 0.04)
+  const roll = clamp(curvature * speed * speed * 0.006 - (car.kicks ? deflection(car, t).yaw * 0.28 : 0), -0.06, 0.06)
   const age = t - car.brake
   const braking = (age >= 0 && age < 0.6) || !!car.waits?.some((row) => row[0] <= t && t < row[4])
   return { heading, curvature, travel, pitch: clamp(pitch, -0.04, 0.05), roll, braking }

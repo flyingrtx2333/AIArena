@@ -88,6 +88,13 @@ r含stage、seat、place、time(未完赛null)、hits、points、falls、blocks�
                 .replace("刹车约每秒30", "最大制动约15米/秒²，转弯或低抓地时减弱")
                 .replace("可停车4秒整备", "会自动减速靠右，停稳后整备4秒"))
         task += "\ng.handling=1。me和others的vx为向右横向速度(米/秒)。x是目标位置，反打需先抵消已有横向速度，静止不能平移。"
+    if view.get("impact"):
+        task = task.replace("，nextX为1秒后横坐标", "")
+        traffic = traffic.replace("横距不超过1.31米", "横距不超过clearance米")
+        traffic += ("所有社会车辆有vx横向速度、nextX当前运动计划下1秒后横坐标、clearance当前碰撞横距（米）。"
+                    "对向车偏心受撞会侧滑、偏航再回正，新的碰撞或制动会改变预测。"
+                    "直线横向加速度上限约10.5米/秒²，过弯和低抓地会减弱。"
+                    "按相对速度和横向惯性提前检查整段避让路径，包括连续来车，避免超车指令覆盖避险。")
     return (task.replace("{contact}", contact)
             .replace("{traffic}", traffic if physics else "恒速行驶。相距3.15米时横距不超过1.31米会相撞，扣48耐久、速度降至46%。")
             .replace("{minimum}", "0" if physics else "10")

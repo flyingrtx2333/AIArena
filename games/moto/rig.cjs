@@ -35,6 +35,17 @@ function trafficYaw(car, t) {
   return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
 }
 
+// Belt, roof and glazing extents from coachwork.js. The tall estate's
+// cabin extends all the way to its tail. A pickup has a short cab.
+function cabin(model, box, sign = 1) {
+  const belt = [0.928, 1.083, 1.146][model]
+  const top = [1.46, 1.83, 1.84][model]
+  const rear = [-1.89, -2.077, -0.57][model]
+  const front = [1.19, 1.225, 1.094][model]
+  box((top + belt) / 2, sign * (rear + front) / 2, (top - belt) / 2, (front - rear) / 2, 0, 0.91)
+  box((belt + 0.82) / 2, 0, (belt - 0.82) / 2, 2.22, 0, 0.978)
+}
+
 function highway(world, req) {
   const ground = world.createRigidBody(D.fixed())
   const wall = (x, y, z, w, h, l, k = 0.78) =>
@@ -96,7 +107,8 @@ function highway(world, req) {
       if (!b) key++
     }
   } else box(0.5, 0, 0.39, 2.22)
-  box(1.14 + model * 0.046, -0.25, 0.25 + model * 0.046, 1.27)
+  if (req.impact) cabin(model, box)
+  else box(1.14 + model * 0.046, -0.25, 0.25 + model * 0.046, 1.27)
   // Relative travel keeps the rigid body close to the contact origin.
   const localCar = req.car.waits ? req.car : { ...req.car, s: 0 }
   const travel = (t) => carDistance(localCar, t)
@@ -126,6 +138,8 @@ function waitingCar(world, req, car, age) {
   }
   part(0.927, 0.382, car.half ? car.half - 0.055 : 2.306, 0.51, 0)
   if (car.half > 3) part(0.91, 1.05, 3.8, 1.9, 0)
+  else if (req.impact)
+    cabin(car.model ?? 0, (y, z, h, l, x, w) => part(w - 0.055, h, l, y, z), car.v > 0 ? -1 : 1)
   else
     part(
       0.756,
@@ -347,6 +361,7 @@ function fallenPilot(world, s, { pose, age, rise }) {
 function solve(world, queue, req) {
   world.timestep = 1 / HZ
   world.numSolverIterations = 6
+  if (req.impact) world.maxCcdSubsteps = 4
   const moveCar = highway(world, req)
   const bike = motorcycle(world, req)
   const rider = ragdoll(world, req)

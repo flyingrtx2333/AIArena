@@ -75,8 +75,8 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSig
 const gameColors = new Map(Object.entries({
   starorbit: '#63bbff', tetris: '#a992ff', tank: '#ffae69', moto: '#ff6742', bubble: '#5ddbc3',
   mafia: '#ff798d', junqi: '#eed371', tycoon: '#afd872',
-  mystery: '#edc187', wallstreet: '#e9b85c',
-  strike: '#8898ff', life: '#36d6ac', wilds: '#79e1bd', newworld: '#ffcf89', test: '#abb1c0',
+  mystery: '#edc187', hideseek: '#ff9865', island: '#49d5ce', wallstreet: '#e9b85c',
+  strike: '#8898ff', life: '#36d6ac', wilds: '#79e1bd', windbell: '#ffb934', newworld: '#ffcf89', test: '#abb1c0',
 }))
 
 function gameShares(panel, groups, gameName) {
@@ -317,6 +317,7 @@ function compileShell() {
 export function mountUsageAudit(catalog, parent, loading, usage, initial, view = {}) {
   const sources = new Map(catalog.map((g) => [g.id, g.title]))
   sources.set('strike', tr('格斗教练', 'Fight coach'))
+  sources.set('windbell', tr('风铃镇', 'Windbell'))
   sources.set('newworld', tr('美丽新世界', 'Brave New World'))
   sources.set('wilds', tr('云岬原野', 'Cloudcape'))
   sources.set('life', tr('AI 模拟人生', 'AI Life'))

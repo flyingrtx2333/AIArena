@@ -49,7 +49,9 @@ def authorize(request, control, session):
             "/api/providers",
             "/api/games/strike/plan",
             "/api/games/life/plan",
+            "/api/games/windbell/plan",
             "/api/games/newworld/plan",
+            "/api/games/crown/start",
             "/api/games/wilds/plan",
             *request.app.controls,
         )

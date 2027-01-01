@@ -10,26 +10,31 @@
   <link rel="stylesheet" href="/shared/game-loading.css">
   <link rel="stylesheet" href="/games/wallstreet/motion.css">
   <link rel="stylesheet" href="/games/wallstreet/game.css">
+  <link rel="stylesheet" href="/games/wallstreet/sound.css">
 </head>
 <body>
   <div id="shell">
     <header class="mast">
       <a class="back" href="/" aria-label="返回大厅"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5 3 12l7 7M3 12h18"/></svg><span>大厅</span></a>
       <h1>AI华尔街</h1>
+      <span id="round-pill" hidden></span>
       <nav aria-label="对局工具">
-        <button class="tool" id="btn-new" title="新对局" aria-label="新对局">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>新对局</span>
-        </button>
-        <button class="tool" id="btn-usage" title="AI 用量" aria-label="AI 用量">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-7m5 7V5m6 15V9m5 11V3"/></svg><span>AI 用量</span>
+        <button class="tool" id="rules" title="规则介绍" aria-label="规则介绍">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1v14M5 9h4m6 0h4"/></svg><span>规则</span>
         </button>
         <button class="tool" id="btn-matches" title="历史对局" aria-label="历史对局">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v6l4 2"/></svg><span>历史对局</span>
         </button>
-        <button class="tool" id="rules" title="规则介绍" aria-label="规则介绍">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1v14M5 9h4m6 0h4"/></svg><span>规则介绍</span>
+        <button class="tool" id="btn-usage" title="AI 用量" aria-label="AI 用量">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-7m5 7V5m6 15V9m5 11V3"/></svg><span>AI 用量</span>
+        </button>
+        <button class="tool" id="btn-providers" title="模型中心" aria-label="模型中心">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg><span>模型中心</span>
         </button>
         <!--locale-->
+        <button class="tool" id="btn-new" title="新对局" aria-label="新对局">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>新对局</span>
+        </button>
       </nav>
     </header>
     <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
@@ -37,30 +42,42 @@
       <div class="poster">
         <img src="/shared/room-wallstreet.webp" alt="">
         <h2>假新闻操盘战</h2>
-        <p>1 真人 × 6 AI　·　12 个交易日</p>
+        <p>1 真人 × 6 AI　·　12 个交易日　·　每局随机跨板块标的</p>
         <p id="cost"></p>
       </div>
       <section id="room-panel" hidden></section>
     </section>
     <main id="floor" hidden>
-      <section id="traders" aria-label="六位 AI 交易员"></section>
-      <section class="terminal" aria-label="行情与委托">
-        <div id="balance"></div>
-        <div id="quotes" aria-label="切换股票"></div>
-        <div id="pocket"><span></span><button aria-controls="market" aria-expanded="false" id="show-chart">展开行情 ▾</button></div>
-        <div class="market" id="market">
-          <div class="chart-title">
-            <b id="symbol"></b>
-            <div class="switch"><button data-chart="bars" aria-pressed="true">日 K</button><button data-chart="line" aria-pressed="false">走势</button></div>
-            <span id="readout"></span>
+      <section class="stage" aria-label="交易大厅主舞台">
+        <section id="traders" aria-label="六位 AI 交易员"></section>
+        <section class="terminal" aria-label="行情与委托">
+          <div id="balance"></div>
+          <div id="quotes" aria-label="切换股票"></div>
+          <div id="pocket"><span></span><button aria-controls="market" aria-expanded="false" id="show-chart">展开行情 ▾</button></div>
+          <div class="market" id="market">
+            <div class="chart-title">
+              <b id="symbol"></b>
+              <div class="switch"><button data-chart="bars" aria-pressed="true">日 K</button><button data-chart="line" aria-pressed="false">走势</button></div>
+              <span id="readout"></span>
+            </div>
+            <div id="chart" role="img" tabindex="0"></div>
           </div>
-          <div id="chart" role="img" tabindex="0"></div>
-        </div>
-        <div id="action"></div>
-        <button class="primary" id="room-resume" hidden>恢复对局</button>
+          <div id="action"></div>
+          <button class="primary" id="room-resume" hidden>恢复对局</button>
+        </section>
+        <section id="broadcast" hidden aria-label="交易员特写">
+          <div id="shot"></div>
+          <div class="camera-controls">
+            <button id="shot-prev" aria-label="上一条发言">‹</button>
+            <span id="shot-number"></span>
+            <button id="shot-next" aria-label="下一条发言">›</button>
+            <button id="shot-skip" aria-label="跳过特写">跳过</button>
+          </div>
+        </section>
+        <div id="fill-flash" hidden role="status"></div>
       </section>
       <aside id="wire">
-        <header><h2>交易大厅</h2><span id="mode"></span></header>
+        <header><h2>交易电报</h2><span id="mode"></span></header>
         <div id="tip" hidden></div>
         <div class="tabs" aria-label="消息分类">
           <button data-tab="all" aria-pressed="true">全部</button>
@@ -69,21 +86,35 @@
           <button data-tab="report">收盘记录</button>
         </div>
         <div id="feed" tabindex="0">
-          <section id="broadcast" hidden aria-label="交易员特写">
-            <div id="shot"></div>
-            <div class="camera-controls">
-              <button id="shot-prev" aria-label="上一条发言">‹</button>
-              <span id="shot-number"></span>
-              <button id="shot-next" aria-label="下一条发言">›</button>
-              <button id="shot-skip" aria-label="跳过特写">跳过</button>
-            </div>
-          </section>
           <div id="tape"></div>
         </div>
       </aside>
-      <div id="fill-flash" hidden role="status"></div>
     </main>
+    <footer class="arena-foot" id="foot" hidden>
+      <div class="foot-status" id="foot-status"></div>
+      <div class="foot-options">
+        <button class="foot-pill" id="btn-camera" aria-pressed="true" aria-keyshortcuts="C" title="自动特写（快捷键 C）" aria-label="开启自动特写">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="m15 10 7-4v12l-7-4z"/></svg><span>自动特写</span>
+        </button>
+        <button class="foot-pill" id="btn-sound" aria-label="声音设置" title="声音设置" aria-haspopup="dialog" aria-controls="sound-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="on" d="M16 8q4 4 0 8M19 5q7 7 0 14"/><path class="off" d="m16 10 5 5m-5 0 5-5"/></svg><span>声音</span>
+        </button>
+        <button class="foot-pill" id="btn-expand" aria-label="全屏" title="全屏">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>全屏</span>
+        </button>
+      </div>
+    </footer>
     <div hidden><button id="room-reset">重新选人</button></div>
+    <dialog id="sound-panel" aria-labelledby="sound-title">
+      <header><h2 id="sound-title">声音设置</h2><button aria-label="关闭">×</button></header>
+      <div class="levels">
+        <label>背景音乐<input id="sound-music" type="range" min="0" max="100"><output for="sound-music"></output></label>
+        <label>游戏音效<input id="sound-fx" type="range" min="0" max="100"><output for="sound-fx"></output></label>
+        <label><input id="sound-mute" type="checkbox">全部静音</label>
+        <button id="sound-retry" hidden>配乐加载失败，点击重试</button>
+        <p id="sound-error" role="alert" hidden>无法开启声音，请检查浏览器的音频权限</p>
+      </div>
+    </dialog>
     <dialog id="sheet" aria-labelledby="title">
       <header><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></header>
       <div id="details"></div>

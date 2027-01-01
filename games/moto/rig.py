@@ -119,13 +119,21 @@ class Solver:
         # A following rider can knock a parked bike into cars that arrived
         # after the original crash. Add their bodies only at the new impulse.
         for i, car in enumerate(traffic):
-            if not car.get("waits") or i == request.get("primary"):
+            if i == request.get("primary"):
                 continue
-            if abs(physics.traffic_at(car, when)[0] - distance) > 60:
+            gap = physics.traffic_at(car, when)[0] - distance
+            if request.get("impact"):
+                # A pileup has no primary car. Include traffic crossing the
+                # whole nine-second integration window, even before it brakes.
+                if not -100 - max(0, car["v"]) * 9 <= gap <= 100 - min(0, car["v"]) * 9:
+                    continue
+            elif not car.get("waits") or abs(gap) > 60:
                 continue
             queue = request.setdefault("queue", {})
             if i not in queue:
                 queue[i] = dict(step=step, car=deepcopy(car))
+            elif request.get("impact"):
+                queue[i]["car"] = deepcopy(car)
             elif car.get("handling"):
                 # A secondary crash can prolong a hold. Change only the future
                 # release of the same stop, preserving the original spawn step
@@ -134,6 +142,30 @@ class Solver:
                 latest = car["waits"][-1]
                 if hold[:4] == latest[:4] and when <= hold[4] < latest[4]:
                     hold[4] = latest[4]
+
+    def refresh(self, wrecks, traffic, when, now):
+        """A new brake or impulse invalidates future contacts in a precomputed fall."""
+        for bike in wrecks:
+            c = bike.crash
+            if not c or when >= c["contact"] + c["rise"]:
+                continue
+            request = self.launches[bike.seat]
+            changed = False
+            for i, entry in request.get("queue", {}).items():
+                if entry["car"] != traffic[i]:
+                    entry["car"] = deepcopy(traffic[i])
+                    changed = True
+            i = request.get("primary")
+            if i is not None and request["car"] != traffic[i]:
+                request["car"] = deepcopy(traffic[i])
+                if "nose" in request:
+                    request["nose"] = self.noses[i]
+                changed = True
+            if changed:
+                for key in ("push", "cross", "ignition"):
+                    c.pop(key, None)
+                c.update(self._schedule(request, c["cause"], c["strength"]))
+                physics.recover(bike, now)
 
     def launch(self, track, m, cause, side, strength, contact, car=None, fallen=()):
         b = m.bike
@@ -160,7 +192,9 @@ class Solver:
                 index = request["primary"]
                 request["nose"] = self.noses[index]
                 request["gap"] = 3.15 + self.front_delta(index, contact, b.x - physics.lane_at(car, contact))
-        if "timeLimit" in track:
+        if track.get("impact"):
+            request["impact"] = True
+        if "timeLimit" in track or track.get("impact"):
             self._queue(request, track["traffic"], contact, b.s, 0)
         self.launches[b.seat] = request
         return self._schedule(request, cause, strength)

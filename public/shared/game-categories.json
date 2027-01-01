@@ -1,6 +1,6 @@
 {
-  "strategy": ["starorbit", "junqi", "chess", "wallstreet"],
-  "action": ["prophunt", "tank", "moto", "strike", "bubble"],
-  "casual": ["tetris", "bubble", "tycoon", "wilds", "newworld"],
-  "deduction": ["mafia", "mystery", "wallstreet", "nighttrain"]
+  "strategy": ["starorbit", "junqi", "chess", "hideseek", "island", "wallstreet"],
+  "action": ["prophunt", "tank", "moto", "strike", "bubble", "hideseek", "crown"],
+  "casual": ["tetris", "bubble", "tycoon", "wilds", "windbell", "newworld"],
+  "deduction": ["mafia", "mystery", "crown", "wallstreet", "nighttrain"]
 }

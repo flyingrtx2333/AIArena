@@ -1,0 +1,10 @@
+/* Sound controls live in the unified bottom arena bar. */
+#btn-sound.muted .on, #btn-sound:not(.muted) .off { display:none }
+#shell #sound-panel { width:min(350px,92vw); accent-color:var(--tint) }
+#sound-panel .levels { display:grid; padding:10px 18px 12px }
+#sound-panel label { display:flex; align-items:center; gap:12px; min-height:42px; cursor:pointer }
+#sound-panel input { margin:0; cursor:pointer }
+#sound-panel input[type=range] { flex:1; min-width:0; height:36px }
+#sound-panel input[type=checkbox] { width:17px; height:17px }
+#sound-panel output { font:13px var(--mono); text-align:right; min-width:4ch; color:var(--tint) }
+#sound-panel #sound-retry,#sound-panel #sound-error { color:var(--tint); padding:8px 0 }

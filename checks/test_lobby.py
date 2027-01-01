@@ -75,6 +75,21 @@ class PublicLobby(unittest.TestCase):
         rows = leaderboard({"tank": []}, cup_scores=scores)
         self.assertEqual([row["model_key"] for row in rows], ["c", "b", "a"])
 
+    def test_strategy_previews_use_portraits_in_recent_matches(self):
+        from aiarena.matches.history_store import recent_matches
+        from aiarena.models.model_names import character
+
+        model = "private|provider/gpt-6"
+        with self.writer:
+            self.writer.execute("UPDATE matches SET config=json_set(config, '$.models.A', ?)", (model,))
+        for game in ("hideseek", "island"):
+            reader = PublicArchive(game, self.writer, self.guard)
+            self.addCleanup(reader.db.close)
+            summary = reader.summary()[0]
+            self.assertEqual(summary.matches[0]["config"]["models"]["A"], model)
+            row, = recent_matches({game: summary.matches})
+            self.assertEqual(row["players"], [character(model)])
+
     def test_tank_standings_keep_only_finished_programs_without_hiding_history(self):
         from aiarena.lobby.leaderboard import leaderboard
 

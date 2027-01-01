@@ -1,3 +1,4 @@
+import { replayCourse } from './clearance.js'
 import { damageLog } from './damage.js'
 import { raceLife } from './story.js'
 import { roadside } from './roadside.js'
@@ -102,6 +103,7 @@ export async function venue(canvas) {
   let human, path, road, frame, signature, fight, bikes, life, crowd, damage
   const pin = new T.Vector3()
   function load(data, events, logos, art) {
+    data = { ...data, course: replayCourse(data.course, events) }
     frame = data
     const key = JSON.stringify(frame.course)
     if (crowd) disposeGroup(crowd.root)

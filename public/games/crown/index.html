@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111311" />
+    <title>众生纪：无王之境 · 恶灵同行 | AI Arena</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/games/crown/hunt.css" />
+  </head>
+  <body>
+    <header>
+      <a class="back" href="/" title="返回大厅" aria-label="返回大厅"
+        ><svg viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8" /></svg
+      ></a>
+      <img src="/games/crown/title.png" alt="众生纪：无王之境" />
+      <h1><small>第一章</small>恶灵同行</h1>
+      <span id="source"></span>
+      <button id="rules">规则</button>
+      <button id="new" class="gold">新对局</button>
+    </header>
+    <main>
+      <section class="viewer">
+        <div id="stage">
+          <video id="movie" preload="auto" playsinline></video>
+          <canvas id="world" hidden></canvas>
+          <canvas id="map" hidden></canvas>
+          <div id="labels"></div>
+          <div class="shade"></div>
+          <canvas id="overview" aria-label="同步战术小地图" hidden></canvas>
+          <div class="quest"><small id="location"></small><strong id="goal"></strong></div>
+          <div id="king" hidden>亡灵之王 <meter></meter></div>
+          <button id="wide" title="全屏" aria-label="全屏">
+            <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6" /></svg>
+          </button>
+          <div id="caption"></div>
+          <div id="outcome" hidden>
+            <small>终　局</small>
+            <h2></h2>
+            <p></p>
+            <div id="verdict"></div>
+            <button id="again">重看本局</button>
+          </div>
+          <div id="message" role="status">正在读取战局…</div>
+        </div>
+        <div class="transport">
+          <div class="track">
+            <div id="marks"></div>
+            <input type="range" id="scrub" aria-label="回放进度" value="0" min="0" max="1" step="0.01" />
+          </div>
+          <div class="controls">
+            <button id="play" aria-label="播放"></button>
+            <time id="clock"></time>
+            <select id="speed" aria-label="回放速度">
+              <option value=".5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+            <button id="sound" aria-label="声音" title="开启声音"></button>
+            <div id="views">
+              <button data-view="movie">UE5 回放</button><button data-view="world">自由视角</button
+              ><button data-view="map">战术地图</button>
+              <button id="split" title="同步显示战术地图" aria-pressed="false">分屏</button>
+            </div>
+          </div>
+        </div>
+        <nav id="chapters" aria-label="关键时刻"></nav>
+      </section>
+      <aside>
+        <div class="line">
+          <h2>冒险者 <span id="alive"></span></h2>
+          <button id="guess">猜恶灵</button><button id="secret" aria-pressed="true">悬疑模式</button>
+        </div>
+        <div id="roster"></div>
+        <div class="line diary">
+          <h2>战局记录</h2>
+          <select id="filter" aria-label="筛选战局记录">
+            <option value="all">全部</option>
+            <option value="say">对白</option>
+            <option value="combat">战斗</option>
+          </select>
+        </div>
+        <div id="events"></div>
+      </aside>
+    </main>
+    <dialog id="guessing">
+      <button aria-label="关闭" data-close>×</button>
+      <h2>谁是恶灵？</h2>
+      <div id="suspects"></div>
+      <small>选一个你最怀疑的人。揭晓身份前可以改猜，结局公布答案。</small>
+    </dialog>
+    <dialog id="guide">
+      <button aria-label="关闭" data-close>×</button>
+      <h2>恶灵同行</h2>
+      <p>六人同行，一人已被恶灵附身。击倒林径的霜狼或教堂的墓卫，王城的封印就会解除。</p>
+      <p>
+        杀死亡灵之王后，谁能戴上断冠穿过东门，谁的阵营就获胜。持冠者死亡会掉落王冠。全军覆没或 110
+        秒内没人逃出，王城获胜。
+      </p>
+      <p>恶灵可以熄灯、引魂、伪装、下毒或显形。留意谁在场，谁的话和行动对不上。</p>
+      <p>
+        切到全知模式可看隐藏身份和施法记录。点击冒险者跟随，拖动旋转镜头，滚轮缩放。空格播放或暂停，方向键快进或后退。
+      </p>
+      <small>模型 Grab3D / Mint · 材质与扫描 Poly Haven · 动作 KayKit<br>
+        动捕改编自俄亥俄州立大学 ACCAD <a href="https://accad.osu.edu/research/motion-lab/mocap-system-and-data" target="_blank" rel="noopener">Open Motion Project</a> · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></small>
+    </dialog>
+    <dialog id="choose">
+      <button aria-label="关闭" data-close>×</button>
+      <h2>选择对局</h2>
+      <button id="first">首局回放<small>读取外置盘存档，不请求模型</small></button>
+      <button id="current" hidden>最近试局<small></small></button>
+      <button id="random">本地推演<small>随机身份与路线，使用本地规则 AI</small></button>
+      <button id="models">
+        六模型开局<small>6 个独立席位，最多 54 次决策，计入站长调试用量。新局可看 3D 和地图。</small>
+      </button>
+    </dialog>
+    <script type="module" src="/games/crown/game.js"></script>
+  </body>
+</html>

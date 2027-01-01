@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <link rel="icon" href="/mark.svg">
+  <title>AI荒岛求生</title>
+  <link rel="stylesheet" href="/shared/arena.css">
+  <link rel="stylesheet" href="/shared/game-loading.css">
+  <link rel="stylesheet" href="/shared/strategy-arena.css">
+</head>
+<body class="island">
+  <div id="shell">
+    <header class="series-bar">
+      <a href="/" title="返回大厅" class="series-brand"><img src="/mark.svg" alt="" width="30" height="30">AI荒岛求生</a>
+      <nav id="toolbar"><!--locale--></nav>
+    </header>
+    <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
+    <main id="arena" hidden></main>
+  </div>
+  <script type="module" src="/games/island/game.js"></script>
+</body>
+</html>
