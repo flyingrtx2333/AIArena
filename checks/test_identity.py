@@ -42,6 +42,7 @@ class IdentityTest(unittest.TestCase):
             nonce=flow["nonce"],
         )
         claims.update(fields)
+        claims = {k: v for k, v in claims.items() if v is not None}
         return dict(
             ticket=flow["ticket"], token=jwt.encode(claims, self.key, algorithm="RS256")
         )
@@ -112,13 +113,59 @@ class IdentityTest(unittest.TestCase):
                 "apple", phone, **self.credential(self.apply("apple-start", phone))
             )
 
+    def test_apple_without_email_can_register_return_and_delete(self):
+        def login(client, sub, **fields):
+            flow = self.apply("apple-start", client)
+            self.apply("apple", client, **self.credential(flow, sub=sub, **fields))
+            return self.me(client)
+
+        first = login(self.req, "one", email=None, email_verified=None)
+        self.assertEqual(first["email"], "")
+        self.assertFalse(first["hasPassword"])
+        self.assertTrue(self.apply("me")["apple"])
+        self.assertEqual(self.apply("me")["profile"]["email"], "")
+        self.assertEqual(self.api._manage_users({})["users"][0]["email"], "Apple")
+        self.assertEqual(self.action("code", purpose="password", email=test_members.EMAIL)[0], 403)
+        self.assertFalse(self.mailer.called)
+        other = login(self.client(), "two", email="", email_verified=True)
+        self.assertNotEqual(first["id"], other["id"])
+        identity = self.api.welcome_identity(first)
+        self.assertNotEqual(identity, self.api.welcome_identity(other))
+        again = login(self.client(), "one", email_verified=True)
+        self.assertEqual(again["id"], first["id"])
+        self.assertEqual(again["email"], "")
+        self.apply("apple", **self.credential(self.apply("apple-start", purpose="delete"), sub="one"))
+        self.assertIsNone(self.me())
+        recreated = login(self.client(), "one", email=None, email_verified=None)
+        self.assertNotEqual(first["id"], recreated["id"])
+        self.assertEqual(identity, self.api.welcome_identity(recreated))
+
+    def test_apple_cannot_claim_an_unverified_email(self):
+        existing = self.register()
+        self.assertEqual(self.api.welcome_identity(existing), self.api.tag("welcome", test_members.EMAIL))
+        for index, verified in enumerate([False, "false", None, 1]):
+            phone = self.client()
+            auth = self.credential(self.apply("apple-start", phone), sub=str(index), email_verified=verified)
+            self.apply("apple", phone, **auth, email=test_members.EMAIL)
+            self.assertNotEqual(self.me(phone)["id"], existing["id"])
+            self.assertEqual(self.me(phone)["email"], "")
+        self.assertFalse(self.apply("me")["apple"])
+
+    def test_apple_private_relay_is_a_verified_contact(self):
+        email = "relay@privaterelay.appleid.com"
+        auth = self.credential(self.apply("apple-start"), email=email, email_verified=True)
+        self.apply("apple", **auth)
+        self.assertEqual(self.me()["email"], email)
+        self.assertEqual(self.api.welcome_identity(self.me()), self.api.tag("welcome", email))
+
     def test_invalid_authorization(self):
         for fields in (
             dict(nonce="bad"),
             dict(aud="wrong"),
             dict(iss="wrong"),
             dict(exp=1),
-            dict(email_verified=False),
+            dict(sub=""),
+            dict(sub=None),
         ):
             with self.assertRaises(ValueError):
                 self.apply(

@@ -1079,7 +1079,13 @@ struct Lobby: View {
           .arenaSwipeBack { showingMember = false }
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-              Button(tr("完成", "Done")) { showingMember = false }
+              Button { showingMember = false } label: {
+                if library.account.signedIn {
+                  Text(tr("完成", "Done"))
+                } else {
+                  Image(systemName: "xmark").foregroundStyle(.white)
+                }
+              }.accessibilityLabel(library.account.signedIn ? tr("完成", "Done") : tr("关闭", "Close"))
             }
           }
       }.presentationBackground(Color.ink).tint(.ice)

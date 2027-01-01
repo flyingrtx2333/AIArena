@@ -112,7 +112,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
   }
   var usesCloud: Bool { signedIn && !isOwner }
   var needsFirstPassword: Bool {
-    usesCloud && profile["hasPassword"].exists && !profile["hasPassword"].flag
+    usesCloud && !profile["email"].text.isEmpty && profile["hasPassword"].exists && !profile["hasPassword"].flag
   }
   var status = ""
   var syncing = false

@@ -239,6 +239,18 @@ def start(store, body, me):
     }
 
 
+def verified_email(data):
+    # An Apple subject authenticates the player independently of the optional
+    # contact address. Only bind addresses verified in the signed token.
+    verified = data.get("email_verified")
+    if verified is True or verified == "true":
+        try:
+            return address(data.get("email"))
+        except ValueError:
+            pass
+    return None
+
+
 def complete(store, access, req, body, me):
     digest = store.tag("flow", str(body.get("ticket", "")))
     db = store.db
@@ -273,10 +285,8 @@ def complete(store, access, req, body, me):
             player = row[0]
         else:
             if not me:
-                if data.get("email_verified") not in (True, "true"):
-                    raise ValueError("请授权 Apple 提供验证邮箱")
-                email = address(data.get("email"))
-                if db.execute(
+                email = verified_email(data)
+                if email and db.execute(
                     "SELECT 1 FROM players WHERE email=?", (email,)
                 ).fetchone():
                     return (

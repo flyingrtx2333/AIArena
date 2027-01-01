@@ -101,7 +101,7 @@ def credits(request, body):
         ip = request.client_address[0]
         if access.edge_key:
             ip = request.headers.get("X-Real-IP", ip)
-        identity = players.tag("welcome", me["email"])
+        identity = players.welcome_identity(me)
         network = players.tag("credit-limit", ip)
     with rooms.lock, rooms.db:
         rooms.expire(time.time())

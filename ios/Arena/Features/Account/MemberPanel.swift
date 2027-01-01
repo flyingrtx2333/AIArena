@@ -210,9 +210,15 @@ struct MemberPanel: View {
   @State private var preparingAppleLogin = false
   @State private var draft: LoginDraft
   @State private var useCode = false
-  private enum LoginField { case identifier, password, code }
+  private enum LoginField { case identifier, password, visiblePassword, code }
   @FocusState private var loginField: LoginField?
-  @State private var shortForm = false
+  @State private var panelHeight: CGFloat = 680
+  @State private var showPassword = false
+  @State private var appleError = false
+  @Namespace private var loginUnderline
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var password = ""
   @State private var setupPassword = false
   @State private var savedPasswordFor = ""
@@ -237,10 +243,11 @@ struct MemberPanel: View {
     "minimax", "grok", "hunyuan", "nvidia", "baichuan", "cohere", "mistral", "meta", "stepfun", "mimo", "solar", "inkling",
     "yi",
   ]
-  private func work(_ operation: @escaping () async throws -> Void) {
+  private func work(apple: Bool = false, _ operation: @escaping () async throws -> Void) {
     guard !busy else { return }
     error = ""
     info = ""
+    appleError = apple
     busy = true
     Task {
       defer { busy = false }
@@ -263,6 +270,9 @@ struct MemberPanel: View {
       "member/apple-start", ["purpose": action, "password": action == "link" ? password : ""])
     try Task.checkCancellation()
     guard purpose == action else { return }
+    guard ["ticket", "state", "nonce"].allSatisfy({ !response[$0].text.isEmpty }) else {
+      throw MemberError(tr("Apple 授权无效", "Invalid Apple authorization"))
+    }
     flow = response
     authorizedAt = Date()
     if action == "link" { password = "" }
@@ -279,19 +289,22 @@ struct MemberPanel: View {
   @ViewBuilder private func appleButton(_ action: String) -> some View {
     let ready = flow["ticket"].exists && purpose == action
     if ready {
+      let ticket = flow
       SignInWithAppleButton(.continue) { request in
-        request.nonce = flow["nonce"].text
-        request.state = flow["state"].text
+        loginField = nil
+        showPassword = false
+        request.nonce = ticket["nonce"].text
+        request.state = ticket["state"].text
         if action == "login" { request.requestedScopes = [.email] }
       } onCompletion: { result in
         if case .failure(let e) = result, (e as? ASAuthorizationError)?.code == .canceled { return }
-        work {
+        work(apple: true) {
           let authorization = try result.get()
           guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
-            let token = credential.identityToken, credential.state == flow["state"].text
+            let token = credential.identityToken, credential.state == ticket["state"].text
           else { throw MemberError(tr("Apple 授权无效", "Invalid Apple authorization")) }
           let body = [
-            "ticket": flow["ticket"].text, "token": String(decoding: token, as: UTF8.self),
+            "ticket": ticket["ticket"].text, "token": String(decoding: token, as: UTF8.self),
             "code": String(decoding: credential.authorizationCode ?? Data(), as: UTF8.self),
           ]
           flow = Field()
@@ -303,33 +316,33 @@ struct MemberPanel: View {
             try await refresh()
           }
         }
-      }.signInWithAppleButtonStyle(.white).frame(height: 50).clipShape(
-        RoundedRectangle(cornerRadius: 13)
+      }.signInWithAppleButtonStyle(.white).frame(height: 52).clipShape(
+        RoundedRectangle(cornerRadius: 16)
       )
       .accessibilityIdentifier("sign-in-apple")
-      .task(id: authorizedAt) {
-        do { try await Task.sleep(for: .seconds(270)) } catch { return }
-        flow = Field()
-      }
+    } else if action == "login" && preparingAppleLogin {
+      ProgressView().tint(.black).frame(maxWidth: .infinity, minHeight: 52)
+        .background(.white, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityLabel(tr("正在连接 Apple", "Connecting to Apple"))
     } else {
       Button {
-        work { try await prepare(action) }
+        work(apple: true) { try await prepare(action) }
       } label: {
         Label(
           action == "link"
             ? tr("验证密码并绑定 Apple", "Verify and link Apple")
             : action == "delete"
               ? tr("验证 Apple 账户", "Verify Apple Account")
-              : tr("使用 Apple 账户继续", "Continue with Apple"), systemImage: "apple.logo"
+              : tr("重新连接 Apple", "Reconnect to Apple"), systemImage: "apple.logo"
         )
-        .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-      }.foregroundStyle(.black).background(.white, in: RoundedRectangle(cornerRadius: 13))
+        .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+      }.foregroundStyle(.black).background(.white, in: RoundedRectangle(cornerRadius: 16))
         .disabled(action == "link" && password.isEmpty)
     }
   }
   private func loginMethod(code: Bool) -> some View {
     let selected = useCode == code
-    let title = code ? tr("验证码登录 / 注册", "Sign up / Email code") : tr("密码 / 站主登录", "Password")
+    let title = code ? tr("验证码登录 / 注册", "Email code / Sign up") : tr("密码登录", "Password")
     return Button {
       guard !selected else { return }
       if loginField != nil { loginField = .identifier }
@@ -338,14 +351,20 @@ struct MemberPanel: View {
       info = ""
       draft.code = ""
       password = ""
+      showPassword = false
     } label: {
-      Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
-        .minimumScaleFactor(0.88).padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 44)
-        .foregroundStyle(selected ? .white : Color.dim)
-        .background(selected ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+      Text(title).font(.headline).multilineTextAlignment(.center)
+        .minimumScaleFactor(0.85).padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 48)
+        .foregroundStyle(selected ? .white : Color.slate)
+        .overlay(alignment: .bottom) {
+          if selected {
+            Capsule().fill(Color.ice).frame(width: 34, height: 3)
+              .matchedGeometryEffect(id: "selected", in: loginUnderline)
+          }
+        }
         .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-      .accessibilityIdentifier(code ? tr("验证码登录 / 注册", "Email code") : title)
+      .accessibilityIdentifier(code ? "login-code" : "login-password")
   }
 
   private var sendCode: some View {
@@ -370,7 +389,7 @@ struct MemberPanel: View {
         Text(seconds > 0 ? "\(seconds)s" : tr("发送验证码", "Send code"))
           .font(.subheadline.weight(.semibold).monospacedDigit())
           .foregroundStyle(available ? Color.ice : Color.slate)
-          .frame(minHeight: 44).contentShape(Rectangle())
+          .padding(.horizontal, 5).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
       }.buttonStyle(.plain).disabled(!available)
     }
   }
@@ -378,84 +397,130 @@ struct MemberPanel: View {
   private var loginInputs: some View {
     let identifier = useCode ? tr("邮箱", "Email") : tr("邮箱或站主账号", "Email or owner username")
     let secret = useCode ? tr("邮箱验证码", "Email code") : tr("密码", "Password")
-    return VStack(spacing: 0) {
-      HStack(spacing: 10) {
-        Image(systemName: useCode ? "envelope" : "person")
-          .foregroundStyle(loginField == .identifier ? Color.ice : Color.slate)
-          .frame(width: 22).accessibilityHidden(true)
+    return VStack(spacing: 12) {
+      LoginInput(icon: useCode ? "envelope" : "person", focused: loginField == .identifier) {
         TextField(identifier, text: $draft.identifier, prompt: Text(identifier).foregroundStyle(Color.slate))
           .textContentType(.username).keyboardType(.emailAddress)
           .onChange(of: draft.email) { error = ""; info = "" }
           .textInputAutocapitalization(.never).autocorrectionDisabled()
           .focused($loginField, equals: .identifier).submitLabel(.next)
           .onSubmit { loginField = useCode ? .code : .password }
-      }.frame(minHeight: 52)
-      Divider()
-      HStack(spacing: 10) {
-        Image(systemName: useCode ? "number" : "lock")
-          .foregroundStyle(loginField == .code || loginField == .password ? Color.ice : Color.slate)
-          .frame(width: 22).accessibilityHidden(true)
+        if loginField == .identifier && !draft.identifier.isEmpty {
+          Button { draft.identifier = "" } label: {
+            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+          }.foregroundStyle(Color.slate).accessibilityLabel(tr("清空账号", "Clear account"))
+        }
+      }
+      LoginInput(icon: useCode ? "number" : "lock", focused: loginField != nil && loginField != .identifier) {
         if useCode {
           TextField(secret, text: $draft.code, prompt: Text(secret).foregroundStyle(Color.slate))
             .keyboardType(.numberPad).textContentType(.oneTimeCode).focused($loginField, equals: .code)
-          sendCode.layoutPriority(1)
+            .onChange(of: draft.code) { error = "" }
+          if !typeSize.isAccessibilitySize {
+            Rectangle().fill(.white.opacity(0.15)).frame(width: 1, height: 18)
+            sendCode.layoutPriority(1)
+          }
         } else {
-          SecureField(secret, text: $password, prompt: Text(secret).foregroundStyle(Color.slate))
-            .textContentType(.password).focused($loginField, equals: .password)
-            .submitLabel(.done).onSubmit { loginField = nil }
+          Group {
+            if showPassword {
+              TextField(secret, text: $password, prompt: Text(secret).foregroundStyle(Color.slate))
+                .focused($loginField, equals: .visiblePassword)
+            } else {
+              SecureField(secret, text: $password, prompt: Text(secret).foregroundStyle(Color.slate))
+                .focused($loginField, equals: .password)
+            }
+          }
+          .textContentType(.password)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .onChange(of: password) { error = "" }
+          .submitLabel(.go).onSubmit { signIn() }
+          Button {
+            showPassword.toggle()
+            if loginField == .password || loginField == .visiblePassword {
+              loginField = showPassword ? .visiblePassword : .password
+            }
+          } label: {
+            Image(systemName: showPassword ? "eye.slash" : "eye")
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }.foregroundStyle(Color.slate)
+            .accessibilityLabel(showPassword ? tr("隐藏密码", "Hide password") : tr("显示密码", "Show password"))
+            .accessibilityIdentifier("toggle-password")
         }
-      }.frame(minHeight: 52)
+      }
+      if useCode && typeSize.isAccessibilitySize { sendCode }
     }
-    .padding(.horizontal, 15).plate(14)
-    .overlay(RoundedRectangle(cornerRadius: 14).stroke(loginField == nil ? .clear : Color.ice.opacity(0.6))
-      .allowsHitTesting(false))
   }
 
-  private var compactLogin: Bool { shortForm && loginField != nil && !account.signedIn }
+  private var compactLogin: Bool { panelHeight < 580 && loginField != nil && !account.signedIn }
+  private var canSignIn: Bool { useCode ? draft.canSignIn : draft.validIdentifier && !password.isEmpty }
+
+  private func signIn() {
+    guard canSignIn else { return }
+    loginField = nil
+    showPassword = false
+    work {
+      if useCode {
+        _ = try await account.post("member/login", [
+          "email": draft.email, "code": draft.code,
+        ], login: true)
+      } else {
+        let login = PlayerAccount.passwordLogin(draft.identifier, password: password)
+        _ = try await account.post(login.path, login.body, login: true)
+      }
+      draft.code = ""
+      password = ""
+      try await refresh()
+    }
+  }
 
   private var login: some View {
-    let ready = useCode ? draft.canSignIn : draft.validIdentifier && !password.isEmpty
-    return VStack(spacing: compactLogin ? 8 : 14) {
+    let tight = panelHeight < 615
+    return VStack(spacing: tight ? 10 : 20) {
       if !compactLogin {
-        AppWordmark(size: 40).padding(.vertical, 10)
-        appleButton("login")
-          .disabled(preparingAppleLogin)
-          .overlay(alignment: .trailing) {
-            if preparingAppleLogin { ProgressView().tint(.black).padding(.trailing, 12) }
-          }
-        Text(tr("已有账号请先用邮箱登录，再绑定 Apple，以保留原有记录。",
-          "Sign in with email first to link Apple to an existing account."))
-          .font(.footnote).foregroundStyle(Color.dim).multilineTextAlignment(.center).padding(.bottom, 6)
+        LoginArtwork(height: min(270, max(108, panelHeight - 478)))
       }
-      HStack(spacing: 3) {
-        loginMethod(code: false)
-        loginMethod(code: true)
-      }.padding(3).plate(14)
-      loginInputs
-      if useCode && !compactLogin {
-        Text(tr("首次验证邮箱会自动注册账号。", "Verifying a new email creates an account."))
-          .font(.footnote).foregroundStyle(Color.dim)
-      }
-      Button {
-        loginField = nil
-        work {
-          if useCode {
-            _ = try await account.post("member/login", [
-              "email": draft.email, "code": draft.code,
-            ], login: true)
-          } else {
-            let login = PlayerAccount.passwordLogin(draft.identifier, password: password)
-            _ = try await account.post(login.path, login.body, login: true)
-          }
-          draft.code = ""
-          password = ""
-          try await refresh()
+      VStack(spacing: compactLogin ? 10 : tight ? 12 : 18) {
+        HStack(spacing: 0) {
+          loginMethod(code: false)
+          loginMethod(code: true)
         }
-      } label: {
-        Text(useCode ? tr("登录 / 注册", "Sign in / Sign up") : tr("登录", "Sign in"))
+        .background(alignment: .bottom) { Rectangle().fill(.white.opacity(0.10)).frame(height: 1) }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: useCode)
+        loginInputs
+        Button(action: signIn) {
+          Text(useCode ? tr("登录或注册", "Sign in or sign up") : tr("登录", "Sign in"))
+        }
+        .buttonStyle(LoginSubmitStyle()).disabled(!canSignIn).accessibilityIdentifier("member-submit")
+        if !error.isEmpty && !appleError {
+          loginWarning(error)
+        } else if let validation {
+          loginWarning(validation)
+        } else if !info.isEmpty {
+          Text(info).font(.footnote).foregroundStyle(Color.ice)
+        } else if useCode && !compactLogin {
+          Text(tr("新邮箱验证后自动注册", "Verifying a new email creates an account."))
+            .font(.footnote).foregroundStyle(Color.slate)
+        }
+        if !compactLogin {
+          HStack(spacing: 16) {
+            Rectangle().frame(height: 1).opacity(0.25)
+            Text(tr("或", "or")).font(.footnote)
+            Rectangle().frame(height: 1).opacity(0.25)
+          }.foregroundStyle(Color.slate)
+          appleButton("login")
+            .disabled(preparingAppleLogin)
+          if appleError && !error.isEmpty {
+            loginWarning(error)
+          } else {
+            Text(tr("已有账号？先用邮箱登录，再绑定 Apple。", "To keep your account, sign in with email before linking Apple."))
+              .font(.footnote).foregroundStyle(Color.slate).multilineTextAlignment(.center)
+          }
+        }
       }
-      .buttonStyle(FormSubmitStyle()).disabled(!ready).accessibilityIdentifier("member-submit")
+      .frame(maxWidth: 420)
+      .padding(.horizontal, 24)
     }
+    .onChange(of: scenePhase) { if scenePhase != .active { showPassword = false } }
     .toolbar {
       if loginField == .code {
         ToolbarItem(placement: .keyboard) {
@@ -463,6 +528,11 @@ struct MemberPanel: View {
         }
       }
     }
+  }
+
+  private func loginWarning(_ message: String) -> some View {
+    Label(message, systemImage: "exclamationmark.circle")
+      .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
   }
 
   private var profile: some View {
@@ -479,7 +549,7 @@ struct MemberPanel: View {
           if account.isOwner {
             Label(tr("站主", "Site owner") + " · " + account.profile["username"].text, systemImage: "crown.fill")
               .font(.subheadline).foregroundStyle(Color.ice)
-          } else {
+          } else if !account.profile["email"].text.isEmpty {
             Text(account.profile["email"].text).font(.subheadline).foregroundStyle(Color.dim)
           }
         }
@@ -604,6 +674,12 @@ struct MemberPanel: View {
     return tr("请输入有效的邮箱地址", "Enter a valid email address")
   }
 
+  private var showingLogin: Bool { account.loaded && !account.signedIn }
+
+  private var needsAppleLogin: Bool {
+    showingLogin && !busy && !flow["ticket"].exists && scenePhase == .active
+  }
+
   var body: some View {
     ScrollView {
       VStack(spacing: 18) {
@@ -635,14 +711,20 @@ struct MemberPanel: View {
         } else {
           profile
         }
-        if !info.isEmpty { Text(info).foregroundStyle(Color.ice) }
-      }.frame(maxWidth: 560).padding(.horizontal, 20).padding(.vertical, compactLogin ? 6 : 20).disabled(busy)
+        if !showingLogin && !info.isEmpty { Text(info).foregroundStyle(Color.ice) }
+      }
+      .frame(maxWidth: 560)
+      .padding(.horizontal, showingLogin ? 0 : 20)
+      .padding(.top, showingLogin ? 0 : 20)
+      .padding(.bottom, compactLogin ? 6 : 20).disabled(busy)
     }.scrollDismissesKeyboard(.interactively)
-      .onGeometryChange(for: Bool.self) { $0.size.height < 480 } action: { shortForm = $0 }
+      .scrollClipDisabled(showingLogin)
+      .background { if showingLogin { LoginArtwork.backdrop.ignoresSafeArea() } }
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
       .safeAreaInset(edge: .bottom) {
-        if !error.isEmpty {
+        if !showingLogin && !error.isEmpty {
           Text(error).font(.callout).foregroundStyle(.orange).padding().plate(12).padding()
-        } else if let validation {
+        } else if !showingLogin, let validation {
           Label(validation, systemImage: "exclamationmark.circle")
             .font(.footnote).foregroundStyle(.orange)
             .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: .infinity)
@@ -653,7 +735,7 @@ struct MemberPanel: View {
       .navigationTitle(
         deleting
           ? tr("注销账号", "Delete account")
-          : account.signedIn ? tr("个人中心", "Profile") : tr("登录 / 注册", "Sign in / Sign up")
+          : account.signedIn ? tr("个人中心", "Profile") : ""
       )
       .navigationBarTitleDisplayMode(.inline)
       .sheet(isPresented: $setupPassword, onDismiss: {
@@ -675,6 +757,20 @@ struct MemberPanel: View {
       .onChange(of: [account.ref, account.profile["name"].text, account.profile["avatar"].text], initial: true) {
         edits.merge(account.profile, ref: account.ref)
       }
+      // Keep the expiry clock running even while the keyboard hides the button.
+      .task(id: authorizedAt) {
+        guard flow["ticket"].exists else { return }
+        let remaining = max(0, 270 + authorizedAt.timeIntervalSinceNow)
+        do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+        flow = Field()
+      }
+      .task(id: needsAppleLogin) {
+        // A spent ticket must be replaced after a failed sign-in. Don't block email login.
+        guard needsAppleLogin else { return }
+        preparingAppleLogin = true
+        defer { preparingAppleLogin = false }
+        try? await prepare("login")
+      }
       .task {
         if !account.loaded || account.signedIn {
           busy = true
@@ -686,11 +782,6 @@ struct MemberPanel: View {
             return
           }
         }
-        guard !account.signedIn, !Task.isCancelled else { return }
-        // Apple preflight is optional. A failed preflight leaves the Apple button available to retry.
-        preparingAppleLogin = true
-        defer { preparingAppleLogin = false }
-        try? await prepare("login")
       }
   }
 }

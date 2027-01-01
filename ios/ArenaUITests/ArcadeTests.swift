@@ -120,18 +120,52 @@ final class ArcadeTests: XCTestCase {
     capture("Profile")
     app.buttons["member-card"].tap()
     XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 8))
-    app.buttons["验证码登录 / 注册"].tap()
+    app.buttons["login-code"].tap()
     XCTAssertTrue(app.textFields["邮箱验证码"].waitForExistence(timeout: 4))
     XCTAssertFalse(app.buttons["发送验证码"].isEnabled)
-    app.buttons["密码 / 站主登录"].tap()
+    capture("LoginCode")
+    app.buttons["login-password"].tap()
     XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 4))
+  }
+
+  @MainActor func testLoginPasswordVisibilityAndMethodSwitch() {
+    let app = openApp("mafia")
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["member-card"].tap()
+    let address = app.textFields["邮箱或站主账号"]
+    let secure = app.secureTextFields["密码"]
+    let reveal = app.buttons["toggle-password"]
+    let submit = app.buttons["member-submit"]
+    XCTAssertTrue(address.waitForExistence(timeout: 8))
+    XCTAssertFalse(submit.isEnabled)
+    capture("LoginProfile")
+    address.tap()
+    address.typeText("player@example.org")
+    secure.tap()
+    secure.typeText("sample")
+    XCTAssertTrue(submit.isEnabled)
+    capture("LoginKeyboard")
+    reveal.tap()
+    XCTAssertTrue(app.textFields["密码"].waitForExistence(timeout: 3))
+    XCTAssertEqual(app.textFields["密码"].value as? String, "sample")
+    reveal.tap()
+    XCTAssertTrue(secure.waitForExistence(timeout: 3))
+    XCTAssertTrue(submit.isEnabled)
+    app.buttons["login-code"].tap()
+    XCTAssertTrue(app.textFields["邮箱验证码"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.buttons["发送验证码"].isEnabled)
+    XCTAssertFalse(submit.isEnabled)
+    app.buttons["login-password"].tap()
+    XCTAssertTrue(secure.waitForExistence(timeout: 3))
+    XCTAssertFalse(submit.isEnabled)
+    XCTAssertEqual(address.value as? String, "player@example.org")
   }
 
   @MainActor func testMalformedEmailCannotRequestCode() {
     let app = openApp("mafia")
     app.tabBars.buttons["我的"].tap()
     app.buttons["member-card"].tap()
-    let toggle = app.buttons["验证码登录 / 注册"]
+    let toggle = app.buttons["login-code"]
     XCTAssertTrue(toggle.waitForExistence(timeout: 8))
     toggle.tap()
     let address = app.textFields.element(boundBy: 0)
@@ -155,7 +189,7 @@ final class ArcadeTests: XCTestCase {
     let app = openApp("mafia")
     app.tabBars.buttons["我的"].tap()
     app.buttons["member-card"].tap()
-    let toggle = app.buttons["验证码登录 / 注册"]
+    let toggle = app.buttons["login-code"]
     XCTAssertTrue(toggle.waitForExistence(timeout: 8))
     XCTAssertTrue(toggle.isEnabled)
     toggle.tap()

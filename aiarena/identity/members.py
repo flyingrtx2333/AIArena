@@ -1,4 +1,4 @@
-"""Email-verified players. Never grant a player a site administration session."""
+"""Email or Apple players. Never grant a player a site administration session."""
 
 import base64
 import binascii
@@ -240,7 +240,8 @@ class Members:
             return None
         with self.lock:
             row = self.db.execute(
-                """SELECT p.id,p.email,p.name,p.avatar,p.created,length(p.digest)>0 AS hasPassword,
+                """SELECT p.id,CASE WHEN instr(p.email,'@') THEN p.email ELSE '' END AS email,
+                p.name,p.avatar,p.created,length(p.digest)>0 AS hasPassword,
                 (SELECT count(*) FROM sessions WHERE player=p.id AND expires>?) AS devices
                 FROM sessions s JOIN players p ON s.player=p.id
                 WHERE token=? AND scope=? AND expires>?
@@ -248,6 +249,18 @@ class Members:
                 (time.time(), self.tag("session", token), scope, time.time()),
             ).fetchone()
         return dict(row, hasPassword=bool(row["hasPassword"])) if row else None
+
+    def welcome_identity(self, me):
+        if me["email"]:
+            return self.tag("welcome", me["email"])
+        # Keep grants distinct and stable even after deleting and re-registering.
+        with self.lock:
+            row = self.db.execute(
+                "SELECT subject FROM apple_accounts WHERE player=?", (me["id"],)
+            ).fetchone()
+        if not row:
+            raise ValueError("登录已过期，请重新登录")
+        return self.tag("welcome-apple", row["subject"])
 
     def logout(self, access, req):
         scope, token = access.session_id(req)
@@ -267,7 +280,9 @@ class Members:
             "INSERT INTO players VALUES(?,?,?,?,?,?,?)",
             (
                 player,
-                email,
+                # Existing databases require a unique, non-null key. This is
+                # outside the mail address grammar and never leaves the store.
+                email if email is not None else "apple:" + player,
                 ("Player" if language == "en" else "玩家") + secrets.token_hex(3),
                 "deepseek",
                 secrets.token_bytes(16),
@@ -444,7 +459,7 @@ class Members:
                 FROM players p LEFT JOIN suspended_players b ON b.player=p.id
                 LEFT JOIN (SELECT player, count(*) AS devices FROM sessions
                     WHERE expires>?1 GROUP BY player) s ON s.player=p.id
-                WHERE (instr(lower(p.name), ?2) OR instr(lower(p.email), ?2))
+                WHERE (instr(lower(p.name), ?2) OR (instr(p.email,'@') AND instr(lower(p.email), ?2)))
                 AND (?3='all' OR (?3='enabled' AND b.player IS NULL)
                      OR (?3='suspended' AND b.player IS NOT NULL)
                      OR (?3='signedIn' AND s.devices>0))"""
@@ -459,7 +474,8 @@ class Members:
             rows = db.execute(
                 """SELECT p.id,p.name,p.avatar,p.created,b.player IS NOT NULL AS suspended,
                 coalesce(s.devices,0) AS devices,
-                substr(p.email,1,1) || '***' || substr(p.email,instr(p.email,'@')) AS email """
+                CASE WHEN instr(p.email,'@') THEN substr(p.email,1,1) || '***' ||
+                substr(p.email,instr(p.email,'@')) ELSE 'Apple' END AS email """
                 + selection
                 + f" ORDER BY {order},p.id LIMIT ?4 OFFSET ?5",
                 (*args, size, (page - 1) * size),
@@ -510,6 +526,8 @@ class Members:
                 raise ValueError("验证码用途无效")
             if (purpose in ("email", "password")) != bool(me):
                 return 403, {}, None
+            if me and not me["email"]:
+                return 403, {}, None
             email = address(body.get("email"))
             if purpose == "password" and (me["hasPassword"] or me["email"] != email):
                 return 403, {}, None
@@ -536,6 +554,8 @@ class Members:
                 email = address(body.get("email"))
             elif not me:
                 return 401, {"error": "登录已过期，请重新登录"}, None
+            elif action in ("password", "email") and not me["email"]:
+                return 403, {}, None
             else:
                 email = me["email"]
             return self._account(access, action, body, ip, email, me, language)

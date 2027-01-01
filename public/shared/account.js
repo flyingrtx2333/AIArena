@@ -46,7 +46,7 @@ function memberHome(profile, hasRooms) {
       <button type="button" data-page="profile" aria-label="编辑资料" title="编辑资料">
         <strong translate="no">${esc(profile.name)}</strong>${icon('edit')}
       </button>
-      <small translate="no" title="${esc(profile.email)}">${esc(profile.email)}</small>
+      ${profile.email ? `<small translate="no" title="${esc(profile.email)}">${esc(profile.email)}</small>` : ''}
       <small><span>加入于 ${new Date(profile.created * 1000).toLocaleDateString(english ? 'en' : 'zh-CN')}</span><span class="apple-linked" hidden></span></small>
     </div></div>
     <div class="member-credits" aria-live="polite"></div>
@@ -307,7 +307,7 @@ export function account(summary, loadNavigation) {
     if (page === 'home') return memberHome(profile, !!summary.roomGames?.length)
     if (page === 'security')
       return `<div class="account-menu">
-        ${go('password', icon('lock') + passwordTitle + icon('next'))}
+        ${profile.email ? go('password', icon('lock') + passwordTitle + icon('next')) : ''}
         ${go('blocks', icon('shield') + titles.blocks + icon('next'))}
         ${firstPassword ? '' : go('email', icon('mail') + titles.email + icon('next'))}
         <button type="button" id="logout-all">${icon('exit')}退出所有设备<small>${profile.devices} 个登录会话</small></button>

@@ -1,6 +1,10 @@
 // Older servers send display text for account and room errors. Keep the raw
 // message for identifying the failed field before localizing it for display.
 func memberMessage(_ message: String) -> String {
+  if message == "请授权 Apple 提供验证邮箱" {
+    return tr("Apple 未提供已验证的邮箱。请先用邮箱登录，再到个人中心绑定 Apple。",
+              "Apple didn't provide a verified email. Sign in with email, then link Apple in your profile.")
+  }
   if let english = memberMessages[message] { return tr(message, english) }
   let safety = roomSafetyMessage(message)
   return safety == message ? gameText(message) : safety
@@ -41,7 +45,6 @@ private let memberMessages = [
   "未收到 Apple 授权": "No Apple authorization received. Try again.",
   "请使用已绑定的 Apple 账户": "Use your linked Apple Account.",
   "该 Apple 账户已关联其他玩家": "This Apple Account is linked to another player.",
-  "请授权 Apple 提供验证邮箱": "Allow Apple to share a verified email address.",
   "该邮箱已有账号，请先用密码登录，再绑定 Apple": "Sign in with email first. Set a password if needed, then link Apple.",
   "该邮箱已有账号，请先用邮箱登录再绑定 Apple。若还没有密码，请先设置密码。": "This email is already registered. Sign in by email, set a password if needed, then link Apple.",
   "当前账号已绑定其他 Apple 账户": "This player is already linked to another Apple Account.",

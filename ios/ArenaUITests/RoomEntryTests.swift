@@ -59,8 +59,8 @@ import XCTest
     capture("RoomEnglish")
     app.buttons["room-join"].tap()
     XCTAssertTrue(app.secureTextFields["Password"].waitForExistence(timeout: 8))
-    XCTAssertTrue(app.buttons["Email code"].isHittable)
-    XCTAssertTrue(app.buttons["Password"].isSelected)
+    XCTAssertTrue(app.buttons["login-code"].isHittable)
+    XCTAssertTrue(app.buttons["login-password"].isSelected)
     capture("LoginEnglish")
   }
 
