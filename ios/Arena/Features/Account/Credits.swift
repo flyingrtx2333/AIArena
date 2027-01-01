@@ -22,9 +22,9 @@ enum ArenaCredits {
   static func rate(_ field: Field) -> String { number(field.double / 100) + "×" }
 
   static func offerLabel(_ offer: Field) -> String {
-    guard offer["rate"].exists else { return amount(offer["points"].int) }
-    guard offer["rate"].int > 0 else { return tr("暂不扣积分", "No credit charge") }
-    return rate(offer["rate"]) + tr(" 积分消耗", " credit rate")
+    let pro = offer["pro"].flag ? "Pro" : ""
+    guard offer["rate"].exists, offer["rate"].double == 0 else { return pro }
+    return (pro.isEmpty ? "" : "Pro · ") + tr("暂不扣积分", "No credit charge")
   }
 
   static func start(_ title: String, _ room: Field) -> String {

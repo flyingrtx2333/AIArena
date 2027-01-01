@@ -10,6 +10,11 @@ export function privacyLabel(info) {
 }
 
 export function reviewPrivacy(info) {
+  const coverage = info.accountScope
+    ? tr('本账号在所有游戏和设备上共用上述服务的授权。新增服务需另行确认。在「成员」中撤回后，所有房间都会停止向上述服务发送新请求。',
+      'This account shares permission for the listed services across games and devices. New services require approval. Withdraw in Room members to stop new requests to these services in all rooms.')
+    : tr('授权仅适用于本房间及上述服务，包含再来一局。在「成员」中撤回后，本房间将停止发送新请求。',
+      'Permission covers these services in this room, including rematches. Withdraw in Room members to stop new requests here.')
   const dialog = document.createElement('dialog')
   dialog.className = 'room-members ai-disclosure'
   dialog.setAttribute('aria-labelledby', 'ai-disclosure-title')
@@ -20,8 +25,8 @@ export function reviewPrivacy(info) {
         'To make moves and reply, these services and their model providers receive your room nickname, seat, game state, moves and messages visible to the AI, including team chat and post-game discussion.')}</p>
       <p>${tr('不会发送登录凭证、账号邮箱或举报材料。请勿在发言中透露隐私。',
         'We exclude login credentials, account email and reports. Keep personal details out of chat.')}</p>
-      <p>${tr('授权仅适用于本房间及上述服务，包含再来一局。所有玩家同意后才能使用在线 AI。可在房间成员中撤回，撤回会停止后续发送，已发出的请求无法收回。',
-        'Permission covers this room and these services, including rematches. Everyone must agree to use online AI. Withdraw in Room members to stop future requests. Requests already sent cannot be recalled.')}</p>
+      <p>${coverage}</p>
+      <p>${tr('全员同意后才能使用在线 AI。已发出的请求无法收回。', 'Everyone must agree to use online AI. Sent requests cannot be recalled.')}</p>
       <a href="/ios/privacy" target="_blank" rel="noopener">${tr('隐私政策','Privacy policy')}</a>
     </div>
     <div class="ai-choices">

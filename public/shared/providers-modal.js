@@ -998,7 +998,7 @@ function pickerChoices(models, profiles, current, localName, assignments, owner 
       const caption = offerLabel(offer)
       choices.set(key, { key, locked: offer.pro && !pro, provider: 'other',
         name:label, caption, brand:key, label, keys:[key],
-        applyLabel: label + ' · ' + caption + (offer.rate === 0 ? '' : english ? ' per seat' : '/席'),
+        applyLabel: label,
         search:[key, label, ...assignments.filter(s => s.key === key).flatMap(s => [s.name,s.position])] })
       continue
     }
@@ -1064,9 +1064,11 @@ export function createModelPicker(rootId = 'shared-model-picker') {
         ${modelCaption(x.provider, standIn(x.key) ? (english ? 'Via ' : '代演 · ') + x.caption : x.caption, 'mp-m-name', routeKey(x.key), priceId)}`
       : `<span class="mp-identity">
           <span class="mp-face"><img alt="" src="/shared/actors/faces/${x.brand}.webp"></span>
-          <strong>${escHtml(x.label)}</strong>
-        </span>
-        <span class="mp-m-name">${escHtml(x.caption)}</span>`
+          <span class="mp-actor-label">
+            <strong>${escHtml(x.label)}</strong>
+            ${x.caption ? `<span class="mp-m-name">${escHtml(x.caption)}</span>` : ''}
+          </span>
+        </span>`
     return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
         data-mp="pick" ${x.locked ? 'disabled' : ''} data-key="${escHtml(x.key)}" aria-pressed="${active}">
       <span class="mp-m-main">
@@ -1136,7 +1138,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     selectedKey = items.find(x => x.key === current)?.key || (!current ? items.find(x => !x.locked)?.key : '')
     root.setAttribute('aria-label', title)
     root.innerHTML = `
-      <div class="ar-modal-card mp-card" role="document">
+      <div class="ar-modal-card mp-card${isOwner ? '' : ' mp-player'}" role="document">
         <div class="ar-modal-head">
           <h3>${escHtml(title)}</h3>
           <button type="button" class="ar-modal-close" data-mp="close" aria-label="关闭">×</button>

@@ -1,6 +1,9 @@
 """Consent is personal and precedes model transport, including retries and legacy rooms."""
+import sqlite3
+import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 from aiarena.models import connections
@@ -27,7 +30,7 @@ class RoomConsent(unittest.TestCase):
 
     def send(self, who, action="read", **kw):
         view, cookie = self.api.request(who, "owner" if who is self.host else "spectator",
-                                        dict(id=getattr(self, "id", ""), action=action, **kw))
+                                        dict(id=kw.pop("id", getattr(self, "id", "")), action=action, **kw))
         if cookie:
             who.headers["Cookie"] = cookie.split(";")[0]
         return view
@@ -78,6 +81,104 @@ class RoomConsent(unittest.TestCase):
         self.assertNotEqual(self.select()["aiPrivacy"]["scope"], original["scope"])
         self.assertTrue(consent.pending(self.api._load(self.id)))
 
+    def account_decision(self, info, allow=True):
+        return self.send(self.host, "ai_consent", scope=info["scope"],
+                         accountScope=info["accountScope"], allow=allow)
+
+    def test_account_grants_follow_provider_across_games_not_seats(self):
+        initial = self.select()["aiPrivacy"]
+        self.account_decision(initial)
+        self.assertFalse(self.select(B)["aiPrivacy"]["allowed"])
+        self.assertTrue(self.select()["aiPrivacy"]["allowed"])
+        lineup = self.edit("model", seat="C", model=B)["aiPrivacy"]
+        self.assertFalse(lineup["allowed"])
+        with self.assertRaises(ValueError):
+            self.send(self.host, "ai_consent", scope=lineup["scope"],
+                      accountScope=initial["accountScope"], allow=True)
+        self.account_decision(lineup)
+        self.id = self.send(self.host, "create", game="mafia", size=6, name="秋天")["id"]
+        self.assertTrue(self.select(B)["aiPrivacy"]["allowed"])
+        guest = self.edit("reserve", seat="C")["invites"]["C"]
+        joined = self.send(self.other, "join", invite=guest, name="来客")["aiPrivacy"]
+        self.assertNotIn("accountScope", joined)
+        self.assertFalse(joined["allowed"])
+        with self.assertRaises(ValueError):
+            self.send(self.other, "ai_consent", scope=joined["scope"],
+                      accountScope=initial["accountScope"], allow=True)
+        self.assertTrue(self.decide(self.other)["aiPrivacy"]["allowed"])
+        self.account_decision(self.send(self.host)["aiPrivacy"], False)
+        self.assertTrue(self.select()["aiPrivacy"]["allowed"])
+
+    def test_account_grant_survives_service_restart(self):
+        self.account_decision(self.select()["aiPrivacy"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rooms.db"
+            with closing(sqlite3.connect(path)) as db:
+                self.api.db.backup(db)
+            with closing(service.Rooms(path)) as restarted:
+                created = restarted.request(client(), "owner", dict(action="create", game="junqi",
+                                            size=4, name="秋天"))[0]
+                selected = restarted.request(client(), "owner", dict(action="model", id=created["id"],
+                                             ticket=created["ticket"], seat="B", model=A, all=True))[0]
+                self.assertTrue(selected["aiPrivacy"]["allowed"])
+
+    def test_withdrawal_does_not_restore_legacy_room_grant(self):
+        self.select()
+        legacy = self.id
+        self.assertNotIn("accountScope", self.decide(self.host)["aiPrivacy"])
+        self.create()
+        shared = self.account_decision(self.select()["aiPrivacy"])
+        self.account_decision(shared["aiPrivacy"], False)
+        self.id = legacy
+        self.assertFalse(self.send(self.host)["aiPrivacy"]["allowed"])
+        self.assertTrue(self.decide(self.host)["aiPrivacy"]["allowed"])
+
+    def test_withdrawal_in_another_room_invalidates_poll_and_worker(self):
+        self.account_decision(self.select()["aiPrivacy"])
+        self.edit("start")
+        playing = self.api._load(self.id)
+        stamp = self.send(self.host)["stamp"]
+        self.assertTrue(self.send(self.host, seen=stamp)["unchanged"])
+        with consent.guard(self.api, playing):
+            check = connections.inference_guard.get()
+            check("openai")
+            self.create()
+            other = self.select()["aiPrivacy"]
+            self.assertTrue(other["allowed"])
+            self.account_decision(other, False)
+            with self.assertRaises(PermissionError):
+                check("openai")
+        self.api.workers.clear()
+        self.spawn.reset_mock()
+        blocked = self.send(self.host, id=playing["id"], seen=stamp)
+        self.assertFalse(blocked["aiPrivacy"]["allowed"])
+        self.spawn.assert_not_called()
+        self.account_decision(other)
+        resumed = self.send(self.host, id=playing["id"], seen=blocked["stamp"])
+        self.assertTrue(resumed["aiPrivacy"]["allowed"])
+        self.spawn.assert_called_once()
+
+    def test_invited_account_reuses_decision_on_another_device_only_for_itself(self):
+        self.select()
+
+        def join(player, seat):
+            invitation = self.edit("reserve", seat=seat)["invites"][seat]
+            return self.api.request(client(), "spectator", dict(action="join", id=self.id,
+                                    invite=invitation), player)[0]["aiPrivacy"]
+
+        alice = dict(id="alice-id", name="小鹿", avatar="yi")
+        first = join(alice, "C")
+        self.api.request(client(), "spectator", dict(action="ai_consent", id=self.id, allow=True,
+                         scope=first["scope"], accountScope=first["accountScope"]), alice)
+        self.assertEqual(self.send(self.host)["aiPrivacy"]["waiting"], 1)
+        self.create()
+        self.select()
+        self.assertTrue(join(alice, "B")["allowed"])
+        self.assertFalse(join(dict(alice, id="bob-id", name="小舟"), "D")["allowed"])
+        self.assertEqual(self.send(self.host)["aiPrivacy"]["waiting"], 2)
+        with patch.object(consent, "ACCOUNT_VERSION", "new-disclosure"):
+            self.assertEqual(self.send(self.host)["aiPrivacy"]["waiting"], 3)
+
     def test_withdraw_stops_existing_worker_and_resume(self):
         self.select()
         self.decide(self.host)
@@ -123,8 +224,6 @@ class RoomConsent(unittest.TestCase):
         self.assertFalse(quick["aiPrivacy"]["allowed"])
 
     def test_public_actor_requires_consent_before_reserving_credits(self):
-        import tempfile
-        from pathlib import Path
         from aiarena.billing import wallet
         from aiarena.models import catalog
 
@@ -157,8 +256,6 @@ class RoomConsent(unittest.TestCase):
         self.assertTrue(playing["aiPrivacy"]["allowed"])
 
     def test_mix_only_basic_public_actors_preserves_people_and_pending_consent(self):
-        import tempfile
-        from pathlib import Path
         from aiarena.models import catalog
 
         profiles = Path(self.enterContext(tempfile.TemporaryDirectory())) / "profiles"

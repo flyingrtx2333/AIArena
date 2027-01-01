@@ -455,6 +455,8 @@ footer button { justify-content:center; height:40px; min-width:33px; border-radi
   #sheet h2 { font-size:19px }
 }
 @media (max-width:374px) {
+  body[data-room]:lang(en) .top nav button#rules span { display:none }
+  body[data-room]:lang(en) .top nav #rules .glyph { display:block }
   .top { padding-inline:8px; gap:5px }
   .top nav { gap:4px }
   .top h1 { padding-left:5px; letter-spacing:1px; font-size:16px }

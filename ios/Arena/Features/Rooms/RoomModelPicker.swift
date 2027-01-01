@@ -41,9 +41,9 @@ struct RoomModelPickerSheet: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 8) {
           if canSwap || onInviteCode != nil {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
               if canSwap {
                 Button {
                   dismiss()
@@ -52,7 +52,7 @@ struct RoomModelPickerSheet: View {
                   Label(tr("我坐 \(seatLabel)", "Take \(seatLabel)"), systemImage: "arrow.left.arrow.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.18)))
                 }
@@ -66,7 +66,7 @@ struct RoomModelPickerSheet: View {
                   Label(tr("房号邀请", "Invite by code"), systemImage: "person.badge.plus")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color(rgb: 0x80ddff))
-                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(Color(rgb: 0x77cfff).opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(rgb: 0x77cfff).opacity(0.3)))
                 }
@@ -81,8 +81,10 @@ struct RoomModelPickerSheet: View {
               onMix()
             } label: {
               Label(tr("混合搭配基础 AI", "Mix basic AI players"), systemImage: "shuffle")
-                .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
-            }.buttonStyle(.bordered).tint(.ice).accessibilityIdentifier("room-mix")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.ice.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+            }.buttonStyle(.plain).foregroundStyle(Color.ice).accessibilityIdentifier("room-mix")
           }
           if sortedKeys.isEmpty {
             VStack(spacing: 10) {
@@ -105,6 +107,7 @@ struct RoomModelPickerSheet: View {
                 let selected = currentModel == key
                 let offer = offers[key]
                 let locked = offer["pro"].flag && !pro
+                let badge = ArenaCredits.offerLabel(offer)
                 HStack(spacing: 10) {
                   Button {
                     dismiss()
@@ -125,14 +128,16 @@ struct RoomModelPickerSheet: View {
                           .background(.white.opacity(0.08), in: Circle())
                       }
                       VStack(alignment: .leading, spacing: 3) {
-                        if offer.exists {
-                          Text((offer["pro"].flag ? (locked ? "🔒 Pro · " : "Pro · ") : "") + ArenaCredits.offerLabel(offer))
-                            .font(.caption).foregroundStyle(Color.sand)
-                        }
                         Text(label)
-                        .font(.system(size: 14, weight: selected ? .bold : .medium))
-                        .foregroundStyle(selected ? Color.sand : .white)
-                        .lineLimit(2)
+                          .font(.system(size: 14, weight: selected ? .bold : .medium))
+                          .foregroundStyle(selected ? Color.sand : .white)
+                          .lineLimit(2)
+                        if !badge.isEmpty {
+                          HStack(spacing: 4) {
+                            if locked { Image(systemName: "lock.fill") }
+                            Text(badge)
+                          }.font(.caption).foregroundStyle(Color.sand)
+                        }
                       }
                       Spacer(minLength: 4)
                       if selected {
@@ -152,12 +157,13 @@ struct RoomModelPickerSheet: View {
                       onPick(key, true)
                     } label: {
                       Text(tr("用于全部 AI", "Use for all AI seats"))
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color(rgb: 0xc4d5f2))
                         .padding(.horizontal, 8)
-                        .frame(minHeight: 40)
+                        .frame(minHeight: 32)
                         .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
                         .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.16)))
+                        .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                   }
@@ -175,7 +181,7 @@ struct RoomModelPickerSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.12)))
           }
         }
-        .padding(16)
+        .padding(12)
       }
       .background(Color(rgb: 0x0d0f17).ignoresSafeArea())
       .arenaSwipeBack { dismiss() }

@@ -98,8 +98,6 @@ export function createTable(options) {
       if (next.phase === 'lobby' && !next.invited) {
         seatControls(next, old)
         const panel = document.getElementById('room-panel')
-        const privacy = panel.querySelector('.ai-access')
-        if (privacy) panel.querySelector('.room-friends')?.append(privacy)
         const row = document.createElement('div')
         row.className = 'room-sizes first-army'
         row.setAttribute('role', 'group')

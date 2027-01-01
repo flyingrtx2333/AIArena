@@ -16,8 +16,7 @@ export const creditNumber = n => n && Math.abs(n) < .01 ? (n < 0 ? '−' : '') +
 const points = n => creditNumber(n) + tr(' 积分', ' credits')
 
 export function offerLabel(offer) {
-  if (offer.rate === 0) return tr('暂不扣积分', 'No credit charge')
-  return (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
+  return [offer.pro && 'Pro', offer.rate === 0 && tr('暂不扣积分', 'No credit charge')].filter(Boolean).join(' · ')
 }
 
 export function claimText(info) {

@@ -187,14 +187,69 @@ dialog.mp-overlay:not([open]) { display: none; }
   .mp-card .ar-modal-head { padding: 6px 12px; }
 }
 
+/* Player choices need space for a portrait and a name, not the owner route list. */
+.mp-card.mp-player {
+  --mp-pad: 12px;
+  --mp-control: 36px;
+  width: min(600px, 100%);
+  max-height: min(100dvh - 40px, 680px);
+}
+.mp-player .ar-modal-head {
+  padding: 6px var(--mp-pad);
+  border: 0;
+}
+.mp-player .ar-modal-close { width: var(--mp-control); height: var(--mp-control); }
+.mp-player .mp-seat-actions {
+  padding: 0 var(--mp-pad);
+  gap: 8px;
+  border: 0;
+}
+.mp-player .mp-models { padding: 8px var(--mp-pad) var(--mp-pad); gap: 8px; }
+.mp-player .mp-filter, .mp-player .ar-btn {
+  box-sizing: border-box;
+  min-height: var(--mp-control);
+  height: auto;
+  border-radius: 8px;
+}
+.mp-player .mp-filter input { height: calc(var(--mp-control) - 2px); }
+.mp-player .ar-btn {
+  padding: 2px 6px;
+  font-size: 13px;
+  line-height: 1.25;
+  white-space: normal;
+}
+.mp-player .mp-foot { padding: 8px var(--mp-pad); }
+.mp-player .mp-foot .ar-btn { width: calc((100% - 16px) / 3); }
 .mp-list.mp-actors {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 238px), 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-content: start;
-  gap: 7px;
+  gap: 8px;
 }
-.mp-actors .mp-identity { align-self: center; margin-right: auto; }
-.mp-actors .mp-m-main > .mp-check { margin-left: 2px; }
-.mp-actors .mp-m-name { color: var(--muted); }
+.mp-card .mp-actors button.mp-m-btn {
+  min-height: 50px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  gap: 5px;
+}
+.mp-actors .mp-identity { align-self: center; gap: 8px; min-width: 0; }
+.mp-actors .mp-face { width: 36px; height: 36px; border-radius: 7px; }
+.mp-actor-label { display: grid; gap: 1px; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.mp-actors .mp-m-name { color: var(--muted); font-size: 11px; line-height: 1.25; }
 .mp-actors .mp-m-btn.active .mp-m-name { color: var(--accent); }
 .mp-card .mp-actors button.mp-m-btn:disabled { opacity: .68; cursor: default; }
+@media (max-width: 560px) {
+  .mp-card.mp-player { --mp-pad: 10px; --mp-control: 40px; }
+  .mp-list.mp-actors { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .mp-player .mp-seat-actions { gap: 6px; }
+  .mp-player .mp-foot .ar-btn { width: 100%; }
+}
+@media (max-width: 370px) {
+  .mp-actors .mp-face { width: 30px; height: 30px; }
+  .mp-actors .mp-identity, .mp-actors .mp-m-main { gap: 4px; }
+  .mp-card .mp-actors button.mp-m-btn { min-height: 46px; padding: 4px 5px; }
+}
+@media (max-height: 450px) {
+  .mp-player .ar-modal-head { padding-block: 2px; }
+  .mp-player .mp-foot { padding-block: 4px; }
+}

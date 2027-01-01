@@ -752,7 +752,7 @@ struct CouncilRoom: View {
               return p["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready")
             }
             let offer = room["offers"][room["models"][key].text]
-            if offer.exists { return (offer["pro"].flag ? "Pro · " : "") + ArenaCredits.offerLabel(offer) }
+            if offer.exists { return ArenaCredits.offerLabel(offer) }
             return p["detail"].text.isEmpty ? (invalid ? tr("请先选择模型", "Select a model") : "AI") : gameText(p["detail"].text)
           }()
 
@@ -782,16 +782,18 @@ struct CouncilRoom: View {
                         .foregroundStyle(invalid ? Color.sand : Color(rgb: 0xbac3d9))
                     }
                   }
-                  Text(subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(
-                      invalid
-                        ? Color.sand
-                        : p["ready"].flag && !p["host"].flag
-                          ? Color(rgb: 0x63ebbf)
-                          : Color(rgb: 0xbac3d9)
-                    )
-                    .lineLimit(1)
+                  if !subtitle.isEmpty {
+                    Text(subtitle)
+                      .font(.system(size: 11))
+                      .foregroundStyle(
+                        invalid
+                          ? Color.sand
+                          : p["ready"].flag && !p["host"].flag
+                            ? Color(rgb: 0x63ebbf)
+                            : Color(rgb: 0xbac3d9)
+                      )
+                      .lineLimit(1)
+                  }
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)

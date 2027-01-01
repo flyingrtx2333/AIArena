@@ -53,7 +53,8 @@ final class CreditTests: XCTestCase {
     XCTAssertNil(ArenaCredits.ruleValue("100.01", field: "proRate"))
     XCTAssertNil(ArenaCredits.ruleValue("0", field: "basicRate"))
     XCTAssertEqual(ArenaCredits.number(0.00001), "<0.01")
-    XCTAssertTrue(ArenaCredits.offerLabel(Field(["rate": 200])).contains("2×"))
+    XCTAssertEqual(ArenaCredits.offerLabel(Field(["rate": 200])), "")
+    XCTAssertEqual(ArenaCredits.offerLabel(Field(["rate": 325, "pro": true] as [String: Any])), "Pro")
     let room = Field(["credit": ["metered": true, "points": 1]])
     XCTAssertFalse(ArenaCredits.start("Start", room).contains(ArenaCredits.amount(1)))
   }

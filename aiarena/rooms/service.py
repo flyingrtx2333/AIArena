@@ -299,7 +299,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 data.pop(field, None)
     if db is not None:
         safety.project(db, room, seat, data, live=True)
-        consent.project(room, seat, data)
+        consent.project(room, seat, data, db)
     # Public phase transitions can wake a poll. Individual sealed choices
     # within a phase must not change another seat's identifier.
     stamp = _hash(json.dumps(data, ensure_ascii=False))
@@ -363,6 +363,7 @@ class Rooms:
         safety.initialize(self.db)
         self._next_cleanup = 0
         with self.db:
+            consent.initialize(self.db)
             self.db.execute("""CREATE TABLE IF NOT EXISTS room_preferences (
                 account TEXT, game TEXT, setup TEXT, PRIMARY KEY(account, game))""")
             import_finished(self.db)
@@ -550,7 +551,7 @@ class Rooms:
 
     def _wake(self, room):
         rid = room["id"]
-        if rid in self.workers or room["paused"] or consent.pending(room):
+        if rid in self.workers or room["paused"] or consent.pending(room, self.db):
             return
         if _pending_work(room) or any(t[0] not in room["members"] for t in _tasks(room).values()):
             self.workers.add(rid)
@@ -641,7 +642,7 @@ class Rooms:
             while True:
                 with self.lock:
                     room = None if self._closing else self._load(rid)
-                    if not room or room["paused"] or consent.pending(room):
+                    if not room or room["paused"] or consent.pending(room, self.db):
                         self.workers.discard(rid)
                         return
                     jobs = _tasks(room)
@@ -935,7 +936,7 @@ class Rooms:
                     room.update(setup)
                     room["members"][host] = room["members"].pop("A")
                     _clear_legacy_seats(room)
-                    if (not _public_lineup(room) or not _desk(room)) and not consent.pending(room):
+                    if (not _public_lineup(room) or not _desk(room)) and not consent.pending(room, self.db):
                         self._edit(room, host, "start", {})
                 self._save(room)
                 return _view(room, _seat(room, "owner"), db=self.db), None
@@ -982,10 +983,11 @@ class Rooms:
             if not seat and action not in ("read", "join"):
                 raise RoomAccessError("seat_required" if actor or identity else "session_required")
             if action == "ai_consent":
-                consent.decide(room, seat, body)
-                self._save(room)
+                with self.db:
+                    consent.decide(room, seat, body, self.db)
+                    self._save(room)
                 return _view(room, seat, avatars_for=avatars_for, db=self.db), None
-            if action in ("discuss", "resume", "junqi_chat", "act") and consent.pending(room):
+            if action in ("discuss", "resume", "junqi_chat", "act") and consent.pending(room, self.db):
                 raise ValueError(consent.WAIT)
             if action in ("report", "block"):
                 return safety.act(self.db, room, seat, body), None
@@ -1090,8 +1092,13 @@ class Rooms:
                 raise PermissionError
             elif action in ("read", "join"):
                 adapter = hooks(room)
-                if action == "read" and room["phase"] == "playing" and hasattr(adapter, "on_return") and not consent.pending(room):
-                    adapter.on_return(self, room, identity)
+                if action == "read" and room["phase"] == "playing":
+                    if hasattr(adapter, "on_return"):
+                        if not consent.pending(room, self.db):
+                            adapter.on_return(self, room, identity)
+                    elif rid not in self.workers and not room["paused"]:
+                        # Consent may have been restored in a different room.
+                        self._wake(room)
                 avatars = avatars_for(_accounts(room).values()) if avatars_for else {}
                 seen = body.get("seen") if action == "read" else None
                 view = _view(room, seat, seen, db=self.db, avatars=avatars, thinking=self.speakers.get(rid))
@@ -1296,7 +1303,7 @@ class Rooms:
                 if type(points) is not int or points != 1 or type(body.get("rateVersion")) is not int:
                     raise ValueError("请刷新网页或更新客户端，确认按量计费后开局")
                 room.update(charge="metered", _reserve=body["rateVersion"])
-            if consent.pending(room):
+            if consent.pending(room, self.db):
                 raise ValueError(consent.WAIT)
             game = GAMES[room["game"]]
             settings = adapter.settings(room) if hasattr(adapter, "settings") else {}

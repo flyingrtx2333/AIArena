@@ -3,6 +3,7 @@ import SwiftUI
 struct RoomAIPrivacy: Identifiable, Equatable {
   let id: String
   let providers: [String]
+  let accountScope: String
   let allowed: Bool
   let waiting: Int
 
@@ -12,11 +13,26 @@ struct RoomAIPrivacy: Identifiable, Equatable {
       !privacy["providers"].strings.isEmpty else { return nil }
     id = privacy["scope"].text
     providers = privacy["providers"].strings
+    accountScope = privacy["accountScope"].text
     allowed = privacy["allowed"].flag
     waiting = privacy["waiting"].int
   }
 
-  var arguments: [String: Any] { ["scope": id, "allow": !allowed] }
+  var arguments: [String: Any] {
+    var fields: [String: Any] = ["scope": id, "allow": !allowed]
+    if !accountScope.isEmpty { fields["accountScope"] = accountScope }
+    return fields
+  }
+
+  var coverage: String {
+    if accountScope.isEmpty {
+      return tr("授权仅适用于本房间及上述服务，包含再来一局。在「成员」中撤回后，本房间将停止发送新请求。",
+                "Permission covers these services in this room, including rematches. Withdraw in Room members to stop new requests here.")
+    }
+    return tr("本账号在所有游戏和设备上共用上述服务的授权。新增服务需另行确认。在「成员」中撤回后，所有房间都会停止向上述服务发送新请求。",
+              "This account shares permission for the listed services across games and devices. New services require approval. Withdraw in Room members to stop new requests to these services in all rooms.")
+  }
+
   var title: String {
     if !allowed { return tr("查看第三方 AI 授权", "Review third-party AI access") }
     if waiting > 0 { return tr("等待 \(waiting) 人授权", "Waiting for \(waiting) to agree") }
@@ -32,33 +48,35 @@ struct RoomAIPrivacySheet: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
           Label(info.providers.joined(separator: " · "), systemImage: "network")
             .font(.headline).accessibilityIdentifier("ai-recipients")
           Text(tr("为了让 AI 决策和回复，游戏厅会向上述服务及其接入的模型提供商发送你的房间昵称、席位、局面、行动，以及该 AI 可见的发言（含阵营交流和赛后讨论）。",
                   "To make moves and reply, the services above and their model providers receive your room nickname, seat, game state, moves and messages visible to the AI, including team chat and post-game discussion."))
           Text(tr("不会发送登录凭证、邮箱或举报材料。请勿在发言中透露个人隐私。",
                   "We exclude login credentials, account email and reports. Keep personal details out of chat."))
-          Text(tr("授权仅适用于本房间及上述服务，包含再来一局。所有玩家同意后才能使用在线 AI。可在房间成员中撤回，撤回会停止后续发送，已发出的请求无法收回。",
-                  "Permission covers this room and these services, including rematches. Everyone must agree to use online AI. Withdraw in Room members to stop future requests. Requests already sent cannot be recalled."))
+          Text(info.coverage)
+          Text(tr("全员同意后才能使用在线 AI。已发出的请求无法收回。",
+                  "Everyone must agree to use online AI. Sent requests cannot be recalled."))
           Link(tr("隐私政策", "Privacy policy"), destination: Hub.origin.appendingPathComponent("ios/privacy"))
-        }.frame(maxWidth: .infinity, alignment: .leading).padding()
+        }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding()
       }
       .navigationTitle(tr("第三方 AI 授权", "Third-party AI access"))
       .navigationBarTitleDisplayMode(.inline)
       .safeAreaInset(edge: .bottom) {
-        VStack(spacing: 8) {
+        HStack(spacing: 12) {
+          Spacer(minLength: 0)
+          Button(info.allowed ? tr("取消", "Cancel") : tr("暂不同意", "Decline")) { dismiss() }
+            .frame(minHeight: 44).accessibilityIdentifier("ai-consent-cancel")
           Button {
             dismiss()
             confirm()
           } label: {
             Text(info.allowed ? tr("撤回授权", "Withdraw permission") : tr("同意并授权", "Allow sharing"))
-              .frame(maxWidth: .infinity).padding(.vertical, 6)
+              .padding(.horizontal, 4).frame(minHeight: 32)
           }.buttonStyle(.borderedProminent).tint(info.allowed ? Color.red : .blue)
             .accessibilityIdentifier("ai-consent-confirm")
-          Button(info.allowed ? tr("取消", "Cancel") : tr("暂不同意", "Decline")) { dismiss() }
-            .frame(minHeight: 44).accessibilityIdentifier("ai-consent-cancel")
-        }.padding(.horizontal).padding(.top, 10).background(.regularMaterial)
+        }.font(.subheadline).padding(.horizontal).padding(.vertical, 8).background(.regularMaterial)
       }
     }
   }
@@ -102,8 +120,8 @@ struct RoomStartButton: View {
   var body: some View {
     switch RoomStartPermission(room) {
     case .review:
-      FlagGoldButton(title: tr("查看并确认 AI 授权", "Review AI access"), icon: "hand.raised.fill",
-                     disabled: reviewAI == nil) { reviewAI?() }
+      FlagGoldButton(title: title, icon: icon, minHeight: minHeight, fontSize: fontSize,
+                     disabled: disabled || reviewAI == nil) { reviewAI?() }
         .accessibilityIdentifier("room-start-review")
     case let .waiting(count):
       FlagGoldButton(title: count > 0

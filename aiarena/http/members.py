@@ -44,12 +44,23 @@ def post(request, body):
     if request.path == "/api/member/credits":
         return credits(request, body)
     if request.path.startswith("/api/member/"):
+        players = request.server.players
+        # Apple sign-in, linking and deletion share the same endpoint. Only
+        # remove account permissions after a confirmed deletion.
+        previous = players.profile(access, request) if request.path in ("/api/member/delete", "/api/member/apple") else None
         try:
-            code, result, cookie = request.server.players.request(
+            code, result, cookie = players.request(
                 access, request, request.path.removeprefix("/api/member/"), body
             )
         except members.Limit as exc:
             return request.send({"error": str(exc), "retry": exc.retry}, 429)
+        if previous and code == 200:
+            with players.lock:
+                deleted = not players.db.execute("SELECT 1 FROM players WHERE id=?", (previous["id"],)).fetchone()
+            if deleted:
+                rooms = request.app.private_rooms
+                with rooms.lock, rooms.db:
+                    rooms.db.execute("DELETE FROM room_ai_permissions WHERE account=?", (previous["id"],))
         if request.path == "/api/member/users" and code == 200 and result.get("users"):
             rooms = request.app.private_rooms
             with rooms.lock:

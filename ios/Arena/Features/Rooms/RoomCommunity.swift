@@ -32,6 +32,7 @@ private struct RosterKey: EnvironmentKey {
 }
 private struct RosterAction {
   let waiting: Int
+  let needsConsent: Bool
   let open: () -> Void
 }
 private extension EnvironmentValues {
@@ -43,8 +44,18 @@ private extension EnvironmentValues {
 
 struct RoomPeopleButton: View {
   @Environment(\.rosterAction) private var action
+  @Environment(\.reviewAI) private var reviewAI
   var body: some View {
     if let action {
+      if action.needsConsent {
+        Button { reviewAI?() } label: {
+          Image(systemName: "hand.raised.fill").font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Color.sand).frame(width: 32, height: 32)
+            .background(Color.sand.opacity(0.12), in: Circle())
+        }.buttonStyle(.plain).disabled(reviewAI == nil)
+          .accessibilityLabel(tr("查看第三方 AI 授权", "Review third-party AI access"))
+          .accessibilityIdentifier("room-ai-review")
+      }
       Button(action: action.open) {
         Image(systemName: "person.2.fill").font(.system(size: 14, weight: .semibold))
           .foregroundStyle(action.waiting > 0 ? Color.sand : .ice)
@@ -85,7 +96,7 @@ struct RoomCommunity<Content: View>: View {
 
   private func privacySheet(_ info: RoomAIPrivacy) -> some View {
     RoomAIPrivacySheet(info: info) {
-      guard !busy, privacy?.id == info.id, privacy?.allowed == info.allowed else { return }
+      guard !busy, privacy?.id == info.id, privacy?.accountScope == info.accountScope, privacy?.allowed == info.allowed else { return }
       send("ai_consent", info.arguments)
     }
   }
@@ -131,15 +142,9 @@ struct RoomCommunity<Content: View>: View {
   var body: some View {
     content()
       .environment(\.reviewAI, busy ? nil : { disclosure = privacy })
-      .environment(\.rosterAction, RosterAction(waiting: waiting) { members = true })
+      .environment(\.rosterAction, RosterAction(waiting: waiting, needsConsent: privacy?.allowed == false) { members = true })
       .safeAreaInset(edge: .top, spacing: 0) {
-        VStack(spacing: 0) {
-          if let privacy, privacy.waiting > 0, !(room["owner"].flag && room["phase"].text == "lobby") {
-            privacyButton(privacy).font(.subheadline.bold()).foregroundStyle(Color.sand)
-              .frame(maxWidth: .infinity, minHeight: 44).background(.ultraThinMaterial)
-          }
-          if room["phase"].text == "finished" { afterMatch }
-        }
+        if room["phase"].text == "finished" { afterMatch }
       }
       .sheet(item: Binding(
         get: { members ? nil : disclosure }, set: { disclosure = $0 }

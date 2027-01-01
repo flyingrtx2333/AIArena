@@ -29,8 +29,8 @@ export function roomSocial(request, get, notice, privacy) {
       <button aria-label="${t('关闭')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="members-scroll">
-      <button class="ai-access" hidden></button>
       <div class="members-list"></div>
+      <button class="ai-access" aria-haspopup="dialog" hidden></button>
       <div class="members-feedback" role="status"></div>
       <div class="members-viewers">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -85,7 +85,7 @@ export function roomSocial(request, get, notice, privacy) {
     access.hidden = !data.aiPrivacy
     if (!access.hidden) access.textContent = privacyLabel(data.aiPrivacy)
     pill.hidden = !data.state
-    const needsConsent = data.aiPrivacy?.waiting > 0
+    const needsConsent = data.aiPrivacy && !data.aiPrivacy.allowed
     if (needsConsent) pill.textContent = tr('AI 授权', 'AI access')
     else if (!pill.firstElementChild) pill.innerHTML = icon
     pill.setAttribute('aria-label', needsConsent ? privacyLabel(data.aiPrivacy) : t('房间成员'))

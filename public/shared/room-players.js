@@ -44,5 +44,5 @@ export function playerName(p) {
 }
 
 export function pickerAttrs(seat, player) {
-  return `data-model="${seat}" aria-haspopup="dialog" aria-label="选择模型 · ${esc(player.name)}，当前${esc(player.detail)}"`
+  return `data-model="${seat}" aria-haspopup="dialog" aria-label="选择模型 · ${esc(player.name)}${player.detail ? '，当前' + esc(player.detail) : ''}"`
 }

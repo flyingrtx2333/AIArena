@@ -59,8 +59,9 @@ export function createRoomTable({
   async function privacy() {
     const info = data.aiPrivacy
     if (!info || !await reviewPrivacy(info)) return
-    if (data.aiPrivacy?.scope !== info.scope || data.aiPrivacy?.allowed !== info.allowed) return
-    await guard(() => send('ai_consent', {scope: info.scope, allow: !info.allowed}))
+    if (data.aiPrivacy?.scope !== info.scope || data.aiPrivacy.accountScope !== info.accountScope ||
+        data.aiPrivacy.allowed !== info.allowed) return
+    await guard(() => send('ai_consent', {scope: info.scope, accountScope: info.accountScope, allow: !info.allowed}))
   }
   const social = roomSocial(request, () => ({ ...data, seats: people }), notice, privacy)
   function seatRow(s) {
@@ -82,7 +83,7 @@ export function createRoomTable({
     const info = `<${tag} class="seat-choice" ${ai ? `data-model="${s}" aria-haspopup="dialog" title="选择${label}模型"` : ''}>
       <i style="${avatarStyle(p.avatar || p.art)}"></i>
       <span><b${p.human && !p.reserved ? ' translate="no"' : ''}>${logo(p)}${esc(p.reserved ? '真人' : p.name)}${ai ? '<em>⌄</em>' : ''}</b>
-      <small title="${esc(subtitle)}">${esc(subtitle)}${p.human && !p.reserved ? '<span class="presence"></span>' : ''}</small></span>
+      ${subtitle ? `<small title="${esc(subtitle)}">${esc(subtitle)}${p.human && !p.reserved ? '<span class="presence"></span>' : ''}</small>` : ''}</span>
     </${tag}>`
     let buttons = ''
     if (s === data.me && (data.owner || game === 'junqi')) {
@@ -116,9 +117,16 @@ export function createRoomTable({
     const open = players.filter(p => p.byCode).length
     const fill = open && data.canFill && players.every(p => !p.human || p.ready || p.byCode)
     const prompt = fixedSeats ? '请选择模型' : !data.canManageModels ? '请选择 AI 形象或邀请真人' : game === 'mafia' ? '请选择大模型或邀请真人' : '请更换已停用模型'
+    const waitingConsent = data.owner && data.aiPrivacy?.allowed && data.aiPrivacy.waiting > 0
     const title = disabled ? prompt : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
     const billing = credit?.noCharge ? (english ? 'No credit charge' : '暂不扣积分') : (english ? 'Pay per use' : '按量计费')
-    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="members">成员</button><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
+    const goLabel = waitingConsent && !disabled ? privacyLabel(data.aiPrivacy)
+      : data.owner ? fill && !disabled ? 'AI 补齐并开始' : title
+      : people[data.me].ready ? '取消准备' : '准备'
+    const blocked = data.owner && ((waiting && !fill) || disabled || credit?.error || waitingConsent)
+    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2>
+      ${data.aiPrivacy && !data.aiPrivacy.allowed ? `<button class="ai-access" data-room="privacy" aria-haspopup="dialog" aria-label="${privacyLabel(data.aiPrivacy)}">${english ? 'AI access' : 'AI 授权'}</button>` : ''}
+      <button data-room="members">成员</button><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
       ${
         data.sizes?.length > 1
           ? `<div class="room-sizes">${[...data.sizes]
@@ -131,7 +139,6 @@ export function createRoomTable({
         <select aria-label="房号邀请人数" id="room-count">${Array.from({length: free + 1}, (_, i) =>
           `<option value="${i}" ${i === open ? 'selected' : ''}>${i} 人</option>`).join('')}</select></label>
         ${open ? '<button data-room="copy-code">复制房号</button>' : ''}</div>` : ''}
-      ${data.aiPrivacy ? `<button class="ai-access" data-room="privacy">${privacyLabel(data.aiPrivacy)}</button>` : ''}
       <div class="chairs">${sides.map(seatRow).join('')}</div>
       ${credit ? `<div class="room-credit" aria-live="polite">
         <span>${credit.pro ? 'Pro · ' : ''}${english?'Balance ':'余额 '}${creditNumber(credit.balance)}</span>
@@ -139,7 +146,7 @@ export function createRoomTable({
         ${credit.error ? '<strong>' + esc(credit.error) + '</strong>' : credit.points ? '<span>' + (english?'1 credit minimum':'满 1 分可开局') + '</span>' : ''}
       </div>` : ''}
       <input hidden readonly aria-label="邀请链接" id="room-link">
-      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled || credit?.error) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}${credit?.points && !disabled ? ' · ' + billing : ''}</button>`
+      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${blocked ? 'disabled' : ''}>${goLabel}${credit?.points && !disabled && !waitingConsent ? ' · ' + billing : ''}</button>`
   }
   const claim = btn => withButton(btn, () => guard(async () => {
       const response = await fetch('/api/member/credits', {
@@ -365,6 +372,8 @@ export function createRoomTable({
     const seat = btn.closest('[data-side]')?.dataset.side
     if (action === 'claim') return claim(btn)
     if (action === 'privacy') return privacy()
+    if (data.aiPrivacy && !data.aiPrivacy.allowed &&
+        (action === 'start' || action === 'fill' || (action === 'ready' && !people[data.me].ready))) return privacy()
     if (action === 'members') return social.show()
     if (action === 'copy-code') return copy(Object.keys(people).find(s => people[s].byCode))
     if (action === 'copy') return copy(seat)

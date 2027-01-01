@@ -17,6 +17,12 @@ final class RoomSafetyTests: XCTestCase {
     XCTAssertEqual(ask.arguments["scope"] as? String, "current")
     XCTAssertEqual(ask.arguments["allow"] as? Bool, true)
     XCTAssertEqual(try decision(true).arguments["allow"] as? Bool, false)
+    XCTAssertNil(ask.arguments["accountScope"])
+    var account = scope
+    account["accountScope"] = "current-account"
+    let shared = try XCTUnwrap(RoomAIPrivacy(Field(["me": "B", "aiPrivacy": account] as [String: Any])))
+    XCTAssertEqual(shared.arguments["accountScope"] as? String, "current-account")
+    XCTAssertNotEqual(ask.coverage, shared.coverage)
   }
 
   func testOnlyCurrentOtherHumanMayBeReported() throws {

@@ -595,7 +595,7 @@ struct ArmyRoom: View {
               return p["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready")
             }
             let offer = room["offers"][room["models"][key].text]
-            if offer.exists { return (offer["pro"].flag ? "Pro · " : "") + ArenaCredits.offerLabel(offer) }
+            if offer.exists { return ArenaCredits.offerLabel(offer) }
             return p["detail"].text.isEmpty ? "AI" : gameText(p["detail"].text)
           }()
 
@@ -631,16 +631,18 @@ struct ArmyRoom: View {
                         .foregroundStyle(invalid ? Color.sand : Color(rgb: 0xc4d5f2))
                     }
                   }
-                  Text(invalid ? tr("模型已停用，请更换", "Disabled model") : subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(
-                      invalid
-                        ? Color.sand
-                        : p["ready"].flag && !p["host"].flag
-                          ? Color(rgb: 0x63ebbf)
-                          : Color(rgb: 0xc4d5f2)
-                    )
-                    .lineLimit(1)
+                  if invalid || !subtitle.isEmpty {
+                    Text(invalid ? tr("模型已停用，请更换", "Disabled model") : subtitle)
+                      .font(.system(size: 12))
+                      .foregroundStyle(
+                        invalid
+                          ? Color.sand
+                          : p["ready"].flag && !p["host"].flag
+                            ? Color(rgb: 0x63ebbf)
+                            : Color(rgb: 0xc4d5f2)
+                      )
+                      .lineLimit(1)
+                  }
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)

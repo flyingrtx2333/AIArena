@@ -65,6 +65,6 @@ final class SignupFlowTests: XCTestCase {
     let claim = Field(["reward": 150, "error": "余额满 1 积分可开局"] as [String: Any])
     XCTAssertEqual(ArenaCredits.startRequirement(claim),
                    tr("开局至少需要 1 积分，请先领取免费积分。", "Claim free credits to start. You need at least 1 credit."))
-    XCTAssertEqual(ArenaCredits.offerLabel(Field(["rate": 200])), "2×" + tr(" 积分消耗", " credit rate"))
+    XCTAssertEqual(ArenaCredits.offerLabel(Field(["rate": 200])), "")
   }
 }

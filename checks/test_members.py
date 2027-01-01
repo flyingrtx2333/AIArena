@@ -214,6 +214,24 @@ class MembersTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.api._consume(EMAIL, "register", "", code)
 
+    def test_account_deletion_removes_only_its_ai_permissions(self):
+        from aiarena.http import members as http_members
+
+        player = self.register()
+        tables = rooms.Rooms(":memory:")
+        self.addCleanup(tables.close)
+        with tables.db:
+            tables.db.executemany("INSERT INTO room_ai_permissions VALUES (?, 'openai', 'test', 1, 0)",
+                                  [(player["id"],), ("owner",)])
+        self.req.path = "/api/member/delete"
+        self.req.server.players = self.api
+        self.req.app = SimpleNamespace(private_rooms=tables)
+        self.req.send = lambda data, status, **kw: status
+        self.assertEqual(http_members.post(self.req, {"password": "wrong"}), 401)
+        self.assertEqual(tables.db.execute("SELECT count(*) FROM room_ai_permissions").fetchone()[0], 2)
+        self.assertEqual(http_members.post(self.req, {"password": PASS}), 200)
+        self.assertEqual(tables.db.execute("SELECT account FROM room_ai_permissions").fetchall(), [("owner",)])
+
     def test_change_password_email_and_reset(self):
         pid = self.register()["id"]
         other = self.client()

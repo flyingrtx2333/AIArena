@@ -51,8 +51,8 @@ button.seat-choice:hover { background:var(--hover); }
 .seat-choice svg.model-logo { stroke:none; fill:currentColor; }
 @media(max-width:480px) {
   #shared-model-picker { padding:10px; }
-  #shared-model-picker .mp-foot { flex-wrap:wrap; padding:8px; gap:5px; }
-  #shared-model-picker .mp-foot .ar-btn { padding:7px 9px; font-size:12px; }
+  #shared-model-picker .mp-card:not(.mp-player) .mp-foot { flex-wrap:wrap; padding:8px; gap:5px; }
+  #shared-model-picker .mp-card:not(.mp-player) .mp-foot .ar-btn { padding:7px 9px; font-size:12px; }
 }
 
 #room-panel[hidden],#room-panel [hidden] { display:none }
@@ -193,10 +193,19 @@ dialog.room-members > header {
 .room-complaint [role=alert] { color:#ffb6b6 }
 .room-complaint > div { display:flex; justify-content:flex-end; gap:8px }
 .room-complaint button[type=submit] { background:#ffe199; color:#18213a }
-#room-panel .ai-access,.room-members .ai-access { display:block; width:100%; padding:9px; color:#ffe199; background:#ffe19912; border-radius:9px; font-size:14px; }
+#room-panel .room-top:has(.ai-access) { gap:8px }
+#room-panel .room-top:lang(en):has(.ai-access) h2 { min-width:0; font-size:15px; line-height:1.2 }
+#room-panel .room-top button { flex:none; white-space:nowrap }
+#room-panel .room-top small { white-space:nowrap }
+#room-panel .room-top button.ai-access { color:var(--tint); font-size:12px; font-weight:600 }
+.room-members button.ai-access { display:flex; margin:8px var(--gutter) 8px auto; color:#ffe199; background:transparent; font-size:13px }
+.room-members button.ai-access:hover { background:#ffe19912 }
 .room-members .ai-access[hidden] { display:none }
-.ai-disclosure .members-scroll { padding:var(--gutter); line-height:1.6 }
-.ai-disclosure p { color:#d9e3fa; margin:12px 0 }
+dialog.ai-disclosure { width:min(92vw,440px); font-size:13px }
+dialog.ai-disclosure > header { padding-block:10px }
+.ai-disclosure .members-scroll { padding:14px var(--gutter); line-height:1.55 }
+.ai-disclosure p { color:#d9e3fa; margin:9px 0 }
 .ai-disclosure a { color:#aacaff }
-.ai-choices { display:flex; padding:12px var(--gutter); gap:12px; border-top:var(--divider) }
-.ai-choices button { flex:1; min-height:44px }
+.ai-choices { display:flex; justify-content:flex-end; padding:10px var(--gutter); gap:8px; border-top:var(--divider) }
+.ai-choices button { min-height:36px; padding:0 16px }
+@media (pointer:coarse) { .ai-choices button { min-height:44px } }
