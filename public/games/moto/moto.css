@@ -1291,7 +1291,11 @@ footer {
 #duel-picker form { display: grid; padding: 18px; gap: 13px }
 #duel-picker .options { margin: 0 }
 .duel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px }
-.duel-foot { justify-content: flex-end }
+.duel-foot { justify-content: space-between }
+#duel-picker [data-invite] {
+  background: #ffffff10; color: #dbe5f4; border: 1px solid #ffffff24; white-space: nowrap;
+}
+#duel-picker [data-invite]:hover { background: #ffffff1c }
 .duel-head h3 { margin: 0; font-size: 21px; font-style: italic }
 .duel-head [type=button] { background: none; border: 0; font-size: 24px; color: #b6c0cd; cursor: pointer }
 #duel-picker small { color: #aab6c9; font-size: 12px }

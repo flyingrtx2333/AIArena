@@ -29,16 +29,43 @@ export function duelMenu(start, pause) {
     <div class="duel-head"><b id="duel-count">${tr('选择对手', 'Opponents')}</b><small>${tr('最多 7 位 · 每站均分', 'Up to 7 · Avg points')}</small></div>
     <div id="duel-options"></div>
     <div class="duel-head duel-foot">
+      <button type="button" class="ar-btn" data-invite>${tr('复制邀请链接', 'Copy invite link')}</button>
       <button class="ar-btn primary" disabled type="submit">${tr('开始对战', 'Start duel')}</button></div></form>`
   document.body.append(dialog)
   const options = q('#duel-options')
   const countLabel = q('#duel-count')
   const launch = q('[type=submit]')
+  const inviteBtn = q('[data-invite]')
   q('[type=button]').onclick = () => dialog.close()
   button.hidden = false
   button.textContent = title
+  const worldField = q('[name=world]')
   const seedField = q('[name=seed]')
-  let list = [], version = 0
+  let list = [], version = 0, inviteTimer = 0
+  inviteBtn.onclick = async () => {
+    const share = new URL(location.pathname, location.origin)
+    share.searchParams.set('duel', '1')
+    share.searchParams.set('world', worldField.value)
+    if (Number.isFinite(seedField.valueAsNumber)) share.searchParams.set('seed', String(seedField.valueAsNumber))
+    const text = share.toString()
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      const box = document.createElement('textarea')
+      box.value = text
+      box.style.position = 'fixed'
+      box.style.opacity = '0'
+      document.body.append(box)
+      box.select()
+      document.execCommand('copy')
+      box.remove()
+    }
+    inviteBtn.textContent = tr('✓ 已复制邀请链接', '✓ Link copied')
+    clearTimeout(inviteTimer)
+    inviteTimer = setTimeout(() => {
+      inviteBtn.textContent = tr('复制邀请链接', 'Copy invite link')
+    }, 2000)
+  }
   function syncSelection(changed) {
     const picked = [...options.querySelectorAll('input[type=checkbox]:checked')]
     if (picked.length > 7 && changed) {
@@ -93,10 +120,16 @@ export function duelMenu(start, pause) {
   }
   const params = new URLSearchParams(location.search)
   if (params.get('duel') === '1') {
+    const presetWorld = params.get('world')
+    const presetSeed = params.get('seed')
     params.delete('duel')
+    params.delete('world')
+    params.delete('seed')
     const clean = location.pathname + (params.toString() ? '?' + params.toString() : '')
     history.replaceState(null, '', clean)
     button.click()
+    if (presetWorld && Object.hasOwn(regions, presetWorld)) worldField.value = presetWorld
+    if (presetSeed != null && /^\d+$/.test(presetSeed)) seedField.value = presetSeed
   }
 }
 
