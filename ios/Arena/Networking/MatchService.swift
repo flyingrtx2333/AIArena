@@ -23,14 +23,36 @@ actor MatchService {
     }
     return tr("对局加载失败", "Unable to load match")
   }
-  private let session: URLSession = {
-    let config = URLSessionConfiguration.ephemeral
+  private let session: URLSession
+
+  init(configuration config: URLSessionConfiguration = .ephemeral) {
     config.httpShouldSetCookies = false
     config.urlCache = nil
     config.timeoutIntervalForRequest = 12
     config.timeoutIntervalForResource = 24
-    return URLSession(configuration: config)
-  }()
+    session = URLSession(configuration: config)
+  }
+
+  // Cache only the two public engine identifiers, never a status response.
+  private var engines = FlagEngines()
+  private var checked: ContinuousClock.Instant?
+  private var lookup: Task<Void, Never>?
+
+  func junqiEngines(now: ContinuousClock.Instant = .now) async -> FlagEngines {
+    if let lookup {
+      await lookup.value
+    } else if checked.map({ $0.duration(to: now) >= .seconds(60) }) ?? true {
+      let task = Task {
+        _ = try? await read(.junqi, "status")
+      }
+      lookup = task
+      await task.value
+      lookup = nil
+      checked = now
+    }
+    return engines
+  }
+
   private var cache: [String: Field] = [:]
   private var order: [String] = []
 
@@ -38,6 +60,7 @@ actor MatchService {
     async throws -> Field
   {
     if let key = cacheKey, let hit = cache[key] { return hit }
+    let engineStatus = game == .junqi && path == "status" && post == nil
     let path = game.apiPath(path)
     guard let url = URL(string: path, relativeTo: Hub.origin)?.absoluteURL else {
       throw ArenaError.invalid
@@ -56,6 +79,10 @@ actor MatchService {
     else { throw ArenaError.invalid }
     guard http.statusCode == 200 else { throw ResponseError(status: http.statusCode) }
     let value = Field(try JSONSerialization.jsonObject(with: data))
+    if engineStatus {
+      engines = FlagEngines(value)
+      checked = .now
+    }
     if let key = cacheKey, value["state"].exists {
       if cache[key] == nil { order.append(key) }
       cache[key] = value

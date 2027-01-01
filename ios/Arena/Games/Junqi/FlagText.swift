@@ -3,17 +3,10 @@ import Foundation
 // Protocol values (including ranks, commands and event outcomes) stay in Simplified
 // Chinese. Translate only when rendering a board, a hint or an event.
 enum FlagText {
-  static var general: String { tr("军长 1.5", "General 1.5") }
-
+  // A replay's effort belongs to that move. Never substitute today's server version.
   static func policyLabel(_ effort: String) -> String? {
-    switch effort {
-    case "军长1.5": general
-    case "军长1.4": tr("军长 1.4", "General 1.4")
-    case "军长1.3": tr("军长 1.3", "General 1.3")
-    case "军长1.2": tr("军长 1.2", "General 1.2")
-    case "军长1.0": tr("军长 1.0", "General 1.0")
-    default: nil
-    }
+    guard let version = FlagEngines.version(effort) else { return nil }
+    return tr("军长 " + version, "General " + version)
   }
 
   static let symbols = [
@@ -92,12 +85,12 @@ enum FlagText {
       let detail = String(item.dropFirst(2))
       let retry = "，请重试布阵"
       let key = detail.hasSuffix(retry) ? String(detail.dropLast(retry.count)) : detail
+      let unavailable = " 暂不可用，棋局已保留"
+      if key.hasSuffix(unavailable),
+        let policy = policyLabel(String(key.dropLast(unavailable.count))) {
+        return gameText(side) + " · " + policy + " is unavailable. Your game was saved."
+      }
       let reason = switch key {
-      case "军长1.5 暂不可用，棋局已保留": "General 1.5 is unavailable. Your game was saved."
-      case "军长1.4 暂不可用，棋局已保留": "General 1.4 is unavailable. Your game was saved."
-      case "军长1.3 暂不可用，棋局已保留": "General 1.3 is unavailable. Your game was saved."
-      case "军长1.2 暂不可用，棋局已保留": "General 1.2 is unavailable. Your game was saved."
-      case "军长1.0 暂不可用，棋局已保留": "General 1.0 is unavailable. Your game was saved."
       case "模型鉴权失败，请检查密钥或访问权限", "模型鉴权失败": "Model access denied"
       case "模型额度不足，请检查余额", "模型额度不足": "Model quota exhausted"
       case "模型配置无效，请检查模型和接口设置", "模型配置无效": "Invalid model configuration"

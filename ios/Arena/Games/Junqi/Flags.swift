@@ -181,7 +181,8 @@ struct FlagsView: View {
             .foregroundStyle(Color(rgb: 0xc4d5f2))
         }
         if s.practice {
-          Text(FlagText.general).font(.caption.bold()).foregroundStyle(Color.sand)
+          FlagEngineLabel(engines: FlagEngines(s.state), room: false)
+            .font(.caption.bold()).foregroundStyle(Color.sand)
         }
         if isDemo && !s.practice {
           Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand)

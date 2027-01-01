@@ -537,10 +537,13 @@ struct ArmyRoom: View {
       }
 
       if keys.contains(where: { !seats[$0]["human"].flag && !seats[$0]["reserved"].flag }) {
-        Label(FlagText.general + tr(" 走棋 · 所选角色负责聊天", " plays · Selected characters chat"),
-              systemImage: "checkerboard.rectangle")
-          .font(.footnote.weight(.medium))
-          .foregroundStyle(Color(rgb: 0xc4d5f2))
+        Label {
+          FlagEngineLabel(engines: FlagEngines(room), room: true)
+        } icon: {
+          Image(systemName: "checkerboard.rectangle")
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(Color(rgb: 0xc4d5f2))
       }
 
       if host && freeSlots > 0 {
