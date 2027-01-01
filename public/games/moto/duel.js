@@ -129,7 +129,7 @@ export function duelDriver(options, stage, sound, leave) {
 
   function initBike(seat, x) {
     return {
-      seat, s: 0, x, v: 32, vx: 0, ax: 0, hp: 100, nitro: 65,
+      seat, s: 0, x, v: 32, vx: 0, lean: 0, ax: 0, hp: 100, nitro: 65,
       cooldown: 0, guardUntil: 0, down: 0, side: 1, hit: -2,
       kickSide: 0, kickUntil: 0, finish: null,
     }
@@ -259,28 +259,23 @@ export function duelDriver(options, stage, sound, leave) {
       const curvature = bend ? (Math.PI * bend.angle * pulse) / (2 * (bend.end - bend.start)) : 0
       const excess = bend ? Math.max(0, me.v - bend.safe * grip - 18 * (1 - pulse)) : 0
       const demand = steerDir()
-      const maxSteer = 18 * grip
-      // Centrifugal pull always pushes wide in a bend; the rider must actively steer into the turn.
-      const centrifugal = -curvature * me.v * me.v * 0.68
-      const maxLatSpeed = Math.min(7.2 * grip, 0.44 * Math.abs(me.v))
-      let steerForce
-      if (Math.abs(demand) >= 0.05) {
-        // Active manual steering/leaning force controlled directly by player input.
-        const desiredVx = demand * maxLatSpeed
-        steerForce = clamp(demand * maxSteer * 0.72 + (desiredVx - me.vx) * 6.5, -maxSteer, maxSteer)
-      } else {
-        // No steering input: damp residual sideways velocity on straights, never counter-steer a bend automatically.
-        steerForce = Math.abs(curvature) < 1e-4 ? clamp(-me.vx * 11, -12 * grip, 12 * grip) : 0
-      }
-      const lateral = steerForce + centrifugal + (wind * me.v) / 32
-      const traction = Math.max(4, Math.sqrt(Math.max(0, (19 * grip) ** 2 - steerForce * steerForce)))
+      // Smooth continuous lean angle (-1..1): no snapping left/right, responsive counter-lean.
+      const rate = Math.abs(demand) < 0.05 ? 4.8 : demand * me.lean < 0 ? 5.6 : 3.8
+      me.lean += clamp(demand - me.lean, -rate * dt, rate * dt)
+      const speedScale = clamp(Math.abs(me.v) / 14, 0, 1)
+      const maxLat = 16.5 * grip * speedScale
+      const tireLat = me.lean * maxLat
+      // Real centrifugal pull pushes wide in bends unless the rider leans into the turn.
+      const centrifugal = -curvature * me.v * me.v * 0.52
+      const damping = -me.vx * (3.1 + 1.4 * (1 - Math.abs(me.lean)))
+      const lateral = tireLat + centrifugal + damping + (wind * me.v) / 32
+      const traction = Math.max(4, Math.sqrt(Math.max(0, (19 * grip) ** 2 - tireLat * tireLat)))
       const drive = brake ? -traction : (throttle ? 12 : 0) + 11 * boost
-      const thrust = drive - 10 * (me.v / 60) ** 2 - 0.35 * Math.abs(me.vx) - 1.4 * excess
+      const thrust = drive - 10 * (me.v / 60) ** 2 - 0.25 * Math.abs(me.vx) - 1.2 * excess
       const oldV = me.v, startS = me.s, lane = me.x
       me.v = oldV < 0 ? Math.min(0, oldV + traction * dt) : clamp(me.v + clamp(thrust, -traction, traction) * dt, 0, 78)
-      // Visual lean reflects only the player's actual steering/lean input, never automatic bend leaning.
-      const visualAx = steerForce - curvature * me.v * me.v
-      me.ax += (visualAx - me.ax) * (1 - Math.exp(-10 * dt))
+      // Visual lean tracks the smooth manual lean angle directly, never snapping or auto-leaning.
+      me.ax = me.lean * 11.5 * speedScale - curvature * me.v * me.v
       me.x += (me.vx + 0.5 * lateral * dt) * dt
       me.vx += lateral * dt
       const forward = (oldV + me.v) * 0.5
@@ -432,6 +427,7 @@ export function duelDriver(options, stage, sound, leave) {
     const row = [b.s, b.x, b.v, Math.max(0, Math.round(b.hp)), b.nitro, flags, kick]
     row.vx = b.vx
     row.ax = b.ax
+    row.lean = isMe ? b.lean : clamp(b.vx * 0.16, -1, 1)
     row.down = b.down > 0
     row.side = b.side
     row.hit = Math.max(0, 1 - (time - b.hit) * 2.8)

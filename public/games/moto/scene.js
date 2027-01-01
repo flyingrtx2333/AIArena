@@ -277,7 +277,7 @@ export async function venue(canvas, hooks = {}) {
           boost: r[5] & 2 ? 1 : 0,
           strike: src.strike || null,
         }
-        bikes[i].pose(r, r.point, t, clamp(r.vx * 0.16, -1, 1), pose, path, [], rain)
+        bikes[i].pose(r, r.point, t, clamp(src.lean ?? r.vx * 0.16, -1, 1), pose, path, [], rain)
         return r
       })
     } else {

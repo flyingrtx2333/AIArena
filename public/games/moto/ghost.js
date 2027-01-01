@@ -109,11 +109,7 @@ export function drivingControls(panel, leave, extra = {}) {
   function steer() {
     const l = held('left'), r = held('right')
     const dir = l && r ? lastDir : Number(r) - Number(l)
-    if (dir) {
-      const age = dirSince ? performance.now() - dirSince : 120
-      const ramp = clamp(0.58 + 0.42 * (age / 110), 0.58, 1)
-      return dir * ramp
-    }
+    if (dir) return dir
     return gyroActive ? gyroTilt : 0
   }
   function steerTap() {
@@ -174,11 +170,11 @@ export function challenge(frame, shell, tr, leave, path) {
   }
   q('[data-restart]').onclick = reset
   const contacts = new Set()
-  let s, x, v, fuel, steer, ax, pending, time, hit, impact, impactPower, done, reason, boost, brake
+  let s, x, v, fuel, steer, lean, ax, pending, time, hit, impact, impactPower, done, reason, boost, brake
   function reset() {
     clear()
     contacts.clear()
-    s = steer = time = ax = pending = 0
+    s = steer = lean = time = ax = pending = 0
     x = 1.65
     v = 32
     fuel = 65
@@ -211,28 +207,24 @@ export function challenge(frame, shell, tr, leave, path) {
     const curvature = bend ? (Math.PI * bend.angle * pulse) / (2 * (bend.end - bend.start)) : 0
     const excess = bend ? Math.max(0, v - bend.safe * grip - 18 * (1 - pulse)) : 0
     const demand = steerDir()
-    const maxSteer = 18 * grip
-    const centrifugal = -curvature * v * v * 0.68
-    const maxLatSpeed = Math.min(7.2 * grip, 0.44 * Math.abs(v))
-    let force
-    if (Math.abs(demand) >= 0.05) {
-      const target = demand * maxLatSpeed
-      force = clamp(demand * maxSteer * 0.72 + (target - steer) * 6.5, -maxSteer, maxSteer)
-    } else {
-      force = Math.abs(curvature) < 1e-4 ? clamp(-steer * 11, -12 * grip, 12 * grip) : 0
-    }
-    const lateral = force + centrifugal + (wind * v) / 32
-    const traction = Math.max(4, Math.sqrt(Math.max(0, (19 * grip) ** 2 - force * force)))
+    const rate = Math.abs(demand) < 0.05 ? 4.8 : demand * lean < 0 ? 5.6 : 3.8
+    lean += clamp(demand - lean, -rate * dt, rate * dt)
+    const speedScale = clamp(Math.abs(v) / 14, 0, 1)
+    const maxLat = 16.5 * grip * speedScale
+    const tireLat = lean * maxLat
+    const centrifugal = -curvature * v * v * 0.52
+    const damping = -steer * (3.1 + 1.4 * (1 - Math.abs(lean)))
+    const lateral = tireLat + centrifugal + damping + (wind * v) / 32
+    const traction = Math.max(4, Math.sqrt(Math.max(0, (19 * grip) ** 2 - tireLat * tireLat)))
     const gas = held('throttle') || boost ? 1 : 0
     const drive = brake ? -traction : 12 * gas + 11 * boost
-    const thrust = drive - 10 * (v / 60) ** 2 - 0.35 * Math.abs(steer) - 1.4 * excess
+    const thrust = drive - 10 * (v / 60) ** 2 - 0.25 * Math.abs(steer) - 1.2 * excess
     const old = v,
       start = s,
       lane = x
     // Replayed traffic can briefly push the ghost backwards.
     v = old < 0 ? Math.min(0, old + traction * dt) : clamp(v + clamp(thrust, -traction, traction) * dt, 0, 78)
-    const visualAx = force - curvature * v * v
-    ax += (visualAx - ax) * (1 - Math.exp(-10 * dt))
+    ax = lean * 11.5 * speedScale - curvature * v * v
     x += (steer + 0.5 * lateral * dt) * dt
     steer += lateral * dt
     const forward = (old + v) * 0.5
@@ -305,7 +297,7 @@ export function challenge(frame, shell, tr, leave, path) {
       const r = [s, x, v, 100, fuel, brake ? 8 : boost ? 2 : 0, 0]
       r.vx = steer
       r.ax = ax
-      r.steer = steer * 0.16
+      r.steer = lean
       r.impact = impact
       r.impactPower = impactPower
       r.hit = Math.max(0, 1 - (time - hit) * 2.8)
