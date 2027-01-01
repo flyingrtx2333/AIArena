@@ -24,7 +24,7 @@ def _receipt(room, seat, model, record):
 
 def after_lobby_edit(room):
     if set(room["members"]) != {"A"} or room.get("invites"):
-        raise ValueError("AI华尔街仅支持房主坐 A 席，与六名 AI 对战")
+        raise ValueError("AI华尔街仅支持房主坐 A 席，与多名 AI 对战")
 
 
 def settings(room):

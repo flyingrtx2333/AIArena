@@ -78,7 +78,7 @@ body {
 
 /* AI Trader Strip */
 #traders {
-  flex:none; display:grid; grid-template-columns:repeat(6,minmax(0,1fr));
+  flex:none; display:grid; grid-template-columns:repeat(var(--seats,6),minmax(0,1fr));
   background:var(--panel); border:1px solid var(--rule); border-radius:10px; overflow:hidden;
 }
 #shell [data-seat] { text-align:left }
@@ -88,8 +88,15 @@ body {
   background:
     radial-gradient(ellipse at 25% 85%,color-mix(in srgb,var(--actor) 22%,transparent),transparent 70%),
     linear-gradient(125deg,color-mix(in srgb,var(--actor) 10%,transparent),transparent 72%);
+  border-right:1px solid var(--rule); border-bottom:1px solid var(--rule);
 }
-#traders [data-seat]+[data-seat] { border-left:1px solid var(--rule) }
+#traders [data-seat]:last-child { border-right:0 }
+#traders:is([style*="--seats: 7"],[style*="--seats: 8"]) {
+  grid-template-columns:repeat(4,minmax(0,1fr));
+}
+#traders:is([style*="--seats: 7"],[style*="--seats: 8"]) [data-seat] { height:clamp(74px,10.2vh,92px) }
+#traders:is([style*="--seats: 7"],[style*="--seats: 8"]) [data-seat]:nth-child(4n) { border-right:0 }
+#traders:is([style*="--seats: 7"],[style*="--seats: 8"]) [data-seat]:nth-child(n+5) { border-bottom:0 }
 #traders [data-seat]:hover { background:color-mix(in srgb,var(--actor) 16%,transparent) }
 #traders .dm-target {
   box-shadow:inset 0 0 0 2px var(--tint),inset 0 -20px 28px -18px #f2c57466;
@@ -108,7 +115,8 @@ body {
 }
 #traders .trader-data {
   display:flex; flex-direction:column; justify-content:center; gap:3px;
-  width:58%; min-width:0; padding:8px 6px 6px 2px;
+  width:58%; min-width:0; padding:8px 6px 6px 6px;
+  background:linear-gradient(90deg,transparent,#091311a8 30%,#091311d9);
 }
 .trader-head { display:flex; align-items:center; gap:4px; min-width:0 }
 .trader-head b { font-size:clamp(12px,.9vw,13.5px); text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
@@ -266,12 +274,25 @@ body {
 
 /* Unified Bottom Control Bar (matches Mafia & Tank) */
 .arena-foot {
-  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
   height:var(--foot); padding:0 4px; color:var(--secondary); font-size:12px;
 }
-.foot-status { display:flex; align-items:center; gap:10px; min-width:0; white-space:nowrap; overflow:hidden }
+.foot-status { display:flex; align-items:center; gap:8px; min-width:0; white-space:nowrap; overflow:hidden }
 .foot-status b { color:var(--tint); font-family:var(--mono) }
-.foot-options { display:flex; align-items:center; gap:6px }
+#transport { display:flex; align-items:center; gap:5px; flex:1; max-width:520px; min-width:0 }
+#transport[hidden] { display:none }
+#shell .t-btn {
+  display:grid; place-items:center; width:28px; height:28px; flex:none;
+  border-radius:6px; border:1px solid var(--rule); background:var(--panel); color:#cbd7d0;
+}
+#shell .t-btn:hover:enabled { border-color:#49645a; color:var(--tint); background:var(--surface) }
+#shell .t-btn.play { background:var(--tint); color:#251f11; border-color:var(--tint) }
+#shell .t-btn.play:hover:enabled { background:#ffda95; color:#1f1708 }
+#shell .t-btn.play .pause-icon, #shell .t-btn.play.is-playing .play-icon { display:none }
+#shell .t-btn.play.is-playing .pause-icon { display:block }
+.t-btn svg { width:14px; height:14px; fill:currentColor; stroke:currentColor; stroke-width:1.4; stroke-linejoin:round }
+#scrub { flex:1; min-width:60px; accent-color:var(--tint); cursor:pointer }
+.foot-options { display:flex; align-items:center; gap:6px; flex:none }
 #shell .foot-pill {
   display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px;
   border-radius:6px; border:1px solid var(--rule); background:var(--panel);
@@ -283,6 +304,46 @@ body {
   width:15px; height:15px; fill:none; stroke:currentColor;
   stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none;
 }
+
+/* New AI-vs-AI Match Modal */
+#new-modal .ar-modal-card.setup { width:min(680px,95vw); background:var(--surface); border:1px solid #49645a; color:var(--text) }
+#new-modal .ar-modal-body { display:grid; gap:14px; max-height:68dvh; overflow:auto }
+.setup-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+.setup-label { font-size:13px; color:var(--secondary); min-width:68px }
+#new-modal .modes { display:flex; flex-wrap:wrap; gap:6px }
+#new-modal .modes button {
+  padding:7px 12px; border-radius:7px; border:1px solid var(--rule); background:var(--panel);
+  color:#cbd7d0; font-size:13px;
+}
+#new-modal .modes button[aria-pressed=true] {
+  border-color:var(--tint); background:#f2c57420; color:var(--tint); font-weight:650;
+}
+.lineup-head { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.lineup-tools { display:flex; gap:6px }
+#new-modal .lineup-tools button, #new-modal .seed-row button {
+  padding:5px 10px; border-radius:6px; border:1px solid var(--rule); background:var(--panel);
+  color:#cbd7d0; font-size:12px;
+}
+#new-modal .assign { display:grid; grid-template-columns:repeat(auto-fill,minmax(146px,1fr)); gap:8px }
+#new-modal .assign button {
+  display:flex; align-items:center; gap:8px; padding:8px; border-radius:8px;
+  border:1px solid var(--rule); background:var(--panel); text-align:left; min-width:0;
+}
+#new-modal .assign button:hover { border-color:var(--tint) }
+#new-modal .assign .lineup-face { width:36px; height:36px; border-radius:50%; object-fit:cover; flex:none }
+#new-modal .assign span { display:grid; gap:1px; min-width:0 }
+#new-modal .assign b { font-size:12px; color:var(--tint) }
+#new-modal .assign small { font-size:12px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#new-modal .assign em { font-size:10px; color:var(--secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.seed-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--secondary) }
+.seed-row input {
+  width:110px; padding:5px 8px; border-radius:6px; border:1px solid var(--rule);
+  background:var(--bg); color:var(--text); font:12px var(--mono);
+}
+#setup-error { padding:0 18px 8px; color:var(--bull); font-size:13px }
+#new-modal .ar-modal-foot { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 18px; border-top:1px solid var(--rule) }
+#new-hint { font-size:12px; color:var(--secondary) }
+#new-modal #btn-start-match { background:var(--tint); color:#251f11; border:0; font-weight:680; padding:0 20px; height:36px; border-radius:7px }
 
 /* Dialogs & Lobby Setup */
 #shell dialog { background:var(--surface); color:var(--text); border:1px solid #49645a; border-radius:12px; padding:0; width:min(480px,94vw) }
@@ -321,6 +382,7 @@ body {
 }
 @media(max-width:1280px) {
   .spark { width:17%; right:4% }
+  #traders [data-seat] { border-bottom:1px solid var(--rule) }
 }
 @media(max-width:1150px) {
   #traders .trader-data { width:60% }
@@ -347,8 +409,8 @@ body {
   :root { --gap:8px; --gutter:10px; --foot:40px }
   #floor { display:flex; flex-direction:column; min-height:0; height:auto; padding-bottom:6px }
   .stage { display:contents }
-  #traders { grid-template-columns:repeat(3,minmax(0,1fr)); order:0 }
-  #traders [data-seat] { height:88px }
+  #traders, #traders:is([style*="--seats: 7"],[style*="--seats: 8"]) { grid-template-columns:repeat(3,minmax(0,1fr)); order:0 }
+  #traders [data-seat], #traders:is([style*="--seats: 7"],[style*="--seats: 8"]) [data-seat] { height:88px }
   #traders [data-seat]:nth-child(n+4) { border-top:1px solid var(--rule) }
   #traders [data-seat]:nth-child(4) { border-left:0 }
   #traders .figure { max-width:82px; width:42% }
@@ -375,7 +437,8 @@ body {
   .poster img,#setup .poster>p:not(#cost),#setup .poster h2 { display:none }
   #cost { padding:0 }
   #shell #room-panel { width:100%; padding:14px }
-  .arena-foot { border-top:1px solid var(--rule); margin-top:4px; padding:6px 2px 10px; height:auto }
+  .arena-foot { border-top:1px solid var(--rule); margin-top:4px; padding:8px 2px 12px; height:auto; flex-wrap:wrap; gap:8px }
+  #transport { order:3; flex-basis:100%; max-width:none }
 }
 @media(max-width:850px) {
   .mast { gap:8px }

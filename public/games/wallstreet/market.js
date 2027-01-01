@@ -26,15 +26,17 @@ function buzzText(st, code) {
 
 export function quoteButtons(st, selected) {
   return Object.entries(st.stocks).map(([k, s]) => {
-    const change = delta(s), held = st.mine.positions[k]
+    const change = delta(s), held = st.mine?.positions?.[k]
     const [lo, hi] = extent(s.history)
     const spark = path(s.history, i => i * 80 / (s.history.length - 1), p => 30 - 28 * (p - lo) / (hi - lo || 1))
-    const position = held ? (held > 0 ? '多 ' : '空 ') + Math.abs(held) + ' 股' : '空仓'
+    const pos = st.mine
+      ? `<span class="position ${tone(held)}">${held ? (held > 0 ? '多 ' : '空 ') + Math.abs(held) + ' 股' : '空仓'}</span>`
+      : ''
     const tag = s.profile || s.sector || ''
     return `<button data-stock="${k}" aria-pressed="${selected === k}">
       <span class="q-head"><b>${esc(s.name)}</b><small>${k}</small></span>
       <strong class="${tone(change)}">${money(s.price)} <i>${signed(change)}%</i></strong>
-      <span class="q-meta"><span class="position ${tone(held)}">${position}</span>${tag ? `<em class="sector-tag">${esc(tag)}</em>` : ''}${buzzText(st, k)}</span>
+      <span class="q-meta">${pos}${tag ? `<em class="sector-tag">${esc(tag)}</em>` : ''}${buzzText(st, k)}</span>
       <svg class="spark ${tone(change)}" viewBox="0 0 80 32" aria-hidden="true"><path d="${spark}"/></svg>
     </button>`
   }).join('')

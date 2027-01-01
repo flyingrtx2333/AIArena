@@ -184,17 +184,27 @@ function settle(rows) {
     panel.querySelector('.trader-data').append(badge)
     badge.onanimationend = () => badge.remove()
   }
-  const fill = rows.find(r => r.kind === 'fill' && r.seat === me)
-  const margin = rows.find(r => r.kind === 'liquidation' && r.seat === me)
-  const change = state.mine.change
-  const summary = margin?.text || (fill ? state.stocks[fill.stock].name + ' · ' + fill.text : '观望')
-  const label = state.result ? (state.winner === me ? '收盘夺冠' : '终局结算') : margin ? '风险警报' : fill ? '已成交' : '收盘'
+  const fill = me && rows.find(r => r.kind === 'fill' && r.seat === me)
+  const margin = me && rows.find(r => r.kind === 'liquidation' && r.seat === me)
+  const official = rows.find(r => r.kind === 'official')
   const flash = $('fill-flash')
-  flash.className = margin ? 'margin' : tone(change)
-  flash.dataset.outcome = state.result && state.winner === me ? 'win' : ''
   const anchor = $('chart').clientWidth ? $('market') : $('pocket')
   anchor.append(flash)
-  flash.innerHTML = `<b>${label}</b><span>${esc(summary)}</span><strong>${signed(change)}</strong>`
+  if (state.mine) {
+    const change = state.mine.change
+    const summary = margin?.text || (fill ? state.stocks[fill.stock].name + ' · ' + fill.text : '观望')
+    const label = state.result ? (state.winner === me ? '收盘夺冠' : '终局结算') : margin ? '风险警报' : fill ? '已成交' : '收盘'
+    flash.className = margin ? 'margin' : tone(change)
+    flash.dataset.outcome = state.result && state.winner === me ? 'win' : ''
+    flash.innerHTML = `<b>${label}</b><span>${esc(summary)}</span><strong>${signed(change)}</strong>`
+    $('balance').querySelector('.equity b')?.animate([{ color: 'var(--' + tone(change) + ')' }, { color: 'var(--tint)' }], { duration: 1050 })
+  } else {
+    const label = state.result ? '终局结算' : '收盘公告'
+    const summary = state.result || (official && state.stocks[official.stock] ? state.stocks[official.stock].name + ' · ' + official.text : '第 ' + state.day + ' 日收盘')
+    flash.className = official?.side || 'flat'
+    flash.dataset.outcome = state.result ? 'win' : ''
+    flash.innerHTML = `<b>${label}</b><span>${esc(summary)}</span>`
+  }
   flash.hidden = false
   receiptTimer = setTimeout(() => { flash.hidden = true }, 2800)
   const price = $('chart').querySelector('g:last-of-type')
@@ -202,5 +212,4 @@ function settle(rows) {
     { duration: 480, easing: 'cubic-bezier(.2,.75,.28,1)' })
   const line = $('chart').querySelector('path[stroke-width="2.4"]')
   line?.animate([{ clipPath: 'inset(0 5% 0 0)' }, { clipPath: 'inset(0)' }], { duration: 460, easing: 'ease-out' })
-  $('balance').querySelector('.equity b').animate([{ color: 'var(--' + tone(change) + ')' }, { color: 'var(--tint)' }], { duration: 1050 })
 }

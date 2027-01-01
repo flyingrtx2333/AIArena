@@ -31,9 +31,15 @@
         <button class="tool" id="btn-providers" title="模型中心" aria-label="模型中心">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg><span>模型中心</span>
         </button>
+        <button class="tool" id="btn-rooms" title="真人 VS AI" aria-label="真人 VS AI">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19a6.5 6.5 0 0 1 13 0M16 11a3 3 0 1 0 0-6m3 14a5 5 0 0 0-3-4.5"/></svg><span>真人 VS AI</span>
+        </button>
+        <button class="tool" id="btn-exit-room" title="返回观战" aria-label="返回观战" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>返回观战</span>
+        </button>
         <!--locale-->
-        <button class="tool" id="btn-new" title="新对局" aria-label="新对局">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>新对局</span>
+        <button class="tool" id="btn-new" title="新建对局" aria-label="新建对局">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>新建对局</span>
         </button>
       </nav>
     </header>
@@ -42,14 +48,14 @@
       <div class="poster">
         <img src="/shared/room-wallstreet.webp" alt="">
         <h2>假新闻操盘战</h2>
-        <p>1 真人 × 6 AI　·　12 个交易日　·　每局随机跨板块标的</p>
+        <p id="setup-sub">1 真人 × 多名 AI　·　12 个交易日　·　每局随机跨板块标的</p>
         <p id="cost"></p>
       </div>
       <section id="room-panel" hidden></section>
     </section>
     <main id="floor" hidden>
       <section class="stage" aria-label="交易大厅主舞台">
-        <section id="traders" aria-label="六位 AI 交易员"></section>
+        <section id="traders" aria-label="AI 交易员"></section>
         <section class="terminal" aria-label="行情与委托">
           <div id="balance"></div>
           <div id="quotes" aria-label="切换股票"></div>
@@ -92,6 +98,15 @@
     </main>
     <footer class="arena-foot" id="foot" hidden>
       <div class="foot-status" id="foot-status"></div>
+      <div id="transport" hidden>
+        <button class="t-btn" id="btn-first" title="回到开局" aria-label="回到开局"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5l-9 7 9 7z"/></svg></button>
+        <button class="t-btn" id="btn-prev" title="上一节点" aria-label="上一节点"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-8 7 8 7z"/></svg></button>
+        <button class="t-btn play" id="btn-play" title="自动播放 / 暂停" aria-label="播放"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M7 4v16l13-8z"/><path class="pause-icon" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+        <button class="t-btn" id="btn-step" title="推进一阶段" aria-label="推进一阶段"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l8 7-8 7z"/></svg></button>
+        <button class="t-btn" id="btn-live" title="最新节点" aria-label="最新节点"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5l9 7-9 7z"/></svg></button>
+        <input id="scrub" type="range" min="0" max="0" value="0" aria-label="对局进度">
+        <button class="foot-pill" id="btn-speed" title="切换速度">1×</button>
+      </div>
       <div class="foot-options">
         <button class="foot-pill" id="btn-camera" aria-pressed="true" aria-keyshortcuts="C" title="自动特写（快捷键 C）" aria-label="开启自动特写">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="m15 10 7-4v12l-7-4z"/></svg><span>自动特写</span>
@@ -105,6 +120,17 @@
       </div>
     </footer>
     <div hidden><button id="room-reset">重新选人</button></div>
+    <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建 AI 华尔街对局">
+      <div class="ar-modal-card setup">
+        <div class="ar-modal-head"><h3>新建 AI 华尔街对局</h3><button class="ar-modal-close" id="new-close" aria-label="关闭">×</button></div>
+        <div class="ar-modal-body" id="new-body"></div>
+        <div id="setup-error" role="alert" hidden></div>
+        <div class="ar-modal-foot">
+          <span id="new-hint">全 AI 同步博弈 · 可随时暂停与回看进度</span>
+          <button class="ar-btn primary" id="btn-start-match">开始对局</button>
+        </div>
+      </div>
+    </div>
     <dialog id="sound-panel" aria-labelledby="sound-title">
       <header><h2 id="sound-title">声音设置</h2><button aria-label="关闭">×</button></header>
       <div class="levels">

@@ -7,14 +7,24 @@ from copy import deepcopy
 from aiarena.models import model_names, prompt_guard
 from games.wallstreet import catalog
 
-SEATS = tuple("ABCDEFG")
+SEATS = tuple("ABCDEFGH")
+MIN_SEATS = 4
+MAX_SEATS = 8
+DEFAULT_SEATS = tuple("ABCDEFG")
 DAYS = 12
 CAPITAL = 100_000
 STOCK_COUNT = 4
 
 
 def rules():
-    return dict(days=DAYS, capital=CAPITAL, stock_count=STOCK_COUNT, leverage=2, maintenance=0.25)
+    return dict(
+        days=DAYS,
+        capital=CAPITAL,
+        stock_count=STOCK_COUNT,
+        seat_counts=list(range(MIN_SEATS, MAX_SEATS + 1)),
+        leverage=2,
+        maintenance=0.25,
+    )
 
 
 def _stock(rng, spec):
@@ -54,15 +64,16 @@ def _opening(st):
     st["insiders"] = rng.sample(seats, min(2, len(seats)))
 
 
-def create(seed, seats=SEATS, *, names=None, stock_count=STOCK_COUNT):
-    if tuple(seats) != SEATS:
-        raise ValueError("华尔街需要七个席位")
+def create(seed, seats=DEFAULT_SEATS, *, names=None, stock_count=STOCK_COUNT):
+    seats = tuple(seats)
+    if not (MIN_SEATS <= len(seats) <= MAX_SEATS) or seats != SEATS[:len(seats)]:
+        raise ValueError("华尔街支持 4 到 8 个席位")
     rng = random.Random(seed)
     listings = catalog.sample_listings(rng, stock_count)
-    names = names or model_names.roster(dict.fromkeys(SEATS, "local"))
+    names = names or model_names.roster(dict.fromkeys(seats, "local"))
     players = {s: dict(name=names[s], equity=CAPITAL, alive=True, change=0, cash=CAPITAL,
                        positions=dict.fromkeys(listings, 0)) for s in seats}
-    st = dict(seed=seed, seats=list(SEATS), players=players, day=1, days=DAYS, capital=CAPITAL,
+    st = dict(seed=seed, seats=list(seats), players=players, day=1, days=DAYS, capital=CAPITAL,
               turn=0, phase="news", result="", winner="", log=[], reversals=[], used_reports=[],
               stocks={k: _stock(rng, spec) for k, spec in listings.items()})
     _opening(st)

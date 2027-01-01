@@ -2,19 +2,20 @@
 export function marketCue(before, after, seat) {
   if (!before || !after || before.result || after.turn <= before.turn) return
   // Practice simulates the remaining days in one response once the player is out.
-  if (before.mine.alive && !after.mine.alive) return 'bust'
+  if (before.mine?.alive && after.mine && !after.mine.alive) return 'bust'
   if (after.turn !== before.turn + 1) return
   const fresh = after.log.slice(before.log.length)
   if (after.result) {
+    if (!after.mine) return 'close'
     if (!after.mine.alive) return 'bust'
     return Object.values(after.players).some(p => p.equity > after.mine.equity) ? 'close' : 'win'
   }
   if (after.phase === 'trade') {
-    if (fresh.some(r => r.kind === 'dm' && r.to === seat)) return 'message'
+    if (seat && fresh.some(r => r.kind === 'dm' && r.to === seat)) return 'message'
     return fresh.some(r => r.kind === 'news') ? 'wire' : 'tap'
   }
-  if (fresh.some(r => r.kind === 'liquidation' && r.seat === seat)) return 'margin'
-  const order = fresh.find(r => r.kind === 'fill' && r.seat === seat)
+  if (seat && fresh.some(r => r.kind === 'liquidation' && r.seat === seat)) return 'margin'
+  const order = seat && fresh.find(r => r.kind === 'fill' && r.seat === seat)
   if (order) return order.qty > 0 ? 'buy' : 'sell'
   return 'settle'
 }

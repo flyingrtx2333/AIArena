@@ -15,7 +15,7 @@ export function rank(st, seat) {
 }
 
 function stanceBadge(st, seat, me) {
-  const sentDm = st.log.some(r => r.day === st.day && r.kind === 'dm' && r.seat === seat && r.to === me)
+  const sentDm = me && st.log.some(r => r.day === st.day && r.kind === 'dm' && r.seat === seat && r.to === me)
   const claim = [...st.log].reverse().find(r => r.day === st.day && r.kind === 'news' && r.seat === seat)
   const parts = []
   if (claim && st.stocks[claim.stock]) {
@@ -34,15 +34,17 @@ export function drawSeats(st, people, me, key, recipient = '') {
   moment = key + ':' + st.turn
   subject = null
   thinking = st.thinking || []
-  const traders = st.seats.filter(s => s !== me)
+  const traders = me ? st.seats.filter(s => s !== me) : [...st.seats]
+  strip.style.setProperty('--seats', String(traders.length))
   strip.innerHTML = traders.map(s => {
-    const p = people[s], { equity, alive } = st.players[s], profit = (equity / st.capital - 1) * 100
+    const p = people[s] || { name: st.players[s].name, detail: '' }
+    const { equity, alive } = st.players[s], profit = (equity / st.capital - 1) * 100
     const name = p.avatar || p.art
     const style = characters[name]?.color || '#e9b85c'
-    const detail = p.detail
-    const isTarget = st.phase === 'news' && s === recipient
+    const detail = p.detail || ''
+    const isTarget = me && st.phase === 'news' && s === recipient
     return `<button type="button" data-seat="${s}" style="--actor:${style}" class="${alive ? '' : 'out'}${isTarget ? ' dm-target' : ''}"
-        aria-label="${esc(p.name)} · ${esc(detail)} · 净资产 ${money(equity)}" title="${esc(p.name)} ${esc(detail)}">
+        aria-label="${esc(p.name)}${detail ? ' · ' + esc(detail) : ''} · 净资产 ${money(equity)}" title="${esc(p.name)}${detail ? ' ' + esc(detail) : ''}">
       <span class="rank">#${rank(st, s)}</span>
       <span class="figure">${characters[name] ? `<canvas width="160" height="217" aria-hidden="true" data-actor="${name}"></canvas>` : portrait(p)}</span>
       <span class="trader-data">
@@ -57,7 +59,7 @@ export function drawSeats(st, people, me, key, recipient = '') {
   }).join('')
   actors = traders.map((seat, i) => {
     const panel = strip.children[i].querySelector('canvas')
-    return { seat, name: panel?.dataset.actor, panel, side: i > 2 ? 1 : 0, node: strip.children[i] }
+    return { seat, name: panel?.dataset.actor, panel, side: i >= traders.length / 2 ? 1 : 0, node: strip.children[i] }
   })
   paint()
 }

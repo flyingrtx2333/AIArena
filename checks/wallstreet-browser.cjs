@@ -28,7 +28,10 @@ service.MODELS.clear()
 for name in ("deepseek", "claude", "gemini", "gpt-4o", "qwen", "grok"):
     service.MODELS["fixture|" + name] = name
 
-def decide(state, seat, model):
+orig_decide = ai.decide
+def decide(state, seat, model, publish=None):
+    if model == "local":
+        return orig_decide(state, seat, model, publish)
     if not state["turn"]:
         deadline = time.monotonic() + 60
         while not (Path.home() / "release").exists() and time.monotonic() < deadline:
@@ -44,6 +47,7 @@ main()
 async function run() {
   const server = spawn(process.env.PYTHON || '.venv/bin/python',['-u','-c',fixture],{env,stdio:['ignore','pipe','inherit']})
   let browser, page
+  const errors = []
   const shot = async name => page.screenshot({path:path.join(root,name+'.png'),fullPage:true})
   try {
     const lines = createInterface({input:server.stdout})
@@ -54,19 +58,75 @@ async function run() {
     browser = await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']})
     page = await browser.newPage({viewport:{width:1440,height:900}})
     page.setDefaultTimeout(12000)
-    const errors = []
     page.on('pageerror',e=>errors.push(e.message))
     page.on('response',res=>{if(res.status()>=400 && res.url().includes('/games/wallstreet')) errors.push(res.status()+' '+res.url())})
     await page.goto(base)
     await require('./owner.cjs')(page,env.ORBIT_OWNER_FILE)
     const retired = await page.request.post(base+'/api/games/wallstreet/practice',{headers:{Origin:base},data:{action:'new'}})
     assert.equal(retired.status(),403)
-    await page.goto(base+'/games/wallstreet')
     const click = selector => page.locator(selector).click()
+    const checkWidth = async (width,height) => {
+      await page.setViewportSize({width,height})
+      await page.waitForTimeout(160)
+      const over = await page.evaluate(()=> Math.max(document.body.scrollWidth-innerWidth,...[...document.querySelectorAll('nav,#balance,#action,#quotes,#traders')].map(el=>el.scrollWidth-el.clientWidth)))
+      assert.ok(over<=2,'width '+width+' overflows by '+over)
+      const globe = await page.locator('#arena-locale svg').boundingBox()
+      assert.equal(globe.width,18)
+      assert.equal(globe.height,18)
+      assert.ok(await page.evaluate(()=>document.querySelector('nav').getBoundingClientRect().right<=innerWidth))
+    }
+
+    // 1. Default AI-vs-AI arena mode
+    await page.goto(base+'/games/wallstreet')
+    await page.waitForSelector('#transport #btn-step')
+    assert.ok(await page.locator('#btn-rooms').isVisible())
+    assert.ok(await page.locator('#btn-exit-room').isHidden())
+    assert.equal(await page.locator('#traders [data-seat]').count(), 6)
+    assert.equal(await page.locator('#quotes [data-stock]').count(), 4)
+    assert.deepEqual(await page.locator('nav .tool:not([hidden])').allTextContents().then(a=>a.map(x=>x.trim())),
+      ['规则','历史对局','AI 用量','模型中心','真人 VS AI','新建对局'])
+    await checkWidth(1440,900)
+    await shot('arena-desktop')
+    // Create a new 8-AI, 5-stock local match
+    await click('#btn-new')
+    await page.waitForSelector('#new-modal:not([hidden])')
+    await click('[data-count="8"]')
+    await click('[data-stocks="5"]')
+    await click('[data-preset="local"]')
+    await shot('arena-new-modal')
+    await click('#btn-start-match')
+    await page.waitForFunction(() => document.querySelectorAll('#traders [data-seat]').length === 8)
+    assert.equal(await page.locator('#quotes [data-stock]').count(), 5)
+    // Local AI match starts advancing automatically; verify scrub & live jump
+    await page.waitForFunction(() => Number(document.querySelector('#scrub').max) >= 2)
+    if (await page.locator('#btn-play.is-playing').count()) {
+      await click('#btn-play')
+      await page.waitForFunction(() => !document.querySelector('#btn-play.is-playing'))
+    }
+    await shot('arena-8ai')
+    await click('#btn-prev')
+    await page.waitForFunction(() => Number(document.querySelector('#scrub').value) < Number(document.querySelector('#scrub').max))
+    await click('#btn-live')
+    await page.waitForFunction(() => document.querySelector('#scrub').value === document.querySelector('#scrub').max)
+    for (const w of [1024,900,851,850,761,760,390,361,320]) await checkWidth(w,844)
+    await checkWidth(390,844)
+    await shot('arena-mobile')
+    await page.setViewportSize({width:1440,height:900})
+
+    // 2. Enter Human vs AI room mode via top bar button, then bounce back once
+    await click('#btn-rooms')
     await page.waitForSelector('#room-go')
+    assert.ok(await page.locator('#btn-exit-room').isVisible())
+    await click('#btn-exit-room')
+    await page.waitForSelector('#transport #btn-step')
+
+    // 3. Complete full Human vs AI room flow (7 seats: host A + 6 AI models)
+    await click('#btn-rooms')
+    await page.waitForSelector('#room-go')
+    await click('#room-panel [data-size="7"]')
+    await page.waitForFunction(() => document.querySelectorAll('[data-model]').length === 6)
     assert.ok(await page.isDisabled('#room-go'))
-    assert.equal(await page.locator('[data-model]').count(),6)
-    assert.equal(await page.locator('[data-room=reserve],#restart,#new-modal,#btn-rooms').count(),0)
+    assert.equal(await page.locator('[data-room=reserve],#restart,#btn-rooms:visible').count(),0)
     await shot('setup')
     const models = ['deepseek','claude','gemini','gpt-4o','qwen','grok']
     for (const [i,model] of models.entries()) {
@@ -90,18 +150,7 @@ async function run() {
     assert.equal(await page.locator('#quotes .sector-tag').count(), 4)
     assert.ok(await page.locator('#foot #btn-camera').isVisible())
     assert.ok(await page.locator('#foot #btn-sound').isVisible())
-    const checkWidth = async (width,height) => {
-      await page.setViewportSize({width,height})
-      await page.waitForTimeout(160)
-      const over = await page.evaluate(()=> Math.max(document.body.scrollWidth-innerWidth,...[...document.querySelectorAll('nav,#balance,#action,#quotes,#traders')].map(el=>el.scrollWidth-el.clientWidth)))
-      assert.ok(over<=2,'width '+width+' overflows by '+over)
-      const globe = await page.locator('#arena-locale svg').boundingBox()
-      assert.equal(globe.width,18)
-      assert.equal(globe.height,18)
-      assert.ok(await page.evaluate(()=>document.querySelector('nav').getBoundingClientRect().right<=innerWidth))
-    }
-    assert.deepEqual(await page.locator('nav .tool').allTextContents().then(a=>a.map(x=>x.trim())),
-      ['规则','历史对局','AI 用量','模型中心','新对局'])
+    assert.ok(await page.locator('#transport').isHidden())
     await checkWidth(1440,900)
     await shot('desktop')
     await click('#arena-locale')
@@ -114,7 +163,7 @@ async function run() {
     await page.waitForSelector('#shared-usage-modal .um-empty')
     await click('[data-um=close]')
     await click('#btn-matches')
-    await page.waitForSelector('#sheet[open] .empty')
+    await page.waitForSelector('#sheet[open] .record')
     await click('#close')
     for (const w of [1024,900,851,850,761,760,390,361,320]) await checkWidth(w,844)
     await checkWidth(390,844)
@@ -194,7 +243,7 @@ async function run() {
     await click('#again')
     await page.waitForSelector('#public')
     await click('#btn-matches')
-    await click('[data-record="0"]')
+    await page.locator('.record').filter({hasText:'模型房'}).first().click()
     await page.waitForSelector('#records-back')
     assert.match(await page.innerText('#title'),/收盘复盘/)
     await page.locator('#details summary').last().click()
@@ -224,8 +273,6 @@ async function run() {
     await page.waitForSelector('#reveal')
     assert.ok(await page.locator('#broadcast').isHidden())
     await click('#btn-matches')
-    await page.waitForSelector('#details .record:nth-child(2)')
-    await shot('history')
     await page.locator('.record').filter({hasText:'模型房'}).first().click()
     await page.waitForSelector('#records-usage')
     await page.locator('#details summary').last().click()
@@ -233,16 +280,15 @@ async function run() {
     await click('#records-usage')
     await page.waitForSelector('#shared-usage-modal .um-charts')
     await click('[data-um=close]')
-    await click('#btn-new')
-    await page.waitForSelector('#room-go')
-    await page.goto(base+'/games/mystery?play')
-    await page.waitForSelector('#room-go')
-    assert.equal(await page.locator('#room-panel [data-room=reserve]').count(),5)
     assert.deepEqual(errors,[])
-    console.log('PASS · dynamic 4-stock market, two 12-day model games, portraits, stance/DM HUD, stage closeup, foot bar · 320–1440px')
+    console.log('PASS · AI-vs-AI default (4-8 seats, 3-5 stocks, step/scrub) + Human-vs-AI room flow · 320–1440px')
   } catch(e) {
     if (page) {
       await shot('failure').catch(()=>{})
+      console.error('ERRORS:', errors)
+      console.error('STATUS:', await page.evaluate(() => fetch('/api/games/wallstreet/status').then(r=>r.json()).then(d=>({id:d.id,running:d.running,busy:d.busy,error:d.error,latest:d.matches?.[0]?.latest}))).catch(x=>String(x)))
+      console.error('SCRUB:', await page.evaluate(() => ({max:document.querySelector('#scrub')?.max,val:document.querySelector('#scrub')?.value})).catch(()=>null))
+      console.error(await page.locator('#setup-error,#toast').allInnerTexts().catch(()=>[]))
       console.error(await page.locator('body').innerText({timeout:2000}).then(t=>t.slice(0,480)).catch(()=>''))
     }
     throw e

@@ -126,8 +126,8 @@ def _trade(st, seat, rng):
     momentum, crowd, ally, size = {
         "A": (.2, .4, .6, .7), "B": (1, 1, 2, 1.5), "C": (-1, -.7, -.4, 1.1),
         "D": (.2, .1, .5, 1.3), "E": (.2, .1, .2, .55), "F": (.2, .6, 2.5, 1.6),
-        "G": (-.2, -.5, -.8, 1.2),
-    }[seat]
+        "G": (-.2, -.5, -.8, 1.2), "H": (.4, -.2, .9, 1.35),
+    }.get(seat, (.2, .3, .5, 1.0))
     stocks, mine = st["stocks"], st["mine"]
     scores = {k: momentum * _move(s) * 12 + rng.uniform(-.3, .3) for k, s in stocks.items()}
     for r in st["log"]:

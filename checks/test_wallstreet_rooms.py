@@ -76,7 +76,7 @@ class TradingRoom(unittest.TestCase):
         self.assertEqual(self.lobby["me"], "A")
         self.assertEqual(set(self.lobby["models"]), set("BCDEFG"))
         with self.assertRaises(ValueError):
-            self.send("create", game="wallstreet", size=6, name="房主")
+            self.send("create", game="wallstreet", size=3, name="房主")
         for action in ("reserve", "swap"):
             with self.assertRaises(ValueError):
                 self.send(action, ticket=self.lobby["ticket"], seat="B")
@@ -204,6 +204,12 @@ class MarketArchive(unittest.TestCase):
         self.addCleanup(manager.close)
         with self.assertRaises(ValueError):
             manager.control(dict(action="new", models=dict.fromkeys("AB", "local")))
+        manager.control(dict(action="new", models=dict.fromkeys(engine.SEATS[:5], "local"), stock_count=3))
+        self.assertEqual(len(manager.frame(manager.active_id(), 0)["state"]["players"]), 5)
+        self.assertEqual(len(manager.frame(manager.active_id(), 0)["state"]["stocks"]), 3)
+        manager.control(dict(action="new", models=dict.fromkeys(engine.SEATS[:8], "local"), stock_count=5))
+        self.assertEqual(len(manager.frame(manager.active_id(), 0)["state"]["players"]), 8)
+        self.assertEqual(len(manager.frame(manager.active_id(), 0)["state"]["stocks"]), 5)
         manager.start()
         manager.control(dict(action="step"))
         deadline = time.monotonic() + 4

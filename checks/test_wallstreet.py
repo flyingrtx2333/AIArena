@@ -57,6 +57,19 @@ class Trading(unittest.TestCase):
         self.assertGreater(abs(engine._shock(low, 600)), abs(engine._shock(high, 600)))
         self.assertGreater(abs(engine._shock(low, -600)), abs(engine._shock(high, -600)))
 
+    def test_variable_seats_and_stock_count(self):
+        for n in range(engine.MIN_SEATS, engine.MAX_SEATS + 1):
+            st = engine.create(10 + n, seats=engine.SEATS[:n], stock_count=3 + (n % 3))
+            self.assertEqual(st["seats"], list(engine.SEATS[:n]))
+            self.assertEqual(len(st["stocks"]), 3 + (n % 3))
+            moves = {s: ai.local(engine.view(st, s), s) for s in st["seats"]}
+            nxt, _ = engine.step(st, moves)
+            self.assertEqual(nxt["phase"], "trade")
+        with self.assertRaises(ValueError):
+            engine.create(1, seats=engine.SEATS[:3])
+        with self.assertRaises(ValueError):
+            engine.create(1, seats=("A", "B", "D", "E"))
+
     def test_private_tip_and_dm_survive_only_in_participant_views(self):
         st = engine.create(12)
         informed = [s for s in st["seats"] if engine.view(st, s)["mine"]["tip"]]
@@ -83,7 +96,7 @@ class Trading(unittest.TestCase):
         self.assertEqual(wave(up)[0]["stocks"], wave(down)[0]["stocks"])
 
         def decisions(state):
-            return [ai.local(engine.view(state, s), s) for s in engine.SEATS[1:]]
+            return [ai.local(engine.view(state, s), s) for s in state["seats"][1:]]
 
         self.assertNotEqual(decisions(up), decisions(down))
 

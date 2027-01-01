@@ -6,7 +6,7 @@ import secrets
 from games.wallstreet import ai, engine
 
 title = "AI华尔街"
-sizes = (len(engine.SEATS),)
+sizes = (4, 5, 6, 7, 8)
 positions = {s: f"{s} 席" for s in engine.SEATS}
 default_model = ""
 paced = ()

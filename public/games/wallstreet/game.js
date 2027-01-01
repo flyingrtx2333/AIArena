@@ -1,5 +1,7 @@
 import { localPath } from '/shared/locale.js'
-import { createModelPicker, createProvidersModal, escHtml as esc } from '/shared/providers-modal.js'
+import { createModelPicker, createProvidersModal, describeModel, escHtml as esc } from '/shared/providers-modal.js'
+import { clearLineupUndo, openLineupPicker, seatModel } from '/shared/lineup.js'
+import { portraitFor } from '/shared/portraits.js'
 import { gameReady, gameFailed } from '/shared/game-loading.js'
 import { mountRoom } from '/shared/room-table.js'
 import { portrait } from '/shared/room-players.js'
@@ -12,9 +14,18 @@ import { showHistory, showUsage } from './records.js'
 const $ = id => document.getElementById(id)
 const labels = { bull: '利好', flat: '中性', bear: '利空' }
 const phaseLabels = { news: '盘前发言', trade: '同步交易', end: '终局结算' }
-let state, people, me, match, ticket, busy, paused, toastTimer
+const SEAT_LETTERS = [...'ABCDEFGH']
+const SEAT_COUNTS = [4, 5, 6, 7, 8]
+const STOCK_COUNTS = [3, 4, 5]
+const SPEEDS = [1, 2, 4]
+const params = new URLSearchParams(location.search)
+const isRoomMode = params.has('play') || params.has('room')
+
+let state, people, me = null, match, ticket, busy, paused, toastTimer
 let selected = '', tab = 'all', recipient = '', side = 'flat', direction = 1
-let profiles
+let profiles, arenaStatus = null, arenaMatchId = null, viewTurn = 0, pollTimer = null
+let draft = null
+let followLive = true
 
 function notice(text) {
   $('toast').textContent = text
@@ -31,7 +42,8 @@ function sheet(title, html) {
 $('close').onclick = () => $('sheet').close()
 $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close() }
 $('rules').onclick = () => sheet('规则介绍', `
-  <p>你和 6 名 AI 各带 10 万虚拟资金入场，12 个交易日后按净资产排名。每局会从多个虚构行业中随机抽取股票池，各标的拥有不同的波动率、公告冲击与流动性深度。</p>
+  <p>默认进入全 AI 观战大厅，可自选 4 到 8 名 AI（支持本地策略或已配置的外部大模型）同场博弈；也可点击顶栏「真人 VS AI」亲自下场，与多名 AI 对战。</p>
+  <p>每人带 10 万虚拟资金入场，12 个交易日后按净资产排名。每局会从 8 个虚构行业中随机抽取股票池，各标的拥有不同的波动率、公告冲击与流动性深度。</p>
   <h3>开盘前 · 传消息</h3>
   <p>每天两席提前拿到同一份真实公告。选一只股票，可以在公屏发利好、利空或喊单，同时给一人发私信。大家同时亮出发言，消息可真可假，也能保持沉默。</p>
   <h3>盘中 · 下单</h3>
@@ -40,29 +52,39 @@ $('rules').onclick = () => sheet('规则介绍', `
   <p>订单同时撮合，净买入推高成交价，净卖出压低成交价；小盘低深度股票更容易被大单推动。随后真实公告和市场波动决定收盘价。红涨绿跌，虚线左侧为开局前的模拟行情。</p>
   <p>净资产不超过持仓总市值的 25% 会被强平，强平也会冲击行情。净资产不大于零时爆仓出局。最后一天按收盘价计分，私聊始终只对收发双方可见。</p>`)
 
+const picker = createModelPicker()
 const providers = createProvidersModal({
   onUpdate(models, next) {
     profiles = next
-    return room.refresh()
+    if (arenaStatus) {
+      arenaStatus.models = models
+      arenaStatus.profiles = next
+      if (!$('new-modal').hidden) renderSetupModal()
+    }
+    if (isRoomMode) return room.refresh()
   },
 })
+
 const room = mountRoom({
-  game: 'wallstreet', fixedSeats: true, picker: createModelPicker(), notice,
+  game: 'wallstreet', fixedSeats: true, picker, notice,
   manage: () => providers.open(profiles),
-  exit: () => location.replace(localPath('/#all-games')),
+  exit: () => location.assign(localPath('/games/wallstreet')),
   update(next, old, table) {
     const active = !!next.state
     $('setup').hidden = active
     $('floor').hidden = !active
     $('foot').hidden = !active
     $('round-pill').hidden = !active
+    $('transport').hidden = true
     if (!active) {
       cancelShots()
       marketSound(null, null)
       state = null
       selected = ''
+      const total = Object.keys(next.models || {}).length
       const count = Object.values(next.models || {}).filter(Boolean).length
-      $('cost').textContent = count < 6 ? `已选模型 ${count} / 6 席` : '整局最多 144 次模型决策，失败重试另计'
+      $('setup-sub').textContent = `1 真人 × ${total} AI　·　12 个交易日　·　每局随机跨板块标的`
+      $('cost').textContent = count < total ? `已选模型 ${count} / ${total} 席` : `整局最多 ${total * 24} 次模型决策，失败重试另计`
       return
     }
     paused = next.paused && (next.pause_reason || '对局已暂停')
@@ -70,14 +92,32 @@ const room = mountRoom({
   },
 })
 
+$('btn-rooms').onclick = () => location.assign(localPath('/games/wallstreet?play'))
+$('btn-exit-room').onclick = () => location.assign(localPath('/games/wallstreet'))
 $('btn-usage').onclick = async () => {
-  const { id, match } = room.data || {}
-  try { await showUsage(match ? { id, match } : null, room.people || people) }
-  catch (err) { notice(err.message) }
+  try {
+    if (isRoomMode) {
+      const { id, match: m } = room.data || {}
+      await showUsage(m ? { id, match: m } : null, room.people || people)
+    } else {
+      const info = currentArenaMatch()
+      if (!info) return notice('暂无对局记录')
+      const names = Object.fromEntries(Object.entries(state?.players || {}).map(([s, p]) => [s, p.name]))
+      await showUsage(null, state?.players, { id: info.id, names, config: info.config }, arenaStatus?.models || {})
+    }
+  } catch (err) { notice(err.message) }
 }
 $('btn-matches').onclick = async () => {
-  try { await showHistory(api, sheet) }
-  catch (err) { notice(err.message) }
+  try {
+    await showHistory(api, sheet, async id => {
+      if (isRoomMode) {
+        location.assign(localPath('/games/wallstreet?match=' + id))
+        return
+      }
+      followLive = false
+      await control({ action: 'select', target: id })
+    })
+  } catch (err) { notice(err.message) }
 }
 $('btn-providers').onclick = () => providers.open(profiles)
 $('btn-expand').onclick = () => {
@@ -85,20 +125,275 @@ $('btn-expand').onclick = () => {
   else document.documentElement.requestFullscreen?.().catch(() => {})
 }
 $('btn-new').onclick = () => {
-  if (state) return $('room-reset').click()
-  const seats = Object.entries(room.data?.models || {})
-  const seat = seats.find(([, model]) => !model)?.[0]
-  if (seat) $('room-panel').querySelector(`[data-model="${seat}"]`)?.click()
-  else $('room-go')?.focus()
+  if (isRoomMode) {
+    if (state) return $('room-reset').click()
+    const seats = Object.entries(room.data?.models || {})
+    const seat = seats.find(([, model]) => !model)?.[0]
+    if (seat) $('room-panel').querySelector(`[data-model="${seat}"]`)?.click()
+    else $('room-go')?.focus()
+    return
+  }
+  openNewModal()
 }
 
-async function api(path) {
+async function api(path, options) {
   const response = await fetch('/api/games/wallstreet/' + path, {
-    cache: 'no-store', signal: AbortSignal.timeout(15000),
+    cache: 'no-store', signal: AbortSignal.timeout(15000), ...options,
   })
   const data = await response.json()
   if (!response.ok) throw Error(data.error || '读取对局失败')
   return data
+}
+
+async function control(body) {
+  await api('control', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await api('status')
+  arenaStatus = data
+  profiles = data.profiles || profiles
+  providers.setProfiles(profiles)
+  if (body.action === 'new' || body.action === 'select' || body.action === 'resume') {
+    arenaMatchId = data.id
+    followLive = true
+  }
+  await syncArena()
+  schedulePoll()
+}
+
+function currentArenaMatch() {
+  if (!arenaStatus?.matches?.length) return null
+  return arenaStatus.matches.find(m => m.id === (arenaMatchId ?? arenaStatus.id)) || arenaStatus.matches[0]
+}
+
+function buildArenaPeople(st, cfg) {
+  const out = {}
+  const models = cfg?.models || {}
+  st.seats.forEach((s, i) => {
+    const key = models[s] || 'local'
+    const info = describeModel(key, arenaStatus?.models || {}, profiles || {})
+    const art = portraitFor(key, info.model, i)
+    out[s] = {
+      name: st.players[s].name,
+      model: key,
+      avatar: art,
+      art,
+      detail: key === 'local' ? '本地策略' : info.model || key,
+    }
+  })
+  return out
+}
+
+function updateTransport() {
+  if (isRoomMode) return
+  const info = currentArenaMatch()
+  const latest = info?.latest || 0
+  const running = !!(arenaStatus?.running || arenaStatus?.busy)
+  const ended = !!info?.result
+  $('transport').hidden = false
+  $('scrub').max = latest
+  $('scrub').value = Math.min(viewTurn, latest)
+  $('btn-first').disabled = viewTurn <= 0
+  $('btn-prev').disabled = viewTurn <= 0
+  $('btn-live').disabled = viewTurn >= latest
+  $('btn-play').disabled = ended && !running
+  $('btn-play').classList.toggle('is-playing', running)
+  $('btn-play').title = running ? '暂停' : '自动播放'
+  $('btn-play').setAttribute('aria-label', running ? '暂停' : '播放')
+  $('btn-step').disabled = running || ended
+  $('btn-speed').textContent = (arenaStatus?.speed || 1) + '×'
+}
+
+async function loadArenaFrame(id, turn) {
+  const data = await api(`frame?id=${id}&turn=${turn}`)
+  const info = arenaStatus.matches.find(m => m.id === id) || currentArenaMatch()
+  arenaMatchId = id
+  viewTurn = turn
+  const cast = buildArenaPeople(data.state, info?.config)
+  render(data.state, cast, null, `arena:${id}`, null)
+  updateTransport()
+}
+
+async function syncArena() {
+  const info = currentArenaMatch()
+  if (!info) return
+  const changedMatch = match !== `arena:${info.id}`
+  const targetTurn = (changedMatch || followLive || viewTurn > info.latest) ? info.latest : viewTurn
+  if (changedMatch || !state || viewTurn !== targetTurn || state.turn !== targetTurn) {
+    await loadArenaFrame(info.id, targetTurn)
+  } else {
+    updateChrome()
+    updateTransport()
+  }
+}
+
+function schedulePoll() {
+  clearTimeout(pollTimer)
+  if (isRoomMode || document.hidden) return
+  if (arenaStatus?.running || arenaStatus?.busy) {
+    pollTimer = setTimeout(async () => {
+      try {
+        const next = await api('status')
+        arenaStatus = next
+        profiles = next.profiles || profiles
+        await syncArena()
+        if (next.error) notice(next.error)
+      } catch (err) {
+        console.error('wallstreet poll:', err)
+      }
+      schedulePoll()
+    }, 900)
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(pollTimer)
+  if (!document.hidden && !isRoomMode) schedulePoll()
+})
+
+$('btn-first').onclick = () => { followLive = false; if (arenaMatchId != null) loadArenaFrame(arenaMatchId, 0) }
+$('btn-prev').onclick = () => { followLive = false; if (arenaMatchId != null && viewTurn > 0) loadArenaFrame(arenaMatchId, viewTurn - 1) }
+$('btn-live').onclick = () => {
+  const info = currentArenaMatch()
+  followLive = true
+  if (info) loadArenaFrame(info.id, info.latest)
+}
+$('btn-play').onclick = () => {
+  const action = arenaStatus?.running ? 'pause' : 'play'
+  if (action === 'play') followLive = true
+  control({ action }).catch(e => notice(e.message))
+}
+$('btn-step').onclick = () => {
+  followLive = true
+  control({ action: 'step' }).catch(e => notice(e.message))
+}
+$('btn-speed').onclick = () => {
+  const cur = arenaStatus?.speed || 1
+  const next = SPEEDS[(SPEEDS.indexOf(cur) + 1) % SPEEDS.length]
+  control({ action: 'speed', speed: next }).catch(e => notice(e.message))
+}
+$('scrub').oninput = e => {
+  const info = currentArenaMatch()
+  if (!info) return
+  const turn = Number(e.target.value)
+  followLive = turn === info.latest
+  loadArenaFrame(info.id, turn)
+}
+
+/* ---------- AI vs AI New Match Modal ---------- */
+const rollSeed = () => 1 + Math.floor(Math.random() * 999999)
+function openNewModal() {
+  if (!arenaStatus) return
+  clearLineupUndo()
+  const info = currentArenaMatch()
+  const prevModels = info?.config?.models || {}
+  const prevSeats = SEAT_COUNTS.includes(Object.keys(prevModels).length) ? Object.keys(prevModels).length : 6
+  const prevStocks = STOCK_COUNTS.includes(info?.config?.stock_count) ? info.config.stock_count : 4
+  const models = {}
+  for (const s of SEAT_LETTERS) models[s] = prevModels[s] || 'local'
+  draft = { count: prevSeats, stocks: prevStocks, seed: rollSeed(), models }
+  $('new-modal').hidden = false
+  renderSetupModal()
+}
+function closeNewModal() {
+  clearLineupUndo()
+  $('new-modal').hidden = true
+}
+$('new-close').onclick = closeNewModal
+$('new-modal').onclick = e => { if (e.target === $('new-modal')) closeNewModal() }
+
+function renderSetupModal() {
+  if ($('new-modal').hidden || !draft) return
+  const seats = SEAT_LETTERS.slice(0, draft.count)
+  const modelKeys = Object.keys(arenaStatus?.models || {}).filter(k => k.includes('|'))
+  $('new-body').innerHTML = `
+    <div class="setup-row">
+      <label class="setup-label">AI 席位数</label>
+      <div class="modes">${SEAT_COUNTS.map(n => `<button type="button" data-count="${n}" aria-pressed="${n === draft.count}">${n} 名 AI</button>`).join('')}</div>
+    </div>
+    <div class="setup-row">
+      <label class="setup-label">股票数量</label>
+      <div class="modes">${STOCK_COUNTS.map(n => `<button type="button" data-stocks="${n}" aria-pressed="${n === draft.stocks}">${n} 只标的</button>`).join('')}</div>
+    </div>
+    <div class="lineup-head">
+      <b>参赛阵容</b>
+      <div class="lineup-tools">
+        <button type="button" data-preset="local">全部本地</button>
+        <button type="button" data-preset="random" ${modelKeys.length ? '' : 'disabled'}>随机模型</button>
+      </div>
+    </div>
+    <div class="assign">${seats.map((s, i) => {
+      const key = draft.models[s] || 'local'
+      const m = seatModel(key, arenaStatus, i)
+      return `<button type="button" data-pick-seat="${s}" title="${m.title}" aria-haspopup="dialog">
+        ${m.face}
+        <span><b>${s} 席</b><small>${m.name}</small><em>${m.effort}</em></span>
+      </button>`
+    }).join('')}</div>
+    <div class="seed-row">
+      <label>随机种子 <input id="nm-seed" type="number" min="1" max="2147483647" value="${draft.seed}"></label>
+      <button type="button" data-preset="seed">换一个</button>
+      <button type="button" data-preset="manage">管理模型 →</button>
+    </div>`
+  $('nm-seed').oninput = e => { draft.seed = Number(e.target.value); validateNewModal() }
+  validateNewModal()
+}
+function validateNewModal() {
+  const seats = SEAT_LETTERS.slice(0, draft.count)
+  const validKey = k => k === 'local' || Object.hasOwn(arenaStatus?.models || {}, k)
+  const bad = seats.filter(s => !validKey(draft.models[s]))
+  const problem = !Number.isSafeInteger(draft.seed) || draft.seed < 1 || draft.seed > 2147483647
+    ? '请输入 1 到 2147483647 之间的整数种子'
+    : bad.length ? `${bad.join('、')} 席模型不可用，请重新选择`
+    : (arenaStatus?.running || arenaStatus?.busy) ? '请先暂停当前对局再新建' : ''
+  $('setup-error').hidden = !problem
+  $('setup-error').textContent = problem
+  $('btn-start-match').disabled = !!problem
+  return !problem
+}
+$('new-body').onclick = e => {
+  const btn = e.target.closest('button')
+  if (!btn || !draft) return
+  if (btn.dataset.count) { draft.count = Number(btn.dataset.count); renderSetupModal(); return }
+  if (btn.dataset.stocks) { draft.stocks = Number(btn.dataset.stocks); renderSetupModal(); return }
+  if (btn.dataset.preset === 'seed') { draft.seed = rollSeed(); renderSetupModal(); return }
+  if (btn.dataset.preset === 'local') {
+    for (const s of SEAT_LETTERS.slice(0, draft.count)) draft.models[s] = 'local'
+    renderSetupModal()
+    return
+  }
+  if (btn.dataset.preset === 'random') {
+    const pool = Object.keys(arenaStatus?.models || {}).filter(k => k.includes('|'))
+    if (!pool.length) return
+    for (const s of SEAT_LETTERS.slice(0, draft.count)) draft.models[s] = pool[Math.floor(Math.random() * pool.length)]
+    renderSetupModal()
+    return
+  }
+  if (btn.dataset.preset === 'manage') { providers.open(profiles); return }
+  if (btn.dataset.pickSeat) {
+    const seat = btn.dataset.pickSeat
+    const seats = SEAT_LETTERS.slice(0, draft.count)
+    openLineupPicker({
+      picker, title: `选择 ${seat} 席交易员`, seat, seats, draft: draft.models,
+      status: arenaStatus, manage: () => providers.open(profiles), render: renderSetupModal,
+      localName: '本地策略',
+    })
+  }
+}
+$('btn-start-match').onclick = async () => {
+  if (!validateNewModal()) return
+  const models = Object.fromEntries(SEAT_LETTERS.slice(0, draft.count).map(s => [s, draft.models[s] || 'local']))
+  $('btn-start-match').disabled = true
+  try {
+    await control({ action: 'new', models, seed: draft.seed, stock_count: draft.stocks })
+    closeNewModal()
+  } catch (err) {
+    $('setup-error').hidden = false
+    $('setup-error').textContent = err.message
+  } finally {
+    validateNewModal()
+  }
 }
 
 async function submit(order) {
@@ -117,29 +412,44 @@ async function submit(order) {
   }
 }
 
-const name = s => esc(people[s].name)
+const name = s => esc(people[s]?.name || state.players[s]?.name || s)
 const tag = r => `<button data-stock="${r.stock}" class="tag ${r.side}">${esc(state.stocks[r.stock].name)} · ${labels[r.side]}</button>`
 
 function updateChrome() {
   const day = String(state.day).padStart(2, '0')
   const alive = state.seats.filter(s => state.players[s].alive).length
   const stocks = Object.keys(state.stocks).length
+  const modeText = isRoomMode ? '模型房' : `${state.seats.length} AI`
   $('round-pill').textContent = `D${day} · ${phaseLabels[state.phase]}`
-  $('foot-status').innerHTML = `<b>第 ${day} / ${state.days} 日</b><span>${phaseLabels[state.phase]}</span><span>${stocks} 只标的 · ${alive} 席在场</span>`
+  $('foot-status').innerHTML = `<b>第 ${day} / ${state.days} 日</b><span>${phaseLabels[state.phase]}</span><span>${stocks} 只标的 · ${alive}/${state.seats.length} 席</span><span>${modeText}</span>`
 }
 
 function balance() {
-  const mine = state.mine, pnl = mine.equity - state.capital
   const day = String(state.day).padStart(2, '0')
-  $('balance').innerHTML = `
-    <div class="day"><b>第 ${day} <small>/ ${state.days} 日</small></b>
-      <span>${phaseLabels[state.phase]}</span></div>
-    <div class="equity"><small>我的净资产 <button id="standings">#${rank(state, me)} / 7 ↗</button></small><b>${money(mine.equity)}</b></div>
-    <div><small>累计盈亏</small><b class="${tone(pnl)}">${signed(pnl)}</b></div>
-    <div><small>现金</small><b>${money(mine.cash)}</b></div>
-    <div><small>持仓杠杆</small><b>${mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—'}</b></div>`
+  if (state.mine) {
+    const mine = state.mine, pnl = mine.equity - state.capital
+    $('balance').innerHTML = `
+      <div class="day"><b>第 ${day} <small>/ ${state.days} 日</small></b>
+        <span>${phaseLabels[state.phase]}</span></div>
+      <div class="equity"><small>我的净资产 <button id="standings">#${rank(state, me)} / ${state.seats.length} ↗</button></small><b>${money(mine.equity)}</b></div>
+      <div><small>累计盈亏</small><b class="${tone(pnl)}">${signed(pnl)}</b></div>
+      <div><small>现金</small><b>${money(mine.cash)}</b></div>
+      <div><small>持仓杠杆</small><b>${mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—'}</b></div>`
+    $('pocket').querySelector('span').textContent = '现金 ' + money(mine.cash) + '　杠杆 ' + (mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—')
+  } else {
+    const leader = [...state.seats].sort((a, b) => state.players[b].equity - state.players[a].equity)[0]
+    const lp = state.players[leader], pnl = lp.equity - state.capital
+    const alive = state.seats.filter(s => state.players[s].alive).length
+    $('balance').innerHTML = `
+      <div class="day"><b>第 ${day} <small>/ ${state.days} 日</small></b>
+        <span>${phaseLabels[state.phase]}</span></div>
+      <div class="equity"><small>当前领跑 <button id="standings">全部排名 ↗</button></small><b>${esc(lp.name)} · ${money(lp.equity)}</b></div>
+      <div><small>领跑盈亏</small><b class="${tone(pnl)}">${signed(pnl)}</b></div>
+      <div><small>在场交易员</small><b>${alive} / ${state.seats.length}</b></div>
+      <div><small>活跃标的</small><b>${Object.keys(state.stocks).length} 只</b></div>`
+    $('pocket').querySelector('span').textContent = `领跑 ${lp.name}　在场 ${alive}/${state.seats.length}`
+  }
   $('standings').onclick = standings
-  $('pocket').querySelector('span').textContent = '现金 ' + money(mine.cash) + '　杠杆 ' + (mine.equity > 0 ? (mine.exposure / mine.equity).toFixed(2) + '×' : '—')
 }
 
 $('show-chart').onclick = e => {
@@ -165,7 +475,7 @@ function message(r) {
   const dm = r.kind === 'dm', other = r.seat === me ? r.to : r.seat
   const author = dm && r.seat === me ? '发给 ' + name(r.to) : name(r.seat)
   return `<article class="msg ${dm ? 'dm' : ''}">
-    <button aria-label="${author}" data-seat="${other || me}">${portrait(people[other || me])}</button>
+    <button aria-label="${author}" data-seat="${other || me || r.seat}">${portrait(people[other || me || r.seat])}</button>
     <div><b translate="no">${author}</b>${dm ? '<em>私聊</em>' : ''}
     ${dm ? `<button data-stock="${r.stock}" class="tag">${esc(state.stocks[r.stock].name)}</button>` : tag(r)}
     ${r.seat === me ? '' : `<button data-recite="${state.log.indexOf(r)}" title="重看发言" aria-label="重看${author}的发言">▶</button>`}
@@ -175,9 +485,9 @@ function message(r) {
 
 function feed() {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', b.dataset.tab === tab)
-  const inbox = state.log.filter(r => r.kind === 'dm' && r.to === me && r.day === state.day)
+  const inbox = me ? state.log.filter(r => r.kind === 'dm' && r.to === me && r.day === state.day) : []
   $('unread').textContent = inbox.length || ''
-  const tip = state.mine.tip
+  const tip = state.mine?.tip
   $('tip').hidden = !tip
   if (tip) $('tip').innerHTML = `<b>独家线报</b> ${tag(tip)}<p>${esc(tip.text)}</p>`
   const items = state.log.filter(r => tab === 'all' || (tab === 'report' ? !['news', 'dm'].includes(r.kind) : r.kind === tab))
@@ -186,7 +496,7 @@ function feed() {
     <img src="/shared/room-wallstreet.webp" alt="华尔街牛熊交锋">
     <div><h3>开盘前，谁先放消息？</h3>
     <p>两位交易员已经提前拿到今天的公告。你可以公开喊单，也可以私下找人联手。</p>
-    <p>各席发言同时揭晓，读完消息再下单。</p></div></div>`
+    <p>${isRoomMode ? '各席发言同时揭晓，读完消息再下单。' : '点击底栏播放或单步推进，观战 AI 多空博弈。'}</p></div></div>`
   for (let day = state.day; day >= 1; day--) {
     const rows = items.filter(r => r.day === day)
     if (!rows.length) continue
@@ -195,7 +505,7 @@ function feed() {
     html += ['official', 'fill', 'market', 'liquidation'].flatMap(kind => reports.filter(r => r.kind === kind)).map(message).join('')
     html += rows.filter(r => r.kind === 'dm' || r.kind === 'news').map(message).join('')
   }
-  const empty = { all: '暂无消息', news: '各席发言后同时公开', dm: '还没有私聊记录', report: '收盘后显示公告和成交记录' }
+  const empty = { all: '暂无消息', news: '各席发言后同时公开', dm: isRoomMode ? '还没有私聊记录' : '观战模式下私聊内容不公开', report: '收盘后显示公告和成交记录' }
   $('tape').innerHTML = html || `<p class="empty">${empty[tab]}</p>`
   $('feed').scrollTop = 0
 }
@@ -228,6 +538,7 @@ function stockPills() {
   ).join('')}</div>`
 }
 function newsForm() {
+  $('action').hidden = false
   $('action').innerHTML = `<form id="news-form">
     <header>
       <div class="form-head"><h2>发布消息 · <span class="stock-name"></span></h2>${stockPills()}</div>
@@ -273,6 +584,7 @@ function updateOrder() {
   for (const b of document.querySelectorAll('[data-direction]')) b.setAttribute('aria-pressed', +b.dataset.direction === direction)
 }
 function tradeForm() {
+  $('action').hidden = false
   $('action').innerHTML = `<form id="trade-form">
     <header>
       <div class="form-head"><h2>委托 · <span class="stock-name"></span></h2>${stockPills()}</div>
@@ -306,16 +618,20 @@ function tradeForm() {
 }
 
 function finish() {
-  const reversals = state.reversals
+  $('action').hidden = false
+  const reversals = state.reversals || []
+  const sub = state.mine
+    ? `你的排名 #${rank(state, me)}　·　累计盈亏 ${signed(state.mine.equity - state.capital)}`
+    : `共 ${state.seats.length} 名 AI 参赛　·　共 ${reversals.length} 次反向操作`
   $('action').innerHTML = `<div class="end"><h2>${esc(state.result)}</h2>
-    <p>你的排名 #${rank(state, me)}　·　累计盈亏 ${signed(state.mine.equity - state.capital)}</p>
+    <p>${sub}</p>
     <div class="send"><button id="ranking">最终排名</button><button id="reveal">反向操作 ${reversals.length}</button>
-    <button class="primary" id="again">再来一局</button></div></div>`
+    <button class="primary" id="again">${isRoomMode ? '再来一局' : '新建对局'}</button></div></div>`
   $('ranking').onclick = standings
   $('reveal').onclick = () => sheet('说一套，做一套', reversals.map(r => `<article class="msg">
     ${portrait(people[r.seat])}<div><b>第 ${r.day} 日 · ${name(r.seat)}</b>
     <p translate="no">“${esc(r.text)}”</p><span class="${r.qty > 0 ? 'bull' : 'bear'}">${esc(state.stocks[r.stock].name)} · 喊${r.qty > 0 ? '空却买入' : '多却卖出'} ${Math.abs(r.qty)} 股</span></div></article>`).join('') || '<p>本局没人对喊单的股票做反向交易。</p>')
-  $('again').onclick = () => room.change('rematch')
+  $('again').onclick = () => isRoomMode ? room.change('rematch') : openNewModal()
 }
 
 function selectStock(k) {
@@ -359,13 +675,17 @@ function render(next, cast, human, key, prompt) {
   $('floor').hidden = false
   $('foot').hidden = false
   $('round-pill').hidden = false
-  $('mode').textContent = '模型对战'
+  $('mode').textContent = isRoomMode ? '模型对战' : 'AI 观战'
   updateChrome()
   drawSeats(state, people, me, key, recipient)
   balance()
   feed()
   if (state.result) finish()
-  else if (paused || !prompt) {
+  else if (!isRoomMode) {
+    $('action').hidden = true
+    $('action').innerHTML = ''
+  } else if (paused || !prompt) {
+    $('action').hidden = false
     $('action').innerHTML = `<p class="waiting ${paused ? 'paused' : ''}" role="status">${esc(paused || (!state.mine.alive ? '已爆仓，等待终局' : state.phase === 'news' ? '等待 AI 发布消息…' : '等待 AI 下单…'))}</p>`
   } else if (state.phase === 'news') newsForm()
   else tradeForm()
@@ -385,7 +705,7 @@ $('floor').onclick = e => {
   if (filter) { cancelShots(); tab = filter; feed() }
   if (button.hasAttribute('data-recite')) replayLine(state.log[button.dataset.recite])
   if (seat) {
-    if (seat !== me && state.players[seat].alive && $('news-form')) selectRecipient(seat)
+    if (isRoomMode && seat !== me && state.players[seat].alive && $('news-form')) selectRecipient(seat)
     else {
       const rows = state.log.filter(r => r.seat === seat && r.kind === 'news')
       sheet(nameText(seat), `<p>净资产 ${money(state.players[seat].equity)}　·　第 ${rank(state, seat)} 名</p>` +
@@ -394,7 +714,7 @@ $('floor').onclick = e => {
   }
 }
 function nameText(s) {
-  const p = people[s]
+  const p = people[s] || { name: state.players[s].name }
   return p.name + (p.model && p.detail ? ' · ' + p.detail : '')
 }
 $('details').onclick = e => {
@@ -403,9 +723,20 @@ $('details').onclick = e => {
 }
 
 async function init() {
+  $('btn-rooms').hidden = isRoomMode
+  $('btn-exit-room').hidden = !isRoomMode
   const status = await api('status')
   profiles = status.profiles
   providers.setProfiles(profiles)
-  await room.open()
+  if (isRoomMode) {
+    $('transport').hidden = true
+    await room.open()
+    return
+  }
+  arenaStatus = status
+  const requested = Number(params.get('match'))
+  arenaMatchId = requested && status.matches.some(m => m.id === requested && !m.roomSeats) ? requested : status.id
+  await syncArena()
+  schedulePoll()
 }
 init().catch(e => { gameFailed(); notice(e.message) })
