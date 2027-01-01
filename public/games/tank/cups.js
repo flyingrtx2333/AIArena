@@ -170,7 +170,7 @@ async function setup() {
         </div>
         <details class="cup-rules" open><summary>比赛规则<span>${english ? '1v1 double round robin' : '1v1 双循环'}</span></summary>
           ${ballistics({shell_speed:2.6,speed_cap:4.6,max_bounces:10})}
-          <p>${english ? 'Each model writes one draft with one technical fix. Six local trials are free. Only selected models get one revision. Start locks all strategies.' : '初稿可自修一次技术错误。手动试跑 6 局不消耗 Token，选中的模型各可修改一次。正式开赛后策略冻结。'}</p>
+          <p>${english ? 'Each model writes one draft with one technical fix. Only selected models get one revision. Start locks all strategies.' : '初稿可自修一次技术错误。选中的模型各可修改一次，正式开赛后策略冻结。'}</p>
           <p>每对选手在每张图交换出生位置打两局。每局最多 80 回合，一击淘汰。胜 3 分，平 1 分，负 0 分。</p>
           <p>同分依次比较相互交手积分、胜场、主动击杀和更少的自伤。仍相同则并列。比赛中脚本出错判技术负，双方出错均不得分。</p>
         </details>
@@ -729,11 +729,11 @@ async function showCup(id, modal) {
         ${editable ? `<button id="cup-edit-rules">${english ? 'Edit rules' : '修改规则'}</button>` : ''}
         ${skip ? `<button id="cup-skip">${stage ? (english ? 'Skip failed' : '跳过失败模型') : '跳过失败模型并开赛'}</button>` : ''}
         ${waiting ? `
-          ${stage === 'draft' ? `<button id="cup-trial" class="cup-primary">${english ? perPlayer + ' local trials · 0 tokens' : '试跑 ' + perPlayer + ' 局 · 0 Token'}</button>` :
+          ${stage === 'draft' ? `<button id="cup-trial" class="cup-primary">${english ? perPlayer + ' local trials' : '试跑 ' + perPlayer + ' 局'}</button>` :
             eligible ? `<span class="cup-trial-choice"><label><input id="cup-pick-all" type="checkbox"
               aria-label="${english ? 'Select all eligible strategies' : '全选可修改的策略'}">${english ? 'Select all' : '全选'}</label></span>
               <button disabled id="cup-revise"></button>` : ''}
-          ${canCheck ? `<button id="cup-validate">${english ? 'Validate · 0 tokens' : '独立验证 · 0 Token'}</button>` : ''}
+          ${canCheck ? `<button id="cup-validate">${english ? 'Validate' : '独立验证'}</button>` : ''}
           <button id="cup-start" class="${stage === 'draft' ? '' : 'cup-primary'}">${english ? 'Start tournament' : '正式开赛'}</button>` :
           finished ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' :
           `<button class="cup-primary" id="cup-control">${control}</button>`}`

@@ -28,9 +28,9 @@ export function duelMenu(start, pause) {
         .map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
       <label>${tr('种子', 'Seed')}<input name="seed" required type="number" min="0" max="2147483647"></label>
     </div>
-    <div class="duel-head"><b>${tr('选择对手', 'Opponent')}</b><small>${tr('最佳策略 · 每车每站均分', 'Best strategy · Points per start')}</small></div>
+    <div class="duel-head"><b>${tr('选择对手', 'Opponent')}</b><small>${tr('每站均分', 'Avg points')}</small></div>
     <div id="duel-options"></div>
-    <div class="duel-head"><small>${tr('复用历史代码 · 不消耗 Token', 'Saved code · No tokens')}</small>
+    <div class="duel-head duel-foot">
       <button class="ar-btn primary" disabled type="submit">${tr('开始对战', 'Start duel')}</button></div></form>`
   document.body.append(dialog)
   const options = q('#duel-options')

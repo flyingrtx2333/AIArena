@@ -99,7 +99,7 @@ function controls(c, ready) {
   switch (c.phase) {
     case 'ready':
       return (
-        (c.trial ? '' : button('trial', tr('本地试跑 · 0 Token', 'Trial · 0 tokens'), false)) +
+        (c.trial ? '' : button('trial', tr('本地试跑', 'Local trial'), false)) +
         button('start', tr('正式开赛', 'Start championship'))
       )
     case 'writing':
