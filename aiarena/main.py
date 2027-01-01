@@ -51,7 +51,7 @@ def _share(listen, stop):
         local, _ = network.tailnet()
         if any(bind(ip) for ip in local) or stop.wait(delay):
             return
-        delay = min(60, delay * 2)
+        delay = min(10, delay * 2)
 
 
 def main():

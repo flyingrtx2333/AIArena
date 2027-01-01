@@ -14,7 +14,7 @@ _EMPTY = (frozenset(), frozenset())
 def _query_tailnet():
     data = json.loads(
         subprocess.check_output(
-            [TS, "status", "--json"], timeout=3, stderr=subprocess.DEVNULL
+            [TS, "status", "--json"], timeout=10, stderr=subprocess.DEVNULL
         )
     )
     own = data["Self"]
