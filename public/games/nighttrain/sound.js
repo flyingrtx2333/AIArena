@@ -1,21 +1,53 @@
-// Bake the wheel rhythm into the loop so it keeps time without a JS timer.
-function carriage(ctx, output) {
+import { BEAT, createScore } from './score.js'
+import { createFoley } from './foley.js'
+
+// A short stereo impulse: reflections off glass and wood, then the softer,
+// increasingly muffled tail of the upholstered compartment.
+function compartment(ctx, random) {
   const rate = ctx.sampleRate
-  const buffer = ctx.createBuffer(1, Math.round(2.8 * rate), rate)
-  const samples = buffer.getChannelData(0)
-  let rumble = 0
-  for (let i = 0; i < samples.length; i++) {
-    const t = i / rate
-    rumble += (Math.random() * 2 - 1 - rumble) * (850 / rate)
-    samples[i] = rumble * 0.095 + Math.sin(t * Math.PI * 100) * 0.006
+  const ir = ctx.createBuffer(2,Math.floor(1.47*rate),rate)
+  for (let channel=0;channel<2;channel++) {
+    const side = ir.getChannelData(channel)
+    let low = 0
+    for (let i=Math.round(.022*rate);i<side.length;i++) {
+      const t = i/rate
+      const value = random()
+      low += .25*(value-low)
+      side[i] = (.036*low+.012*value*Math.exp(-8*t))*Math.exp(-4.7*t)
+    }
+    for (const [delay,level] of [[.011,.26],[.019,-.21],[.039,.16],[.054,.095]]) {
+      side[Math.round(delay*rate*(1+.12*channel))] += level
+    }
   }
-  for (const axle of [0, 0.7, 1.4, 2.1]) {
-    for (const offset of [0, 0.115]) {
-      const start = Math.round((axle + offset) * rate)
-      for (let i = 0; i < rate * 0.18; i++) {
-        const t = i / rate
-        const thump = Math.sin(550 * t) + 0.3 * Math.sin(1730 * t)
-        samples[start + i] += (offset ? 0.021 : 0.033) * thump * Math.exp(-38 * t)
+  const room = ctx.createConvolver()
+  room.normalize = false
+  room.buffer = ir
+  return room
+}
+
+function carriage(ctx, output, random, epoch) {
+  const rate = 24000
+  const buffer = ctx.createBuffer(2,Math.round(8*BEAT*rate),rate)
+  for (let ch=0;ch<2;ch++) {
+    const data = buffer.getChannelData(ch)
+    let rumble = 0, air = 0
+    for (let i=0;i<data.length;i++) {
+      const t = i/rate
+      rumble += .044*(random()-rumble)
+      air += .32*(random()-air)
+      const edge = Math.min(1,i/1300,(data.length-i)/1300)
+      const wind = .015+.009*Math.sin(2*Math.PI*t/(8*BEAT)+ch)
+      data[i] = edge*(rumble*.118+air*wind+Math.sin(2*Math.PI*52*t)*.009)
+    }
+    for (let axle=0;axle<8;axle++) {
+      for (const offset of [0,.115]) {
+        const start = Math.round((axle*BEAT+offset+.018+.004*ch)*rate)
+        const level = (offset ? .66 : 1)*(axle%2 ? .83 : 1)
+        for (let i=0;i<rate*.29;i++) {
+          const t = i/rate
+          const hit = Math.sin(t*(861-1820*t))+.34*Math.sin(1920*t)+.18*Math.sin(4810*t)
+          data[start+i] += level*(.061*hit+.066*random())*Math.exp(-38*t)*Math.min(1,i/55)
+        }
       }
     }
   }
@@ -23,15 +55,58 @@ function carriage(ctx, output) {
   loop.buffer = buffer
   loop.loop = true
   loop.connect(output)
-  loop.start()
+  loop.start(epoch)
+}
+
+function mix(ctx) {
+  let seed = 8873
+  const random = () => (seed=seed*16807%2147483647)/1073741824-1
+  const out = ctx.createGain()
+  out.gain.value = 0
+  out.connect(ctx.destination)
+  const room = compartment(ctx,random)
+  room.connect(out)
+  const bed = ctx.createGain()
+  bed.connect(out)
+  function channel(parent,send) {
+    const bus = ctx.createGain()
+    bus.connect(parent)
+    const wet = ctx.createGain()
+    wet.gain.value = send
+    bus.connect(wet).connect(room)
+    return bus
+  }
+  const music = channel(bed,.82)
+  const wheels = channel(bed,.16)
+  const fx = channel(out,.44)
+  const foley = createFoley(ctx,fx,random)
+  const epoch = ctx.currentTime+.065
+  carriage(ctx,wheels,random,epoch)
+  const score = createScore(ctx,music,fx,epoch)
+  function duck(level, duration) {
+    const t = ctx.currentTime
+    bed.gain.cancelScheduledValues(t)
+    bed.gain.setTargetAtTime(level,t,.047)
+    bed.gain.setTargetAtTime(1,t+duration,.23)
+  }
+  return {
+    out, score, foley, duck,
+    update({tickets, turn, winner, leg}) {
+      const done = winner != null
+      const danger = Math.min(...tickets) === 1
+      score.tension(danger ? 1 : (turn ? .4 : 0) + (leg>1 ? .22 : 0))
+      music.gain.setTargetAtTime(done ? 0 : .82,ctx.currentTime,.22)
+      wheels.gain.setTargetAtTime(done ? .44 : 1,ctx.currentTime,.24)
+    },
+  }
 }
 
 export class TrainAudio {
   enabled = true
-  #active = new Set()
   #ctx
-  #out
-  #noise
+  #mix
+  #timer
+  #view
 
   start() {
     if (!this.enabled || typeof window === 'undefined' || document.hidden) return
@@ -39,21 +114,30 @@ export class TrainAudio {
       const Audio = window.AudioContext || window.webkitAudioContext
       if (!Audio) return
       try {
-        this.#ctx = new Audio()
+        this.#ctx = new Audio({latencyHint:'interactive'})
+        this.#mix = mix(this.#ctx)
       } catch {
+        this.#ctx?.close?.()
+        this.#ctx = null
         return
       }
-      const ctx = this.#ctx
-      this.#out = ctx.createGain()
-      this.#out.gain.value = 0
-      this.#out.connect(ctx.destination)
-      this.#noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
-      const data = this.#noise.getChannelData(0)
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-      carriage(ctx, this.#out)
+      if (this.#view) this.#mix.update(this.#view)
       document.addEventListener('visibilitychange', () => this.#sync())
     }
     this.#sync()
+  }
+
+  update({tickets, turn, winner, leg}) {
+    // Only the public state, updated when its on-screen counter changes.
+    const restart = this.#view?.winner != null && winner == null
+    this.#view = {tickets, turn, winner, leg}
+    if (!this.#mix) return
+    if (restart) {
+      this.#mix.score.cancelEnding()
+      this.#mix.score.restart()
+    }
+    this.#mix.update(this.#view)
+    this.#schedule()
   }
 
   setEnabled(enabled) {
@@ -61,99 +145,45 @@ export class TrainAudio {
     this.#sync()
   }
 
-  #sync() {
-    const ctx = this.#ctx
-    if (!ctx || ctx.state === 'closed') return
-    const volume = this.#out.gain
-    if (this.enabled && !document.hidden) {
-      ctx.resume?.()?.catch(() => {})
-      volume.setTargetAtTime(0.65, ctx.currentTime, 0.008)
-    } else {
-      volume.cancelScheduledValues(ctx.currentTime)
-      volume.setValueAtTime(0, ctx.currentTime)
-      for (const source of this.#active) source.stop()
-      this.#active.clear()
-      ctx.suspend?.()?.catch(() => {})
+  #schedule() {
+    if (!this.enabled || document.hidden || this.#view?.winner != null) {
+      clearInterval(this.#timer)
+      this.#timer = null
+    } else if (this.#timer == null) {
+      this.#mix.score.tick()
+      this.#timer = window.setInterval(this.#mix.score.tick,175)
     }
   }
 
-  play(name) {
+  #sync() {
     const ctx = this.#ctx
-    if (!ctx || !this.enabled || document.hidden || ctx.state === 'closed') return
-    const now = ctx.currentTime
-    const strike = (source, node, delay, length, level) => {
-      const t = now + delay
-      const gain = ctx.createGain()
-      gain.gain.setValueAtTime(0, t)
-      gain.gain.linearRampToValueAtTime(level, t + 0.003)
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + length)
-      node.connect(gain)
-      gain.connect(this.#out)
-      this.#active.add(source)
-      source.onended = () => this.#active.delete(source)
-      source.start(t)
-      source.stop(t + length)
+    if (!ctx || ctx.state === 'closed') return
+    const volume = this.#mix.out.gain
+    this.#schedule()
+    if (this.enabled && !document.hidden) {
+      // A fast mute/unmute may still have a suspend pending.
+      ctx.resume().catch(() => {})
+      volume.setTargetAtTime(.72,ctx.currentTime,.021)
+    } else {
+      volume.cancelScheduledValues(ctx.currentTime)
+      volume.setValueAtTime(0,ctx.currentTime)
+      this.#mix.foley.cancel()
+      this.#mix.score.cancelEnding()
+      ctx.suspend().catch(() => {})
     }
-    const tone = (delay, hz, length, level, end = hz) => {
-      const source = ctx.createOscillator()
-      source.frequency.setValueAtTime(hz, now + delay)
-      source.frequency.exponentialRampToValueAtTime(end, now + delay + length)
-      strike(source, source, delay, length, level)
+  }
+
+  play(name, actor = 0, count = 5) {
+    if (!this.#mix || !this.enabled || document.hidden || this.#ctx.state === 'closed') return
+    const { score, foley, duck } = this.#mix
+    if (name === 'win' || name === 'loss') {
+      score.finish(name === 'win')
+      return
     }
-    const noise = (delay, hz, length, level) => {
-      const source = ctx.createBufferSource()
-      source.buffer = this.#noise
-      const filter = ctx.createBiquadFilter()
-      filter.type = 'bandpass'
-      filter.frequency.value = hz
-      source.connect(filter)
-      strike(source, filter, delay, length, level)
-    }
-    const click = (delay, hz) => {
-      noise(delay, 3800, 0.07, 0.23)
-      tone(delay, hz, 0.095, 0.11, hz * 0.74)
-    }
-    switch (name) {
-      case 'peek':
-        noise(0, 5200, 0.4, 0.045)
-        ;[1760, 2637, 3136].forEach((hz, i) => tone(i * 0.06, hz, 0.48, 0.047))
-        break
-      case 'ring':
-        noise(0, 3200, 0.06, 0.13)
-        tone(0, 880, 1.9, 0.14)
-        tone(0, 884, 1.4, 0.065)
-        tone(0, 2310, 0.7, 0.08)
-        break
-      case 'cock':
-        noise(0, 1600, 0.21, 0.18)
-        click(0.09, 685)
-        break
-      case 'live':
-        noise(0, 2300, 0.18, 0.42)
-        tone(0, 134, 0.42, 0.32, 38)
-        noise(0.025, 480, 0.87, 0.44)
-        break
-      case 'blank':
-        click(0, 930)
-        tone(0.012, 285, 0.14, 0.09)
-        break
-      case 'punch':
-        noise(0, 2200, 0.095, 0.34)
-        tone(0, 355, 0.072, 0.19, 123)
-        click(0.105, 1275)
-        break
-      case 'reload':
-        click(0, 430)
-        click(0.135, 540)
-        click(0.27, 460)
-        tone(0.29, 165, 0.26, 0.17, 70)
-        break
-      case 'win':
-      case 'loss': {
-        const chord = name === 'win' ? [392, 494, 587, 784] : [294, 220, 175, 147]
-        chord.forEach((hz, i) => tone(i * 0.155, hz, 1.3, 0.105))
-        break
-      }
-    }
+    if (name === 'cock') duck(.23,.68)
+    if (name === 'live') duck(.13,.4)
+    if (name === 'blank') duck(.34,.16)
+    if (name === 'window') duck(.53,.84)
+    foley.play(name, actor, count)
   }
 }

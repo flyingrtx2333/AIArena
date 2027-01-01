@@ -69,6 +69,7 @@ function paint(view) {
     button.disabled = busy || done || !!view.turn || used || (button.id === 'ring' && view.live + view.blank < 2)
   }
   table?.update(view)
+  sound.update(view)
 }
 function begin() {
   duel = new Duel()
@@ -116,25 +117,31 @@ async function play(ev) {
     el('reflection').hidden = true
     showCue(seat(ev.actor) + text('瞄准', ev.actor ? ' aims at ' : ' aim at ') +
       (ev.action === 'self' ? text('自己', 'self') : seat(ev.target)))
+    const cue = (at, name, source = ev.actor) => ({at, run:()=>sound.play(name,source)})
     const cues = [
-      {at:.253, run:()=>sound.play('cock')},
+      cue(.02,'reach'),
+      cue(.162,'grip'),
+      cue(.336,'cock'),
       {at:FIRE, run:()=>{
-        sound.play(ev.round)
+        sound.play(ev.round,ev.actor)
         if (ev.round === 'live') playLight(true)
         showCue(kind(ev.round) + ' · ' + shotResult(ev))
         paint(ev.reload ? { ...view, leg: view.leg - 1, live: 0, blank: 0, known: null } : view)
       }},
     ]
-    if (ev.round === 'live') cues.push({at:.609,run:()=>sound.play('punch')})
+    if (ev.round === 'live') cues.push(cue(.609,'punch',ev.target))
+    cues.push(cue(.829,'place'))
+    if ((view.winner ?? view.turn) !== ev.actor) cues.push(cue(.86,'pass'))
     await sequence(ev,simple ? 1150 : SHOT_MS,cues)
   } else {
     const inspect = ev.action === 'peek'
     const look = inspect && !ev.actor
     el('reflection').hidden = true
     showCue(message)
+    sound.play(inspect ? 'window' : 'reach',ev.actor)
     await sequence(ev,simple ? 820 : inspect ? 1510 : 1220,[
       {at:.41, run:()=>{
-        sound.play(ev.action)
+        sound.play(ev.action,ev.actor)
         if (inspect) playLight(false)
         if (look) {
           showCue()
@@ -151,7 +158,7 @@ async function play(ev) {
     showCue(station(view.leg) + text(' · 重新装弹', ' · Reload'))
     await sequence({action:'reload'},simple ? 800 : 1250,[
       {at:.31,run:()=>{
-        sound.play('reload')
+        sound.play('reload',ev.actor,view.live+view.blank)
         paint(view)
       }}
     ])
@@ -185,6 +192,9 @@ async function move(action) {
   paint(duel.view())
 }
 
+// Browsers unlock audio on a gesture. Looking around or opening the rules
+// can start the score before the first move, but a mute tap must stay silent.
+canvas.addEventListener('pointerdown', () => sound.start())
 for (const button of controls) button.onclick = () => move(button.id)
 el('again').onclick = () => { sound.start(); sound.play('reload'); begin() }
 el('sound').onclick = () => {
@@ -194,6 +204,7 @@ el('sound').onclick = () => {
 }
 for (const id of ['rules', 'history']) {
   el(id).onclick = () => {
+    sound.start()
     el('heading').textContent = el(id).title
     el('manual').hidden = id !== 'rules'
     el('log').hidden = id === 'rules'
