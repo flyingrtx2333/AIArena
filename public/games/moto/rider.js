@@ -1,4 +1,5 @@
 import * as T from '/three.module.min.js'
+import { props, hasProp, helmetCone, prepareProp } from './props.js'
 import { gait, armSwing } from './gait.js'
 import { gauntlet, footwear } from './gear.js'
 import { leathers } from './leathers.js'
@@ -217,7 +218,7 @@ function align(mesh, a, b, out, length) {
   mesh.position.copy(a)
 }
 
-function equipment(lean) {
+function equipment(lean, prepare) {
   const bat = new T.Group(),
     chain = new T.Group()
   const steel = new T.MeshStandardMaterial({ color: 0xaebcca, metalness: 0.86, roughness: 0.27 })
@@ -234,8 +235,12 @@ function equipment(lean) {
     link.scale.y = 1.45
     chain.add(link)
   }
+  steel.userData.bikeFinish = true
   lean.add(bat, chain)
+  prepareProp(bat, prepare)
+  prepareProp(chain, prepare)
   return (strike, hand, d) => {
+    if (strike?.taken && strike.age >= 0) strike = null
     bat.visible = strike?.move === 'bat' && strike.chamber > 0.08
     chain.visible = strike?.move === 'chain' && strike.chamber > 0.08
     if (!bat.visible && !chain.visible) return
@@ -248,10 +253,11 @@ function equipment(lean) {
       const p = hand.clone()
       for (const [i, link] of chain.children.entries()) {
         const u = i / 16
+        const wave = sin(26*strike.age - u*4) * (1-strike.drive)
         const tangent = v(
           d * (0.23 + 0.92 * strike.drive),
-          0.49 * strike.twist - 0.24 - u * (1 - strike.drive),
-          0.42 * (1 - sweep) * sin(PI * u) + strike.counter,
+          0.49 * strike.twist - 0.24 - u * (1 - strike.drive) + .45*u*wave,
+          0.42 * (1 - sweep) * sin(PI * u) + strike.counter + .31*wave,
         ).normalize()
         link.position.copy(p.addScaledVector(tangent, 0.081))
         link.quaternion.setFromUnitVectors(v(0, 1, 0), tangent)
@@ -261,8 +267,8 @@ function equipment(lean) {
   }
 }
 
-function arm(lean, material, d) {
-  let weapon
+function arm(lean, material, d, prepare) {
+  let weapon, prop
   const upper = tailor(
     lean,
     material,
@@ -320,7 +326,7 @@ function arm(lean, material, d) {
   const grip = v(d * 0.326, 1.01, -0.37)
   const glove = gauntlet(lean, material, d)
   const outside = v(d, 0.04, 0.75)
-  return (body, guard, force, free) => {
+  return (body, guard, force, free, joints) => {
     const shoulder = v(0.204 * d, 0.494, -0.002).applyMatrix4(body.matrix)
     const hand = free ? free.hand(d) : grip
     let target,
@@ -337,10 +343,12 @@ function arm(lean, material, d) {
       axis.clampLength(0.08, 0.615)
       hand.copy(shoulder).add(axis)
     }
-    glove(hand, pitch, Math.max(0, (free?.point || 0) * d))
     const strike = free?.attack?.side === d ? free.attack : null
-    if (!weapon && (strike?.move === 'bat' || strike?.move === 'chain')) weapon = equipment(lean)
+    glove(hand, pitch, Math.max(0, (free?.point || 0) * d), strike)
+    if (!weapon && (strike?.move === 'bat' || strike?.move === 'chain')) weapon = equipment(lean, prepare)
     weapon?.(strike, hand, d)
+    if (!prop && strike && hasProp(strike.move)) prop = props(lean, prepare)
+    prop?.(strike, hand, d)
     const span = axis.length()
     axis.normalize()
     const reach = clamp((span * span + 0.3 ** 2 - 0.32 ** 2) / (2 * span), 0, 0.3)
@@ -354,6 +362,7 @@ function arm(lean, material, d) {
     if (free?.joint) elbow.lerp(free.joint(d, 0), free.weight)
     if (free) elbow.y = Math.max(0.078, elbow.y)
     upper.morphTargetInfluences[0] = sleeve.morphTargetInfluences[0] = 1 - smoothstep(span, 0.255, 0.6)
+    if (joints) joints[d] = { elbow, hand }
     align(upper, shoulder, elbow, outside, 0.3)
     align(sleeve, elbow, hand, outside, 0.32)
   }
@@ -411,7 +420,7 @@ function leg(lean, material, d) {
     d,
   )
   const { boot, pad } = footwear(lean, material, d)
-  return (body, strike, guard, bank, free, life) => {
+  return (body, strike, guard, bank, free, life, joints) => {
     const kick = strike?.side === d ? strike : null
     const chamber = kick?.chamber || 0
     const drive = kick?.drive || 0
@@ -441,6 +450,15 @@ function leg(lean, material, d) {
       const roll = lean.rotation.z
       const x = d * (kick.reach - 0.09) - kick.lunge
       const target = v(x * cos(roll) + kick.y * sin(roll), -x * sin(roll) + kick.y * cos(roll), kick.z)
+      if (kick.move === 'heel') {
+        target.z = Math.max(0.68, kick.z)
+        ankle.z -= 0.29 * kick.twist
+      }
+      if (kick.move === 'flykick') {
+        ankle.y += .27*kick.twist
+        ankle.z -= .46*kick.twist
+        target.z *= .53
+      }
       ankle.lerp(target, drive)
     }
     const axis = ankle.clone().sub(hip)
@@ -482,10 +500,11 @@ function leg(lean, material, d) {
     if (free?.plant) boot.rotation.y = free.plant(d)
     if (free?.shoe) boot.quaternion.slerp(free.shoe(d), free.weight)
     if (foot || park) boot.rotation.set(0.04, 0, -lean.rotation.z * Math.max(foot, park))
+    if (joints) Object.assign(joints[d], { knee, ankle, shoe: boot.quaternion.clone() })
   }
 }
 
-export function racer(lean, color, number, hide) {
+export function racer(lean, color, number, hide, prepare) {
   const { material, setLogo, dampen: dampenSuit } = leathers(color, number, hide)
   const body = group(lean, v(0, 0.924, 0.19))
   // Seat, belt, stretch gussets, ribcage, sculpted scapulae, collar.
@@ -541,7 +560,8 @@ export function racer(lean, color, number, hide) {
   )
   const head = group(body, v(0, 0.745, -0.022))
   const visor = racingHelmet(head, color, number)
-  const arms = [-1, 1].map((d) => arm(lean, material, d))
+  const cone = helmetCone(head, prepare)
+  const arms = [-1, 1].map((d) => arm(lean, material, d, prepare))
   const legs = [-1, 1].map((d) => leg(lean, material, d))
   function tension() {
     const { x, y, z } = body.rotation
@@ -550,11 +570,14 @@ export function racer(lean, color, number, hide) {
     jacket.morphTargetInfluences[0] = Math.max(0, twist) + (1 - Math.abs(twist)) * lean
     jacket.morphTargetInfluences[1] = Math.max(0, -twist) + (1 - Math.abs(twist)) * lean
   }
-  function pose(bank, steer, motion, distance, speed, t) {
+  function pose(bank, steer, motion, distance, speed, t, joints) {
     const { strike, guard, boost, accel, jolt, pitch: impactPitch, shock, spill } = motion
     const { side = 0, twist = 0, thrust = 0, counter = 0, chamber = 0 } = strike || {}
     const p = motion.life
-    const upper = strike && strike.move !== 'kick'
+    cone(motion.cone)
+    const flying = strike?.move === 'flykick'
+    const heavy = strike?.move === 'chair' || strike?.move === 'mallet'
+    const upper = strike && !flying && strike.move !== 'kick' && strike.move !== 'heel'
     const tuck =
       p.tuck * 0.15 +
       Math.abs(p.parry) * 0.13 +
@@ -562,19 +585,24 @@ export function racer(lean, color, number, hide) {
       0.077 * accel +
       guard * 0.12 +
       clamp((speed - 42) * 0.001, -0.04, 0.04)
-    const lift = 0.19 * chamber - 0.058 * twist
+    const lift = 0.19 * chamber + (heavy ? .25 : -.058) * twist
     const pitch =
       0.5 * p.stand +
       0.32 * (p.park || 0) +
       0.25 * Math.abs(p.look) -
       0.23 * p.shake +
       clamp(-0.82 - tuck + lift - 0.26 * impactPitch + 0.013 * sin(distance * 0.085), -1.09, -0.46)
-    const swing = side * (0.18 * twist - 0.33 * thrust + 0.15 * counter)
+    const swing = side * ((heavy ? .38 : .18) * twist - (upper ? .46 : .33) * thrust + .15 * counter)
     const slide = side * (0.087 * thrust - 0.023 * twist) - 0.086 * bank + 0.024 * shock
     body.position.set(slide, 0.926 + 0.017 * chamber - 0.026 * jolt + 0.003 * sin(t * 34), 0.192)
     body.position.y += 0.24 * p.stand - 0.065 * Math.abs(p.foot)
     body.position.x -= 0.097 * bank + 0.08 * p.parry
     if (upper) body.position.x += side * thrust * (strike.move === 'ram' ? 0.21 : 0.125)
+    if (heavy) body.position.y += .094 * twist
+    if (flying) {
+      body.position.x += side * .28 * thrust
+      body.position.y += .16 * thrust
+    }
     body.rotation.set(
       pitch,
       -0.17 * bank + swing + 0.14 * shock - 0.395 * p.look + 0.17 * p.parry,
@@ -595,11 +623,13 @@ export function racer(lean, color, number, hide) {
     head.rotation.x -= 0.25 * p.shake
     head.updateMatrix()
     const free = {
-      attack: strike,
+      attack: upper ? strike : null,
       sit: 0,
       wrist: -0.64 - 0.55 * p.tuck,
       point: p.point,
-      elbow: (d) => v(d * (0.52 + 0.7 * guard - 0.32 * Math.abs(p.parry)), -1 + 0.7 * guard, 1.1),
+      elbow: (d) => strike?.move === 'elbow' && d === side
+        ? v(d * 1.2, 0.28, 0.19)
+        : v(d * (0.52 + 0.7 * guard - 0.32 * Math.abs(p.parry)), -1 + 0.7 * guard, 1.1),
       hand(d) {
         const hand = v(0.326 * d, 1.01, -0.37 - 0.093 * d * p.wobble)
         if (p.flick * d > 0) hand.lerp(v(0.63 * d, 1.25, 0.02), Math.abs(p.flick))
@@ -622,17 +652,57 @@ export function racer(lean, color, number, hide) {
             v(1.06 * d, strike.move === 'grab' ? 1.15 : 1.38, clamp(strike.z, -0.4, 0.36)),
             extend * strike.drive,
           )
-          if (strike.move === 'grab') hand.z += 0.25 * counter
+          if (strike.move === 'elbow') hand.lerp(v(d * 0.33, 1.48, -0.35), chamber)
+          if (hasProp(strike.move)) {
+            // Leave room for the handle between the wrist and a close opponent.
+            const reach = clamp((strike.range ?? strike.reach) - 0.47, 0.44, 1.06)
+            hand.x = lerp(hand.x, d * reach, strike.drive)
+          }
+          if (strike.move === 'oil' || strike.move === 'banana') hand.lerp(v(.52*d,1.18,.52), strike.drive)
+          if (strike.move === 'cone') hand.y += .62 * thrust + .2 * twist
+          if (strike.move === 'fish' || strike.move === 'pan') hand.z += .29*twist - .32*counter
+          if (strike.move === 'chain') hand.y += .33*twist - .23*counter
+          if (strike.move === 'bat') hand.z += .32*twist - .24*thrust
+          if (strike.move === 'wrench') hand.y += .16*twist - .22*counter
+          if (strike.move === 'fan') hand.y += 0.21 * strike.thrust
+          if (strike.move === 'broom') hand.y -= 0.35 * strike.drive
+          if (heavy) {
+            hand.y += .64 * twist - (strike.miss ? .77 : .36) * counter
+            hand.z -= .23 * counter
+          }
+          if (strike.catchGrip) hand.lerp(v(d*.89,1.46,0),strike.catchGrip)
+          if (strike.move === 'grab' || strike.move === 'plunger') hand.z += 0.25 * counter
+          if (strike.move === 'plunger') {
+            hand.x -= d * 0.39 * counter
+            hand.y -= .32*thrust
+          }
         }
         return hand
       },
     }
-    for (const pose of arms) pose(body, guard, shock, free)
-    for (const pose of legs) pose(body, upper ? null : strike, guard, bank, null, p)
+    for (const pose of arms) pose(body, guard, shock, free, joints)
+    for (const pose of legs) pose(body, upper ? null : strike, guard, bank, null, p, joints)
   }
-  function dismount(w, grip) {
+  function dismount(w, grip, incoming) {
+    cone(null)
+    const position = incoming && body.position.clone()
+    const torso = incoming && body.quaternion.clone()
+    const helmet = incoming && head.quaternion.clone()
     const free = recovery(body, head, w, grip)
     if (w.rig && w.rig.blend < 1) articulated(body, head, w, free)
+    if (incoming) {
+      // Blend the endpoints, then rebuild the two segments at their shared
+      // joint. Interpolating the mesh transforms independently opens gaps.
+      const { joints, weight } = incoming
+      body.position.lerp(position, weight)
+      body.quaternion.slerp(torso, weight)
+      head.quaternion.slerp(helmet, weight)
+      const { joint, hand, foot, shoe } = free
+      free.joint = (d, i) => joint(d, i).lerp(i ? joints[d].knee : joints[d].elbow, weight)
+      free.hand = (d) => hand(d).lerp(joints[d].hand, weight)
+      free.foot = (d) => foot(d).lerp(joints[d].ankle, weight)
+      free.shoe = (d) => shoe(d).slerp(joints[d].shoe, weight)
+    }
     tension()
     body.updateMatrix()
     for (const pose of arms) pose(body, 0, 0, free)

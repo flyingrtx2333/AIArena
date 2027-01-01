@@ -3,6 +3,7 @@ import math
 import random
 
 from aiarena.models.model_names import route_key
+from games.moto import cargo, wild
 
 MODES = ("race", "team", "knockout", "endurance", "bounty", "wild")
 WORLDS = ("coast", "city", "forest", "pass", "snow", "dunes")
@@ -14,6 +15,33 @@ MOVES = {"kick": (2.25, 2.8, 15, 6, 15, 3.5, .90), "jab": (1.55, 1.8, 10, 3, 8, 
          "ram": (1.76, 2.1, 26, 9, 14, 2., 1.24), "grab": (1.45, 1.5, 24, 8, 7, 6., .25),
          "feint": (2.45, 3., 7, 3, 0, 0, 0), "counter": (2.55, 3., 12, 6, 18, 4., .95),
          "bat": (2.65, 2.8, 25, 9, 23, 4., .8), "chain": (3.2, 3., 32, 12, 17, 5., .68)}
+# The first two Wild weapons also exist in saved championships without arsenal=1.
+WILD = {"bat", "chain"}
+ARSENAL = {
+    "pan": ("平底锅", (1.85, 1.65, 19, 6, 19, 2., .6)),
+    "mallet": ("充气锤", (2.1, 2., 23, 8, 6, 2., 1.55)),
+    "chair": ("折叠椅", (1.9, 1.8, 34, 12, 30, 4.5, 1.05)),
+    "wrench": ("扳手", (1.65, 1.45, 18, 6, 10, 1.5, .4)),
+    "cone": ("路锥", (2., 2.4, 16, 5, 9, 3., .56)),
+    "fish": ("咸鱼", (1.95, 1.9, 17, 6, 8, 2., .38)),
+    "glove": ("弹簧拳套", (3.5, 2., 29, 10, 12, 2.5, 1.1)),
+    "plunger": ("皮搋子", (2.45, 2.1, 21, 8, 8, 4.5, -.72)),
+    "broom": ("扫帚", (2.85, 2.6, 24, 9, 13, 5.5, .47)),
+    "fan": ("折扇", (2.1, 1.65, 13, 5, 5, 1., .94)),
+    "elbow": ("肘击", (1.15, 1., 9, 3, 11, 1., .44)),
+    "heel": ("后蹬", (1.55, 2.25, 16, 6, 14, 4.5, .65)),
+}
+MOVES.update({key: stats for key, (_, stats) in ARSENAL.items()})
+
+
+def allowed(move, view):
+    if move in wild.EXTRA:
+        return view.get("mode") == "wild" and view.get("arsenal") == 2
+    if move in ARSENAL:
+        return view.get("mode") == "wild" and view.get("arsenal") in (1, 2)
+    return move in MOVES and (move not in WILD or view.get("mode") == "wild")
+
+
 SIGNALS = ("draft", "pass", "cover", "attack", "danger", "pit", "hold")
 
 
@@ -28,6 +56,9 @@ def options(raw, models):
             or not bikes.keys() <= models.keys() or any(type(v) is not str or v not in BIKES for v in bikes.values())):
         raise ValueError("请选择有效的玩法、路线和车型")
     rules = dict(mode=mode, world=world, bikes={k: bikes.get(k, "sport") for k in models})
+    if mode == "wild":
+        rules["arsenal"] = 2
+        rules["freight"] = 1
     if mode == "team":
         seats = list(models)
         if len(seats) not in (4, 6, 8):
@@ -61,6 +92,12 @@ def decorate(track, rules, stage, seed):
     weather = {"coast": "wind", "city": "rain", "forest": "fog", "pass": "storm",
                "snow": "snow", "dunes": "dust"}[world]
     track.update(world=world, weather=weather, mode=rules["mode"], phase=round(rng.uniform(0, 6.28), 4))
+    if rules.get("arsenal"):
+        track["arsenal"] = rules["arsenal"]
+        if rules["arsenal"] == 2:
+            track["wildSeed"] = seed * 997 + stage
+            if rules.get("freight"):
+                track["freight"] = 1
     if rules["mode"] == "endurance":
         track["pits"] = [round(track["length"] * f) for f in (.33, .66)]
     # Local traffic starts ahead of the grid. Space vehicles so their overtakes
@@ -69,7 +106,9 @@ def decorate(track, rules, stage, seed):
         vehicle = ("bus", "coupe", "truck", "tanker")[i % 4]
         car = dict(s=s, v=24, x=5., model=2 if vehicle != "coupe" else 0,
                    paint=rng.randrange(8), vehicle=vehicle, half=2.35 if vehicle=="coupe" else 4.1)
-        if i % 2:
+        if track.get("freight") and i % 3 == 0:
+            car.update(vehicle="truck", cargo="fruit", half=4.1)
+        elif i % 2:
             car["change"] = round((s - 120) / 35, 1)
         track["traffic"].append(car)
 
@@ -108,12 +147,22 @@ class Stage:
             b = bikes[k]
             v.update(bike=b.spec, stamina=round(b.stamina, 1), counter=round(max(0., b.counter-t), 2),
                      wear=round(b.wear, 2), heat=round(b.heat, 1), repair=round(max(0, b.service-t), 2))
+            if self.rules.get("arsenal") == 2:
+                v.update(wild.observe(b, t))
             if b.team:
                 v.update(team=b.team, role=1 if k == b.team else 2)
         self.road = road
 
     def inform(self, g, k):
         g.update(mode=self.mode, world=self.track["world"], road=self.road)
+        if self.rules.get("arsenal"):
+            g["arsenal"] = self.rules["arsenal"]
+        if self.rules.get("arsenal") == 2:
+            g["traps"] = [dict(move=e["move"], seat=e["seat"], s=e["s"], x=e["x"],
+                               radius=e["radius"], end=e["end"]) for e in self.track.get("traps", ())
+                          if e["end"] > g["t"] and g["me"]["s"]-2 <= e["s"] <= g["me"]["s"]+120]
+        if self.track.get("freight"):
+            g["loads"] = list(cargo.hazards(self.track, g["t"], g["me"]["s"]))
         if self.teams:
             team = self.teams[k]
             mate = next(i for i in self.teams if i != k and self.teams[i] == team)

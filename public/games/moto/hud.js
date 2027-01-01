@@ -1,5 +1,6 @@
 import { $, tr, rider, raceName } from './panels.js'
 import { channel, moveLabel, routeName, teamOf, modes } from './series.js'
+import { strikeTime } from './wild.js'
 import { paints, bikeIndex } from './bike.js'
 import { carDistance, carLane } from './traffic.js'
 import { gearAt } from './soundscape.js'
@@ -137,8 +138,12 @@ export function hud(app, events, path) {
   const { course, seats } = frame
   const colors = seats.map((k) => paints[bikeIndex(teamOf(match, k))])
   const names = seats.map((k) => (frame.series?.teams ? k + ' ' : '') + rider(match, k))
-  const relay = channel(frame, events, names)
-  const reported = events.filter((e) => e.kind !== 'radio' && e.kind !== 'attack')
+  const relay = channel(frame, events, names, match.config.models)
+  const reported = events.filter((e) => e.kind !== 'radio' && e.kind !== 'attack').map((e) =>
+    course.mode === 'wild' && ['kick', 'block'].includes(e.kind)
+      ? { ...e, contact: strikeTime(frame, e.t) }
+      : e,
+  )
   const routes = tr(['赤岩峡谷', '风蚀山脊', '落日山口'], ['Red Canyon', 'Wind Ridge', 'Sunset Pass'])
   $('track').textContent = course.world ? routeName(course.world) : routes[course.kind]
   $('score').title = tr('积分榜', 'Standings')
@@ -170,9 +175,17 @@ export function hud(app, events, path) {
   const scores = frame.scores.at(-1)
   const finish = seats.map((k) => scores.find((r) => r.seat === k)?.time)
   const cuts = seats.map((k) => frame.scores.at(-1).find((r) => r.seat === k)?.out)
+  const flat = seats.map(k=>events.some(e=>e.seat===k && e.cause==='coil'))
   const faults = seats.map(
-    (k) => events.find((e) => (e.kind === 'fault' || e.kind === 'out') && e.seat === k)?.t,
+    (k,i) => cuts[i] || events.find((e) => (e.kind === 'fault' || e.kind === 'out') && e.seat === k)?.t,
   )
+  const action = {
+    warning:tr('惊动大运','Truck horn'), tip:tr('惊翻重卡','Truck tipped'), spill:tr('惊动水果车','Fruit spill'),
+    scatter:tr('撞上货物','Cargo hit'),
+    windup: tr('举起','raised '), drop: tr('扔下','dropped '), miss: tr('挥空','missed with '),
+    steal: tr('反抢','snatched '), spin: tr('打滑','spun on '),
+    blind: tr('路锥反向','reversed'), tow: tr('吸住','tethered'),
+  }
   const message = (e) => {
     const el = document.createElement('div')
     const i = seats.indexOf(e.seat)
@@ -181,13 +194,18 @@ export function hud(app, events, path) {
     b.textContent =
       e.kind === 'fall' && e.frames
         ? tr('甩出车外', 'thrown off')
-        : moveLabel[e.move || e.kind] || labels[e.kind]
-    el.append(names[i], b, e.other ? names[seats.indexOf(e.other)] : '')
+        : e.kind === 'block' && e.move
+          ? tr('挡住', 'blocked ') + moveLabel[e.move]
+          : moveLabel[e.move || e.kind] || labels[e.kind]
+    if (e.cause==='coil') b.textContent=tr('钢卷碾压 · 二维化退赛','Flattened · Out')
+    if (action[e.kind]) b.textContent = action[e.kind] + (moveLabel[e.move] || '')
+    if (['steal','spin','blind'].includes(e.kind)) el.append(names[i], b)
+    else el.append(names[i], b, e.other ? names[seats.indexOf(e.other)] : '')
     return el
   }
-  return (riders, t) => {
+  return (riders, t, manual) => {
     const f = app.follow
-    relay(t, f, riders[f])
+    relay(t, f, riders[f], manual)
     const [s, , v, hp, charge] = riders[f]
     $('clock').textContent = clock(Math.min(t, app.raceTime))
     $('velocity').textContent = Math.round(v * 3.6)
@@ -218,7 +236,7 @@ export function hud(app, events, path) {
       const gap = Math.round(Math.min(course.length, riders[order[0]][0]) - r[0])
       b.children[2].textContent = retired(i)
         ? cuts[i]
-          ? tr('淘汰', 'Out')
+          ? flat[i] ? tr('二维化','Flat') : tr('淘汰', 'Out')
           : 'DNF'
         : finished(i)
           ? finish[i].toFixed(2) + 's'

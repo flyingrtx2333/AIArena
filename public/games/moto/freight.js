@@ -1,16 +1,18 @@
+import { cab, flatbed } from './cargo.js'
 import * as T from '/three.module.min.js'
 import { chassis, wheel } from './coachwork.js'
 
 // Commercial vehicles face down-track (-Z). Chassis length and roof agree
 // with the collision hull. Share geometry and batch repeating fittings.
-export function freight(type, probe) {
+export function freight(type, probe, cargo) {
   const root = new T.Group()
   const suspension = chassis(root, wheel(0.465, true), 0.465, 0.93, [-2.85, 1.92, 3.06])
   const coach = type === 'bus',
     tanker = type === 'tanker'
   const metal = new T.MeshStandardMaterial({ metalness: 0.74, roughness: 0.28, color: '#adb9be' })
   const shell = new T.MeshPhysicalMaterial({
-    color: coach ? '#cedde5' : tanker ? '#e8dcb8' : '#28567e',
+    color:
+      cargo === 'fruit' ? '#2a6947' : cargo ? '#b5271c' : coach ? '#cedde5' : tanker ? '#e8dcb8' : '#28567e',
     metalness: 0.35,
     roughness: 0.28,
     clearcoat: 0.78,
@@ -45,12 +47,19 @@ export function freight(type, probe) {
     suspension.body.add(mesh)
   }
   part(rubber, 0, 0.69, 0, 1.82, 0.62, 7.95)
-  part(shell, 0, 1.77, coach ? 0 : -3, 2, 2.19, coach ? 8 : 2.04)
-  part(glass, 0, 2.23, -4.03, 1.94, 1.03, 0.07)
+  if (cargo) cab(suspension.body, shell, glass, part, rubber, metal, head, plate)
+  else {
+    part(shell, 0, 1.77, coach ? 0 : -3, 2, 2.19, coach ? 8 : 2.04)
+    part(glass, 0, 2.23, -4.03, 1.94, 1.03, 0.07)
+  }
   part(metal, 0, 0.57, -4.055, 2, 0.29, 0.085)
   part(rubber, 0, 1.16, -4.027, 1.23, 0.59, 0.08)
   for (let i = 0; i < 6; i++) part(metal, 0, 0.95 + i * 0.08, -4.073, 1.21, 0.029, 0.02)
-  if (coach) {
+  let shift
+  if (cargo) {
+    metal.userData.bikeFinish = shell.userData.bikeFinish = true
+    shift = flatbed(suspension.body, cargo, part, metal, rubber)
+  } else if (coach) {
     part(glass, 0, 2.19, 4, 1.81, 0.91, 0.06)
     part(metal, 0, 2.94, 0.36, 1.41, 0.21, 2.5)
     part(rubber, 0, 1.27, 4, 0.95, 0.42, 0.05)
@@ -69,13 +78,13 @@ export function freight(type, probe) {
     for (const x of [-0.84, -0.21, 0.21, 0.84]) part(metal, x, 2, 4.073, 0.048, 2.08, 0.039)
   }
   for (const side of [-1, 1]) {
-    part(rubber, side * 1.11, 2.22, -3.46, 0.17, 0.43, 0.18)
+    if (!cargo) part(rubber, side * 1.11, 2.22, -3.46, 0.17, 0.43, 0.18)
     part(glass, side * 1.01, 2.2, -3.09, 0.04, 0.91, 1.38)
-    part(stripe, side * 1.017, 1.44, 0, 0.06, 0.173, 7.92)
+    if (!cargo) part(stripe, side * 1.017, 1.44, 0, 0.06, 0.173, 7.92)
     if (coach) for (let i = 0; i < 5; i++) part(glass, side * 1.01, 2.16, -1.78 + 1.27 * i, 0.044, 0.9, 1.18)
     part(head, side * 0.8, 0.91, -4.075, 0.31, 0.19, 0.035)
     part(rear, side * 0.85, 0.94, 4.045, 0.22, 0.4, 0.061)
-    part(rear, side * 0.85, coach ? 2.79 : 2.93, 4.04, 0.16, 0.067, 0.067)
+    if (!cargo) part(rear, side * 0.85, coach ? 2.79 : 2.93, 4.04, 0.16, 0.067, 0.067)
     for (let i = 0; i < 5; i++) part(plate, side * 0.87, 0.59, 4.08 - i * 0.13, 0.19, 0.067, 0.021)
   }
   part(metal, 0, 0.53, 4.01, 2.08, 0.27, 0.12)
@@ -89,6 +98,11 @@ export function freight(type, probe) {
   return {
     root,
     update(car, p, t, facing, motion) {
+      if (cargo && car.spill != null && t >= car.spill) {
+        const age = t - car.spill
+        motion.roll += car.veer * 0.15 * Math.sin(age * 9) * Math.exp(-age * 1.9)
+      }
+      shift?.(car, t)
       suspension.update(motion, p.yaw)
       rear.emissiveIntensity = motion.braking ? 4 : 0.7
     },

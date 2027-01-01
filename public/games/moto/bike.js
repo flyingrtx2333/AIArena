@@ -40,7 +40,7 @@ function afterburners(fixtures) {
   })
 }
 
-export function motorcycle(scene, index, paint = index, hide) {
+export function motorcycle(scene, index, paint = index, hide, prepareGear) {
   const root = new T.Group(),
     lean = new T.Group(),
     pilot = new T.Group()
@@ -48,7 +48,7 @@ export function motorcycle(scene, index, paint = index, hide) {
   scene.add(root)
   const number = String(index + 1).padStart(2, '0')
   const { wheels, tires, fixtures, damage, finish, reset } = chassis(lean, paints[paint], number, scene)
-  const rider = racer(pilot, paints[paint], number, hide)
+  const rider = racer(pilot, paints[paint], number, hide, prepareGear)
   const soft = halo()
 
   // Ambient occlusion under the frame and a smaller dense core at each tyre.
@@ -87,29 +87,25 @@ export function motorcycle(scene, index, paint = index, hide) {
   }
   const brake = glow('#ff2713', 0, 0.94, 0.98, 0.59, 0.28)
   const jets = afterburners(fixtures)
-  function pose(sample, frame, t, steer, motion, path, damageList, rain) {
-    const wet = Math.max(rain ? 0.75 : 0, motion.life.wet)
-    rider.dampen(wet, motion.life.scuffs)
-    damage(damageList, t, path, motion.life)
-    const [distance, , speed, , , flags] = sample
-    const { accel, spill, roll, yaw, jolt, pitch, wreck: w } = motion
+  function ridingFrame(frame, speed, vx, ax, motion) {
+    const { accel, spill, roll, yaw, jolt, pitch } = motion
     const life = motion.life
-    root.position.copy(frame.pos)
     // Align the wheels to travel, then lean into the net acceleration of
     // the racing line. Unload the lean as the rider comes to a stop.
     const rolling = T.MathUtils.smoothstep(speed, 0, 6)
-    const heading = rolling * T.MathUtils.clamp(Math.atan2(sample.vx, Math.max(speed, 4)), -0.36, 0.36)
-    const lateral = sample.ax + frame.turn * speed * speed
+    const heading = rolling * T.MathUtils.clamp(Math.atan2(vx, Math.max(speed, 4)), -0.36, 0.36)
+    const lateral = ax + frame.turn * speed * speed
     const bank = -rolling * T.MathUtils.clamp(Math.atan2(lateral, 9.81), -0.78, 0.78)
-    root.rotation.set(Math.atan(frame.slope), -frame.yaw + (w ? w.yaw : -heading + yaw), 0, 'YXZ')
+    root.rotation.set(Math.atan(frame.slope), -frame.yaw + yaw - heading, 0, 'YXZ')
     const angle = T.MathUtils.clamp(bank + roll + life.wobble * 0.135, -0.85, 0.85)
+    lean.rotation.order = 'XYZ'
     lean.rotation.y = 0
     lean.rotation.z = T.MathUtils.lerp(angle, -1.22 * Math.sign(spill), Math.abs(spill))
     // Pivot around the tyre patch, keeping the tyres planted during compression.
     lean.position.y = 0.069 * (1 - Math.cos(lean.rotation.z)) + Math.abs(spill) * 0.13
     lean.rotation.x = 0.01 * accel - pitch * 0.021
     lean.position.y -= T.MathUtils.clamp(jolt, -1, 1) * 0.015
-    const pitchLoad = w ? 0 : life.pitch
+    const pitchLoad = life.pitch
     const compression = 0.058 * Math.max(0, -pitchLoad)
     lean.rotation.x += 0.159 * pitchLoad
     lean.position.y += 0.73 * Math.abs(Math.sin(lean.rotation.x)) - compression
@@ -117,15 +113,64 @@ export function motorcycle(scene, index, paint = index, hide) {
     wheels[1].rotation.order = 'YXZ'
     const lock =
       rolling * T.MathUtils.clamp(Math.atan2(1.46 * lateral, Math.max(16, speed * speed)), -0.35, 0.35)
-    wheels[1].rotation.y = (wheels[1].userData.skew || 0) + (w ? 0 : life.wobble * 0.29 - lock)
+    wheels[1].rotation.y = (wheels[1].userData.skew || 0) + life.wobble * 0.29 - lock
+    lean.position.y += motion.lift || 0
+    pilot.rotation.copy(lean.rotation)
+    pilot.position.copy(lean.position)
+    return bank
+  }
+
+  // Keep both the tyre patch and the stretched limbs in the incoming pose.
+  // The correction is local to the moving bodies, never a world-space lerp
+  // between the bike and the rider after they have separated.
+  function release(entry) {
+    const { s, speed, vx, ax } = entry.contact
+    const bank = ridingFrame(entry.frame, speed, vx, ax, entry)
+    const joints = {}
+    rider.pose(bank, T.MathUtils.clamp(vx * 0.16, -1, 1), entry, s, speed, entry.at, joints)
+    const base = new T.Quaternion().setFromEuler(street.set(Math.atan(entry.frame.slope), -entry.frame.yaw, 0))
+    const rotation = base.invert().multiply(root.quaternion)
+    const offset = lean.position.clone().applyQuaternion(rotation)
+    rotation.multiply(lean.quaternion).slerp(road.identity(), 1 - entry.weight)
+    return { joints, rotation, offset, weight: entry.weight }
+  }
+
+  // Flatten the actual articulated pose in its road frame, keeping the
+  // separated rider's contact patch independent from the fallen chassis.
+  const press = new T.Matrix4()
+  function stamp(node, weight, anchor) {
+    const width = 1 + .27*weight
+    const height = 1 - .972*weight
+    node.updateMatrix()
+    press.makeScale(width,height,1+.14*weight)
+    if (anchor) press.setPosition((1-width)*anchor.x,(1-height)*anchor.y+.03*weight,-.14*weight*anchor.z)
+    else press.elements[13] = .03*weight
+    node.matrix.premultiply(press)
+    node.matrixAutoUpdate = false
+  }
+  function pose(sample, frame, t, steer, motion, path, damageList, rain) {
+    pilot.matrixAutoUpdate = lean.matrixAutoUpdate = true
+    const { accel, life } = motion
+    const pitchLoad = life.pitch
+    const wet = Math.max(rain ? 0.75 : 0, motion.life.wet)
+    rider.dampen(wet, motion.life.scuffs)
+    damage(damageList, t, path, motion.life)
+    const [distance, , speed, , , flags] = sample
+    const { wreck: w } = motion
+    root.position.copy(frame.pos)
+    lean.position.set(0, 0, 0)
+    const incoming = motion.entry && release(motion.entry)
     foot.visible = !!w
     const flat = Math.abs(Math.sin(w?.bank || 0))
     shadow.position.x = (w?.side || 0) * flat * 0.48
     shadow.scale.x = 1 + flat * 0.58
-    shadow.material.opacity = 0.82 / (1 + 3 * (w?.h || 0))
+    shadow.material.opacity = 0.82 / (1 + 3 * (w?.h ?? motion.lift ?? 0))
     for (const [i, tyre] of tyres.entries())
-      tyre.visible = w ? flat < 0.14 && w.h < 0.04 : (i ? pitchLoad : -pitchLoad) < 0.25
+      tyre.visible = w ? flat < 0.14 && w.h < 0.04 : !motion.lift && (i ? pitchLoad : -pitchLoad) < 0.25
     if (w) {
+      root.rotation.set(Math.atan(frame.slope), -frame.yaw + w.yaw, 0, 'YXZ')
+      wheels[1].position.y = T.MathUtils.lerp(0.328, wheels[1].position.y, incoming?.weight || 0)
+      wheels[1].rotation.y = T.MathUtils.lerp(wheels[1].userData.skew || 0, wheels[1].rotation.y, incoming?.weight || 0)
       lean.rotation.set(w.pitch, 0, w.bank, 'XZY')
       // As the rider lifts, support moves from the pegs and silencer
       // to the rounded tyre shoulders. Keep the lowest point planted.
@@ -165,12 +210,24 @@ export function motorcycle(scene, index, paint = index, hide) {
           lean.position.y = T.MathUtils.lerp(row[8], ground, T.MathUtils.smoothstep(w.pull, 0, 0.18))
         }
       }
+      if (incoming) {
+        lean.quaternion.multiply(incoming.rotation)
+        lean.position.y -= w.origin.h * incoming.weight
+        lean.position.addScaledVector(incoming.offset, incoming.weight)
+      }
       root.updateMatrix()
       lean.updateMatrix()
-      const surface = path(w.rs, w.rx)
+      const weight = incoming?.weight || 0
+      const surface = incoming
+        ? path(w.rs + w.origin.ds * weight, w.rx + w.origin.dx * weight)
+        : path(w.rs, w.rx)
       pilot.position.copy(surface.pos).applyMatrix4(inverse.copy(root.matrix).invert())
       road.setFromEuler(street.set(Math.atan(surface.slope), -surface.yaw + w.heading, 0))
       pilot.quaternion.copy(root.quaternion).invert().multiply(road)
+      if (incoming) {
+        pilot.position.addScaledVector(incoming.offset.clone().applyQuaternion(pilot.quaternion), weight)
+        pilot.quaternion.multiply(incoming.rotation)
+      }
       pilot.updateMatrix()
       foot.position.copy(pilot.position)
       foot.position.y += 0.019
@@ -179,12 +236,15 @@ export function motorcycle(scene, index, paint = index, hide) {
       foot.scale.y = 1.66 - w.stand
       foot.material.opacity = 0.7 / (1 + 3 * w.height)
       inverse.copy(pilot.matrix).invert().multiply(lean.matrix)
-      rider.dismount(w, (p) => p.applyMatrix4(inverse))
+      rider.dismount(w, (p) => p.applyMatrix4(inverse), incoming)
     } else {
-      lean.rotation.order = 'XYZ'
-      pilot.rotation.copy(lean.rotation)
-      pilot.position.copy(lean.position)
+      const bank = ridingFrame(frame, speed, sample.vx, sample.ax, motion)
       rider.pose(bank, steer, motion, distance, speed, t)
+    }
+    if (motion.press) {
+      const { weight, part } = motion.press
+      if (part !== 'rider') stamp(lean, weight)
+      if (part !== 'bike') stamp(pilot, weight, w && pilot.position)
     }
     for (const [i, wheel] of wheels.entries()) {
       const decay = i ? 5 : 1.74
@@ -205,5 +265,5 @@ export function motorcycle(scene, index, paint = index, hide) {
       jet.scale.y = 0.29 + 0.065 * Math.sin(t * 56 + i * 2 + index) + 0.058 * Math.sin(t * 105 + i)
     }
   }
-  return { root, pose, reset, setLogo: rider.setLogo }
+  return { root, pose, reset, setLogo: rider.setLogo, anchor: (v) => lean.localToWorld(v) }
 }

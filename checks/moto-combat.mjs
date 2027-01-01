@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
+import { wildCalls, wildMoves } from '../public/games/moto/wild.js'
 import { combat } from '../public/games/moto/combat.js'
 import { contactVoices } from '../public/games/moto/contact-audio.js'
 import { direct } from '../public/games/moto/director.js'
@@ -822,7 +823,7 @@ test('impact voices have smooth onsets, decaying tails and a continuous starter'
     },
   })
   const rms = (a) => Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length)
-  for (const name of ['crash', 'rail', 'bump', 'dent', 'fabric', 'boot', 'lift', 'cough']) {
+  for (const name of ['crash', 'rail', 'bump', 'dent', 'fabric', 'boot', 'lift', 'cough', 'clang', 'pop', 'spring', 'slap', 'squeak']) {
     const pcm = bank.get(name).getChannelData(0)
     assert.ok(
       pcm.every((x) => Number.isFinite(x) && Math.abs(x) <= 1),
@@ -834,4 +835,145 @@ test('impact voices have smooth onsets, decaying tails and a continuous starter'
   }
   const crank = bank.get('cough').getChannelData(0)
   for (let i = 1200; i < 8400; i += 600) assert.ok(rms(crank.subarray(i, i + 600)) > 0.04)
+})
+
+const cast = Object.fromEntries(['GPT', '豆包', '智谱', 'Kimi', '蓝色大肥鱼'].map((name, i) =>
+  ['ABCDE'[i], { name, family: name }],
+))
+function sprint() {
+  const board = [...'ADEBC'].map((seat, i) => ({
+    seat, time: 70 + i * 4, place: i + 1, points: [25, 18, 15, 12, 10][i],
+  }))
+  const riders = Object.fromEntries(board.map((r) => [r.seat, { points: r.points }]))
+  riders.A.points = 61
+  riders.C.points = 60
+  return { scores: [board], riders, winner: 'A', turn: 3, dt: 0.2, course: { handling: 1 } }
+}
+const hit = (t, seat, other, move) => ({ t, seat, other, move, kind: 'kick' })
+
+test('Wild calls distinguish landed actions, blocks, simultaneous hits and an actual title swing', () => {
+  const race = sprint()
+  const log = [
+    { t: 1, kind: 'attack', seat: 'A', move: 'chair' },
+    { t: 5, kind: 'block', seat: 'C', other: 'B', move: 'wrench' },
+    hit(10, 'C', 'D', 'bat'), hit(10, 'D', 'C', 'kick'),
+    { t: 45.2, kind: 'block', seat: 'B', other: 'C' },
+    hit(45.4, 'B', 'C', 'kick'),
+    { t: 45.4, kind: 'fall', seat: 'C', cause: 'kick' },
+  ]
+  const calls = wildCalls(race, log, cast)
+  assert.deepEqual(wildCalls(race, log, cast), calls)
+  assert.doesNotMatch(calls.map((c) => c.text).join(''), /折叠椅|扳手/)
+  assert.match(calls.find((c) => c.t === 9.8).text, /闷棍.*侧踢.*同时/)
+  assert.match(calls.find((c) => c.t === 45.2).text, /豆包挡住智谱.*0.2 秒.*侧踢.*智谱摔了/)
+  assert.match(calls.find((c) => c.t === 70).text, /61 分.*智谱进前 4/)
+  assert.match(calls.find((c) => c.t === 82).text, /第 4 名还是豆包/)
+  race.riders.C.points--
+  assert.ok(!wildCalls(race, log, cast).some((c) => c.key === 'denied'))
+  log.push(hit(45.4, 'E', 'C', 'jab'))
+  assert.ok(!wildCalls(race, log, cast).some((c) => c.key === 'parryFall'))
+})
+
+test('Wild presenter rotates model jokes, uses the real photo margin and follows the chosen rider', () => {
+  const race = sprint()
+  race.turn = 1
+  race.scores[0][1].time = 70.6288
+  const log = [hit(1, 'A', 'C', 'chain'), hit(1, 'B', 'C', 'kick'), hit(4, 'A', 'C', 'chain'),
+    hit(8, 'E', 'C', 'fish'), hit(13, 'D', 'A', 'bat')]
+  const lines = wildCalls(race, log, cast).map((c) => c.text)
+  assert.equal(lines.filter((line) => line.includes('和平沟通')).length, 1)
+  assert.match(lines.join(''), /蓝色大肥鱼.*咸鱼/)
+  assert.match(lines.at(-1), /Kimi 1 下.*0.63 秒/)
+  assert.match(wildCalls(race, log, cast, 'B')[0].text, /豆包.*鞋底/)
+  const next = wildCalls({ ...race, turn: 2 }, log, cast)
+  assert.match(next[0].text, /思维链/)
+})
+
+test('all Wild moves have contact poses and mirrored, seekable impact cues', () => {
+  for (const move of Object.keys(wildMoves)) {
+    for (const side of [-1, 1]) {
+      const row = (s, d) => [[s, 0, 20, 100, 60, 0, d], [s - 1, side * 1.1, 20, 100, 60, 0, 0]]
+      const race = { seats: ['A', 'B'], samples: [row(0, 0), row(4, 0), row(8, side)], dt: 0.2 }
+      const log = [{ t: 0.4, kind: 'attack', seat: 'A', move, side }, hit(0.4, 'A', 'B', move)]
+      const play = combat(race, log, path)
+      const { poses, impacts } = play(0.2)
+      assert.equal(poses[0].strike.move, move)
+      assert.equal(impacts[0].move, move)
+      assert.equal(impacts[0].side, side)
+      assert.ok(poses[0].strike.range > 0)
+      play(0.4)
+      assert.deepEqual(play(0.2).impacts, impacts)
+    }
+  }
+})
+
+test('Wild snatches distinguish a return hit from an empty swing in a busy duel', () => {
+  const theft = { t: 2.6, contact: 2.4, end: 2.8, kind: 'steal', move: 'chair', seat: 'B', other: 'A' }
+  const log = [
+    hit(2.4,'B','A','flykick'),
+    { t:2.4, contact:2.26, kind:'bump', seat:'A', other:'E' },
+    { t:2.6, kind:'block', seat:'B', other:'A', move:'chair' },
+    theft,
+    hit(3,'B','A','chair'),
+  ]
+  const race = sprint()
+  race.course.arsenal=2
+  const line = wildCalls(race,log,cast,'B')[0]
+  assert.equal(line.t, 2.8)
+  assert.match(line.text, /接话快.*GPT.*折叠椅.*豆包.*反手/)
+  log[log.length-1] = { t:3, contact:2.8, seat:'B', move:'chair', kind:'miss' }
+  const miss = wildCalls(race,log,cast,'B')[0]
+  assert.match(miss.text,/打了个寂寞/)
+  assert.doesNotMatch(miss.text,/反手就给/)
+})
+
+test('Wild chair windup, disarm, spin and cone are time-based across seeks', () => {
+  const samples = Array.from({length:26},(_,k)=>[
+    [k*6,0,30,100,50,0,k===5?1:0],
+    [k*6,1.5,30,100,50,0,k===7?-1:0],
+  ])
+  const frame = {course:{arsenal:2,handling:1,contacts:[],traffic:[]},dt:.2,seats:['A','B'],samples}
+  const log = [
+    {t:.2,kind:'windup',seat:'A',move:'chair',side:1,contact:0,end:.8},
+    {t:1,kind:'attack',seat:'A',move:'chair',side:1},
+    {t:1,kind:'block',seat:'B',other:'A',move:'chair'},
+    {t:1,kind:'steal',seat:'B',other:'A',move:'chair',side:-1,contact:.8,end:1.2},
+    {t:1.4,kind:'attack',seat:'B',move:'chair',side:-1,returned:true},
+    {t:1.4,kind:'miss',seat:'B',move:'chair',contact:1.2},
+    {t:1.6,kind:'blind',seat:'A',contact:1.4,end:4.4},
+    {t:2,kind:'drop',seat:'A',move:'banana',contact:1.8,side:1,end:2.3},
+    {t:2.4,kind:'spin',seat:'B',other:'A',contact:2.3,side:-1,end:3.2,move:'banana'},
+  ]
+  const play = combat(frame, log, path)
+  assert.equal(play(.3).poses[0].strike.move, 'chair')
+  assert.equal(play(.81).poses[0].strike.taken,true)
+  assert.equal(play(.86).poses[1].strike.returned,true)
+  assert.equal(play(1.2).poses[1].strike.miss,true)
+  assert.equal(play(1.8).poses[0].strike.move,'banana')
+  const mid = play(2.75).poses
+  assert.ok(Math.abs(mid[1].yaw+Math.PI)<.0001)
+  assert.ok(mid[0].cone>1)
+  assert.equal(play(3.2).poses[1].yaw,0)
+  assert.equal(play(4.4).poses[0].cone,undefined)
+  assert.deepEqual(play(2.75).poses,mid)
+})
+
+test('steel commentary and highlights follow the crushed rider back to the right truck', () => {
+  const frame = sprint()
+  frame.course.loads = [{ car: 7 }]
+  frame.seats = ['A', 'B']
+  frame.samples = Array.from({ length: 51 }, (_, k) => [[k * 6], [k * 6 + 1]])
+  const events = [
+    { kind: 'tip', t: 1, contact: .8, car: 4, seat: 'B', cargo: 'drum' },
+    { kind: 'tip', t: 3, contact: 2.8, car: 7, seat: 'A', cargo: 'coil' },
+    { kind: 'out', t: 4.2, contact: 4.12, item: 0, cause: 'coil', seat: 'B', part: 'both' },
+  ]
+  const line = wildCalls(frame, events, cast, 'B').find(e => e.key === 'coilB')
+  assert.match(line.text, /GPT.*豆包.*钢卷.*豆饼.*退赛/)
+  const director = direct(frame, events)
+  const clip = director.clips.find(c => c.kind === 'flatten')
+  assert.ok(Math.abs(clip.start - 2) < 1e-6)
+  assert.equal(director.at(4.12).follow, 1)
+  assert.ok(director.at(4.12).slow)
+  assert.equal(director.at(5.7).follow, 1)
 })

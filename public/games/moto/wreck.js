@@ -253,7 +253,10 @@ export function wreck(c, t, queues = []) {
     rx = clear.x
   }
   const parked = rig ? atan2(sin(parkedYaw), cos(parkedYaw)) : parkedYaw
-  const heading = route.heading + (age >= lift ? yaw - parked : 0) - side * (PI / 2) * (step + walking)
+  // During free flight the recorded joints already use the road basis.
+  // Only rotate the recovery frame once it participates in the pose.
+  const facing = route.heading + (age >= lift ? yaw - parked : 0) - side * (PI / 2) * (step + walking)
+  const heading = rig ? facing * ease(age, 0.18, Math.max(0.19, Math.min(0.48, rise))) : facing
   const pitch = rig ? 0 : frontal ? -0.34 * sin(PI * unit(age / c.strikes[0])) : -0.09 * sin(PI * air)
   const phase =
     age < land
@@ -283,6 +286,7 @@ export function wreck(c, t, queues = []) {
     view: age < run ? cameraTrack(c, age, row) : null,
     cameraSide: c.side,
     slideSpeed,
+    origin: { ds: frames[0][0] - frames[0][5], dx: frames[0][1] - frames[0][6], h: frames[0][8] },
     spinDistance: frames[0][0],
     ignition: c.ignition,
     age,

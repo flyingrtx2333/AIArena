@@ -578,6 +578,52 @@ class RoadReactions(unittest.TestCase):
 
 
 class Tour(unittest.TestCase):
+    def test_wild_arsenal_version_and_prompt(self):
+        rules = series.options({"mode": "wild"}, MotoManager.default_models(2))
+        self.assertEqual(series.subset(rules, ["A", "B"])["arsenal"], 2)
+        for old in (False, True):
+            if old:
+                rules.pop("arsenal")
+            state = engine.initial(43, list("AB"), 1, rules=rules)
+            view = engine.opening_view(state, "A")
+            self.assertEqual(view.get("arsenal"), None if old else 2)
+            self.assertTrue(series.allowed("chain", view))
+            task = policies.rules(view)
+            for move, (name, _) in series.ARSENAL.items():
+                self.assertEqual(move + name in task, not old)
+                self.assertEqual(series.allowed(move, view), not old)
+                self.assertFalse(series.allowed(move, dict(view, mode="race")))
+
+    def test_wild_reach_resources_and_blocks(self):
+        rules = series.options({"mode": "wild"}, MotoManager.default_models(2))
+        rules["arsenal"] = 1
+        track = engine.initial(17, list("AB"), 1, rules=rules)["course"]
+
+        def exchange(move, dx=1, ds=-.5, guard=False, stamina=100):
+            a = engine.Bike("A", 0, s=10, stamina=stamina)
+            b = engine.Bike("B", dx, s=10 + ds)
+            events = []
+            engine.advance(track, 0, dict(A=a, B=b), dict(A=dict(GO, kick=1, move=move),
+                           B=dict(GO, guard=guard, x=dx)), events, duels=True)
+            return a, b, [e for e in events if e["kind"] in ("attack", "kick", "block")]
+
+        for move, (_, (x, z, cost, rest, damage, *_)) in series.ARSENAL.items():
+            with self.subTest(move=move):
+                a, b, events = exchange(move)
+                self.assertEqual([e["kind"] for e in events], ["attack", "kick"])
+                self.assertEqual((a.stamina, a.cooldown, b.hp), (100-cost, rest-1, 100-damage))
+                self.assertEqual(b.stamina, 84 if move == "fish" else 100)
+                self.assertAlmostEqual(b.nitro, 45.38 if move == "wrench" else 65.38)
+                self.assertEqual(b.x < 1, move == "plunger")
+                a, b, events = exchange(move, guard=True)
+                self.assertEqual((events[-1]["kind"], events[-1]["move"]), ("block", move))
+                self.assertEqual((b.hp, b.stamina, b.nitro), (100, 97, 65.38))
+                self.assertEqual(exchange(move, dx=x+.01)[0].hits, 0)
+                self.assertEqual(exchange(move, ds=-z-.01)[0].hits, 0)
+                self.assertFalse(exchange(move, stamina=0)[2])
+        self.assertEqual(exchange("heel", ds=.1)[0].hits, 0)
+        self.assertEqual(exchange("glove", dx=3.5)[0].hits, 1)
+
     def test_pairs_roles_and_next_tick_signals(self):
         models = dict(A="local", B="local", C="local", D="local")
         with self.assertRaises(ValueError):

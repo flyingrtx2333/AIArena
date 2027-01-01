@@ -13,6 +13,7 @@ import { loadCanyon } from './canyon.js'
 import { buildPath, buildRoad } from './road.js'
 import { motorcycle, bikeIndex } from './bike.js'
 import { debris, tyreSmoke } from './impact.js'
+import { stunts } from './stunts.js'
 import { disposeGroup } from './textures.js'
 
 const { clamp, lerp } = T.MathUtils
@@ -100,7 +101,7 @@ export async function venue(canvas) {
   const garage = new Map(),
     puff = tyreSmoke(scene),
     chips = debris(scene)
-  let human, path, road, frame, signature, fight, bikes, life, crowd, damage
+  let human, path, road, tricks, flattened, frame, signature, fight, bikes, life, crowd, damage
   const pin = new T.Vector3()
   function load(data, events, logos, art) {
     data = { ...data, course: replayCourse(data.course, events) }
@@ -126,7 +127,11 @@ export async function venue(canvas) {
       light.set(data.course.kind, data.course.world, art.ridge)
       light.prepare(road)
     }
+    tricks?.dispose()
+    tricks = stunts(scene, events, frame.seats, path, (root) => light.prepare(root, probe), data.course.loads)
     fight = combat(data, events, path)
+    flattened = data.seats.map(seat => events.find(e=>e.seat===seat && e.kind==='out' && e.cause==='coil'))
+      .map(e => e && { ...e })
     damage = damageLog(data, events)
     life = raceLife(frame, events)
     crowd = roadside(road, path, frame, life, events)
@@ -140,7 +145,7 @@ export async function venue(canvas) {
       const paint = data.series?.teams?.[seat] || seat
       const entry = seat + paint
       if (!garage.has(entry)) {
-        const bike = motorcycle(scene, bikeIndex(seat), bikeIndex(paint), hide)
+        const bike = motorcycle(scene, bikeIndex(seat), bikeIndex(paint), hide, (root) => light.prepare(root, probe))
         light.prepare(bike.root, probe)
         garage.set(entry, bike)
       }
@@ -169,6 +174,15 @@ export async function venue(canvas) {
       const next = at(step + 1, i)
       const r = [...start]
       r[4] = lerp(start[4], next[4], mix)
+      const out = flattened[i]
+      const stamp = out && t >= out.contact
+      const poseTime = stamp ? out.contact : t
+      if (stamp) {
+        out.pose ??= fight(poseTime).poses[i]
+        const weight = T.MathUtils.smoothstep(t-out.contact,0,.1)
+        poses[i] = {...out.pose, press:{part:out.part,weight}}
+        r[3]=0
+      }
       const { wreck: w, contact } = poses[i]
       r[0] = contact.s
       r[1] = contact.x
@@ -182,17 +196,24 @@ export async function venue(canvas) {
         r[3] = 0
         r[5] = 16
       }
-      const p = (poses[i].life = life.pose(i, t, r))
+      const p = (poses[i].life = life.pose(i, poseTime, r))
+      const entry = poses[i].entry
+      if (entry) {
+        const { s, x, speed } = entry.contact
+        entry.life = life.pose(i, entry.at, [s, x, speed])
+        entry.frame = path(s, x)
+      }
       if (w?.walking) {
         r[0] = w.s
         r[2] = w.pushSpeed
       }
+      if (stamp) r[2] = r.vx = r.ax = 0
       const direction = clamp(r.vx * 0.16, -1, 1)
       r.visualX = r[1]
       r.visualS = r[0]
       r.point = path(r.visualS, r.visualX)
-      bikes[i].pose(r, r.point, t, direction, poses[i], path, damage.bikes[frame.seats[i]], rain)
-      if (p.scrape) {
+      bikes[i].pose(r, r.point, poseTime, direction, poses[i], path, damage.bikes[frame.seats[i]], rain)
+      if (p.scrape && !stamp) {
         r.scraping = true
         for (let j = 0; j < 3; j++) {
           const at = (Math.floor(t * 36) - j) / 36
@@ -210,6 +231,7 @@ export async function venue(canvas) {
       }
       return r
     })
+    tricks.draw(t, riders, bikes)
     if (human) human.root.visible = !!driver
     if (driver) {
       if (!human) {
@@ -350,6 +372,14 @@ export async function venue(canvas) {
       eye.y += 1.42 * lift
       aim.y -= 1.28 * lift
     }
+    const crushed = !driver && !phone && !after && mode===0 && flattened[follow]
+    if (crushed && t>crushed.contact-.65) {
+      const age=t-crushed.contact
+      const u=T.MathUtils.smoothstep(age,-.65,.08)
+      const side=crushed.x>0 ? -1 : 1
+      eye.lerp(path(crushed.s-2.8,crushed.x+side*1.6,4.3).pos,u)
+      aim.lerp(path(crushed.s,crushed.x,.17).pos,u)
+    }
     camera.fov = fov
     camera.updateProjectionMatrix()
     camera.position.copy(eye)
@@ -366,7 +396,7 @@ export async function venue(canvas) {
       const offset = (mode === 2 ? 1 : -1) * (r.visualS - primary.visualS)
       const out = frame.scores.at(-1).find((v) => v.seat === frame.seats[i])?.out
       bikes[i].root.visible =
-        !(driver && Math.abs(offset) < 2.25 && Math.abs(r.visualX - x) < 1) && !(out && t >= out + 0.4)
+        !(driver && Math.abs(offset) < 2.25 && Math.abs(r.visualX - x) < 1) && !(out && t >= out + (flattened[i] ? 2.2 : .4))
       if (!bikes[i].root.visible) continue
       if (r.wreck) pin.copy(path(r.wreck.rs, r.wreck.rx, 1.98 + r.wreck.height).pos)
       else {

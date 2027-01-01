@@ -1,5 +1,8 @@
 import { english } from '/shared/locale.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
+import { family } from '/shared/model-names.js'
+import { wildCalls, wildMoves } from './wild.js'
+
 const tr = (zh, en) => (english ? en : zh)
 export const modes = {
   race: tr('个人竞速', 'Road race'),
@@ -28,7 +31,10 @@ const details = {
     '连续领跑 5 秒触发悬赏。击中目标且完赛加 2 分。',
     'Lead for 5 s to become a target. Hit the target and finish to earn 2 points.',
   ),
-  wild: tr('可使用棍击和甩链，额外消耗体力。', 'Bats and chains cost extra stamina.'),
+  wild: tr(
+    '23 招，弹簧拳套、夺械和陷阱。小心水果车和对向钢卷重卡。',
+    '23 moves, disarms and traps. Watch for fruit trucks and rolling steel coils.',
+  ),
   endurance: tr('单站 10–12.4 公里，限时 360 秒，两处维修区。', '10–12.4 km, 360 s, two service zones.'),
 }
 export const routeName = (world, index) => regions[world] || Object.values(regions)[index % 6]
@@ -70,6 +76,7 @@ export function pressRoom(f, label) {
     .join('')}</details>`
 }
 export const moveLabel = {
+  ...Object.fromEntries(Object.entries(wildMoves).map(([k, v]) => [k, tr(...v)])),
   kick: tr('侧踢', 'kick'),
   jab: tr('拳击', 'jab'),
   ram: tr('侧撞', 'ram'),
@@ -93,16 +100,38 @@ const signals = {
   hold: '守住位置',
 }
 const weather = { rain: '雨夜', wind: '侧风', snow: '降雪', storm: '雷雨', dust: '风沙', fog: '薄雾' }
-export function channel(frame, events, names) {
+export function channel(frame, events, names, models) {
   const el = document.getElementById('radio-line'),
     info = document.getElementById('tour-status')
   el.hidden = info.hidden = true
   if (!frame.series) return () => {}
   const { teams, mode, bikes } = frame.series
   const { course, seats } = frame
-  const calls = frame.commentary || []
+  let calls = frame.commentary || []
+  let followCalls
+  if (mode === 'wild' && !english) {
+    const families = seats.map((k) => (models[k] && models[k] !== 'local' ? family(models[k]) : ''))
+    const cast = Object.fromEntries(
+      seats.map((k, i) => {
+        const f = families[i]
+        const number = families.filter((v) => v === f).length > 1 ? k.charCodeAt(0) - 64 + '号' : ''
+        return [k, { family: f, name: f ? number + f : names[i] }]
+      }),
+    )
+    calls = wildCalls(frame, events, cast)
+    const bySeat = new Map()
+    followCalls = (seat) => {
+      if (!bySeat.has(seat)) bySeat.set(seat, wildCalls(frame, events, cast, seat))
+      return bySeat.get(seat)
+    }
+  }
   const messages = events.filter((e) => e.kind === 'radio')
   const pits = events.filter((e) => e.kind === 'pit')
+  const effects = events.filter(e => ['blind','spin','tow','windup','steal'].includes(e.kind))
+  const effect = {
+    blind: tr('反向操舵','Reversed'), spin: tr('打滑','Spinning'), tow: tr('牵引','Tethered'),
+    windup: tr('蓄力','Winding up'), steal: tr('夺械','Disarmed rival'),
+  }
   const isOut = events.filter((e) => e.kind === 'out')
   const labels = {
     kick: '命中',
@@ -114,19 +143,22 @@ export function channel(frame, events, names) {
     pit: '进站',
   }
   info.hidden = false
-  return (t, i, state) => {
+  return (t, i, state, manual) => {
     const seat = seats[i]
     const radio = messages.findLast((e) => e.t <= t && t - e.t < 1.8 && teams?.[seat] === teams?.[e.seat])
-    const call = calls.findLast((e) => e.t <= t && t - e.t < 3.6)
+    const track = manual && followCalls ? followCalls(seat) : calls
+    const call = track.findLast((e) => e.t <= t && t - e.t < 3.6)
     const cue = radio || call
     el.hidden = !cue
     if (cue) {
       const person = names[seats.indexOf(cue.seat)]
       const voice = radio
         ? tr('无线电', 'Radio')
-        : cue.voice === 'play'
-          ? tr('解说', 'Play')
-          : tr('分析', 'Analysis')
+        : cue.voice === 'host'
+          ? '吐槽'
+          : cue.voice === 'play'
+            ? tr('解说', 'Play')
+            : tr('分析', 'Analysis')
       const phrase = radio
         ? person + '　' + tr(signals[cue.signal], cue.signal)
         : !english && cue.text
@@ -138,6 +170,11 @@ export function channel(frame, events, names) {
       el.querySelector('span').textContent = phrase
     }
     const parts = [tr(weather[course.weather], course.weather), types[bikes[seat]]]
+    const flat = isOut.find(e=>e.seat===seat && e.cause==='coil' && e.contact<=t)
+    if(flat) {
+      info.textContent=tr('钢卷碾压 · 二维化退赛 · 本站 0 分','Flattened · Out · 0 pts')
+      return
+    }
     const service = pits.find((e) => e.seat === seat && e.t <= t && t < e.end)
     if (service) parts.push(tr('维修 ', 'Service ') + (service.end - t).toFixed(1) + 's')
     else if (state?.length >= 10) {
@@ -149,6 +186,12 @@ export function channel(frame, events, names) {
         )
       if (mode === 'knockout')
         parts.push(seats.length - isOut.filter((e) => e.t <= t).length + tr(' 人在赛', ' left'))
+    }
+    for(const e of effects) {
+      if (e.kind === 'steal' && e.other === seat && t >= e.contact && t < e.contact+3)
+        parts.push(moveLabel[e.move]+tr('被夺 ', ' lost ')+(e.contact+3-t).toFixed(1)+'s')
+      if (e.contact <= t && e.end > t && (e.seat===seat || (e.kind==='tow' && e.other===seat)))
+        parts.push(effect[e.kind]+' '+(e.end-t).toFixed(1)+'s')
     }
     info.textContent = parts.join(' · ')
   }

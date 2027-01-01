@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import TYPE_CHECKING
 
+from games.moto import cargo
+
 if TYPE_CHECKING:
     from games.moto.engine import Bike
 
@@ -55,6 +57,8 @@ def prepare_traffic(track):
         cars.append(car)
         if i % 4 == 2 and car["v"] < 0:
             cars.append(dict(car, s=car["s"] + 32, paint=(car["paint"] + 3) % 8))
+            if track.get("freight"):
+                cargo.pair(track, car, cars[-1], i)
     track["traffic"] = cars
 
 
@@ -87,12 +91,17 @@ def deflection(car, t):
 
 
 def clearance(car, t):
+    if car.get("cargo"):
+        roll = cargo.tilt(car,t)*math.pi/2
+        return 0.39 + math.cos(roll) + 1.45*math.sin(roll)
     if car["v"] > 0:
         return 1.39
     return 1.31 + 2.35 * abs(math.sin(deflection(car, t)[1])) if car.get("kicks") else 1.31
 
 
 def lane_at(car, t):
+    if car.get("cargo"):
+        return cargo.lane(car,t)
     if "change" in car:
         u = clamp(manoeuvre_time(car, t, car["change"]) / 9, 0, 1)
         return car["x"] - 3.2 * math.sin(math.pi * u) ** 2
@@ -195,6 +204,12 @@ def avoid(track, riders, t):
     """One emergency manoeuvre per driver. React only to the public pre-tick snapshot."""
     leaders = {}
     zones = [recovery_zone(b.crash) for b in riders.values() if b.crash and "rise" in b.crash]
+    if track.get("freight"):
+        for truck in track["traffic"]:
+            if "tip" in truck:
+                stop = truck["waits"][-1][3]
+                center = cargo.lane(truck, truck["tip"] + 1)
+                zones.append((stop-5, stop+9, center-2.5, center+2.5, truck["tip"], 1e6))
     if track.get("mode"):
         # In the outbound lanes read the road in reverse. Leave extra space
         # for coach overhang and reserve both lanes during an overtake.
@@ -217,6 +232,8 @@ def avoid(track, riders, t):
             continue
         x = car["x"]
         lead = leaders.get(x)
+        if "tip" in car:
+            continue
         leaders[x] = car
         if "timeLimit" in track:
             if x not in blocked:
@@ -225,7 +242,7 @@ def avoid(track, riders, t):
                 continue
         if car.get("waits") and t < car["waits"][-1][4] - car["v"] / 6:
             continue
-        if "brake" in car:
+        if "brake" in car or "cargo" in car:
             continue
         if lead and "brake" in lead and t >= lead["brake"] + .35 and car["s"] - lead["s"] < 44:
             car.update(brake=round(t, 1), swerve=0)
@@ -542,6 +559,27 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
         choices = []
         for k, m in moving.items():
             b = m.bike
+            # Use the same swept interval as vehicles and rails, including secondary
+            # collisions in the remainder of the step after losing traction.
+            for index, trap in enumerate(track.get("traps", ())):
+                if trap["seat"] == k or b.spin_until > start + elapsed or k in trap.get("used", ()):
+                    continue
+                span = min(left, trap["end"] - start - elapsed)
+                if span <= 0 or abs(trap["s"] - b.s) > 2 + m.vs * span:
+                    continue
+                hit = sweep(trap["s"]-b.s, trap["x"]-b.x, -m.vs, -m.vx, span, 1.12, trap["radius"])
+                if hit:
+                    choices.append((hit[0], "spin", k, index))
+            for n, item in enumerate(track.get("loads", ())):
+                if item.get("used") or item["end"] <= start+elapsed or item["start"] >= end:
+                    continue
+                fruit = item["kind"] in ("melon", "orange")
+                if fruit and b.spin_until > start+elapsed:
+                    continue
+                hit = cargo.crossing(item, start+elapsed, end, b.s, b.x, m.vs, m.vx,
+                                     .94, .38, .58 if fruit else 1.55)
+                if hit:
+                    choices.append((max(0., hit[0]-start-elapsed), "load", k, n, hit[1]))
             if b.s + m.vs * left >= track["length"]:
                 choices.append((max(0, (track["length"] - b.s) / max(m.vs, EPS)), "finish", k))
             if abs(m.vx) > EPS:
@@ -558,7 +596,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                         choices.append((hit[0], "pileup", k, other, *hit[1:]))
             for i, car in enumerate(track.get("traffic", ())):
                 position, velocity = traffic_at(car, start + elapsed)
-                if car["v"] > 0:
+                if car["v"] > 0 or car.get("cargo"):
                     if (k, "car", i) in touched or abs(position-b.s) > 28:
                         continue
                     # Sweep the expanded footprint. Include lateral entries
@@ -569,7 +607,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                     lo, hi = 0., 1.
                     for offset, change, radius in (
                             (position-b.s, end_s-position-left*m.vs, car["half"]+.81),
-                            (lane-b.x, end_lane-lane-left*m.vx, 1.39)):
+                            (lane-b.x, end_lane-lane-left*m.vx, max(clearance(car, start+elapsed), clearance(car, end)))):
                         if abs(change) < EPS:
                             if abs(offset) > radius:
                                 lo = 2
@@ -665,6 +703,35 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                 contact(track, when, b, before, before_x)
             event("finish", k, time=b.finish)
             del moving[k]
+        elif kind == "load":
+            index, side = args
+            item = track["loads"][index]
+            if item["kind"] == "coil":
+                cargo.retire(b, when, index, "both", b.s, b.x, event)
+                contact(track, when, b, before, before_x)
+                del moving[k]
+                continue
+            item.update(used=k, end=when)
+            heavy = item["kind"] == "drum"
+            b.flags |= HIT | SKID
+            b.v = m.vs = max(0., b.v * (.52 if heavy else .83))
+            m.vx += side * (6.6 if heavy else 3.4)
+            b.pending = None
+            b.spin_until = when + (.48 if heavy else .28)
+            event("scatter", k, **point, cargo=item["kind"], item=index, side=side)
+        elif kind == "spin":
+            trap = track["traps"][args[0]]
+            trap.setdefault("used", []).append(k)
+            oil = trap["move"] == "oil"
+            if not oil:
+                trap["end"] = when
+            side = 1 if b.x > trap["x"] else -1
+            b.spin_until = round(when + (1.25 if oil else .9), 5)
+            b.pending = None
+            b.flags |= SKID | HIT
+            b.v = m.vs = min(b.v * .18, 6.)
+            m.vx = side * (3.2 if oil else 2.4)
+            event("spin", k, **point, move=trap["move"], other=trap["seat"], side=side, end=b.spin_until)
         elif kind == "edge":
             side = args[0]
             touched.add((k, side))
@@ -710,12 +777,12 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
             offset = b.x - lane_at(car, when)
             side = 1 if offset >= 0 else -1
             _, velocity = traffic_at(car, when)
-            if dynamic and (car["v"] > 0 or len(args) > 1):
+            if dynamic and (car["v"] > 0 or car.get("cargo") or len(args) > 1):
                 # A bumper hit exchanges longitudinal momentum; a sideswipe
                 # deflects with the moving flank. Do not jump to its edge.
                 position = traffic_at(car, when)[0]
                 lane_speed = (lane_at(car, when + .001) - lane_at(car, when)) * 1000
-                bumper = car["v"] > 0 and abs(position - b.s) >= car["half"] + .80
+                bumper = (car["v"] > 0 or car.get("cargo")) and abs(position - b.s) >= car["half"] + .80
                 force = abs(m.vs - velocity) if bumper else abs(m.vx - lane_speed)
                 if bumper:
                     b.v = m.vs = max(0., velocity - .16 * (m.vs - velocity))
@@ -724,7 +791,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                     b.hp -= round(2 + force * .8)
                     b.flags |= HIT
                 m.vx = lane_speed + side * min(5., 1.2 + .12 * force)
-                if track.get("impact") and car["v"] < 0 and force > .5:
+                if track.get("impact") and car["v"] < 0 and not car.get("cargo") and force > .5:
                     recoil(car, when, offset, 0., (before_x - m.vx) * 285 / (1600 + 200 * car.get("model", 0)),
                            clamp(position - b.s, -2.3, 2.3))
                     if solver:
@@ -732,7 +799,7 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                 b.vx = m.vx
                 contact(track, when, b, before, before_x)
                 if force >= 31 or b.hp <= 0:
-                    if deformable and car["v"] <= 0:
+                    if deformable and car["v"] <= 0 and not car.get("cargo"):
                         solver.car_contact(index, car.get("model", 0), when, offset, force)
                     fall(m, kind, side, force, car)
                 continue
@@ -804,7 +871,11 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                     bike.flags |= HIT
                     bike.hp -= round((closing - 4) * .86)
                     bike.recoil = direction * impulse * nx * .26
-                    if bike.hp <= 0 or closing >= 14.5 + 6 * abs(ns):
+                    # Only a bike launched by a weapon can sweep a neighbour
+                    # off the road at a lower, predominantly sideways speed.
+                    swept = (track.get("arsenal") == 2 and abs(nx) > .8 and closing >= 7.5
+                             and when < max(b.launched_until, n.bike.launched_until))
+                    if bike.hp <= 0 or swept or closing >= 14.5 + 6 * abs(ns):
                         fall(obj, kind, direction * side, closing)
             continue
         if dynamic and k in moving:

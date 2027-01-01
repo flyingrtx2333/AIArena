@@ -188,7 +188,7 @@ class Solver:
             request["primary"] = track["traffic"].index(car)
         if self.soft:
             request["soft"] = True
-            if car and car["v"] <= 0:
+            if car and car["v"] <= 0 and not car.get("cargo"):
                 index = request["primary"]
                 request["nose"] = self.noses[index]
                 request["gap"] = 3.15 + self.front_delta(index, contact, b.x - physics.lane_at(car, contact))

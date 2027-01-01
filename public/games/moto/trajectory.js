@@ -143,6 +143,15 @@ export function racingLine({ samples, seats, course, dt, live }, events, i) {
       speed: a.vout + u * (b.vin - a.vout),
     }
   }
+  // A loose frame can cross several lanes after a fall. Its displacement
+  // must never steer the mounted bike in the lead-up to contact.
+  // An impact packet can already include a secondary contact impulse.
+  // Use the travelled arc over a steering interval, not that impulse.
+  const falls = points.filter((p) => p.fall).map(({ t, x }) => ({
+    t,
+    x,
+    vx: (x - sample(t - 0.16).x) / 0.16,
+  }))
   // Tyre direction follows travel. The sprung mass banks over a longer
   // interval so it cannot flip from full left to full right on impact.
   return (t) => {
@@ -155,10 +164,13 @@ export function racingLine({ samples, seats, course, dt, live }, events, i) {
       p.ax = (p.x - 2 * recent + sample(t - 0.32).x) / (0.16 * 0.16)
       return p
     }
+    const fall = falls.find((q) => q.t >= t && q.t < t + 0.42)
+    const lateral = (at) =>
+      fall && at > fall.t ? fall.x + fall.vx * (at - fall.t) : sample(at).x
     const before = sample(t - 0.16).x,
-      after = sample(t + 0.16).x
+      after = lateral(t + 0.16)
     p.vx = (after - before) / 0.32
-    p.ax = (sample(t + 0.42).x + sample(t - 0.42).x - 2 * p.x) / (0.42 * 0.42)
+    p.ax = (lateral(t + 0.42) + sample(t - 0.42).x - 2 * p.x) / (0.42 * 0.42)
     return p
   }
 }

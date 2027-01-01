@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from games.moto import physics
+from games.moto import physics, wild
 from games.moto.physics import DT, SKID, clamp
 
 if TYPE_CHECKING:
@@ -89,6 +89,8 @@ def integrate(track, tick, controls, road, event, solver, wrecks):
                 event("brace", k, side=1 if b.vx > 0 else -1)
 
     for step in range(STEPS):
+        if track.get("arsenal") == 2:
+            wild.couple(controls, tick*DT + step*STEP, STEP)
         moving = {k: motion(c, track["bends"], wind) for k, c in controls.items()}
         physics.resolve(track, tick, moving, event, solver, wrecks, step=step, duration=STEP)
         for k in list(controls):

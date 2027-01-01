@@ -26,7 +26,28 @@ function deflection(car, t) {
   return { x: 1.1 * Math.tanh(dx / 1.1), yaw: 0.32 * Math.tanh(yaw / 0.32) }
 }
 
+// The cargo deck swings about the outer tyre contact line. carLane is
+// the swept hull centre, whereas Three and Rapier mount at the axle base.
+function ease(t) {
+  const u = unit(t)
+  return u * u * (3 - 2 * u)
+}
+export function cargoRoll(car, t) {
+  return car.tip == null ? 0 : Math.PI * .5 * ease((t-car.tip-.08)/.84)
+}
 export function carLane(car, t) {
+  if (car.tip != null && t >= car.tip) {
+    const roll = cargoRoll(car,t)
+    return car.origin - .56*ease((t-car.tip)/.42) + 1 - Math.cos(roll) + 1.45*Math.sin(roll)
+  }
+  if (car.passing != null) {
+    const clock = car.handling ? Math.abs((carDistance(car,t)-car.s)/car.v) : t
+    return car.x + 3.72*ease((4.1-Math.abs(clock-car.passing))/2.45)
+  }
+  if (car.spill != null && t>=car.spill) {
+    const age = t-car.spill
+    return car.x + car.veer*.58*Math.sin(age*4.8)*Math.exp(-age*1.48)
+  }
   const x = car.x + (car.kicks ? deflection(car, t).x : 0)
   if (car.change == null && !car.swerve) return x
   const width = car.change != null ? -3.2 : car.swerve
@@ -41,7 +62,11 @@ export function carDirection(car, t, turn = 0, lane = car.x) {
   const ratio = 1 - turn * lane
   let dx = 0,
     ddx = 0
-  if (dir && (car.change != null || car.swerve)) {
+  if (car.cargo) {
+    const speed = carDistance(car,t)-carDistance(car,t-.02)
+    if (Math.abs(speed) > .02 && !(t>=car.tip))
+      dx = (carLane(car,t)-carLane(car,t-.02))/Math.abs(speed)
+  } else if (dir && (car.change != null || car.swerve)) {
     const u = progress(car, t)
     if (0 < u && u < 1) {
       const width = car.change != null ? -3.2 : car.swerve

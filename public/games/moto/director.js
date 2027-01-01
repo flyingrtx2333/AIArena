@@ -1,3 +1,5 @@
+import { strikeTime } from './wild.js'
+
 // Compile from the immutable replay, so scrubbing backwards never accumulates stats
 // or changes the camera cut. Times are on the race clock, independent of playback rate.
 export function direct(frame, events) {
@@ -24,8 +26,15 @@ export function direct(frame, events) {
   // Counter only a previous hit, never the other half of the same simultaneous kick.
   const blows = new Set(events.filter((e) => e.kind === 'kick').map((e) => e.t + e.seat + e.other))
   const last = new Map()
-  for (const { kind, seat: a, other: b, t, cause, contact, end } of events) {
-    if (kind === 'fall' && cause) {
+  const featured = new Set()
+  for (const { kind, seat: a, other: b, t, cause, contact, end, move, item } of events) {
+    if(kind==='out' && cause==='coil') {
+      moment('flatten',contact,a,undefined,17,true,contact+1.85)
+      const tip=events.find(e=>e.kind==='tip' && e.car===frame.course?.loads?.[item]?.car)
+      if(tip) moments.at(-1).start=Math.max(0,tip.contact-.8)
+    } else if(kind==='tip'||kind==='spill'||kind==='scatter') {
+      moment(kind,contact,a,undefined,kind==='tip'?12:kind==='spill'?9:8,true,contact+2.3)
+    } else if (kind === 'fall' && cause) {
       if (cause === 'pileup') {
         const hit = events.find((e) => e.kind === 'pileup' && e.contact === contact && e.seat === a)
         moment('pileup', contact, a, hit?.other, 10.5, true, end + 0.3)
@@ -47,9 +56,17 @@ export function direct(frame, events) {
         last.delete(b + a)
       }
       last.set(a + b, t)
+      const time = frame.series?.mode === 'wild' ? strikeTime(frame, t) : t
       if (mutual) {
-        if (a < b) moment('mutual', t, a, b, 9, true)
-      } else moment(reply ? 'counter' : 'kick', t, a, b, reply ? 7 : 4)
+        if (a < b) moment('mutual', time, a, b, 9, true)
+      } else {
+        const debut = frame.series?.mode === 'wild' && move && !featured.has(move)
+        if (debut) featured.add(move)
+        moment(reply ? 'counter' : 'kick', time, a, b, debut ? 8 : reply ? 7 : 4, !!debut)
+        if (move) moments.at(-1).move = move
+      }
+    } else if (kind === 'steal' || kind === 'spin') {
+      moment(kind,contact,a,b,kind==='steal'?11.5:8.5,true,end+.95)
     } else if (kind === 'block') moment('block', t, a, b, 2)
   }
 

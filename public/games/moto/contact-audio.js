@@ -118,5 +118,27 @@ export function contactVoices(ctx) {
         (0.21 * sin(phase) + 0.17 * sin(3 * phase) + 0.14 * sin(9 * phase) + brush * 0.58)
     }
   })
+  // Short prop accents with their own pitch envelope, even before the MP3s load.
+  voice('clang', 0.58, (pcm) => {
+    rub(pcm, 0.1, 1.3, 0.58, 0.5)
+    for (const hz of [406, 738, 1197, 1914]) plate(pcm, 0, hz, 0.135, 0.27)
+  })
+  voice('slap', 0.24, (pcm) => {
+    rub(pcm, 0.087, 2.3, 1.2, 0.88)
+    plate(pcm, 0.006, 184, 0.039, 0.55)
+  })
+  for (const name of ['spring', 'squeak', 'pop']) {
+    voice(name, 0.46, (pcm) => {
+      rub(pcm, 0.104, 1.6, 0.35, 0.53)
+      let phase = 0
+      for (let i = 0; i < pcm.length; i++) {
+        const t = i / rate
+        const hz = name === 'spring' ? 265 + 144 * cos(58 * t) * exp(-5 * t)
+          : name === 'squeak' ? 618 + 420 * sin(16 * t) : 123 + 720 * ramp(t / 0.103) ** 2
+        phase += tau * hz / rate
+        pcm[i] += ramp(t / 0.009) * exp(-(name === 'pop' ? 23 : 8) * t) * (0.57 * sin(phase) + 0.15 * sin(2 * phase))
+      }
+    })
+  }
   return bank
 }

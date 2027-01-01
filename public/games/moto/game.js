@@ -153,7 +153,7 @@ function render(seek = false) {
   const speed = slow ? '0.4×' : speeds[rate] + '×'
   if ($('rate').textContent !== speed) $('rate').textContent = speed
   const riders = stage.draw(t, app.follow, cut ? 0 : camera, cut?.partner, phone, after)
-  display(riders, t)
+  display(riders, t, !cut)
   if (!playing || seek === true) sound.pause()
   else
     sound.play({

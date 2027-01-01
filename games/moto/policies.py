@@ -7,7 +7,7 @@ from pathlib import Path
 
 from aiarena.matches import strategy
 from aiarena.matches.strategy_sandbox import MAX_CODE, DuelSeat, ScriptError, evaluate_json
-from games.moto import series
+from games.moto import series, wild
 
 HERE = Path(__file__).resolve().parent
 TASK = """请为一名公路摩托车手编写能赢得积分赛的策略。只输出完整的 function decide(g) {...}，
@@ -77,6 +77,29 @@ attack进攻、danger危险、pit进站、hold守位之一，每2秒一次。下
             "knockout": "领跑者每过g.cuts一个里程点淘汰末位，剩两人后不淘汰。",
             "endurance": "me.wear轮胎磨损0至1、heat发动机温度0至100。g.pits为维修区起点，各长100米，x>=3.5返回pit:true可停车4秒整备。",
         }.get(view["mode"], "")
+        if view["mode"] == "wild" and view.get("arsenal") in (1, 2):
+            version = view["arsenal"]
+            task += f"\ng.arsenal={version}，狂野格斗招式（横/纵米 体力 冷却秒 伤害 减速 横推）："
+            arsenal = series.ARSENAL if version == 1 else {**series.ARSENAL, **wild.EXTRA}
+            for key, (name, values) in arsenal.items():
+                x, z, cost, ticks, damage, loss, force = wild.stats(key) if version == 2 else values
+                task += f"\n{key}{name} {x}/{z} {cost} {ticks/5} {damage} {loss} {force}"
+            task += """
+heel仅打身后，plunger把对手拉近，wrench额外扣对手20氮气，fish额外扣对手16体力，格挡可免除。
+请设计符合你自身模型风格的拿手招，也按距离、资源、对手和g.recent变招，避免全程只出一种。"""
+            if version == 2:
+                task += """
+cone让目标横向指令反转3秒，reverse为剩余秒。pan横向击飞约5米，flykick踢向护栏或车流。
+plunger牵引3秒借尾流，tow是相连席位。chair蓄力0.8秒后按原方向判定，命中必倒，挥空自损12米/秒。
+格挡手持武器有40%概率夺取，0.4秒后自动打回原主，仍可被躲开或挡住。lost为3秒内不能再用的武器名数组。
+swing={move,side,remaining,target}为蓄力或自动还击，此时不能另行攻防。无状态则字段省略。
+oil/banana用非零kick往身后丢，机油可滑倒多人持续6秒，香蕉皮一次性持续10秒。g.traps列出前方120米内陷阱
+{seat投放者,move,s,x,radius横向半径,end失效时刻}，自己免疫，踩中打转减速，spin为失控剩余秒。"""
+        if "loads" in view:
+            task += """
+货车的cargo为fruit水果、coil钢卷或drum货桶。passing表示对向超车的重卡，overturned表示正在或已经侧翻。
+高速逼近可能惊动司机。g.loads列出附近已掉落的货物{kind,s,x,h,nextS,nextX,radius}，next为0.2秒后位置。
+避开melon西瓜和orange橙子，它们会令你失控，drum货桶会横撞。coil压中人或车立即本站退赛，零分。"""
         task += """
 在同一份代码中另写两个短函数，赛后在沙盒执行，不影响计分。interview(r)返回一句中文赛后感言，
 r含stage、seat、place、time(未完赛null)、hits、points、falls、blocks。comment(e)根据真实事件
@@ -103,7 +126,11 @@ r含stage、seat、place、time(未完赛null)、hits、points、falls、blocks�
 
 @lru_cache(maxsize=8)
 def local_code(seat):
-    return (HERE / "rider.js").read_text().replace("/*profile*/ 0", str(ord(seat) - 65))
+    code = (HERE / "rider.js").read_text().replace("/*profile*/ 0", str(ord(seat) - 65))
+    choices = [[key, *series.MOVES[key][:3]] for key in (*series.ARSENAL, "bat", "chain", "kick")]
+    updated = [[key, *wild.stats(key)[:3]] for key, *_ in choices + [["flykick"]]]
+    return (code.replace("/*weapons*/ []", json.dumps(choices, separators=(",", ":")))
+            .replace("/*stunts*/ []", json.dumps(updated, separators=(",", ":"))))
 
 
 def execute(worker, code, view):
@@ -135,8 +162,7 @@ def execute(worker, code, view):
         raise ScriptError("boost 和 guard 必须是布尔值")
     if "mode" in view:
         move = a.get("move", "kick")
-        if (type(move) is not str or move not in series.MOVES
-                or move in ("chain", "bat") and view["mode"] != "wild"):
+        if type(move) is not str or not series.allowed(move, view):
             raise ScriptError("当前比赛不支持该动作")
         if a.get("radio") not in (*series.SIGNALS, None) or type(a.get("pit", False)) is not bool:
             raise ScriptError("无线电或维修指令无效")

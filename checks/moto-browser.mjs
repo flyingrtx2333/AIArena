@@ -308,6 +308,62 @@ test('exhibition, replay, controls and mobile layout', async (t) => {
   assert.match(await p.innerText('#rules'), /Slipstream/)
 })
 
+test('wild sprint renders new props and rewinds the same host line', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  await p.click('#btn-new')
+  await p.selectOption('#tour-mode', 'wild')
+  await p.selectOption('#tour-world', 'coast')
+  await p.selectOption('#count', '8')
+  await p.fill('#nm-seed', '43')
+  assert.match(await p.innerText('#tour-hint'), /弹簧拳套/)
+  const replay = p.waitForResponse((r) => r.url().includes('/moto/frame?') && !r.url().includes('id=1&'), { timeout: 60000 })
+  await p.click('#launch')
+  const { state, events } = await (await replay).json()
+  assert.equal(state.series.arsenal, 2)
+  assert.equal(state.series.freight, 1)
+  await p.waitForSelector('#tour-status', { timeout: 30000 })
+  if (await p.getAttribute('#play', 'aria-label') === '暂停') await p.click('#play')
+  const captures = [
+    ['windup', .46, /蓄力/],
+    ['tow', .13, /牵引/],
+    ['steal', .12, /夺械/],
+    ['spin', .34, /打滑/],
+  ]
+  for (const [kind, offset, status] of captures) {
+    const cue = events.find(e => e.kind === kind && e.end - e.contact > offset)
+    assert.ok(cue, kind)
+    await p.locator('.rank[title*=" ' + cue.seat + ' ·"]').click()
+    await seek(p, cue.contact + offset)
+    await checkTrack(p)
+    assert.match(await p.innerText('#tour-status'), status)
+    await snap(p, 'sprint-' + kind)
+  }
+  const theft = events.find(e => e.kind === 'steal' && events.some(h => h.kind === 'kick' &&
+    h.move === e.move && h.seat === e.seat && h.other === e.other && Math.abs(h.t-state.dt-e.end)<.001))
+  assert.ok(theft)
+  await p.locator('.rank[title*=" ' + theft.seat + ' ·"]').click()
+  await seek(p, theft.end + .01)
+  const line = await p.innerText('#radio-line')
+  assert.match(line, /反手/)
+  await seek(p, 0)
+  assert.doesNotMatch(await p.innerText('#tour-status'), /夺械/)
+  await seek(p, theft.end + .01)
+  assert.equal(await p.innerText('#radio-line'), line)
+
+  const out = events.find(e => e.kind === 'out' && e.cause === 'coil')
+  assert.ok(out && events.some(e => e.kind === 'spill'))
+  assert.ok(events.some(e => e.kind === 'tip' && e.car === state.course.loads[out.item].car))
+  const row = state.scores.at(-1).find(r => r.seat === out.seat)
+  assert.deepEqual([row.cause, row.time, row.points], ['coil', null, 0])
+  await p.locator('.rank[title*=" ' + out.seat + ' ·"]').click()
+  await seek(p, out.contact + 1.25)
+  await checkTrack(p)
+  assert.match(await p.innerText('#tour-status'), /二维化退赛/)
+  await snap(p, 'sprint-coil')
+  await seek(p, out.contact - .2)
+  assert.doesNotMatch(await p.innerText('#tour-status'), /二维化退赛/)
+})
+
 test('legacy pileup and recovery can still be played and rewound', async (t) => {
   const p = await game(t, base + '?match=1&replay&paused=1')
   const file = new URL('./fixtures/moto-pre-handling.json.gz', import.meta.url)

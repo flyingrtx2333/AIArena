@@ -178,3 +178,41 @@ test('live heading and lean at the latest sample do not depend on the next comma
   frame.samples.push(row(18, 1, 30, 0))
   assert.deepEqual(racingLine(frame, [], 0)(0.4), position)
 })
+
+test('a loose chassis cannot steer the approach to a fall', () => {
+  const line = (side) => {
+    const samples = Array.from({ length: 9 }, (_, k) =>
+      row(k * 8, k <= 4 ? k * 0.2 : side * 3, 40, k <= 4 ? 1 : 0),
+    )
+    const crash = { kind: 'fall', seat: 'A', contact: 0.8, end: 1.6, frames: [[32, 0.8], [64, side * 3]] }
+    return racingLine({ samples, dt: 0.2, seats: ['A'], course: { handling: 1 } }, [crash], 0)
+  }
+  const left = line(-1), right = line(1)
+  for (const t of [0.4, 0.65, 0.79, 0.8]) {
+    assert.deepEqual(left(t), right(t))
+    close(left(t).vx, 1)
+    if (t >= 0.42) close(left(t).ax, 0)
+  }
+  assert.notEqual(left(1.6).x, right(1.6).x)
+})
+
+test('seeking directly into a ragdoll carries the last mounted pose and releases it once', () => {
+  const falls = events.filter((e) => e.kind === 'fall' && e.rest)
+  assert.ok(falls.length)
+  for (const { seat, contact } of falls) {
+    const i = modern.seats.indexOf(seat)
+    const play = combat(modern, events, path)
+    const pose = (t) => play(t).poses[i]
+    const start = pose(contact)
+    const { weight, at, ...mounted } = start.entry
+    close(weight, 1)
+    assert.ok(at < contact)
+    const { wheelOffset, ...before } = pose(at)
+    assert.deepEqual(mounted, before)
+    close(mounted.contact.s, start.wreck.s, 0.001)
+    close(mounted.contact.x, start.wreck.x, 0.001)
+    close(pose(contact + 0.09).entry.weight, 0.5)
+    assert.equal(pose(contact + 0.181).entry, undefined)
+    assert.deepEqual(pose(contact), start)
+  }
+})

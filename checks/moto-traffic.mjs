@@ -2,6 +2,7 @@ import { clearCrossings } from '../public/games/moto/clearance.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  cargoRoll,
   carDirection,
   carDistance,
   carLane,
@@ -105,4 +106,17 @@ test('an archived secondary fall passes the door on one side and remains seekabl
   assert.deepEqual(result.frames.at(-1), frames.at(-1))
   assert.deepEqual(fall, copy)
   assert.deepEqual(clearCrossings(fall, course.traffic), result)
+})
+
+test('overtaking truck brakes onto its side, and seeking restores its approach', () => {
+  const truck = { s: 400, x: -4.84, v: -24, handling: 1, passing: 6, tip: 6,
+    origin: -1.12, waits: [[6, -24, 8, 232, 1e6]] }
+  assert.equal(carLane(truck, 1), -4.84)
+  assert.ok(Math.abs(carLane(truck, 5) + 1.12) < 1e-6)
+  assert.ok(Math.abs(cargoRoll(truck, 6.5) - Math.PI / 4) < 1e-6)
+  assert.equal(cargoRoll(truck, 12), Math.PI / 2)
+  assert.ok(Math.abs(carLane(truck, 12) - .77) < 1e-6)
+  assert.equal(carDistance(truck, 90), 232)
+  assert.equal(cargoRoll(truck, 1), 0)
+  assert.equal(carDistance(truck, 1), 376)
 })

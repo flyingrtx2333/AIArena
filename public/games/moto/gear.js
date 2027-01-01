@@ -131,11 +131,13 @@ function handShape(point) {
 let fist, pointing, shoe, slider
 export function gauntlet(parent, material, d) {
   const mesh = mount(parent, material, d, (fist ??= handShape(false)))
-  return (hand, wrist, point) => {
+  return (hand, wrist, point, swing) => {
     mesh.position.copy(hand)
     mesh.geometry = point > 0.74 ? (pointing ??= handShape(true)) : fist
     const yaw = T.MathUtils.lerp(0.29, PI / 2, T.MathUtils.smoothstep(point, 0.21, 0.74))
-    mesh.rotation.set(wrist * (1 - point), -d * yaw, 0, 'YXZ')
+    const aim = swing ? swing.drive*.98 + swing.catchGrip*.8 : 0
+    const flex = swing ? .35*swing.twist - .27*swing.counter : 0
+    mesh.rotation.set(wrist * (1 - point) + flex, -d * (yaw + aim), d * flex, 'YXZ')
   }
 }
 

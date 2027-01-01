@@ -1,6 +1,6 @@
 import * as T from '/three.module.min.js'
 export { carDistance, carLane } from './damage.js'
-import { carDistance, carLane, carMotion, damageUpdates, dentCar, fragment } from './damage.js'
+import { carDistance, carLane, cargoRoll, carMotion, damageUpdates, dentCar, fragment } from './damage.js'
 import { attachment, flexMesh, shellAt } from './flex.js'
 import { freight } from './freight.js'
 import { chassis, coachwork, hardware, lacquer, plates } from './coachwork.js'
@@ -207,11 +207,12 @@ function vehicle(shape, model, probe) {
 
 export function traffic(scene, light, probe) {
   const shapes = []
-  const pool = Array.from({ length: 6 }, () => [])
+  const pool = Array.from({ length: 9 }, () => [])
   const loose = []
   return (vehicles, length, path, t, follow, mode, eye, damage) => {
     let count = 0
-    for (const hits of damage) {
+    for (const [id, hits] of damage.entries()) {
+      if (vehicles[id]?.cargo) continue
       const hit = hits.find((h) => !h.rear && h.power > 0.57)
       if (!hit || t < hit.t || Math.abs(hit.s - follow[0]) > 100) continue
       if (!loose[count]) {
@@ -238,16 +239,17 @@ export function traffic(scene, light, probe) {
       const lane = carLane(car, t)
       const p = path(s, lane, car.v === 0 ? -0.048 : 0)
       const bucket =
+        car.cargo === 'fruit' ? 6 : car.cargo === 'coil' ? 7 : car.cargo === 'drum' ? 8 :
         car.vehicle === 'bus' ? 3 : car.vehicle === 'truck' ? 4 : car.vehicle === 'tanker' ? 5 : car.model
       const type = pool[bucket],
         index = used[bucket]++
       if (!type[index]) {
         const v =
           bucket > 2
-            ? freight(car.vehicle, probe)
+            ? freight(car.vehicle, probe, car.cargo)
             : vehicle((shapes[car.model] ??= coachwork(car.model)), car.model, probe)
         scene.add(v.root)
-        light.prepare(v.root)
+        light.prepare(v.root,car.cargo ? probe : undefined)
         type.push(v)
       }
       const v = type[index]
@@ -259,7 +261,13 @@ export function traffic(scene, light, probe) {
         const motion = carMotion(car, t, s, lane, p)
         v.root.position.copy(p.pos)
         v.root.rotation.set(Math.atan(p.slope), -p.yaw, 0, 'YXZ')
-        const reverse = car.v > 0 && bucket < 3
+        const roll = cargoRoll(car,t)
+        if (roll) {
+          v.root.translateX(-1.45*sin(roll))
+          v.root.translateY(sin(roll))
+          v.root.rotateZ(-roll)
+        }
+        const reverse = car.cargo ? car.v < 0 : car.v > 0 && bucket < 3
         v.root.rotateY((reverse ? PI : 0) + motion.heading + (car.angle || 0))
         v.update(car, p, t, car.v > 0 ? !facing : facing, motion, damage[id])
       }

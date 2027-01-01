@@ -12,7 +12,11 @@ const impactSounds = {
   land: 'fabric',
   bump: 'bump',
 }
-const weapon = { bat: 'bat', chain: 'chain', ram: 'dent', jab: 'fabric', counter: 'kick', grab: 'fabric' }
+const weapon = {
+  bat: 'bat', chain: 'chain', ram: 'dent', jab: 'fabric', counter: 'kick', grab: 'fabric',
+  pan: 'clang', wrench: 'clang', cone: 'bump', mallet: 'squeak', glove: 'spring', fish: 'slap',
+  plunger: 'pop', chair: 'dent', broom: 'fabric', fan: 'slap', elbow: 'block', heel: 'kick',
+}
 export const gearAt = (v) => max(1, min(6, floor(v / 11) + 1))
 
 // Exhaust bank synthesized at 4,800 rpm. Use the same ratios as the HUD and
@@ -120,7 +124,7 @@ function passing(mix, frame, riders, seat, t, s, x, speed, facing, slow, last) {
     const rolling = unit(abs(velocity) / 18)
     // Track the horn continuously, including during a swerve, and restore
     // the correct phase when seeking into the middle of a warning.
-    const age = t - car.brake
+    const age = t - (car.tip ?? car.spill ?? car.brake)
     if (car.horn && age >= 0 && age < 0.85)
       mix.loop(
         'horn' + i,
@@ -232,11 +236,22 @@ function contacts(mix, rider, riders, seat, previous, t, s, x, facing, close, ph
 }
 
 function buildCues(frame, events, life) {
-  const cues = [...life.sounds]
+  const retired = new Map(events.filter(e => e.cause === 'coil').map(e => [frame.seats.indexOf(e.seat), e.contact]))
+  const cues = life.sounds.filter(e => !(e.t >= retired.get(e.i)))
   for (const event of events) {
     const i = frame.seats.indexOf(event.seat)
     if (event.kind === 'attack')
       cues.push({ i, t: event.t - frame.dt - 0.092, kind: 'air', side: event.side })
+    if (event.kind === 'drop') cues.push({i,t:event.contact-.12,kind:'air',side:event.side})
+    if (event.kind === 'steal') cues.push({i,t:event.contact+.045,kind:'chain',side:event.side})
+    if (event.kind === 'spin') cues.push({i,t:event.contact,kind:event.move==='banana'?'squeak':'spray'})
+    if (event.kind === 'tip') cues.push({i,t:event.contact+.9,kind:'crash'})
+    if (event.kind === 'spill') cues.push({i,t:event.contact+.3,kind:'bump'})
+    if (event.kind === 'scatter') cues.push({i,t:event.contact,kind:event.cargo==='drum'?'dent':'pop'})
+    if (event.cause === 'coil') {
+      cues.push({i,t:event.contact,kind:'clang'})
+      cues.push({i,t:event.contact+.14,kind:'squeak'})
+    }
     if (event.kind === 'pit') cues.push({ i, t: event.t, kind: 'shift' })
     if (event.kind === 'finish') cues.push({ i, t: event.time ?? event.t, kind: 'fans' })
   }

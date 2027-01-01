@@ -2,10 +2,10 @@
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from aiarena.matches.strategy_sandbox import ScriptError
-from games.moto import handling as dynamics, physics, rig, series
+from games.moto import cargo, handling as dynamics, physics, rig, series, wild
 
 DT = physics.DT
 TIMEOUT = 120
@@ -132,6 +132,12 @@ class Bike:
     bonus: int = 0
     vx: float = 0.
     pitting: int = 0
+    reverse_until: float = 0
+    spin_until: float = 0
+    launched_until: float = 0
+    pending: tuple | None = None
+    lost: dict = field(default_factory=dict)
+    tow: dict | None = None
 
     def sample(self, handling=False):
         row = [round(self.s, 3), round(self.x, 3), round(self.v, 2),
@@ -180,6 +186,8 @@ def observation(track, stage, tick, views, seat, *, rivals=None, points=None, re
                 traffic[-1].update(vx=round((physics.lane_at(car, now + .001) - lane) * 1000, 3),
                                    nextX=round(physics.lane_at(car, now + 1), 3),
                                    clearance=round(physics.clearance(car, now), 4))
+            if "cargo" in car:
+                traffic[-1].update(cargo=car["cargo"], passing="passing" in car, overturned="tip" in car)
             if "vehicle" in car:
                 traffic[-1].update(vehicle=car["vehicle"], half=car["half"],
                                    nextX=round(physics.lane_at(car, tick * DT + 1), 3))
@@ -242,6 +250,18 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
     wrecks = {k: b for k, b in riders.items() if b.crash}
     road = series.conditions(track, tick * DT) if "mode" in track else None
     dynamic = collisions and track.get("handling")
+    stunts = track.get("arsenal") == 2
+    start = len(events)
+    if dynamic and track.get("freight"):
+        cargo.react(track, riders, round(tick * DT, 1), event)
+        if solver and wrecks and len(events) > start and track.get("impact"):
+            solver.refresh(wrecks.values(), track["traffic"], tick * DT, tick * DT)
+        wrecks_before = set(wrecks)
+        down = [(b, b.crash) for b in wrecks.values()]
+    if stunts:
+        actions = {k: wild.prepare(riders[k], tick, a) for k, a in actions.items()}
+        if track.get("traps"):
+            track["traps"] = [e for e in track["traps"] if e["end"] > tick * DT]
     impacts = {k: [] for k in riders}
     following = {}
     reach, width = (40, 2.5) if duels else (18, 1.3)
@@ -254,6 +274,8 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
         if b.fall:
             b.flags = FALL
             continue
+        if stunts and b.spin_until > tick * DT:
+            b.flags |= SKID
         a = actions[k]
         nearby = [o for o in riders.values() if o is not b and not o.fall]
         if dynamic:
@@ -262,26 +284,44 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
                                default=math.inf)
         if any(2 < o.s - b.s < reach and abs(o.x - b.x) < width for o in nearby):
             b.slip_until = tick + (5 if duels else 0)
-        if tick <= b.slip_until:
+        if tick <= b.slip_until or (stunts and b.tow and b.tow["seat"] == k and b.tow["end"] > tick * DT):
             b.flags |= DRAFT
         move = a.get("move", "kick") if road else "kick"
-        lateral, length, cost, rest, *_ = series.MOVES[move]
+        if not series.allowed(move, track):
+            raise ValueError("当前比赛不支持该动作")
+        lateral, length, cost, rest, *_ = wild.stats(move) if stunts else series.MOVES[move]
+        release = stunts and a.get("release")
         if a["guard"] and tick >= b.guard_until and (not road or b.stamina >= 3):
             b.flags |= BLOCK
             if road:
                 b.stamina -= 3
-        elif (not b.cooldown and a["kick"] and (not road or b.stamina >= cost)
+        elif release or (not b.cooldown and a["kick"] and (not road or b.stamina >= cost)
               and (move != "counter" or b.counter > tick * DT)):
             b.move = move
             b.kick = a["kick"]
-            b.cooldown = rest
+            if not release or a.get("stolen"):
+                b.cooldown = rest
             if road:
-                b.stamina -= cost
-                event("attack", k, move=move, side=b.kick)
+                if not release:
+                    b.stamina -= cost
+                    if stunts and wild.start(track, tick, b, event):
+                        continue
+                event("attack", k, move=move, side=b.kick, **({"returned": True} if a.get("stolen") else {}))
             close = [o for o in nearby if abs(o.s - b.s) <= length and 0 < (o.x - b.x) * b.kick <= lateral]
+            if move == "heel":
+                close = [o for o in close if o.s < b.s]
+            if a.get("stolen"):
+                close = [o for o in close if o.seat == a["stolen"]]
             if close:
                 victim = min(close, key=lambda o: (abs(o.s - b.s) + abs(o.x - b.x), o.seat))
                 impacts[victim.seat].append(b)
+            elif stunts and (move == "chair" or a.get("stolen")):
+                if move == "chair":
+                    before = b.v
+                    b.v = max(0., b.v - 12)
+                    if dynamic:
+                        physics.contact(track, tick * DT, b, before, b.vx)
+                event("miss", k, move=move, contact=round(tick * DT, 1), side=b.kick)
         elif a["boost"] and b.nitro >= 4:
             b.flags |= BOOST
 
@@ -356,6 +396,7 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
         if not dynamic:
             b.v = clamp(b.v + accel * DT, min(10, b.v + 1) if collisions else 10, ceiling)
         shove = 0
+        knockout = 0
         for o in impacts[k]:
             if road and o.move == "feint":
                 if b.flags & BLOCK:
@@ -368,10 +409,16 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
                 if road:
                     b.counter = now + .8
                     b.cooldown = 0
-                event("block", k, other=o.seat)
+                event("block", k, other=o.seat, **({"move": o.move} if track.get("arsenal") else {}))
+                if stunts:
+                    wild.steal(track, tick, o, b, event, actions[o.seat].get("stolen"))
                 continue
             o.hits += 1
-            damage, loss, force = series.MOVES[o.move][4:] if duels else (34, 6.5, 1.25)
+            stats = wild.stats(o.move) if stunts else series.MOVES[o.move]
+            damage, loss, force = stats[4:] if duels else (34, 6.5, 1.25)
+            if stunts and o.move == "chair":
+                knockout = 2 * o.kick
+                b.hp = 0
             b.hp -= damage
             push = force * o.kick * (o.mass / b.mass if road else 1)
             if dynamic:
@@ -382,9 +429,17 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
             else:
                 b.v -= loss
                 b.x += push
-            shove += o.kick
+            if o.move == "wrench":
+                b.nitro = max(0, b.nitro - 20)
+            elif o.move == "fish":
+                b.stamina = max(0, b.stamina - 16)
+            if force:
+                shove += o.kick if force >= 0 else -o.kick
             b.flags |= HIT
             event("kick", o.seat, other=k, **({"move": o.move} if road else {}))
+            if stunts:
+                wild.connect(round(tick*DT, 1), o, b, event)
+        shove = knockout or shove
         if dynamic:
             moving[k] = dynamics.Control(b, a["x"], accel, ceiling, turn_rate / DT, grip, shove)
             continue
@@ -456,6 +511,11 @@ def advance(track, tick, riders, actions, events, *, duels=False, collisions=Fal
 
     if dynamic:
         dynamics.integrate(track, tick, moving, road, event, solver, wrecks)
+        if track.get("freight") and track.get("loads"):
+            down.extend((b, b.crash) for b in riders.values() if b.crash and b.seat not in wrecks_before)
+            cargo.check_wrecks(track, down, tick*DT, now, event)
+        if stunts:
+            wild.clear_links(riders, events, start)
         return
     if collisions:
         physics.resolve(track, tick, moving, event, solver, wrecks)
@@ -558,6 +618,12 @@ def stage_steps(state, decide, solver):
         samples.append(pack(bikes, state.get("handling")))
         yield track, bikes, samples, events
 
+    # Let the last impact play out without advancing strategies or race clocks.
+    if track.get("freight"):
+        last = max((b.out for b in bikes.values()), default=0)
+        while last and (len(samples)-1) * DT < last + 2:
+            samples.append(pack(bikes, state.get("handling")))
+
     def rank(b):
         return (b.finish is None, b.finish or timeout, bool(b.fault), bool(b.out), -b.out, -b.s)
 
@@ -578,6 +644,8 @@ def stage_steps(state, decide, solver):
         results.append(dict(seat=b.seat, place=place, points=points, time=b.finish, hits=b.hits, fault=b.fault))
         if tour:
             results[-1].update(out=b.out, bonus=b.bonus if b.finish else 0)
+            if b.out and track.get("freight"):
+                results[-1]["cause"] = "coil"
 
     def score(k):
         r = total[k]

@@ -5,7 +5,7 @@ import { createUsageModal } from '/shared/usage-modal.js'
 import { routeKey } from '/shared/model-names.js'
 import { english, localPath } from '/shared/locale.js'
 import { replayLink } from '/shared/replay.js'
-import { fields, modes, pressRoom, teamBoard, teamOf, tourSettings } from './series.js'
+import { moveLabel, fields, modes, pressRoom, teamBoard, teamOf, tourSettings } from './series.js'
 import { paints } from './bike.js'
 
 export const $ = (id) => document.getElementById(id)
@@ -220,6 +220,23 @@ export function bindModals(app) {
           'g.points holds pre-stage points, g.rivals counts hits and blocks per opponent across stages, and g.recent lists up to 8 personal contacts from the last 6 seconds. guardCooldown is in seconds.',
         ),
       ])
+    if (!app?.match || series?.arsenal)
+      rows.push([
+        tr('狂野格斗', 'Wild'),
+        tr(
+          'elbow 肘击、heel 后蹬（只打身后）、pan 平底锅、mallet 充气锤、chair 折叠椅、cone 路锥、glove 弹簧拳套、broom 扫帚、fan 折扇。plunger 皮搋子拉近对手，wrench 扳手扣 20 氮气，fish 咸鱼扣 16 体力。格挡可防住这些效果。',
+          'Try elbow, heel (behind only), pan, mallet, chair, cone, glove, broom or fan. Plunger pulls rivals closer, wrench drains 20 nitro and fish drains 16 stamina. A block stops all three effects.',
+        ),
+      ])
+    if (!app?.match || series?.arsenal === 2) rows.push([
+      tr('夺械与陷阱', 'Disarms and traps'),
+      tr('格挡武器有 40% 概率夺械，0.4 秒后自动还击。折叠椅蓄力 0.8 秒，命中必倒，挥空自减速。路锥反向操舵、皮搋子牵引各 3 秒。平底锅和 flykick 飞踢可撞向邻车或护栏。向后扔 oil 机油桶或 banana 香蕉皮让追车打转。',
+      'Blocks can steal weapons (40%) and return the blow after 0.4 s. Chair winds up for 0.8 s, knocks down on hit and slows you on a miss. Cone reverses steering, plunger tethers for 3 s. Pan and flykick push sideways. Drop oil or banana to spin pursuers.'),
+    ])
+    if(!app?.match || series?.freight) rows.push([
+      tr('货运路况','Cargo'),
+      tr('贴车会惊动司机。水果车可能掉货，对向重卡可能在超车时侧翻。水果会打滑，货桶会撞偏车身，钢卷压中人或车立即退出本站，得 0 分。','Close passes can spill fruit or tip an overtaking truck. Fruit causes skids, drums knock bikes sideways. A steel coil hitting you or your bike ends the stage with zero points.'),
+    ])
     rows.push([
       tr('观战', 'Spectating'),
       tr(
@@ -237,21 +254,24 @@ export function bindModals(app) {
 function recap({ clips, rivals, phone, after }, label) {
   const titles = tr(
     {
+      flatten:'钢卷二维化',tip:'大运侧翻',spill:'水果洒落',scatter:'撞上货物',
       photo: '冲线决胜',
-      mutual: '同时互踢',
+      mutual: '同时互击',
       counter: '还击',
       fall: '倒地',
       eject: '迎面撞飞',
       pileup: '连环摔车',
       rail: '撞栏摔车',
       crash: '碰撞甩脱',
-      knockdown: '侧踢摔车',
+      knockdown: '受击摔车',
       lead: '夺得领先',
+      steal: '格挡夺械', spin: '失控打转',
       kick: '侧踢',
       block: '格挡',
       pass: '超车',
     },
     {
+      flatten:'Flattened',tip:'Truck rollover',spill:'Fruit spill',scatter:'Cargo hit',
       photo: 'Photo finish',
       mutual: 'Trading blows',
       counter: 'Counter',
@@ -262,6 +282,7 @@ function recap({ clips, rivals, phone, after }, label) {
       crash: 'Collision',
       knockdown: 'Knockdown',
       lead: 'Lead change',
+      steal: 'Disarm', spin: 'Spin',
       kick: 'Kick',
       block: 'Block',
       pass: 'Pass',
@@ -270,8 +291,8 @@ function recap({ clips, rivals, phone, after }, label) {
   const pair = (a, b) => `${label(a)}${b ? ' / ' + label(b) : ''}`
   let moments = clips
     .map(
-      ({ kind, t, a, b }, i) =>
-        `<button data-clip="${i}"><strong>▶ ${titles[kind]}</strong><span>${pair(a, b)}</span><time>${t.toFixed(1)} s</time></button>`,
+      ({ kind, t, a, b, move }, i) =>
+        `<button data-clip="${i}"><strong>▶ ${moveLabel[move] || titles[kind]}</strong><span>${pair(a, b)}</span><time>${t.toFixed(1)} s</time></button>`,
     )
     .join('')
   if (phone)
@@ -290,7 +311,7 @@ function recap({ clips, rivals, phone, after }, label) {
     (rows
       ? `<details class="duels"><summary>${tr('宿敌统计', 'Rivalries')} · ${rivals.length}</summary>
       <table><thead><tr><th>${tr('交手车手', 'Riders')}</th><th>${tr('命中', 'Hits')}</th><th>${tr('还击', 'Counters')}</th><th>${tr('超车', 'Passes')}</th></tr></thead><tbody>${rows}</tbody></table>
-      <small>${tr('还击计入命中，指在被踢中后 3 秒内踢回同一对手。超车只计双方前后位置互换且各领先过 2 米。', 'Counters are hits returned within 3 s. Passes require each rider to have led the other by 2 m.')}</small></details>`
+      <small>${tr('还击计入命中，指在被击中后 3 秒内打回同一对手。超车只计双方前后位置互换且各领先过 2 米。', 'Counters are hits returned within 3 s. Passes require each rider to have led the other by 2 m.')}</small></details>`
       : '')
   )
 }
@@ -499,7 +520,7 @@ export function panels(app) {
         <div class="stages">${app.director.clips.length > 1 ? `<button data-reel>▶ ${tr('连播集锦', 'Highlight reel')}</button>` : ''}<button data-drive>${tr('挑战本站 · 计时赛', 'Race the ghosts')}</button></div>
         ${pressRoom(f, label)}
         <table><thead><tr><th>${tr('分站名次', 'Place')}</th><th>${tr('命中', 'Hits')}</th><th>${tr('用时', 'Time')}</th><th>${tr('积分', 'Points')}</th></tr></thead>
-        <tbody>${board.map((r) => `<tr><td>${r.place}　${label(r.seat)}</td><td>${r.hits}</td><td>${r.out ? tr('淘汰', 'Out') : r.time ? r.time.toFixed(4) + ' s' : esc(r.fault || tr('超时', 'Timeout'))}</td><td>+${r.points}${r.bonus ? ` (★${r.bonus})` : ''}</td></tr>`).join('')}</tbody></table>
+        <tbody>${board.map((r) => `<tr><td>${r.place}　${label(r.seat)}</td><td>${r.hits}</td><td>${r.out ? r.cause==='coil' ? tr('二维化退赛','Flattened') : tr('淘汰', 'Out') : r.time ? r.time.toFixed(4) + ' s' : esc(r.fault || tr('超时', 'Timeout'))}</td><td>+${r.points}${r.bonus ? ` (★${r.bonus})` : ''}</td></tr>`).join('')}</tbody></table>
         <h4>${f.result ? tr('最终排名', 'Final results') : tr('截至本站', 'Through this stage')}</h4>
         <table><thead><tr><th>${tr('车手', 'Rider')}</th><th>${tr('分站冠军', 'Wins')}</th><th>${tr('累计用时', 'Time')}</th><th>${tr('总分', 'Total')}</th></tr></thead>
         <tbody>${f.standings

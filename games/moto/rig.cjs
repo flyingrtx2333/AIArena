@@ -3,7 +3,7 @@
 const R = require('../../tools/web/node_modules/@dimforge/rapier3d-deterministic-compat')
 const { solveShell } = require('./crumple.cjs')
 const { createInterface } = require('node:readline')
-const { carDirection, carDistance, carLane } = require('../../public/games/moto/damage.js')
+const { carDirection, carDistance, carLane, cargoRoll } = require('../../public/games/moto/damage.js')
 const V = (x = 0, y = 0, z = 0) => ({ x, y, z })
 const sub = (a, b) => V(a.x - b.x, a.y - b.y, a.z - b.z)
 const along = (a, b, t) => V(a.x + b.x * t, a.y + b.y * t, a.z + b.z * t)
@@ -32,6 +32,10 @@ const D = R.RigidBodyDesc
 // Only rotation relative to that road belongs on a traffic collider.
 function trafficYaw(car, t) {
   const half = carDirection(car, t).heading / 2
+  if (car.tip != null && t>=car.tip) {
+    const angle = -cargoRoll(car,t)/2
+    return {x:0,y:0,z:Math.sin(angle),w:Math.cos(angle)}
+  }
   return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
 }
 
@@ -72,7 +76,7 @@ function highway(world, req) {
     wall(side * 7.39, 0.56, z, 0.105, 0.21, (end - start) / 2, 0.45)
     for (let s = start; s < end; s += 4) wall(side * 7.46, 0.32, req.s - s, 0.08, 0.32, 0.065)
   }
-  if (!req.car || req.car.v > 0) return
+  if (!req.car || req.car.v > 0 || req.car.cargo) return
   const { model = 0 } = req.car
   const lane = (t) => carLane(req.car, t)
   // Side impacts can happen anywhere along the passing body.
@@ -122,9 +126,12 @@ function highway(world, req) {
 }
 
 function waitingCar(world, req, car, age) {
-  const position = (t) => V(carLane(car, t), 0, req.s - carDistance(car, t))
+  const position = (t) => {
+    const lift = Math.sin(cargoRoll(car,t))
+    return V(carLane(car, t)-1.45*lift, lift, req.s - carDistance(car, t))
+  }
   const p = position(req.contact + age)
-  const body = world.createRigidBody(D.kinematicPositionBased().setTranslation(p.x, 0, p.z))
+  const body = world.createRigidBody(D.kinematicPositionBased().setTranslation(p.x, p.y, p.z))
   if (car.handling) body.setRotation(trafficYaw(car, req.contact + age), true)
   function part(width, h, l, y, z) {
     world.createCollider(
@@ -137,7 +144,10 @@ function waitingCar(world, req, car, age) {
     )
   }
   part(0.927, 0.382, car.half ? car.half - 0.055 : 2.306, 0.51, 0)
-  if (car.half > 3) part(0.91, 1.05, 3.8, 1.9, 0)
+  if (car.cargo) {
+    part(.96,.96,.98,1.88,car.v>0?-3:3)
+    part(.97,.22,2.9,1.09,car.v>0?1:-1)
+  } else if (car.half > 3) part(0.91, 1.05, 3.8, 1.9, 0)
   else if (req.impact)
     cabin(car.model ?? 0, (y, z, h, l, x, w) => part(w - 0.055, h, l, y, z), car.v > 0 ? -1 : 1)
   else
@@ -366,7 +376,7 @@ function solve(world, queue, req) {
   const bike = motorcycle(world, req)
   const rider = ragdoll(world, req)
   const others = req.bodies.map((b) => fallenPilot(world, req.s, b))
-  if (req.car?.v > 0) others.push(waitingCar(world, req, req.car, 0))
+  if (req.car?.v > 0 || req.car?.cargo) others.push(waitingCar(world, req, req.car, 0))
   const queueCars = Object.values(req.queue || {})
   const frames = [],
     strikes = [],
