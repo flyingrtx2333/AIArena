@@ -77,6 +77,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、反弹点及音频解码和停止。[游戏界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐沿用项目媒体。
 
+## TestFlight 1.0 (35)
+
+2027-01-01 从提交 `e4dd3e4` 构建。历史对局支持「只看我的」，房间选人布局更紧凑并隐藏积分倍率。同一账号跨游戏、跨设备复用已确认的 AI 服务授权，可在房间成员中撤回。
+
+交付编号 `3f17c5be-bac6-44f3-9bdc-1984d3d4c86f`。Apple 返回 `BUILD-STATUS: VALID`，本地签名包与交付文件匹配（`ARTIFACT_MATCH`）。内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`，简体中文、繁体中文和英文测试说明已回读。产物见 `build/TestFlight-1.0-35/`。未在真机安装验收，未提交正式审核。
+
 ## TestFlight 1.0 (34)
 
 2026-12-31 从提交 `2102b1f` 构建。四国军棋由服务端军长 1.0 走棋，所选角色负责聊天。更新选座、试玩、行棋状态和回放战况，安装包不含军长权重。
