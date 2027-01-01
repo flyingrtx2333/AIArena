@@ -489,7 +489,7 @@ async function start() {
     if (!pinned) return location.replace('?cup=' + status.id)
   }
   await select(status, pinned ?? status.id)
-  if (!status.spectator) duelMenu(duel, pause)
+  duelMenu(duel, pause)
   requestAnimationFrame(animate)
   // Follow incomplete events without repeatedly pulling the whole archive during replay.
   setInterval(() => {

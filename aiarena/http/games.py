@@ -304,6 +304,14 @@ def post(request, control, body):
     if request.path == "/api/games/wilds/plan" and "wilds" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "wilds")
         return request.send(REGISTRY["wilds"].module("guide").choose(body, chat=chat), cache="no-store")
+    if request.path == "/api/games/moto/duel" and "/api/games/moto/control" in request.app.controls:
+        if not str(body.get("action", "")).startswith("duel_"):
+            raise ValueError("无效的对战指令")
+        return request.send(
+            request.app.controls["/api/games/moto/control"].duels.command(body),
+            compress=True,
+            cache="no-store",
+        )
     if control == "/api/games/moto/control" and str(body.get("action")).startswith("duel_"):
         # Owner control authorization already ran. A driving tick must not lock model configuration.
         return request.send(request.app.controls[control].duels.command(body), compress=True, cache="no-store")

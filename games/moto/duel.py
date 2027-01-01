@@ -166,6 +166,8 @@ class Duel:
 
 class Duels:
     """Independent from the selected match and from the AI tournament scheduler."""
+    MAX_GAMES = 16
+
     def __init__(self, manager):
         self.manager = manager
         self.lock = threading.Lock()
@@ -205,8 +207,13 @@ class Duels:
                 return dict(opponents=best_programs(self.manager.db))
         with self.lock:
             if action == "duel_start":
-                if len(self.games) >= 4:
-                    raise ValueError("有多场对战进行中，请先退出旧对战")
+                if len(self.games) >= self.MAX_GAMES:
+                    now = time.monotonic()
+                    for k, g in list(self.games.items()):
+                        if now - g.last > 120:
+                            self.drop(k)
+                if len(self.games) >= self.MAX_GAMES:
+                    raise ValueError("当前对战人数较多，请稍后再试")
                 seed, world = body.get("seed"), body.get("world")
                 hz = body.get("hz", 5)
                 if type(seed) is not int or not 0 <= seed < 2**31 or world not in series.WORLDS or hz not in (5, 20):

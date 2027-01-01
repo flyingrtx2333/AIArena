@@ -28,6 +28,7 @@ def authorize(request, control, session):
     elif request.path in (
         *PRACTICE_POST,
         "/api/games/junqi/formations",
+        "/api/games/moto/duel",
         "/api/rooms",
         "/api/films/play",
         "/api/films/discussion",
@@ -40,6 +41,9 @@ def authorize(request, control, session):
                 request.send({}, 403)
             return False
         if role != "owner" and control in PRACTICE_POST and PRACTICE_POST[control].key not in PLAYER_GAMES:
+            request.send({"error": "敬请期待"}, 403)
+            return False
+        if role != "owner" and request.path == "/api/games/moto/duel" and "moto" not in PLAYER_GAMES:
             request.send({"error": "敬请期待"}, 403)
             return False
     elif (

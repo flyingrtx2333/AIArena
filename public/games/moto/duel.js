@@ -10,7 +10,7 @@ import { paints, bikeIndex } from './bike.js'
 
 const name = (key) => shortModelName(key.split('|').pop())
 const request = (action, body = {}) =>
-  api('control', { action: 'duel_' + action, ...body }, AbortSignal.timeout(15000))
+  api('duel', { action: 'duel_' + action, ...body }, AbortSignal.timeout(15000))
 
 export function duelMenu(start, pause) {
   const button = $('btn-duel')
