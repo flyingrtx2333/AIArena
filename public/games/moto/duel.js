@@ -259,19 +259,28 @@ export function duelDriver(options, stage, sound, leave) {
       const curvature = bend ? (Math.PI * bend.angle * pulse) / (2 * (bend.end - bend.start)) : 0
       const excess = bend ? Math.max(0, me.v - bend.safe * grip - 18 * (1 - pulse)) : 0
       const demand = steerDir()
-      const limit = 10.5 * grip * (1 - 0.53 * Math.min(1, (Math.abs(curvature) * me.v * me.v) / (17 * grip)))
-      const targetVx = demand * Math.min(6.2 * grip, 0.4 * Math.abs(me.v))
-      const centering = Math.abs(demand) < 0.05
-      const cap = Math.min(14.4 * grip, limit * (centering ? 1.75 : 1.35))
-      const force = clamp((centering ? 16 : 11) * (targetVx - me.vx), -cap, cap)
-      const slip = clamp(-curvature * excess * (2 * me.v - excess), -7.5, 7.5)
-      const lateral = force + slip + (wind * me.v) / 32
-      const traction = Math.sqrt(Math.max(0, (15 * grip) ** 2 - force * force))
+      const maxSteer = 18 * grip
+      // Centrifugal pull always pushes wide in a bend; the rider must actively steer into the turn.
+      const centrifugal = -curvature * me.v * me.v * 0.68
+      const maxLatSpeed = Math.min(7.2 * grip, 0.44 * Math.abs(me.v))
+      let steerForce
+      if (Math.abs(demand) >= 0.05) {
+        // Active manual steering/leaning force controlled directly by player input.
+        const desiredVx = demand * maxLatSpeed
+        steerForce = clamp(demand * maxSteer * 0.72 + (desiredVx - me.vx) * 6.5, -maxSteer, maxSteer)
+      } else {
+        // No steering input: damp residual sideways velocity on straights, never counter-steer a bend automatically.
+        steerForce = Math.abs(curvature) < 1e-4 ? clamp(-me.vx * 11, -12 * grip, 12 * grip) : 0
+      }
+      const lateral = steerForce + centrifugal + (wind * me.v) / 32
+      const traction = Math.max(4, Math.sqrt(Math.max(0, (19 * grip) ** 2 - steerForce * steerForce)))
       const drive = brake ? -traction : (throttle ? 12 : 0) + 11 * boost
-      const thrust = drive - 10 * (me.v / 60) ** 2 - 0.44 * Math.abs(me.vx) - 1.65 * excess
+      const thrust = drive - 10 * (me.v / 60) ** 2 - 0.35 * Math.abs(me.vx) - 1.4 * excess
       const oldV = me.v, startS = me.s, lane = me.x
       me.v = oldV < 0 ? Math.min(0, oldV + traction * dt) : clamp(me.v + clamp(thrust, -traction, traction) * dt, 0, 78)
-      me.ax += (lateral - me.ax) * (1 - Math.exp(-8 * dt))
+      // Visual lean reflects only the player's actual steering/lean input, never automatic bend leaning.
+      const visualAx = steerForce - curvature * me.v * me.v
+      me.ax += (visualAx - me.ax) * (1 - Math.exp(-10 * dt))
       me.x += (me.vx + 0.5 * lateral * dt) * dt
       me.vx += lateral * dt
       const forward = (oldV + me.v) * 0.5

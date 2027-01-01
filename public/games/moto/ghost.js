@@ -211,23 +211,28 @@ export function challenge(frame, shell, tr, leave, path) {
     const curvature = bend ? (Math.PI * bend.angle * pulse) / (2 * (bend.end - bend.start)) : 0
     const excess = bend ? Math.max(0, v - bend.safe * grip - 18 * (1 - pulse)) : 0
     const demand = steerDir()
-    const limit = 10.5 * grip * (1 - 0.53 * Math.min(1, (Math.abs(curvature) * v * v) / (17 * grip)))
-    const target = demand * Math.min(6.2 * grip, 0.4 * Math.abs(v))
-    const centering = Math.abs(demand) < 0.05
-    const cap = Math.min(14.4 * grip, limit * (centering ? 1.75 : 1.35))
-    const force = clamp((centering ? 16 : 11) * (target - steer), -cap, cap)
-    const slip = clamp(-curvature * excess * (2 * v - excess), -8, 8)
-    const lateral = force + slip + (wind * v) / 32
-    const traction = Math.sqrt(Math.max(0, (15 * grip) ** 2 - force * force))
+    const maxSteer = 18 * grip
+    const centrifugal = -curvature * v * v * 0.68
+    const maxLatSpeed = Math.min(7.2 * grip, 0.44 * Math.abs(v))
+    let force
+    if (Math.abs(demand) >= 0.05) {
+      const target = demand * maxLatSpeed
+      force = clamp(demand * maxSteer * 0.72 + (target - steer) * 6.5, -maxSteer, maxSteer)
+    } else {
+      force = Math.abs(curvature) < 1e-4 ? clamp(-steer * 11, -12 * grip, 12 * grip) : 0
+    }
+    const lateral = force + centrifugal + (wind * v) / 32
+    const traction = Math.max(4, Math.sqrt(Math.max(0, (19 * grip) ** 2 - force * force)))
     const gas = held('throttle') || boost ? 1 : 0
     const drive = brake ? -traction : 12 * gas + 11 * boost
-    const thrust = drive - 10 * (v / 60) ** 2 - 0.44 * Math.abs(steer) - 1.65 * excess
+    const thrust = drive - 10 * (v / 60) ** 2 - 0.35 * Math.abs(steer) - 1.4 * excess
     const old = v,
       start = s,
       lane = x
     // Replayed traffic can briefly push the ghost backwards.
     v = old < 0 ? Math.min(0, old + traction * dt) : clamp(v + clamp(thrust, -traction, traction) * dt, 0, 78)
-    ax += (lateral - ax) * (1 - Math.exp(-7 * dt))
+    const visualAx = force - curvature * v * v
+    ax += (visualAx - ax) * (1 - Math.exp(-10 * dt))
     x += (steer + 0.5 * lateral * dt) * dt
     steer += lateral * dt
     const forward = (old + v) * 0.5
