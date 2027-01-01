@@ -30,7 +30,7 @@
     linear-gradient(180deg, #0412259c, transparent 16%, transparent 69%, #080e18ad),
     radial-gradient(ellipse at center, transparent 51%, #151c2733);
 }
-#shell svg:not(#dial) {
+#shell svg:not(#dial, .ignition-art) {
   width: 19px;
   height: 19px;
   fill: none;
@@ -274,8 +274,7 @@ nav button,
   color: #ffdb56;
   margin: 0 5px;
 }
-#feedback,
-#loading {
+#feedback {
   position: absolute;
   top: 18%;
   left: 50%;
@@ -291,9 +290,6 @@ nav button,
 #feedback button {
   margin-left: 12px;
   color: var(--accent);
-}
-#loading {
-  top: 49%;
 }
 #map-wrap {
   position: absolute;
@@ -1328,6 +1324,16 @@ footer {
   background: #0a101bd9; color: #ffdf73; text-shadow: 0 1px 3px #000;
 }
 .duel-bend.danger { background: #b8220ee0; color: #fff }
+.duel-end-actions {
+  display: flex; align-items: center; gap: 10px; margin-top: 22px;
+}
+.duel-end-actions [data-restart] {
+  margin-top: 0;
+}
+.duel-end-actions [data-replay] {
+  background: #0a101bd9; color: #fff; border: 1px solid #ffffff3a; border-radius: 7px;
+  padding: 8px 14px; text-decoration: none; font-weight: 700;
+}
 .duel-live strong { margin: 8px 0 4px }
 .duel-gap { margin-top: 5px; font-size: 14px; font-weight: 700; text-shadow: 0 1px 3px #000 }
 .duel-live aside { gap: clamp(3px, 1vw, 10px); margin-bottom: 8px }

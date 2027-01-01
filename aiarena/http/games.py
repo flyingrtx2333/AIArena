@@ -307,8 +307,20 @@ def post(request, control, body):
     if request.path == "/api/games/moto/duel" and "/api/games/moto/control" in request.app.controls:
         if not str(body.get("action", "")).startswith("duel_"):
             raise ValueError("无效的对战指令")
+        player = "玩家"
+        if body.get("action") == "duel_save":
+            access = request.server.access
+            profile = access.profile(request)
+            if profile:
+                if not profile.get("setup"):
+                    profile = {**profile, **(request.server.players.owner_profile(include_backup=True) or {})}
+                player = str(profile.get("name") or "站主")
+            else:
+                member = request.server.players.profile(access, request)
+                if member and member.get("name"):
+                    player = str(member["name"])
         return request.send(
-            request.app.controls["/api/games/moto/control"].duels.command(body),
+            request.app.controls["/api/games/moto/control"].duels.command(body, player=player),
             compress=True,
             cache="no-store",
         )

@@ -103,7 +103,7 @@ export function duelDriver(options, stage, sound, leave) {
       <span class="ghost-actions"><button data-gyro aria-pressed="false">${tr('陀螺仪', 'Gyro')}</button>
       <button data-exit>${tr('退出', 'Exit')}</button></span></div>
     <strong></strong><output></output><span class="duel-gap"></span><span class="duel-bend" hidden></span>
-    <button data-restart hidden>${tr('再战一局', 'Rematch')}</button>
+    <span class="duel-end-actions" hidden><button data-restart>${tr('再战一局', 'Rematch')}</button><a data-replay hidden>${tr('观看回放', 'Watch replay')}</a></span>
     <aside>${Object.entries(controls).map(([key, label]) =>
       `<button data-hold="${key}" class="${key === 'boost' ? 'accent' : ''}">${label}</button>`).join('')}</aside>
     <small>${tr('W/↑ 油门 · S/↓ 刹车 · A/D 或 ←/→ 转向 · Q/E 踢击 · F 格挡 · 空格氮气',
@@ -113,7 +113,7 @@ export function duelDriver(options, stage, sound, leave) {
   shell.classList.add('driving')
   const { controller, taps, clear, held, steer: steerDir, gyro } = drivingControls(panel, leave, keys)
   const title = q('strong'), info = q('output'), gap = q('.duel-gap'), bendEl = q('.duel-bend')
-  const retry = q('[data-restart]'), gyroBtn = q('[data-gyro]')
+  const endBar = q('.duel-end-actions'), retry = q('[data-restart]'), replayLink = q('[data-replay]'), gyroBtn = q('[data-gyro]')
   const buttons = [...panel.querySelectorAll('[data-hold]')]
   const colors = ['A', 'B'].map((k) => paints[bikeIndex(k)])
   if (!gyro.supported) gyroBtn.hidden = true
@@ -124,7 +124,7 @@ export function duelDriver(options, stage, sound, leave) {
   }
 
   let frame, path, countdown, time, done, pending, started
-  let me, ai, result, finishTime, contacts
+  let me, ai, result, finishTime, contacts, recorded, nextRecord
   const disposed = () => controller.signal.aborted
 
   function initBike(seat, x) {
@@ -135,13 +135,40 @@ export function duelDriver(options, stage, sound, leave) {
     }
   }
 
+  function sampleRow(b, isMe) {
+    const braking = isMe && held('brake')
+    const boosting = isMe && !braking && held('boost') && b.nitro >= 0.5
+    const flags = (b.down > 0 ? 16 : 0) | (braking ? 8 : 0) | (b.guardUntil > time ? 4 : 0) | (boosting ? 2 : 0)
+    const kick = b.kickUntil > time ? b.kickSide : 0
+    return [
+      +b.s.toFixed(3), +b.x.toFixed(3), +b.v.toFixed(2),
+      Math.max(0, Math.round(b.hp)), +b.nitro.toFixed(1),
+      flags, kick, +b.vx.toFixed(2),
+    ]
+  }
+
   function finish(label) {
     done = true
     sound.pause()
     title.textContent = label
     bendEl.hidden = true
     q('aside').hidden = q('small').hidden = true
-    retry.hidden = false
+    endBar.hidden = false
+  }
+
+  function saveReplay() {
+    if (!recorded || recorded.length < 2 || !result) return
+    const payload = {
+      seed: options.seed, world: options.world, model: options.model,
+      samples: recorded, times: result,
+    }
+    request('save', payload)
+      .then((res) => {
+        if (disposed() || !res?.id) return
+        replayLink.href = `${location.pathname}?id=${res.id}`
+        replayLink.hidden = false
+      })
+      .catch(() => {})
   }
 
   function failed(e) {
@@ -154,10 +181,13 @@ export function duelDriver(options, stage, sound, leave) {
     frame = path = result = null
     done = started = false
     time = pending = 0
+    nextRecord = 0.2
+    recorded = null
     finishTime = Infinity
     countdown = 3
     contacts = new Set()
-    retry.hidden = true
+    endBar.hidden = true
+    replayLink.hidden = true
     bendEl.hidden = true
     q('aside').hidden = q('small').hidden = false
     title.textContent = tr('准备发车', 'Preparing')
@@ -177,6 +207,7 @@ export function duelDriver(options, stage, sound, leave) {
       const [s0a, s0b] = frame.samples[0]
       me = initBike('A', s0a[1])
       ai = initBike('B', s0b[1])
+      recorded = [[sampleRow(me, true), sampleRow(ai, false)]]
       sound.load(frame, events, scene.life)
       $('map-wrap').hidden = false
     } catch (e) {
@@ -393,8 +424,14 @@ export function duelDriver(options, stage, sound, leave) {
       }
     }
 
+    if (recorded && time + 1e-6 >= nextRecord && recorded.length < 699) {
+      recorded.push([sampleRow(me, true), sampleRow(ai, false)])
+      nextRecord += 0.2
+    }
+
     const limit = course.timeLimit || 120
     if (me.finish != null || ai.finish != null || time >= limit) {
+      if (recorded && recorded.length < 700) recorded.push([sampleRow(me, true), sampleRow(ai, false)])
       result = {}
       if (me.finish != null) result.A = me.finish
       if (ai.finish != null) result.B = ai.finish
@@ -473,6 +510,7 @@ export function duelDriver(options, stage, sound, leave) {
       gap.textContent = A && B
         ? tr('冲线时差 ', 'Finish gap ') + Math.abs(A - B).toFixed(4) + ' s'
         : distance
+      saveReplay()
       return
     }
     sound.play({ t: time, rider: riders[0], riders, seat: 0 })

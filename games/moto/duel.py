@@ -217,6 +217,107 @@ def local_race(code, seed, world):
         worker.close()
 
 
+def save_local_replay(manager, body, player="玩家"):
+    """Persist a finished local human-vs-AI race as an archive-only replay."""
+    seed, world = body.get("seed"), body.get("world")
+    model = body.get("model")
+    raw_samples = body.get("samples")
+    times = body.get("times")
+    if (
+        type(seed) is not int or not 0 <= seed < 2**31
+        or world not in series.WORLDS
+        or not isinstance(model, str) or "|" not in model
+        or not isinstance(raw_samples, list) or not 2 <= len(raw_samples) <= 700
+        or not isinstance(times, dict)
+    ):
+        raise ValueError("无效的对局回放数据")
+    clean_samples = []
+    for frame_row in raw_samples:
+        if not isinstance(frame_row, list) or len(frame_row) != 2:
+            raise ValueError("无效的采样帧")
+        pair = []
+        for bike_row in frame_row:
+            if not isinstance(bike_row, list) or len(bike_row) != 8:
+                raise ValueError("无效的车辆采样")
+            vals = []
+            for idx, v in enumerate(bike_row):
+                if type(v) not in (int, float) or not math.isfinite(v):
+                    raise ValueError("无效的采样数值")
+                vals.append(int(v) if idx in (3, 5, 6) else round(float(v), 3))
+            pair.append(vals)
+        clean_samples.append(pair)
+
+    def valid_time(key):
+        v = times.get(key)
+        if v is None:
+            return None
+        if type(v) not in (int, float) or not math.isfinite(v) or not 0 < v <= 360:
+            raise ValueError("无效的完赛时间")
+        return round(float(v), 4)
+
+    ta, tb = valid_time("A"), valid_time("B")
+    clean_player = "".join(ch for ch in str(player or "玩家").strip() if ch >= " ")[:24] or "玩家"
+    models = {"A": f"human|{clean_player}", "B": model}
+    rules = series.options(dict(mode="race", world=world), dict.fromkeys("AB"))
+    base = engine.initial(seed, ["A", "B"], 1, rules=rules, ragdoll=False, soft=False)
+    course = base["course"]
+    course["contacts"] = []
+    timeout = course.get("timeLimit", engine.TIMEOUT)
+
+    def rank_key(seat, t_val, s_val):
+        return (t_val is None, t_val or timeout, -s_val)
+
+    last_a, last_b = clean_samples[-1][0], clean_samples[-1][1]
+    order = sorted([("A", ta, last_a[0]), ("B", tb, last_b[0])], key=lambda r: rank_key(*r))
+    scores = []
+    riders = {}
+    for idx, (seat, t_val, _) in enumerate(order):
+        place = idx + 1
+        pts = engine.POINTS[place - 1] if t_val is not None else 0
+        scores.append(dict(seat=seat, place=place, points=pts, time=t_val, hits=0, fault=""))
+        riders[seat] = dict(points=pts, wins=int(place == 1 and t_val is not None),
+                            time=round(t_val or timeout, 4), hits=0, alive=True)
+    standings = [r["seat"] for r in scores]
+    if ta is None and tb is None:
+        winner, result = "", "draw"
+    elif ta == tb:
+        winner, result = "", "draw"
+    else:
+        winner = standings[0]
+        result = f"{winner} win"
+
+    state = dict(
+        turn=1, max_turns=1, seed=seed, seats=["A", "B"],
+        course=course, series=rules, dt=engine.DT, samples=clean_samples,
+        handling=1, impact=1, collisions=True, duels=True, extended=True,
+        scores=[scores], riders=riders, standings=standings,
+        winner=winner, result=result,
+    )
+    cfg = dict(
+        models=models, max_turns=1, rounds=1, seats=["A", "B"],
+        archive_only=True, human_duel=True,
+        traffic=True, duels=True, collisions=True, handling=True, impact=True,
+        extended=True, series=rules,
+    )
+    now = int(time.time())
+    with manager.lock, manager.db:
+        choices = best_programs(manager.db)
+        if not any(r["model"] == model for r in choices):
+            raise ValueError("对手策略不存在")
+        cur = manager.db.execute(
+            "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,1,?,?,?)",
+            (seed, json.dumps(cfg, ensure_ascii=False), winner, result, now),
+        )
+        mid = cur.lastrowid
+        manager.db.execute(
+            "INSERT INTO frames(match_id,turn,state,events) VALUES(?,1,?,'[]')",
+            (mid, json.dumps(state, ensure_ascii=False)),
+        )
+        if manager.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='match_finishes'").fetchone():
+            manager.db.execute("INSERT OR REPLACE INTO match_finishes VALUES(?,?)", (mid, now))
+    return dict(id=mid)
+
+
 class Duels:
     """Independent from the selected match and from the AI tournament scheduler."""
     MAX_GAMES = 16
@@ -253,11 +354,13 @@ class Duels:
             for key in list(self.games):
                 self.drop(key)
 
-    def command(self, body):
+    def command(self, body, *, player="玩家"):
         action = body["action"]
         if action == "duel_list":
             with self.manager.lock:
                 return dict(opponents=best_programs(self.manager.db))
+        if action == "duel_save":
+            return save_local_replay(self.manager, body, player=player)
         if action == "duel_local":
             seed, world = body.get("seed"), body.get("world")
             if type(seed) is not int or not 0 <= seed < 2**31 or world not in series.WORLDS:

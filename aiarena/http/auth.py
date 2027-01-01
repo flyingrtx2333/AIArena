@@ -71,6 +71,8 @@ def read_body(request):
     access = request.server.access
     size = int(request.headers.get("Content-Length", "0"))
     limit = 65536 if request.path in ("/api/member/sync", "/api/providers", "/api/notices/manage") else 8192
+    if request.path == "/api/games/moto/duel":
+        limit = 131072
     if request.path == "/api/games/newworld/plan" and access.role(request) == "owner":
         limit = 196608  # One bounded first-person JPEG and local sensations.
     if request.path == "/api/member/owner-profile":

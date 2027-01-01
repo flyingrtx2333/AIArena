@@ -146,3 +146,40 @@ class DuelTests(unittest.TestCase):
         frame = data["frame"]
         self.assertTrue(len(frame["ai"]) > 20)
         self.assertGreater(frame["ai"][-1][0], 500)
+
+    def test_duel_save_persists_archive_only_replay(self):
+        self.save(1, [25])
+        # Add columns expected by real matches/frames tables.
+        self.db.executescript("""
+            DROP TABLE matches; DROP TABLE frames;
+            CREATE TABLE matches (id INTEGER PRIMARY KEY AUTOINCREMENT, seed INT, config TEXT, latest INT, winner TEXT, result TEXT, created INT);
+            CREATE TABLE frames (match_id INT, turn INT, state TEXT, events TEXT);
+        """)
+        self.db.execute(
+            "INSERT INTO matches(id,seed,config,latest,winner,result,created) VALUES(1,6727,?,1,'A','A win',100)",
+            (json.dumps(dict(models=dict(A=MODEL, B=MODEL), max_turns=1)),),
+        )
+        self.db.execute(
+            "INSERT INTO frames VALUES(1,1,?, '[]')",
+            (json.dumps(dict(scores=[[dict(seat="A", points=25, place=1, time=60, fault="")]])),),
+        )
+        samples = [
+            [[0.0, 2.4, 32.0, 100, 65.0, 0, 0, 0.0], [0.0, 4.0, 32.0, 100, 65.0, 0, 0, 0.0]],
+            [[3200.0, 2.1, 61.0, 100, 40.0, 0, 0, 0.0], [3180.0, 3.8, 59.0, 100, 45.0, 0, 0, 0.0]],
+        ]
+        saved = self.duels.command(
+            dict(action="duel_save", seed=6727, world="coast", model=MODEL, samples=samples, times=dict(A=58.2, B=58.9)),
+            player="测试玩家",
+        )
+        mid = saved["id"]
+        self.assertGreater(mid, 1)
+        cfg_raw, latest, winner, result = self.db.execute(
+            "SELECT config, latest, winner, result FROM matches WHERE id=?", (mid,)
+        ).fetchone()
+        cfg = json.loads(cfg_raw)
+        self.assertTrue(cfg["archive_only"])
+        self.assertEqual(cfg["models"]["A"], "human|测试玩家")
+        self.assertEqual((latest, winner, result), (1, "A", "A win"))
+        state_raw, = self.db.execute("SELECT state FROM frames WHERE match_id=? AND turn=1", (mid,)).fetchone()
+        state = json.loads(state_raw)
+        self.assertEqual(len(state["samples"]), 2)
