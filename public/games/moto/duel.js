@@ -4,6 +4,7 @@ import { english } from '/shared/locale.js'
 import { $, api, tr } from './panels.js'
 import { regions } from './series.js'
 import { drivingControls, bendCue } from './ghost.js'
+import { carLane, carDistance } from './damage.js'
 import { suitLogos } from './leathers.js'
 import { mapTrace } from './hud.js'
 import { paints, bikeIndex } from './bike.js'
@@ -87,65 +88,75 @@ export function duelMenu(start, pause) {
   }
 }
 
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 const keys = { KeyQ: 'kickLeft', KeyE: 'kickRight', KeyF: 'guard' }
+
 export function duelDriver(options, stage, sound, leave) {
   const panel = document.createElement('section')
   panel.className = 'ghost duel-live'
   const q = (sel) => panel.querySelector(sel)
   const controls = {
     left: '←', right: '→', kickLeft: tr('左踢', 'Kick L'), guard: tr('格挡', 'Guard'),
-    kickRight: tr('右踢', 'Kick R'), brake: tr('刹车', 'Brake'), boost: tr('氮气', 'Boost'),
+    kickRight: tr('右踢', 'Kick R'), brake: tr('刹车', 'Brake'), throttle: tr('油门', 'Gas'), boost: tr('氮气', 'Boost'),
   }
   panel.innerHTML = `<div><b>01 ${tr('你', 'You')}　VS　02 ${esc(name(options.model))}</b>
-      <span class="ghost-actions"><button data-assist aria-pressed="true">${tr('弯道辅助：开', 'Corner assist: On')}</button>
+      <span class="ghost-actions"><button data-gyro aria-pressed="false">${tr('陀螺仪', 'Gyro')}</button>
       <button data-exit>${tr('退出', 'Exit')}</button></span></div>
     <strong></strong><output></output><span class="duel-gap"></span><span class="duel-bend" hidden></span>
     <button data-restart hidden>${tr('再战一局', 'Rematch')}</button>
     <aside>${Object.entries(controls).map(([key, label]) =>
       `<button data-hold="${key}" class="${key === 'boost' ? 'accent' : ''}">${label}</button>`).join('')}</aside>
-    <small>${tr('自动油门 · A/D 或 ←/→ 转向 · W/↑ 全油压弯 · Q/E 踢击 · F 格挡 · S 刹车 · 空格加速',
-      'Auto throttle · A/D steer · W/↑ full gas · Q/E kick · F guard · S brake · Space boost')}</small>`
+    <small>${tr('W/↑ 油门 · S/↓ 刹车 · A/D 或 ←/→ 转向 · Q/E 踢击 · F 格挡 · 空格氮气',
+      'W/↑ gas · S/↓ brake · A/D steer · Q/E kick · F guard · Space boost')}</small>`
   const shell = $('shell')
   shell.append(panel)
   shell.classList.add('driving')
-  const { controller, taps, clear, held, steer: steerDir, steerTap } = drivingControls(panel, leave, keys)
+  const { controller, taps, clear, held, steer: steerDir, gyro } = drivingControls(panel, leave, keys)
   const title = q('strong'), info = q('output'), gap = q('.duel-gap'), bendEl = q('.duel-bend')
-  const retry = q('[data-restart]'), assistBtn = q('[data-assist]')
+  const retry = q('[data-restart]'), gyroBtn = q('[data-gyro]')
   const buttons = [...panel.querySelectorAll('[data-hold]')]
   const colors = ['A', 'B'].map((k) => paints[bikeIndex(k)])
-  let assist = true
-  assistBtn.onclick = () => {
-    assist = !assist
-    assistBtn.setAttribute('aria-pressed', String(assist))
-    assistBtn.textContent = assist ? tr('弯道辅助：开', 'Corner assist: On') : tr('弯道辅助：关', 'Corner assist: Off')
+  if (!gyro.supported) gyroBtn.hidden = true
+  gyroBtn.onclick = async () => {
+    const on = await gyro.toggle()
+    gyroBtn.setAttribute('aria-pressed', String(on))
+    gyroBtn.textContent = on ? tr('陀螺仪：开', 'Gyro: On') : tr('陀螺仪', 'Gyro')
   }
-  let frame, events, update, path, session, result, pending, countdown, tick, time, done, cooldown, finishTime
-  let rtt = 0.016, started = false
+
+  let frame, path, countdown, time, done, pending, started
+  let me, ai, result, finishTime, contacts
   const disposed = () => controller.signal.aborted
-  function exit(key) {
-    if (key) request('exit', { session: key }).catch(() => {})
+
+  function initBike(seat, x) {
+    return {
+      seat, s: 0, x, v: 32, vx: 0, ax: 0, hp: 100, nitro: 65,
+      cooldown: 0, guardUntil: 0, down: 0, side: 1, hit: -2,
+      kickSide: 0, kickUntil: 0, finish: null,
+    }
   }
+
   function finish(label) {
     done = true
     sound.pause()
     title.textContent = label
+    bendEl.hidden = true
     q('aside').hidden = q('small').hidden = true
     retry.hidden = false
   }
+
   function failed(e) {
-    exit(session)
-    session = null
-    finish(tr('对战中断', 'Race stopped'))
+    finish(tr('开赛失败', 'Could not start'))
     info.textContent = e.message
   }
+
   async function reset() {
     clear()
-    result = frame = path = null
-    pending = done = started = false
-    time = tick = cooldown = 0
-    rtt = 0.016
+    frame = path = result = null
+    done = started = false
+    time = pending = 0
     finishTime = Infinity
     countdown = 3
+    contacts = new Set()
     retry.hidden = true
     bendEl.hidden = true
     q('aside').hidden = q('small').hidden = false
@@ -153,109 +164,303 @@ export function duelDriver(options, stage, sound, leave) {
     info.textContent = regions[options.world] + ' · #' + options.source
     gap.textContent = ''
     try {
-      const data = await request('start', { ...options, hz: 20 })
-      if (disposed()) return exit(data.session)
-      session = data.session
+      const data = await request('local', options)
+      if (disposed()) return
       const [logos, art] = await Promise.all([
         suitLogos({ A: 'local', B: options.model }), stage.environment(data.frame.course),
       ])
       if (disposed()) return
-      events = []
+      const events = []
       const scene = stage.load(data.frame, events, logos, art)
-      update = scene.update
       path = scene.path
       frame = data.frame
+      const [s0a, s0b] = frame.samples[0]
+      me = initBike('A', s0a[1])
+      ai = initBike('B', s0b[1])
       sound.load(frame, events, scene.life)
       $('map-wrap').hidden = false
     } catch (e) {
       if (!disposed()) failed(e)
     }
   }
-  async function step() {
-    pending = true
-    const action = (key) => held(key) || taps.has(key)
-    const steer = steerDir() || steerTap()
-    const command = {
-      session, tick, steer,
-      kick: Number(action('kickRight')) - Number(action('kickLeft')),
-      guard: action('guard'), brake: held('brake'), boost: held('boost'),
-      assist: assist && !held('throttle'),
-    }
-    taps.clear()
-    const sent = performance.now()
-    try {
-      const packet = await request('step', command)
-      if (disposed()) return
-      const sampleRtt = Math.min(0.08, (performance.now() - sent) / 1000)
-      rtt = rtt * 0.7 + sampleRtt * 0.3
-      tick = packet.tick
-      cooldown = packet.cooldown
-      frame.samples.push(packet.sample)
-      frame.course.contacts.push(...packet.contacts)
-      for (const [i, car] of Object.entries(packet.cars)) Object.assign(frame.course.traffic[i], car)
-      const changed = packet.contacts.length > 0 || Object.keys(packet.events).length > 0
-      for (const [i, event] of Object.entries(packet.events)) events[i] = event
-      if (packet.done) {
-        result = packet.times
-        finishTime = Math.min(frame.course.timeLimit, ...Object.values(result))
-        session = null
-        for (const r of frame.scores[0]) r.time = result[r.seat] ?? null
-      }
-      update(changed)
-    } catch (e) {
-      if (!disposed()) failed(e)
-    } finally {
-      pending = false
+
+  function aiRef(t) {
+    const list = frame.ai
+    const u = clamp(t / frame.dt, 0, list.length - 1)
+    const i = Math.floor(u), j = Math.min(list.length - 1, i + 1), f = u - i
+    const a = list[i], b = list[j]
+    return {
+      s: a[0] + (b[0] - a[0]) * f,
+      x: a[1] + (b[1] - a[1]) * f,
+      v: a[2] + (b[2] - a[2]) * f,
+      flags: a[3],
+      kick: a[4],
+      vx: a[5] + (b[5] - a[5]) * f,
     }
   }
+
+  function knockDown(b, side) {
+    b.hp = 0
+    b.down = 2.1
+    b.side = side || 1
+    b.v *= 0.25
+    b.vx = b.side * 3.5
+    b.hit = time
+  }
+
+  function stepPhysics(dt) {
+    time += dt
+    const course = frame.course
+    const phase = (course.phase || 0) + time * 0.108
+    const level = course.weather ? 0.55 + 0.35 * Math.sin(phase) + 0.1 * Math.cos(phase * 2) : 0
+    const grip = 1 - ({ rain: 0.12, storm: 0.18, snow: 0.2, dust: 0.066 }[course.weather] ?? 0.02) * level
+    const wind = level * ({ wind: 1.1, storm: 0.66, dust: 0.92 }[course.weather] ?? 0.1) * Math.sin(phase * 2.25)
+
+    // 1. Update player bike (pure manual throttle, brake, steer, boost, kick, guard)
+    me.cooldown = Math.max(0, me.cooldown - dt)
+    if (me.down > 0) {
+      me.down = Math.max(0, me.down - dt)
+      me.v = Math.max(0, me.v - 14 * dt)
+      me.vx *= Math.exp(-5 * dt)
+      me.s = Math.min(course.length, me.s + me.v * dt)
+      me.x = clamp(me.x + me.vx * dt, -6.86, 6.86)
+      if (me.down === 0) {
+        me.hp = 100
+        me.v = Math.max(me.v, 22)
+      }
+    } else if (me.finish == null) {
+      const brake = held('brake')
+      const boost = !brake && held('boost') && me.nitro >= 0.5
+      const throttle = !brake && (held('throttle') || boost)
+      const guard = (held('guard') || taps.has('guard')) && time >= me.guardUntil
+      if (guard) me.guardUntil = Math.max(me.guardUntil, time + 0.18)
+      const kick = Number(held('kickRight') || taps.has('kickRight')) - Number(held('kickLeft') || taps.has('kickLeft'))
+      me.nitro = clamp(me.nitro + (boost ? -20 : 2.1) * dt, 0, 100)
+      if (kick && !guard && me.cooldown <= 0) {
+        me.cooldown = 1.1
+        me.kickSide = kick
+        me.kickUntil = time + 0.34
+        if (ai.down <= 0 && Math.abs(ai.s - me.s) <= 2.9 && (ai.x - me.x) * kick > 0 && Math.abs(ai.x - me.x) <= 2.35) {
+          const blocked = ai.guardUntil > time
+          if (blocked) {
+            me.vx -= kick * 1.4
+            me.hit = time
+          } else {
+            ai.hp -= 18
+            ai.v = Math.max(8, ai.v - 4.2)
+            ai.vx += kick * 4.4
+            ai.hit = time
+            if (ai.hp <= 0) knockDown(ai, kick)
+          }
+        }
+      }
+      const bend = course.bends.find((b) => me.s >= b.start && me.s < b.end)
+      const pulse = bend ? Math.sin((Math.PI * (me.s - bend.start)) / (bend.end - bend.start)) : 0
+      const curvature = bend ? (Math.PI * bend.angle * pulse) / (2 * (bend.end - bend.start)) : 0
+      const excess = bend ? Math.max(0, me.v - bend.safe * grip - 18 * (1 - pulse)) : 0
+      const demand = steerDir()
+      const limit = 10.5 * grip * (1 - 0.53 * Math.min(1, (Math.abs(curvature) * me.v * me.v) / (17 * grip)))
+      const targetVx = demand * Math.min(6.2 * grip, 0.4 * Math.abs(me.v))
+      const centering = Math.abs(demand) < 0.05
+      const cap = Math.min(14.4 * grip, limit * (centering ? 1.75 : 1.35))
+      const force = clamp((centering ? 16 : 11) * (targetVx - me.vx), -cap, cap)
+      const slip = clamp(-curvature * excess * (2 * me.v - excess), -7.5, 7.5)
+      const lateral = force + slip + (wind * me.v) / 32
+      const traction = Math.sqrt(Math.max(0, (15 * grip) ** 2 - force * force))
+      const drive = brake ? -traction : (throttle ? 12 : 0) + 11 * boost
+      const thrust = drive - 10 * (me.v / 60) ** 2 - 0.44 * Math.abs(me.vx) - 1.65 * excess
+      const oldV = me.v, startS = me.s, lane = me.x
+      me.v = oldV < 0 ? Math.min(0, oldV + traction * dt) : clamp(me.v + clamp(thrust, -traction, traction) * dt, 0, 78)
+      me.ax += (lateral - me.ax) * (1 - Math.exp(-8 * dt))
+      me.x += (me.vx + 0.5 * lateral * dt) * dt
+      me.vx += lateral * dt
+      const forward = (oldV + me.v) * 0.5
+      me.s += (Math.sign(forward) * Math.sqrt(Math.max(0, forward ** 2 - me.vx ** 2)) * dt) / Math.max(0.8, 1 - curvature * lane)
+      if (Math.abs(me.x) >= 6.86) {
+        const side = -Math.sign(me.x)
+        me.x = -side * 6.86
+        if (time - me.hit > 0.55) {
+          me.hit = time
+          me.hp -= 12
+          me.v *= 0.72
+          me.vx = side * Math.max(2, Math.min(4.2, Math.abs(me.vx) * 0.55))
+          if (me.hp <= 0) knockDown(me, side)
+        } else {
+          me.vx = side * Math.abs(me.vx) * 0.25
+        }
+      }
+      // Traffic collisions for player
+      for (const car of course.traffic || []) {
+        const z = carDistance(car, time)
+        const half = (car.half || 2.35) + 0.81
+        if (Math.abs(z - me.s) > half + 0.06) {
+          contacts.delete(car)
+          continue
+        }
+        const cx = carLane(car, time)
+        const dx = me.x - cx
+        const width = car.v > 0 ? 1.39 : 1.31
+        if (Math.abs(dx) > width + 0.05) contacts.delete(car)
+        if (Math.abs(dx) > width || Math.abs(z - me.s) > half) continue
+        const previous = carDistance(car, time - dt)
+        const bumper = Math.abs(startS - previous) >= half - 0.00001
+        const side = bumper && Math.abs(cx) + width > 6.86 ? -Math.sign(cx) : Math.sign(lane - carLane(car, time - dt)) || 1
+        if (!contacts.has(car)) {
+          contacts.add(car)
+          me.hit = time
+          me.hp -= bumper ? 42 : 20
+          me.v *= car.v > 0 ? 0.45 : 0.22
+          me.vx = side * Math.max(2.4, Math.abs(me.vx) * 0.5)
+          if (me.hp <= 0) knockDown(me, side)
+        }
+        if (bumper) {
+          me.s = z + Math.sign(startS - previous) * half
+          me.v = Math.max(0, (z - previous) / dt)
+        } else {
+          me.x = clamp(cx + side * width, -6.86, 6.86)
+          me.vx = side * Math.max(0, me.vx * side)
+        }
+      }
+      if (me.s >= course.length) {
+        me.finish = time - (me.s - course.length) / Math.max(1, me.v)
+        me.s = course.length
+      }
+    }
+    taps.clear()
+
+    // 2. Update AI bike (follows archived strategy line + reacts to player combat/contact)
+    ai.cooldown = Math.max(0, ai.cooldown - dt)
+    if (ai.down > 0) {
+      ai.down = Math.max(0, ai.down - dt)
+      ai.v = Math.max(0, ai.v - 14 * dt)
+      ai.vx *= Math.exp(-5 * dt)
+      ai.s = Math.min(course.length, ai.s + ai.v * dt)
+      ai.x = clamp(ai.x + ai.vx * dt, -6.86, 6.86)
+      if (ai.down === 0) {
+        ai.hp = 100
+        ai.v = Math.max(ai.v, 24)
+      }
+    } else if (ai.finish == null) {
+      const ref = aiRef(time)
+      const targetV = clamp(ref.v + clamp((ref.s - ai.s) * 0.45, -6, 10), 10, 78)
+      ai.v += clamp((targetV - ai.v) * 4.5, -16, 14) * dt
+      const desiredVx = clamp((ref.x - ai.x) * 4.5 + ref.vx * 0.4, -6, 6)
+      const ax = clamp((desiredVx - ai.vx) * 7.5, -11, 11)
+      ai.ax += (ax - ai.ax) * (1 - Math.exp(-8 * dt))
+      ai.vx += ax * dt
+      ai.x = clamp(ai.x + ai.vx * dt, -6.6, 6.6)
+      ai.s += ai.v * dt
+      // Close-quarters AI kick / guard
+      if (me.down <= 0 && Math.abs(me.s - ai.s) <= 2.6 && Math.abs(me.x - ai.x) <= 2.2) {
+        if (ref.flags & 4) ai.guardUntil = time + 0.25
+        else if (ai.cooldown <= 0 && ((ref.kick && Math.sign(me.x - ai.x) === ref.kick) || Math.abs(me.x - ai.x) < 1.5)) {
+          const dir = Math.sign(me.x - ai.x) || 1
+          ai.cooldown = 1.4
+          ai.kickSide = dir
+          ai.kickUntil = time + 0.34
+          if (me.guardUntil > time) {
+            ai.vx -= dir * 1.4
+            ai.hit = time
+          } else {
+            me.hp -= 14
+            me.v = Math.max(8, me.v - 3.2)
+            me.vx += dir * 3.8
+            me.hit = time
+            if (me.hp <= 0) knockDown(me, dir)
+          }
+        }
+      }
+      if (ai.s >= course.length) {
+        ai.finish = time - (ai.s - course.length) / Math.max(1, ai.v)
+        ai.s = course.length
+      }
+    }
+
+    // 3. Bike-to-bike side bump separation
+    if (me.down <= 0 && ai.down <= 0 && Math.abs(me.s - ai.s) < 1.85 && Math.abs(me.x - ai.x) < 0.88) {
+      const side = me.x >= ai.x ? 1 : -1
+      const mid = clamp((me.x + ai.x) * 0.5, -6.2, 6.2)
+      me.x = mid + side * 0.44
+      ai.x = mid - side * 0.44
+      const rel = (me.vx - ai.vx) * side
+      if (rel < 0) {
+        me.vx -= side * rel * 0.65
+        ai.vx += side * rel * 0.65
+      }
+    }
+
+    const limit = course.timeLimit || 120
+    if (me.finish != null || ai.finish != null || time >= limit) {
+      result = {}
+      if (me.finish != null) result.A = me.finish
+      if (ai.finish != null) result.B = ai.finish
+      finishTime = Math.min(limit, ...Object.values(result))
+    }
+  }
+
   function advance(dt) {
-    if (!frame) return
+    if (!frame || done) return
     countdown = Math.max(0, countdown - dt)
     if (countdown > 0) return
     if (!started) {
       started = true
       taps.clear()
     }
-    // Stay within a single decision step. Slow connections stall the
-    // clock instead of applying unconfirmed inputs or skipping contacts.
-    const end = tick * frame.dt
-    const lead = Math.max(0.016, Math.min(frame.dt * 0.9, rtt * 1.35 + 0.01))
-    time = Math.min(result ? finishTime : end, time + dt)
-    if (!result && !pending && end - time < lead) step()
+    pending += dt
+    const stepDt = 1 / 120
+    while (pending + 1e-10 >= stepDt && !result) {
+      stepPhysics(stepDt)
+      pending -= stepDt
+    }
   }
+
+  function packLive(b, isMe) {
+    const braking = isMe && held('brake')
+    const boosting = isMe && !braking && held('boost') && b.nitro >= 0.5
+    const gas = isMe && !braking && (held('throttle') || boosting)
+    const flags = (b.down > 0 ? 16 : 0) | (braking ? 8 : 0) | (b.guardUntil > time ? 4 : 0) | (boosting ? 2 : 0) | (gas ? 1 : 0)
+    const kick = b.kickUntil > time ? b.kickSide : 0
+    const row = [b.s, b.x, b.v, Math.max(0, Math.round(b.hp)), b.nitro, flags, kick]
+    row.vx = b.vx
+    row.ax = b.ax
+    row.down = b.down > 0
+    row.side = b.side
+    row.hit = Math.max(0, 1 - (time - b.hit) * 2.8)
+    return row
+  }
+
   function draw() {
     if (!frame || done) return
-    const riders = stage.draw(time, 0, 0)
-    const [me, other] = riders
+    const live = [packLive(me, true), packLive(ai, false)]
+    const riders = stage.draw(time, 0, 0, -1, null, null, null, live)
     if (path) mapTrace(path, riders, 0, frame.course, time, colors)
-    const inRange = !countdown && !me.wreck && !other.wreck && !cooldown && Math.abs(other[0] - me[0]) <= 2.8
-    const dx = other[1] - me[1]
+    const inRange = !countdown && me.down <= 0 && ai.down <= 0 && me.cooldown <= 0 && Math.abs(ai.s - me.s) <= 2.9
+    const dx = ai.x - me.x
     for (const button of buttons) {
       const role = button.dataset.hold
       button.classList.toggle('held', held(role))
       button.classList.toggle(
         'ready',
-        inRange && ((role === 'kickRight' && dx > 0 && dx <= 2.25) || (role === 'kickLeft' && dx < 0 && dx >= -2.25)),
+        inRange && ((role === 'kickRight' && dx > 0 && dx <= 2.35) || (role === 'kickLeft' && dx < 0 && dx >= -2.35)),
       )
     }
     if (countdown > 0) {
       title.textContent = Math.ceil(countdown)
       return
     }
-    const diff = me[0] - other[0]
-    title.textContent = me.wreck ? tr('摔车恢复中', 'Recovering') : Math.round(me[2] * 3.6) + ' km/h'
-    info.textContent = `${Math.max(0, Math.ceil(frame.course.length - me[0]))} m · HP ${Math.max(0, me[3])} · N₂O ${Math.round(me[4])}%`
+    const diff = me.s - ai.s
+    title.textContent = me.down > 0 ? tr('摔车恢复中', 'Recovering') : Math.round(me.v * 3.6) + ' km/h'
+    info.textContent = `${Math.max(0, Math.ceil(frame.course.length - me.s))} m · HP ${Math.max(0, Math.round(me.hp))} · N₂O ${Math.round(me.nitro)}%`
     const distance = `${diff >= 0 ? tr('领先', 'Ahead') : tr('落后', 'Behind')} ${Math.abs(diff).toFixed(1)} m`
     gap.textContent = `${time.toFixed(1)} s · ${distance}` +
-      (cooldown ? ` · ${tr('踢击', 'Kick')} ${cooldown.toFixed(1)} s` : '')
-    const cue = !me.wreck && bendCue(frame.course, me[0], me[2], tr)
+      (me.cooldown > 0.05 ? ` · ${tr('踢击', 'Kick')} ${me.cooldown.toFixed(1)} s` : '')
+    const cue = me.down <= 0 && bendCue(frame.course, me.s, me.v, tr)
     bendEl.hidden = !cue
     if (cue) {
       bendEl.textContent = cue.text
       bendEl.classList.toggle('danger', cue.danger)
     }
-    if (result && time >= finishTime) {
-      bendEl.hidden = true
+    if (result) {
       const { A, B } = result
       finish(!A && !B ? tr('双方超时', 'Time limit') : A === B ? tr('平局', 'Draw') :
         A && (!B || A < B) ? tr('你赢了', 'You win') : tr('AI 获胜', 'AI wins'))
@@ -265,8 +470,9 @@ export function duelDriver(options, stage, sound, leave) {
         : distance
       return
     }
-    sound.play({ t: time, rider: me, riders, seat: 0 })
+    sound.play({ t: time, rider: riders[0], riders, seat: 0 })
   }
+
   retry.onclick = reset
   window.addEventListener('pagehide', leave, { once: true, signal: controller.signal })
   reset()
@@ -275,7 +481,6 @@ export function duelDriver(options, stage, sound, leave) {
     get done() { return done },
     dispose() {
       controller.abort()
-      exit(session)
       panel.remove()
       shell.classList.remove('driving')
       sound.pause()

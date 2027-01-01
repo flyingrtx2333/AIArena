@@ -164,6 +164,59 @@ class Duel:
                     cooldown=round(bikes["A"].cooldown * engine.DT, 1))
 
 
+def local_race(code, seed, world):
+    """Run the archived AI once up to its finish so the browser can simulate locally at 120 Hz."""
+    rules = series.options(dict(mode="race", world=world), dict.fromkeys("AB"))
+    state = engine.initial(seed, ["A", "B"], 1, rules=rules, ragdoll=False, soft=False)
+    opening_course = deepcopy(state["course"])
+    worker = DuelSeat()
+    steps = None
+    try:
+        def decide(seat, view):
+            if seat == "B":
+                return policies.execute(worker, code, view)
+            # Keep seat A out of the racing line on the left shoulder so seat B runs cleanly.
+            return dict(x=-6.0, gas=-1, kick=0, guard=False, boost=False)
+
+        steps = engine.stage_steps(state, decide, None)
+        track, bikes, samples, _ = next(steps)
+        opening_course = deepcopy(track)
+        for track, bikes, samples, _ in steps:
+            if bikes["B"].fault:
+                raise ValueError("该历史策略运行失败，本局已停止，未重新生成策略")
+            if bikes["B"].finish is not None:
+                break
+        ai = [
+            [
+                round(row[1][0], 3),
+                round(row[1][1], 3),
+                round(row[1][2], 2),
+                row[1][5],
+                row[1][6],
+                round(row[1][10] if len(row[1]) > 10 else row[1][7], 2),
+            ]
+            for row in samples
+        ]
+        opening_course["contacts"] = []
+        return dict(
+            live=True,
+            course=opening_course,
+            seats=["A", "B"],
+            series=rules,
+            dt=engine.DT,
+            ai=ai,
+            finish=bikes["B"].finish,
+            samples=[samples[0]],
+            ragdoll=False,
+            handling=1,
+            scores=[[dict(seat="A", time=None), dict(seat="B", time=None)]],
+        )
+    finally:
+        if steps is not None:
+            steps.close()
+        worker.close()
+
+
 class Duels:
     """Independent from the selected match and from the AI tournament scheduler."""
     MAX_GAMES = 16
@@ -205,6 +258,21 @@ class Duels:
         if action == "duel_list":
             with self.manager.lock:
                 return dict(opponents=best_programs(self.manager.db))
+        if action == "duel_local":
+            seed, world = body.get("seed"), body.get("world")
+            if type(seed) is not int or not 0 <= seed < 2**31 or world not in series.WORLDS:
+                raise ValueError("请选择有效路线和种子")
+            with self.manager.lock:
+                choices = best_programs(self.manager.db)
+                best = next((r for r in choices if r["model"] == body.get("model")), None)
+                if not best or best["source"] != body.get("source"):
+                    raise ValueError("历史策略不可用或已更新，请重新选择")
+                code, = self.manager.db.execute("SELECT code FROM moto_scripts WHERE match_id=? AND seat=?",
+                                                (best["source"], best["author"])).fetchone()
+            try:
+                return dict(frame=local_race(code, seed, world))
+            except (BadStrategy, rig.SimulationError) as exc:
+                raise ValueError("对战模拟中断，请重新开赛") from exc
         with self.lock:
             if action == "duel_start":
                 if len(self.games) >= self.MAX_GAMES:

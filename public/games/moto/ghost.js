@@ -71,13 +71,50 @@ export function drivingControls(panel, leave, extra = {}) {
     lastDir = lastTapDir = dirSince = 0
   }
   const held = (value) => [...keys.values()].includes(value)
+  let gyroActive = false, gyroZero = null, gyroTilt = 0
+  const gyroSupported = typeof window !== 'undefined' && 'DeviceOrientationEvent' in window
+  function onOrientation(e) {
+    if (!gyroActive) return
+    const angle = screen.orientation?.angle ?? window.orientation ?? 0
+    const raw = angle === 90 ? e.beta : angle === -90 || angle === 270 ? -e.beta : e.gamma
+    if (raw == null || Number.isNaN(raw)) return
+    if (gyroZero == null) gyroZero = raw
+    const diff = raw - gyroZero
+    gyroTilt = Math.abs(diff) < 3 ? 0 : clamp((diff - Math.sign(diff) * 3) / 22, -1, 1)
+  }
+  const gyro = {
+    supported: gyroSupported,
+    get active() { return gyroActive },
+    async toggle() {
+      if (gyroActive) {
+        gyroActive = false
+        gyroTilt = 0
+        gyroZero = null
+        panel.classList.remove('gyro-on')
+        return false
+      }
+      if (!gyroSupported) return false
+      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        const res = await DeviceOrientationEvent.requestPermission().catch(() => 'denied')
+        if (res !== 'granted') return false
+      }
+      gyroZero = null
+      gyroTilt = 0
+      gyroActive = true
+      panel.classList.add('gyro-on')
+      return true
+    },
+  }
+  if (gyroSupported) listen(window, 'deviceorientation', onOrientation)
   function steer() {
     const l = held('left'), r = held('right')
     const dir = l && r ? lastDir : Number(r) - Number(l)
-    if (!dir) return 0
-    const age = dirSince ? performance.now() - dirSince : 120
-    const ramp = clamp(0.58 + 0.42 * (age / 110), 0.58, 1)
-    return dir * ramp
+    if (dir) {
+      const age = dirSince ? performance.now() - dirSince : 120
+      const ramp = clamp(0.58 + 0.42 * (age / 110), 0.58, 1)
+      return dir * ramp
+    }
+    return gyroActive ? gyroTilt : 0
   }
   function steerTap() {
     const dir = lastTapDir
@@ -107,7 +144,7 @@ export function drivingControls(panel, leave, extra = {}) {
   listen(window, 'blur', clear)
   listen(document, 'visibilitychange', clear)
   q('[data-exit]').onclick = leave
-  return { held, clear, controller, taps, steer, steerTap }
+  return { held, clear, controller, taps, steer, steerTap, gyro }
 }
 
 // A separate local clock and bike. Recorded opponents, collisions and scores stay read-only.
@@ -117,23 +154,23 @@ export function challenge(frame, shell, tr, leave, path) {
   const colors = [...frame.seats.map((k) => paints[bikeIndex(k)]), '#ffffff']
   const panel = document.createElement('section')
   panel.className = 'ghost'
-  panel.innerHTML = `<div><b></b><span class="ghost-actions"><button data-assist aria-pressed="true">${tr('弯道辅助：开', 'Corner assist: On')}</button><button data-exit>${tr('退出挑战', 'Exit')}</button></span></div>
+  panel.innerHTML = `<div><b></b><span class="ghost-actions"><button data-gyro aria-pressed="false">${tr('陀螺仪', 'Gyro')}</button><button data-exit>${tr('退出挑战', 'Exit')}</button></span></div>
  <strong></strong><output></output><span class="duel-bend" hidden></span>
  <aside><button data-hold="left" aria-label="${tr('左转', 'Turn left')}">←</button><button data-hold="right" aria-label="${tr('右转', 'Turn right')}">→</button>
- <button data-hold="brake">${tr('刹车', 'Brake')}</button><button data-hold="boost" class="accent">${tr('氮气', 'Boost')}</button></aside>
- <small>${tr('自动油门 · A/D 或 ←/→ 转向 · S 刹车 · 空格加速', 'Auto throttle · A/D or ←/→ steer · S brake · Space boost')}</small>
+ <button data-hold="brake">${tr('刹车', 'Brake')}</button><button data-hold="throttle">${tr('油门', 'Gas')}</button><button data-hold="boost" class="accent">${tr('氮气', 'Boost')}</button></aside>
+ <small>${tr('W/↑ 油门 · S/↓ 刹车 · A/D 或 ←/→ 转向 · 空格加速', 'W/↑ gas · S/↓ brake · A/D steer · Space boost')}</small>
  <button data-restart hidden>${tr('再跑一次', 'Restart')}</button>`
   const q = (sel) => panel.querySelector(sel)
   shell.append(panel)
   shell.classList.add('driving')
-  const { held, clear, controller, steer: steerDir } = drivingControls(panel, leave)
-  const assistBtn = q('[data-assist]'), bendEl = q('.duel-bend')
+  const { held, clear, controller, steer: steerDir, gyro } = drivingControls(panel, leave)
+  const gyroBtn = q('[data-gyro]'), bendEl = q('.duel-bend')
   const buttons = [...panel.querySelectorAll('[data-hold]')]
-  let assist = true
-  assistBtn.onclick = () => {
-    assist = !assist
-    assistBtn.setAttribute('aria-pressed', String(assist))
-    assistBtn.textContent = assist ? tr('弯道辅助：开', 'Corner assist: On') : tr('弯道辅助：关', 'Corner assist: Off')
+  if (!gyro.supported) gyroBtn.hidden = true
+  gyroBtn.onclick = async () => {
+    const on = await gyro.toggle()
+    gyroBtn.setAttribute('aria-pressed', String(on))
+    gyroBtn.textContent = on ? tr('陀螺仪：开', 'Gyro: On') : tr('陀螺仪', 'Gyro')
   }
   q('[data-restart]').onclick = reset
   const contacts = new Set()
@@ -182,17 +219,8 @@ export function challenge(frame, shell, tr, leave, path) {
     const slip = clamp(-curvature * excess * (2 * v - excess), -8, 8)
     const lateral = force + slip + (wind * v) / 32
     const traction = Math.sqrt(Math.max(0, (15 * grip) ** 2 - force * force))
-    let gas = 1
-    if (assist && !brake && !boost && !held('throttle')) {
-      const nextBend = course.bends.find((b) => b.end > s && b.start - s < 65)
-      if (nextBend) {
-        const delta = nextBend.start - s
-        const u = Math.max(0, (s - nextBend.start) / (nextBend.end - nextBend.start))
-        const targetV = nextBend.safe * grip + 12 * (1 - Math.sin(Math.PI * u)) + Math.max(0, delta * 0.14)
-        if (v > targetV) gas = clamp((targetV - v) * 0.35 + 0.45, -0.85, 1)
-      }
-    }
-    const drive = brake ? -traction : gas >= 0 ? 12 * gas + 11 * boost : gas * traction
+    const gas = held('throttle') || boost ? 1 : 0
+    const drive = brake ? -traction : 12 * gas + 11 * boost
     const thrust = drive - 10 * (v / 60) ** 2 - 0.44 * Math.abs(steer) - 1.65 * excess
     const old = v,
       start = s,

@@ -1314,7 +1314,14 @@ footer {
 #duel-options strong { margin-left: auto; color: #ffd951; font-variant-numeric: tabular-nums }
 .duel-live div button { white-space: nowrap }
 .ghost-actions { display: flex; align-items: center; gap: 6px; flex: none }
-.ghost [data-assist][aria-pressed="true"] { border: 1px solid #ffd14699; color: #ffda60 }
+.ghost [data-gyro][aria-pressed="true"] { border: 1px solid #ffd14699; color: #ffda60 }
+.ghost.gyro-on [data-hold="left"],
+.ghost.gyro-on [data-hold="right"] { display: none }
+@media (hover: hover) and (pointer: fine) {
+  .ghost aside,
+  .ghost [data-gyro] { display: none !important }
+  .ghost small { margin-top: auto }
+}
 .duel-bend {
   margin-top: 6px; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 700;
   background: #0a101bd9; color: #ffdf73; text-shadow: 0 1px 3px #000;

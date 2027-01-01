@@ -251,75 +251,105 @@ export async function venue(canvas, hooks = {}) {
     return { path, life, update }
   }
 
-  function draw(t, follow, mode, partner = -1, phone, after, driver) {
+  function draw(t, follow, mode, partner = -1, phone, after, driver, liveRiders) {
     const { samples, dt, course } = frame
     const rain = road.userData.asphalt.userData.rain
-    const tick = clamp(t / dt, 0, samples.length - 1)
-    const step = Math.floor(tick),
-      mix = tick - step
-    const at = (i, n) => samples[clamp(i, 0, samples.length - 1)][n]
-    const { poses, impacts } = fight(t)
-    const riders = samples[step].map((start, i) => {
-      const next = at(step + 1, i)
-      const r = [...start]
-      r[4] = lerp(start[4], next[4], mix)
-      const out = flattened[i]
-      const stamp = out && t >= out.contact
-      const poseTime = stamp ? out.contact : t
-      if (stamp) {
-        out.pose ??= fight(poseTime).poses[i]
-        const weight = T.MathUtils.smoothstep(t-out.contact,0,.1)
-        poses[i] = {...out.pose, press:{part:out.part,weight}}
-        r[3]=0
-      }
-      const { wreck: w, contact } = poses[i]
-      r[0] = contact.s
-      r[1] = contact.x
-      r[2] = contact.speed
-      r.vx = contact.vx
-      r.ax = contact.ax
-      if (w) {
-        r.wreck = w
-        r[0] = w.s
-        r[1] = w.x
-        r[3] = 0
-        r[5] = 16
-      }
-      const p = (poses[i].life = life.pose(i, poseTime, r))
-      const entry = poses[i].entry
-      if (entry) {
-        const { s, x, speed } = entry.contact
-        entry.life = life.pose(i, entry.at, [s, x, speed])
-        entry.frame = path(s, x)
-      }
-      if (w?.walking) {
-        r[0] = w.s
-        r[2] = w.pushSpeed
-      }
-      if (stamp) r[2] = r.vx = r.ax = 0
-      const direction = clamp(r.vx * 0.16, -1, 1)
-      r.visualX = r[1]
-      r.visualS = r[0]
-      r.point = path(r.visualS, r.visualX)
-      bikes[i].pose(r, r.point, poseTime, direction, poses[i], path, damage.bikes[frame.seats[i]], rain)
-      if (p.scrape && !stamp) {
-        r.scraping = true
-        for (let j = 0; j < 3; j++) {
-          const at = (Math.floor(t * 36) - j) / 36
-          impacts.push({
-            t: at,
-            age: t - at,
-            kind: 'scrape',
-            from: i,
-            to: i,
-            side: Math.sign(p.scrape.x),
-            point: path(r.visualS - p.scrape.z - (t - at) * r[2], r.visualX + p.scrape.x, 0.054).pos,
-            power: 0.92,
-          })
+    let riders, impacts = []
+    if (liveRiders) {
+      riders = liveRiders.map((src, i) => {
+        const r = [...src]
+        r.vx = src.vx || 0
+        r.ax = src.ax || 0
+        r.visualS = r[0]
+        r.visualX = r[1]
+        r.point = path(r.visualS, r.visualX)
+        r.wreck = src.down ? { phase: 'slide' } : null
+        const pose = {
+          life: life.pose(i, t, r),
+          accel: r[5] & 8 ? -1 : r[5] & 2 ? 1 : r[5] & 1 ? 0.5 : -0.1,
+          spill: src.down ? 1 : 0,
+          roll: src.down ? (src.side || 1) * 1.15 : 0,
+          yaw: 0,
+          pitch: 0,
+          jolt: src.hit || 0,
+          shock: src.hit || 0,
+          guard: r[5] & 4 ? 1 : 0,
+          boost: r[5] & 2 ? 1 : 0,
+          strike: src.strike || null,
         }
-      }
-      return r
-    })
+        bikes[i].pose(r, r.point, t, clamp(r.vx * 0.16, -1, 1), pose, path, [], rain)
+        return r
+      })
+    } else {
+      const tick = clamp(t / dt, 0, samples.length - 1)
+      const step = Math.floor(tick),
+        mix = tick - step
+      const at = (i, n) => samples[clamp(i, 0, samples.length - 1)][n]
+      const fought = fight(t)
+      const { poses } = fought
+      impacts = fought.impacts
+      riders = samples[step].map((start, i) => {
+        const next = at(step + 1, i)
+        const r = [...start]
+        r[4] = lerp(start[4], next[4], mix)
+        const out = flattened[i]
+        const stamp = out && t >= out.contact
+        const poseTime = stamp ? out.contact : t
+        if (stamp) {
+          out.pose ??= fight(poseTime).poses[i]
+          const weight = T.MathUtils.smoothstep(t-out.contact,0,.1)
+          poses[i] = {...out.pose, press:{part:out.part,weight}}
+          r[3]=0
+        }
+        const { wreck: w, contact } = poses[i]
+        r[0] = contact.s
+        r[1] = contact.x
+        r[2] = contact.speed
+        r.vx = contact.vx
+        r.ax = contact.ax
+        if (w) {
+          r.wreck = w
+          r[0] = w.s
+          r[1] = w.x
+          r[3] = 0
+          r[5] = 16
+        }
+        const p = (poses[i].life = life.pose(i, poseTime, r))
+        const entry = poses[i].entry
+        if (entry) {
+          const { s, x, speed } = entry.contact
+          entry.life = life.pose(i, entry.at, [s, x, speed])
+          entry.frame = path(s, x)
+        }
+        if (w?.walking) {
+          r[0] = w.s
+          r[2] = w.pushSpeed
+        }
+        if (stamp) r[2] = r.vx = r.ax = 0
+        const direction = clamp(r.vx * 0.16, -1, 1)
+        r.visualX = r[1]
+        r.visualS = r[0]
+        r.point = path(r.visualS, r.visualX)
+        bikes[i].pose(r, r.point, poseTime, direction, poses[i], path, damage.bikes[frame.seats[i]], rain)
+        if (p.scrape && !stamp) {
+          r.scraping = true
+          for (let j = 0; j < 3; j++) {
+            const at = (Math.floor(t * 36) - j) / 36
+            impacts.push({
+              t: at,
+              age: t - at,
+              kind: 'scrape',
+              from: i,
+              to: i,
+              side: Math.sign(p.scrape.x),
+              point: path(r.visualS - p.scrape.z - (t - at) * r[2], r.visualX + p.scrape.x, 0.054).pos,
+              power: 0.92,
+            })
+          }
+        }
+        return r
+      })
+    }
     tricks.draw(t, riders, bikes)
     if (human) human.root.visible = !!driver
     if (driver) {
@@ -356,7 +386,7 @@ export async function venue(canvas, hooks = {}) {
     const race = primary.point
     let fov = narrow ? 67 : 52
     const other = riders[partner]
-    const w = primary.wreck
+    const w = liveRiders ? null : primary.wreck
     const view = w?.view || w
     if (phone) {
       // A stabilized roadside shot should not inherit the spectator's flinch.

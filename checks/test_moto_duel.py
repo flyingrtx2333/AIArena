@@ -136,3 +136,13 @@ class DuelTests(unittest.TestCase):
         self.assertGreater(vx_hist[15], -0.3)
         self.command(dict(action="duel_exit", session=game["session"]))
         self.assertFalse(self.duels.games)
+
+    @unittest.skipUnless(HAS_JS, "requires the macOS QuickJS sandbox")
+    def test_duel_local_returns_ai_reference_without_session_or_code(self):
+        self.save(1, [25])
+        data = self.command(dict(action="duel_local", source=1, model=MODEL, seed=6727, world="coast"))
+        self.assertNotIn(CODE, json.dumps(data))
+        self.assertFalse(self.duels.games)
+        frame = data["frame"]
+        self.assertTrue(len(frame["ai"]) > 20)
+        self.assertGreater(frame["ai"][-1][0], 500)
