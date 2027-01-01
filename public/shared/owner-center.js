@@ -8,6 +8,7 @@ import { games as gameIcons } from './game-icons.js'
 import { roomCode, roomPath } from './room-links.js'
 
 const pages = {
+  notices: [english ? "iOS notices" : "公告管理", "M3 9h4l13-5v16L7 15H3zM7 9v6l2 6h4l-2-4"],
   reports: [english ? 'Player reports' : '玩家举报', 'M5 21V4m0 1c5-5 9 4 15-1v10c-6 5-10-4-15 1'],
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
@@ -31,7 +32,7 @@ const groups = [
   ['', ['home', 'performance']],
   [english ? 'Operations' : '运营管理', ['users', 'reports', 'costs', 'usage']],
   [english ? 'AI models' : '模型管理', ['models', 'gameOptions', 'cast', 'slang']],
-  [english ? 'Content' : '内容管理', ['library', 'films', 'rooms']],
+  [english ? 'Content' : '内容管理', ['notices', 'library', 'films', 'rooms']],
   [english ? 'System' : '系统设置', ['smtp', 'owner']],
 ]
 const tr = (zh, en) => english ? en : zh
@@ -321,7 +322,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     clear()
     const view = views[page] ??= {}
     const [title] = pages[page]
-    const refresh = ['home','rooms','users','reports','costs','films','gameOptions'].includes(page)
+    const refresh = ['home','rooms','users','reports','costs','films','notices','gameOptions'].includes(page)
     content.innerHTML = `<aside class="oc-side">
       <div class="oc-identity">${face(summary.account.avatar)}
         <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
@@ -389,6 +390,12 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     } else if (page === 'library') {
       panel.style.cssText = 'display:flex;flex:1;min-height:0;padding:0'
       panel.innerHTML = '<iframe title="素材库" style="border:0;width:100%;flex:1" src="/api/library/"></iframe>'
+    } else if (page === 'notices') {
+      panel.innerHTML = loading.rows(3)
+      const [{ mountNotices }, data] = await Promise.all([
+        import('./owner-notices.js'), api('notices/manage'), loading.stylesheet('owner-notices'),
+      ])
+      if (panel.isConnected) mountNotices(panel, api, data)
     } else if (page === 'films') {
       const [{ mountFilms }, data] = await Promise.all([import('./owner-films.js'), api('films/manage')])
       if (panel.isConnected) await mountFilms(panel, api, data, view)

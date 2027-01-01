@@ -16,6 +16,7 @@ from pathlib import Path
 
 from aiarena.identity import owner, player_identity
 from aiarena.identity.member_mail import Mail, address, preferred_language
+from aiarena.lobby import notices
 from aiarena.models import prompt_guard
 
 AVATARS = (
@@ -144,6 +145,7 @@ class Members:
         self.db.row_factory = sqlite3.Row
         with self.db:
             self.db.executescript("BEGIN;\n" + SCHEMA + player_identity.SCHEMA)
+            notices.install(self.db)
             self._prune(time.time())
 
     def tag(self, *values):

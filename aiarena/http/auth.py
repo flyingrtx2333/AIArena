@@ -50,6 +50,7 @@ def authorize(request, control, session):
         control
         not in (
             "/api/films/manage",
+            "/api/notices/manage",
             "/api/providers",
             "/api/games/strike/plan",
             "/api/games/life/plan",
@@ -69,7 +70,7 @@ def authorize(request, control, session):
 def read_body(request):
     access = request.server.access
     size = int(request.headers.get("Content-Length", "0"))
-    limit = 65536 if request.path in ("/api/member/sync", "/api/providers") else 8192
+    limit = 65536 if request.path in ("/api/member/sync", "/api/providers", "/api/notices/manage") else 8192
     if request.path == "/api/games/newworld/plan" and access.role(request) == "owner":
         limit = 196608  # One bounded first-person JPEG and local sensations.
     if request.path == "/api/member/owner-profile":

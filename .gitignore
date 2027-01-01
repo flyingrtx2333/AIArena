@@ -126,6 +126,7 @@
 !/checks/owner.cjs
 !/checks/members.cjs
 !/checks/credits.cjs
+!/checks/notices.cjs
 !/checks/bubble.cjs
 !/checks/junqi.cjs
 !/checks/junqi_matchup.py

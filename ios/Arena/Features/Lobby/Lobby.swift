@@ -704,8 +704,31 @@ struct Lobby: View {
   }
 
   private var previewEnabled: Bool {
-    library.screen == 0 && !dialogOpen && !showingMember && !showingRooms
+    library.screen == 0 && !dialogOpen && !showingMember && !showingRooms && !blockingNotice
       && library.route == nil && library.stage == nil
+  }
+
+  private var blockingNotice: Bool {
+    if let item = library.notices.current { return item.style != .banner || library.notices.expanded }
+    return false
+  }
+
+  private var awayFromHome: Bool {
+    library.screen != 0 || dialogOpen || showingMember || showingRooms
+      || library.route != nil || library.stage != nil || library.notices.center
+  }
+
+  private func noticeAction(_ item: ArenaNotice) {
+    switch item.action {
+    case .dismiss: break
+    case .play: library.screen = 0
+    case .credits:
+      library.screen = 3
+      showingMember = true
+    case .game:
+      library.screen = 0
+      if let game = item.game { library.select(game) }
+    }
   }
 
   // Refreshing the recent rows can shift the scroll offset. Navigation
@@ -1036,12 +1059,41 @@ struct Lobby: View {
   }
 
   var body: some View {
+    @Bindable var notices = library.notices
     TabView(selection: $library.screen) {
       home.tabItem { Label(tr("竞技场", "Arena"), systemImage: "gamecontroller.fill") }.tag(0)
       replays.tabItem { Label(tr("回放", "Replays"), systemImage: "play.rectangle.fill") }.tag(1)
       standings.tabItem { Label(tr("排行", "Ranks"), systemImage: "trophy.fill") }.tag(2)
       personal.tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
     }
+    .accessibilityHidden(blockingNotice)
+    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+      if notices.current == nil { notices.interrupt() }
+    })
+    .overlay {
+      if let item = notices.current {
+        NoticePopup(item: item, expanded: $notices.expanded) { clicked in
+          guard notices.current == item else { return }
+          notices.track(item, clicked ? "click" : "read", library.account)
+          withAnimation(.easeOut(duration: 0.16)) { notices.interrupt() }
+          if clicked { noticeAction(item) }
+        }
+        .onAppear { notices.track(item, "show", library.account) }
+      }
+    }
+    .task(id: phase) {
+      if phase == .active && !awayFromHome { await notices.launch(library.account) }
+      if phase == .background { notices.interrupt() }
+    }
+    .onChange(of: awayFromHome) { _, away in
+      if away { notices.interrupt() }
+    }
+    .sheet(isPresented: $notices.center, onDismiss: {
+      if let item = notices.pending {
+        notices.pending = nil
+        noticeAction(item)
+      }
+    }) { NoticeCenter(library: library).tint(.ice) }
     .arenaSwipeBack(enabled: library.screen != 0) {
       if searching { searching = false }
       else { library.screen = previousTabs.last ?? 0 }

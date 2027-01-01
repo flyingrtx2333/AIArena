@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from aiarena.cast import voice
 from aiarena.lobby import pages as arena_pages
+from aiarena.lobby import notices
 from aiarena.media import gallery
 from aiarena.models import connections
 from aiarena.registry import DISABLED, PLAYER_GAMES, REGISTRY
@@ -117,6 +118,8 @@ class HTTP(ResponseHandler):
             body = auth.read_body(self)
             if body is None:
                 return
+            if self.path in ("/api/member/notices", "/api/notices/manage"):
+                return notices.post(self, body)
             if session:
                 return members.post(self, body)
             if self.path == "/api/rooms":

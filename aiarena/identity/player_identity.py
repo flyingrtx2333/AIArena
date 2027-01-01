@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aiarena.identity import owner
 from aiarena.identity.member_mail import address, preferred_language
+from aiarena.lobby import notices
 from aiarena.paths import RETIRED_ARCHIVES
 
 APP = "com.flyingrtx.AIArena"
@@ -277,6 +278,7 @@ def complete(store, access, req, body, me):
         if flow["purpose"] == "delete":
             if not row or row[0] != player:
                 raise ValueError("请使用已绑定的 Apple 账户")
+            notices.forget(store, player)
             db.execute("DELETE FROM players WHERE id=?", (player,))
             return 200, {"ok": True}, access.header()
         if row:
@@ -492,6 +494,7 @@ def request(store, access, req, action, body, ip, me):
                 owner.derive(owner.text(body.get("password")), row["salt"]),
             ):
                 return 401, {"error": "密码错误"}, None
+            notices.forget(store, me["id"])
             db.execute("DELETE FROM players WHERE id=?", (me["id"],))
         return 200, {"ok": True}, access.header()
     return 403, {"error": "请先退出当前账号"}, None

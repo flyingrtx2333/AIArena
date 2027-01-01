@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor @Observable final class Library {
   private let defaults: UserDefaults
+  let notices: LobbyNotices
   private var ends: [String: Int]
   private var syncedEnds: [String: Int] = [:]
   private func councilEnd(_ replay: Replay) -> Int? {
@@ -73,6 +74,7 @@ import SwiftUI
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
+    notices = LobbyNotices(defaults: defaults)
     ends = defaults.dictionary(forKey: "councilEnds") as? [String: Int] ?? [:]
     if let last = defaults.string(forKey: "selectedGame").flatMap(Game.init), last.isPlayerGame {
       selection = last
@@ -470,6 +472,7 @@ import SwiftUI
   }
   private var lastLink = UUID()
   func handle(_ url: URL) async {
+    notices.interrupt()
     let token = UUID()
     lastLink = token
     if let link = GameLink(url) {

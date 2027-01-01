@@ -29,6 +29,15 @@ struct PersonalLibrary: View {
       .accessibilityIdentifier("library-sound")
     }
     MemberCard(account: library.account, action: openMember)
+    Button { library.notices.center = true } label: {
+      HStack(spacing: 12) {
+        Image(systemName: "megaphone.fill").foregroundStyle(Color.ice)
+          .frame(width: 36, height: 36).background(Color.ice.opacity(0.12), in: Circle())
+        Text(tr("公告中心", "Notices")).font(.headline)
+        Spacer()
+        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityIdentifier("notices")
     Button(action: openRooms) {
       HStack(spacing: 12) {
         Image(systemName: "person.2.fill").foregroundStyle(Color.ice)
