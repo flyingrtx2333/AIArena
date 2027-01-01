@@ -23,9 +23,9 @@ const isRoomMode = params.has('play') || params.has('room')
 
 let state, people, me = null, match, ticket, busy, paused, toastTimer
 let selected = '', tab = 'all', recipient = '', side = 'flat', direction = 1
-let profiles, arenaStatus = null, arenaMatchId = null, viewTurn = 0, pollTimer = null
+let profiles, arenaStatus = null, arenaMatchId = null, viewTurn = 0, pollTimer = null, playTimer = null
 let draft = null
-let followLive = true
+let followLive = true, replayPlaying = false
 
 function notice(text) {
   $('toast').textContent = text
@@ -44,8 +44,8 @@ $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close() }
 $('rules').onclick = () => sheet('规则介绍', `
   <p>默认进入全 AI 观战大厅，可自选 4 到 8 名 AI（支持本地策略或已配置的外部大模型）同场博弈；也可点击顶栏「真人 VS AI」亲自下场，与多名 AI 对战。</p>
   <p>每人带 10 万虚拟资金入场，12 个交易日后按净资产排名。每局会从 8 个虚构行业中随机抽取股票池，各标的拥有不同的波动率、公告冲击与流动性深度。</p>
-  <h3>开盘前 · 传消息</h3>
-  <p>每天两席提前拿到同一份真实公告。选一只股票，可以在公屏发利好、利空或喊单，同时给一人发私信。大家同时亮出发言，消息可真可假，也能保持沉默。</p>
+  <h3>开盘前 · 轮流发言</h3>
+  <p>每天两席提前拿到同一份真实公告。所有在场交易员按顺序轮流发言（首发言席位每天轮换），后发言者可以回应前面交易员的观点。每人选一只股票，可在公屏发消息或喊单，同时给一人发私信，也可保持沉默。</p>
   <h3>盘中 · 下单</h3>
   <p>读完消息再选一只股票买卖，或观望。买入先回补空仓，卖出先平掉多仓，超出持仓的部分会反向开仓。按当前参考价，持仓总市值上限为净资产的 2 倍。</p>
   <h3>收盘 · 验消息</h3>
@@ -157,10 +157,21 @@ async function control(body) {
   providers.setProfiles(profiles)
   if (body.action === 'new' || body.action === 'select' || body.action === 'resume') {
     arenaMatchId = data.id
-    followLive = true
+    followLive = body.action === 'select'
+    replayPlaying = body.action === 'new' || body.action === 'resume'
+    viewTurn = 0
+  }
+  if (body.action === 'play') {
+    followLive = false
+    replayPlaying = true
+  }
+  if (body.action === 'pause') {
+    replayPlaying = false
+    clearTimeout(playTimer)
   }
   await syncArena()
   schedulePoll()
+  scheduleReplay()
 }
 
 function currentArenaMatch() {
@@ -191,6 +202,7 @@ function updateTransport() {
   const info = currentArenaMatch()
   const latest = info?.latest || 0
   const running = !!(arenaStatus?.running || arenaStatus?.busy)
+  const activePlay = running || replayPlaying
   const ended = !!info?.result
   $('transport').hidden = false
   $('scrub').max = latest
@@ -198,12 +210,17 @@ function updateTransport() {
   $('btn-first').disabled = viewTurn <= 0
   $('btn-prev').disabled = viewTurn <= 0
   $('btn-live').disabled = viewTurn >= latest
-  $('btn-play').disabled = ended && !running
-  $('btn-play').classList.toggle('is-playing', running)
-  $('btn-play').title = running ? '暂停' : '自动播放'
-  $('btn-play').setAttribute('aria-label', running ? '暂停' : '播放')
-  $('btn-step').disabled = running || ended
+  $('btn-play').disabled = false
+  $('btn-play').classList.toggle('is-playing', activePlay)
+  $('btn-play').title = activePlay ? '暂停' : ended && viewTurn >= latest ? '从头回放' : '自动播放'
+  $('btn-play').setAttribute('aria-label', activePlay ? '暂停' : '播放')
+  $('btn-step').disabled = activePlay || (ended && viewTurn >= latest)
   $('btn-speed').textContent = (arenaStatus?.speed || 1) + '×'
+}
+
+function arenaThinking() {
+  const streams = arenaStatus?.streams || {}
+  return Object.keys(streams).filter(s => !streams[s]?.done)
 }
 
 async function loadArenaFrame(id, turn) {
@@ -211,8 +228,14 @@ async function loadArenaFrame(id, turn) {
   const info = arenaStatus.matches.find(m => m.id === id) || currentArenaMatch()
   arenaMatchId = id
   viewTurn = turn
-  const cast = buildArenaPeople(data.state, info?.config)
-  render(data.state, cast, null, `arena:${id}`, null)
+  const frameState = { ...data.state }
+  if (turn === info?.latest && arenaStatus?.busy) {
+    frameState.thinking = arenaThinking()
+  } else {
+    frameState.thinking = []
+  }
+  const cast = buildArenaPeople(frameState, info?.config)
+  render(frameState, cast, null, `arena:${id}`, null)
   updateTransport()
 }
 
@@ -220,13 +243,44 @@ async function syncArena() {
   const info = currentArenaMatch()
   if (!info) return
   const changedMatch = match !== `arena:${info.id}`
-  const targetTurn = (changedMatch || followLive || viewTurn > info.latest) ? info.latest : viewTurn
-  if (changedMatch || !state || viewTurn !== targetTurn || state.turn !== targetTurn) {
-    await loadArenaFrame(info.id, targetTurn)
-  } else {
-    updateChrome()
-    updateTransport()
+  if (changedMatch) {
+    const startTurn = followLive ? info.latest : Math.min(viewTurn, info.latest)
+    await loadArenaFrame(info.id, startTurn)
+    return
   }
+  if (followLive && viewTurn !== info.latest) {
+    await loadArenaFrame(info.id, info.latest)
+    return
+  }
+  if (state && viewTurn === info.latest) {
+    waitingFor(arenaStatus?.busy ? arenaThinking() : [])
+  }
+  updateChrome()
+  updateTransport()
+}
+
+function scheduleReplay() {
+  clearTimeout(playTimer)
+  if (isRoomMode || document.hidden || !replayPlaying) return
+  const info = currentArenaMatch()
+  if (!info) return
+  if (viewTurn >= info.latest) {
+    if (!arenaStatus?.running && !arenaStatus?.busy) {
+      replayPlaying = false
+      updateTransport()
+    }
+    return
+  }
+  const speed = arenaStatus?.speed || 1
+  const waitMs = Math.max(700, (state?.phase === 'news' ? 2400 : 2800) / speed)
+  playTimer = setTimeout(async () => {
+    if (!replayPlaying || isRoomMode) return
+    const cur = currentArenaMatch()
+    if (cur && viewTurn < cur.latest) {
+      try { await loadArenaFrame(cur.id, viewTurn + 1) } catch {}
+    }
+    scheduleReplay()
+  }, waitMs)
 }
 
 function schedulePoll() {
@@ -239,7 +293,12 @@ function schedulePoll() {
         arenaStatus = next
         profiles = next.profiles || profiles
         await syncArena()
-        if (next.error) notice(next.error)
+        if (next.error) {
+          replayPlaying = false
+          clearTimeout(playTimer)
+          notice(next.error)
+        }
+        if (replayPlaying) scheduleReplay()
       } catch (err) {
         console.error('wallstreet poll:', err)
       }
@@ -249,22 +308,54 @@ function schedulePoll() {
 }
 document.addEventListener('visibilitychange', () => {
   clearTimeout(pollTimer)
-  if (!document.hidden && !isRoomMode) schedulePoll()
+  clearTimeout(playTimer)
+  if (!document.hidden && !isRoomMode) {
+    schedulePoll()
+    scheduleReplay()
+  }
 })
 
-$('btn-first').onclick = () => { followLive = false; if (arenaMatchId != null) loadArenaFrame(arenaMatchId, 0) }
-$('btn-prev').onclick = () => { followLive = false; if (arenaMatchId != null && viewTurn > 0) loadArenaFrame(arenaMatchId, viewTurn - 1) }
+$('btn-first').onclick = () => {
+  followLive = false; replayPlaying = false; clearTimeout(playTimer)
+  if (arenaMatchId != null) loadArenaFrame(arenaMatchId, 0)
+}
+$('btn-prev').onclick = () => {
+  followLive = false; replayPlaying = false; clearTimeout(playTimer)
+  if (arenaMatchId != null && viewTurn > 0) loadArenaFrame(arenaMatchId, viewTurn - 1)
+}
 $('btn-live').onclick = () => {
   const info = currentArenaMatch()
-  followLive = true
+  followLive = true; replayPlaying = false; clearTimeout(playTimer)
   if (info) loadArenaFrame(info.id, info.latest)
 }
 $('btn-play').onclick = () => {
-  const action = arenaStatus?.running ? 'pause' : 'play'
-  if (action === 'play') followLive = true
-  control({ action }).catch(e => notice(e.message))
+  const info = currentArenaMatch()
+  const running = !!(arenaStatus?.running || arenaStatus?.busy)
+  const ended = !!info?.result
+  if (running || replayPlaying) {
+    replayPlaying = false
+    clearTimeout(playTimer)
+    if (running) control({ action: 'pause' }).catch(e => notice(e.message))
+    else updateTransport()
+    return
+  }
+  followLive = false
+  if (ended) {
+    replayPlaying = true
+    if (viewTurn >= (info?.latest || 0)) loadArenaFrame(info.id, 0).then(scheduleReplay)
+    else { updateTransport(); scheduleReplay() }
+    return
+  }
+  control({ action: 'play' }).catch(e => notice(e.message))
 }
 $('btn-step').onclick = () => {
+  const info = currentArenaMatch()
+  replayPlaying = false; clearTimeout(playTimer)
+  if (info && viewTurn < info.latest) {
+    followLive = (viewTurn + 1) === info.latest
+    loadArenaFrame(info.id, viewTurn + 1)
+    return
+  }
   followLive = true
   control({ action: 'step' }).catch(e => notice(e.message))
 }
@@ -276,6 +367,7 @@ $('btn-speed').onclick = () => {
 $('scrub').oninput = e => {
   const info = currentArenaMatch()
   if (!info) return
+  replayPlaying = false; clearTimeout(playTimer)
   const turn = Number(e.target.value)
   followLive = turn === info.latest
   loadArenaFrame(info.id, turn)
@@ -420,8 +512,10 @@ function updateChrome() {
   const alive = state.seats.filter(s => state.players[s].alive).length
   const stocks = Object.keys(state.stocks).length
   const modeText = isRoomMode ? '模型房' : `${state.seats.length} AI`
-  $('round-pill').textContent = `D${day} · ${phaseLabels[state.phase]}`
-  $('foot-status').innerHTML = `<b>第 ${day} / ${state.days} 日</b><span>${phaseLabels[state.phase]}</span><span>${stocks} 只标的 · ${alive}/${state.seats.length} 席</span><span>${modeText}</span>`
+  const speakerName = state.phase === 'news' && state.speaker ? (people[state.speaker]?.name || state.players[state.speaker]?.name || state.speaker) : ''
+  const phaseText = speakerName ? `轮流发言 · ${speakerName}` : phaseLabels[state.phase]
+  $('round-pill').textContent = `D${day} · ${phaseText}`
+  $('foot-status').innerHTML = `<b>第 ${day} / ${state.days} 日</b><span>${esc(phaseText)}</span><span>${stocks} 只标的 · ${alive}/${state.seats.length} 席</span><span>${modeText}</span>`
 }
 
 function balance() {
@@ -484,6 +578,9 @@ function message(r) {
 }
 
 function feed() {
+  const dmTab = document.querySelector('[data-tab=dm]')
+  if (dmTab) dmTab.hidden = !isRoomMode
+  if (!isRoomMode && tab === 'dm') tab = 'all'
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', b.dataset.tab === tab)
   const inbox = me ? state.log.filter(r => r.kind === 'dm' && r.to === me && r.day === state.day) : []
   $('unread').textContent = inbox.length || ''
@@ -492,11 +589,6 @@ function feed() {
   if (tip) $('tip').innerHTML = `<b>独家线报</b> ${tag(tip)}<p>${esc(tip.text)}</p>`
   const items = state.log.filter(r => tab === 'all' || (tab === 'report' ? !['news', 'dm'].includes(r.kind) : r.kind === tab))
   let html = ''
-  if (!state.turn && tab === 'all') html = `<div class="open-paper">
-    <img src="/shared/room-wallstreet.webp" alt="华尔街牛熊交锋">
-    <div><h3>开盘前，谁先放消息？</h3>
-    <p>两位交易员已经提前拿到今天的公告。你可以公开喊单，也可以私下找人联手。</p>
-    <p>${isRoomMode ? '各席发言同时揭晓，读完消息再下单。' : '点击底栏播放或单步推进，观战 AI 多空博弈。'}</p></div></div>`
   for (let day = state.day; day >= 1; day--) {
     const rows = items.filter(r => r.day === day)
     if (!rows.length) continue
@@ -505,7 +597,15 @@ function feed() {
     html += ['official', 'fill', 'market', 'liquidation'].flatMap(kind => reports.filter(r => r.kind === kind)).map(message).join('')
     html += rows.filter(r => r.kind === 'dm' || r.kind === 'news').map(message).join('')
   }
-  const empty = { all: '暂无消息', news: '各席发言后同时公开', dm: isRoomMode ? '还没有私聊记录' : '观战模式下私聊内容不公开', report: '收盘后显示公告和成交记录' }
+  const speakerName = state.phase === 'news' && state.speaker ? (people[state.speaker]?.name || state.players[state.speaker]?.name || '') : ''
+  const empty = {
+    all: speakerName
+      ? `第 ${state.day} 日开盘前，等待 <b>${esc(speakerName)}</b> 率先发言`
+      : '暂无消息',
+    news: '各席轮流发言后会实时显示在这里',
+    dm: '还没有私聊记录',
+    report: '收盘后显示公告和成交记录',
+  }
   $('tape').innerHTML = html || `<p class="empty">${empty[tab]}</p>`
   $('feed').scrollTop = 0
 }
@@ -686,7 +786,7 @@ function render(next, cast, human, key, prompt) {
     $('action').innerHTML = ''
   } else if (paused || !prompt) {
     $('action').hidden = false
-    $('action').innerHTML = `<p class="waiting ${paused ? 'paused' : ''}" role="status">${esc(paused || (!state.mine.alive ? '已爆仓，等待终局' : state.phase === 'news' ? '等待 AI 发布消息…' : '等待 AI 下单…'))}</p>`
+    $('action').innerHTML = `<p class="waiting ${paused ? 'paused' : ''}" role="status">${esc(paused || (!state.mine.alive ? '已爆仓，等待终局' : state.phase === 'news' ? (state.speaker ? `等待 ${people[state.speaker]?.name || state.speaker} 发言…` : '等待下一位交易员发言…') : '等待 AI 下单…'))}</p>`
   } else if (state.phase === 'news') newsForm()
   else tradeForm()
   selectStock(selected)

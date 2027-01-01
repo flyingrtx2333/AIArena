@@ -139,28 +139,31 @@ function start(rows) {
   else if (pending.length) think(0)
 }
 
-export function cancelShots() {
+export function cancelShots(clearFlash = true) {
   skip()
-  clearTimeout(receiptTimer)
-  $('fill-flash').hidden = true
+  if (clearFlash) {
+    clearTimeout(receiptTimer)
+    $('fill-flash').hidden = true
+  }
 }
 
 export function stageTurn(previous, next, people, human) {
-  cancelShots()
+  const sameMatch = previous && !previous.result && next.turn > previous.turn
+  cancelShots(!sameMatch)
   state = next
   cast = people
   me = human
   pending = state.thinking || []
   skipped = false
-  const advance = previous && !previous.result && next.turn === previous.turn + 1
+  const advance = previous && !previous.result && next.turn > previous.turn
   const fresh = advance ? next.log.slice(previous.log.length) : []
   if (auto) start(fresh)
   if (!advance || reduced.matches) return
-  if (next.phase === 'trade') {
+  if (!fresh.some(r => r.kind === 'official' || r.kind === 'market')) {
     const messages = document.querySelectorAll('#tape .msg')
-    for (const [i, node] of [...messages].slice(0, 8).entries())
+    for (const [i, node] of [...messages].slice(0, 6).entries())
       node.animate([{ opacity: 0, transform: 'translateY(9px)' }, { opacity: 1, transform: 'none' }],
-        { duration: 260, delay: i * 55, easing: 'ease-out', fill: 'backwards' })
+        { duration: 240, delay: i * 45, easing: 'ease-out', fill: 'backwards' })
     return
   }
   settle(fresh)

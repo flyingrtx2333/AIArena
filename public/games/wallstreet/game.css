@@ -102,6 +102,9 @@ body {
   box-shadow:inset 0 0 0 2px var(--tint),inset 0 -20px 28px -18px #f2c57466;
   background:color-mix(in srgb,var(--tint) 10%,var(--panel));
 }
+#traders .is-speaker {
+  box-shadow:inset 0 -3px var(--actor),inset 0 -20px 26px -18px var(--actor);
+}
 #traders .dm-flag {
   display:none; position:absolute; top:5px; right:5px; z-index:2;
   font:600 10px/1 var(--font); padding:3px 5px; border-radius:4px;
@@ -252,10 +255,6 @@ body {
 #tip b,.official b { color:var(--tint); font-size:12px }
 #tip p, .official p { padding-top:4px; font-size:13px }
 #feed { flex:1; height:0; overflow:auto; padding:0 var(--pad) 14px; scrollbar-gutter:stable; overflow-wrap:anywhere }
-.open-paper { margin-top:14px; background:var(--bg); border-radius:7px; overflow:hidden; padding-bottom:16px }
-.open-paper img { display:block; width:100%; max-height:28vh; object-fit:cover }
-#shell .open-paper h3 { font:850 clamp(17px,1.4vw,22px) var(--title); color:var(--tint); margin:14px 15px 0 }
-#shell .open-paper p { color:#c0cdc4; margin:8px 15px 0; line-height:1.65; font-size:13px }
 #feed .date { display:flex; gap:10px; align-items:center; color:var(--secondary); font-size:12px; padding-top:12px }
 #feed .date:after { content:''; flex:1; height:1px; background:var(--rule) }
 .msg { display:flex; align-items:flex-start; gap:10px; padding:9px 0; border-bottom:1px solid var(--rule) }
@@ -404,6 +403,7 @@ body {
   #shell .lots button { padding:0 9px }
   .spark { display:none }
   .q-meta .sector-tag { display:none }
+  #quotes button { padding:7px 6px }
 }
 @media(max-width:850px) {
   :root { --gap:8px; --gutter:10px; --foot:40px }
@@ -427,11 +427,6 @@ body {
   #action { order:3 }
   #room-resume { order:3 }
   #balance>div:nth-last-child(-n+2) { display:none }
-  .open-paper { display:flex; margin-top:10px; padding:0; align-items:center }
-  .open-paper img { width:35%; min-height:108px; align-self:stretch }
-  #shell .open-paper h3 { font-size:16px; margin:6px 9px }
-  #shell .open-paper p { font-size:13px; line-height:1.5; margin:4px 9px 9px }
-  #shell .open-paper p:last-child { display:none }
   #setup { flex-direction:column; gap:8px; height:calc(100dvh - 80px) }
   #setup .poster { width:auto }
   .poster img,#setup .poster>p:not(#cost),#setup .poster h2 { display:none }
@@ -531,9 +526,6 @@ body {
 @media(max-width:400px) {
   #quotes strong i { display:block; margin-top:1px; font-size:11px }
   .q-meta { flex-wrap:wrap; gap:3px }
-  .open-paper img { width:30% }
-  #shell .open-paper h3 { font-size:14px }
-  #shell .open-paper p { font-size:12px }
   #shell .send button { padding:0 10px }
   #shell :is(.switch,.lots) button { padding:5px 6px; font-size:12px }
 }

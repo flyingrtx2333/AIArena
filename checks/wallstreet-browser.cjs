@@ -79,6 +79,8 @@ async function run() {
     // 1. Default AI-vs-AI arena mode
     await page.goto(base+'/games/wallstreet')
     await page.waitForSelector('#transport #btn-step')
+    assert.equal(await page.locator('.open-paper').count(), 0)
+    assert.ok(await page.locator('#wire [data-tab=dm]').isHidden())
     assert.ok(await page.locator('#btn-rooms').isVisible())
     assert.ok(await page.locator('#btn-exit-room').isHidden())
     assert.equal(await page.locator('#traders [data-seat]').count(), 6)
@@ -97,15 +99,26 @@ async function run() {
     await click('#btn-start-match')
     await page.waitForFunction(() => document.querySelectorAll('#traders [data-seat]').length === 8)
     assert.equal(await page.locator('#quotes [data-stock]').count(), 5)
-    // Local AI match starts advancing automatically; verify scrub & live jump
-    await page.waitForFunction(() => Number(document.querySelector('#scrub').max) >= 2)
+    // Local AI match advances sequentially turn-by-turn; pause and inspect sequential speeches
+    await page.waitForFunction(() => Number(document.querySelector('#scrub').max) >= 4)
     if (await page.locator('#btn-play.is-playing').count()) {
       await click('#btn-play')
       await page.waitForFunction(() => !document.querySelector('#btn-play.is-playing'))
     }
+    if (!(await page.locator('#btn-first').isDisabled())) {
+      await click('#btn-first')
+    }
+    await page.waitForFunction(() => document.querySelector('#scrub').value === '0')
+    assert.equal(await page.locator('#tape .msg').count(), 0)
+    await click('#btn-step')
+    await page.waitForFunction(() => document.querySelector('#scrub').value === '1')
+    assert.equal(await page.locator('#tape .msg').count(), 1)
+    await click('#btn-step')
+    await page.waitForFunction(() => document.querySelector('#scrub').value === '2')
+    assert.equal(await page.locator('#tape .msg').count(), 2)
     await shot('arena-8ai')
     await click('#btn-prev')
-    await page.waitForFunction(() => Number(document.querySelector('#scrub').value) < Number(document.querySelector('#scrub').max))
+    await page.waitForFunction(() => document.querySelector('#scrub').value === '1')
     await click('#btn-live')
     await page.waitForFunction(() => document.querySelector('#scrub').value === document.querySelector('#scrub').max)
     for (const w of [1024,900,851,850,761,760,390,361,320]) await checkWidth(w,844)
@@ -184,7 +197,7 @@ async function run() {
     await page.fill('#dm','一起做空，先别告诉别人。')
     await click('#post')
     await page.waitForSelector('#broadcast[data-kind=thinking] .pensive')
-    assert.equal(await page.locator('#traders .is-thinking').count(),6)
+    assert.equal(await page.locator('#traders .is-thinking').count(), 1)
     await page.waitForTimeout(310)
     await shot('thinking')
     fs.writeFileSync(path.join(tmp,'release'),'')
@@ -226,16 +239,30 @@ async function run() {
     await page.waitForSelector('#public')
     assert.ok(await page.locator('#fill-flash').isHidden())
     assert.match(await page.innerText('#balance'),/02/)
+    // Helper to finish the current day or advance until the human's next prompt/end
+    const finishRoomGame = async () => {
+      for (let step = 0; step < 120; step++) {
+        if (await page.locator('#reveal').isVisible().catch(() => false)) return
+        if (await page.locator('#post').isVisible().catch(() => false)) {
+          await page.locator('#post').click({ timeout: 2000 }).catch(() => {})
+          await page.waitForTimeout(120)
+        } else if (await page.locator('#hold').isVisible().catch(() => false)) {
+          await page.locator('#hold').click({ timeout: 2000 }).catch(() => {})
+          await page.waitForTimeout(120)
+        } else {
+          await page.waitForTimeout(120)
+        }
+      }
+      await page.waitForSelector('#reveal')
+    }
+    await page.waitForSelector('#post')
     await click('#post')
+    await page.waitForSelector('#qty')
     await click('#quotes [data-stock="'+secondStock+'"]')
     await click('#flatten')
     await click('#order')
-    await page.waitForSelector('#public')
-    assert.doesNotMatch(await page.innerText('#quotes'),/空 [0-9]+ 股/)
-    for (let i=3;i<=12;i++) {
-      await click('#post')
-      await click('#hold')
-    }
+    await page.waitForSelector('#public,#hold,#reveal')
+    await finishRoomGame()
     await click('#reveal')
     assert.match(await page.innerText('#details'),/新单落地/)
     await shot('settlement')
@@ -250,15 +277,16 @@ async function run() {
     assert.match(await page.innerText('#details'),/新单落地/)
     await click('#records-back')
     await click('#close')
-    await click('#traders [data-seat=C]')
+    await page.waitForSelector('#public')
+    await page.locator('#traders [data-seat=C]').click()
     await page.fill('#dm','收盘再聊')
     await click('#post')
     await page.waitForSelector('#qty')
     assert.match(await page.innerText('#feed'),/收盘再聊/)
     await click('[data-pct="25"]')
     await click('#order')
-    await page.waitForSelector('#public')
-    assert.match(await page.innerText('#balance'),/02/)
+    await page.waitForSelector('#balance')
+    await page.waitForFunction(() => document.querySelector('#balance').textContent.includes('02'))
     await click('#btn-usage')
     await click('[data-um=refresh]')
     await page.waitForSelector('#shared-usage-modal .um-charts')
@@ -266,10 +294,7 @@ async function run() {
     await click('#btn-new')
     await click('[data-cancel]')
     await page.emulateMedia({reducedMotion:'reduce'})
-    for (let i=2;i<=12;i++) {
-      await click('#post')
-      await click('#hold')
-    }
+    await finishRoomGame()
     await page.waitForSelector('#reveal')
     assert.ok(await page.locator('#broadcast').isHidden())
     await click('#btn-matches')

@@ -25,6 +25,9 @@
     #0e1b1af2;
   animation:ws-rise .22s ease-out;
 }
+.stage:has(#traders:is([style*="--seats: 7"],[style*="--seats: 8"])) #broadcast {
+  top:clamp(346px,41vh,392px);
+}
 #broadcast::before {
   content:""; position:absolute; inset:0; z-index:-1; opacity:.3;
   background:

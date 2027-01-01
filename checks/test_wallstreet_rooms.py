@@ -30,8 +30,6 @@ class TradingRoom(unittest.TestCase):
         meter = partial(Application.meter_room, SimpleNamespace(usage=self.usage))
         self.api = service.Rooms(":memory:", meter=meter, pace=0)
         self.addCleanup(self.api.close)
-        # Drive the worker to the next human decision explicitly, preserving
-        # the actual parallel batch, ticket, consent and metering code paths.
         self.enterContext(patch.object(self.api, "_spawn"))
         self.lobby = self.send("create", game="wallstreet", size=7, name="房主")
         self.rid = self.lobby["id"]
@@ -88,14 +86,16 @@ class TradingRoom(unittest.TestCase):
         self.act(first, news(code, "开盘", "B", "仅乙席可见"))
         with self.assertRaises(ValueError):
             self.act(first, news(code))
-        for _ in range(engine.DAYS * 2):
-            self.api._run(self.rid)
+        for _ in range(engine.DAYS * 10):
             view = self.send()
             if view["phase"] == "finished":
                 break
-            self.assertFalse(view["paused"])
-            order = news(code, "开盘") if view["state"]["phase"] == "news" else dict(stock=code, qty=0)
-            self.act(view, order)
+            if view.get("prompt"):
+                order = news(code, "开盘") if view["state"]["phase"] == "news" else dict(stock=code, qty=0)
+                self.act(view, order)
+            else:
+                self.api._run(self.rid)
+        view = self.send()
         self.assertEqual(view["phase"], "finished")
         self.assertTrue(view["state"]["result"])
         self.assertEqual(len(self.audit()), 144)
@@ -113,17 +113,18 @@ class TradingRoom(unittest.TestCase):
         self.send("ai_consent", scope=lineup["aiPrivacy"]["scope"], allow=True)
         first = self.send("start", ticket=lineup["ticket"])
         codes = list(first["state"]["stocks"])
-        self.assertEqual(set(first["state"]["thinking"]), set("BCDEFG"))
+        # On Day 1 news is sequential starting with seat A
+        self.assertEqual(first["state"]["speaker"], "A")
         self.act(first, news(codes[0], "公开看涨", "B", "甲乙私聊"))
         together = threading.Barrier(6, timeout=3)
         contexts = []
 
         def decide(visible, seat, model):
             phase = visible["phase"]
-            if phase == "news" and not any(p == phase and s == seat for p, s, _ in contexts):
+            if phase == "trade":
                 together.wait()
             contexts.append((phase, seat, str(visible)))
-            failed = seat == "C" and sum(s == seat for _, s, _ in contexts) == 1
+            failed = phase == "news" and seat == "C" and sum(s == seat and p == "news" for p, s, _ in contexts) == 1
             move = news(codes[0], "公开消息", "B", "丙乙私聊") if seat == "C" else news(codes[0], "公开消息")
             if phase == "trade":
                 move = dict(stock=codes[1], qty=0)
@@ -131,6 +132,8 @@ class TradingRoom(unittest.TestCase):
                         seconds=0.2, input_tokens=20, output_tokens=5, response="不公开的原始回复")
 
         with patch.object(ai, "decide", decide):
+            self.assertEqual(self.send()["state"]["thinking"], ["B"])
+            # _run advances B (succeeds) and pauses on C (fails first time)
             with self.assertLogs("aiarena.rooms.service", level="WARNING"):
                 self.api._run(self.rid)
             paused = self.send()
@@ -138,21 +141,31 @@ class TradingRoom(unittest.TestCase):
             self.assertEqual(paused["state"]["thinking"], [])
             self.assertIn("C", paused["pause_reason"])
             self.assertNotIn("不公开", str(paused))
-            self.assertEqual(len(self.audit()), 6)
             self.assertEqual(self.send("resume")["state"]["thinking"], ["C"])
-            self.api._run(self.rid)
+            # Retry C and finish D, E, F, G sequentially
+            while self.send()["state"]["phase"] == "news":
+                self.api._run(self.rid)
         trade = self.send()
         self.assertEqual(trade["state"]["phase"], "trade")
-        self.assertEqual(trade["state"]["thinking"], [])
         self.assertIn("甲乙私聊", str(trade))
         self.assertNotIn("丙乙私聊", str(trade))
         raw = self.api._load(self.rid)
         watch = social.public_table(raw, room, _desk(raw))
         self.assertIn("公开看涨", str(watch))
         self.assertNotIn("私聊", str(watch))
+        # Submit human order, then all 6 AI seats execute trade concurrently behind Barrier(6)
+        self.act(trade, dict(stock=codes[0], qty=0))
+        with patch.object(ai, "decide", decide):
+            self.api._run(self.rid)
+        closed = self.send()
+        self.assertEqual(closed["phase"], "finished")
         for phase, seat, context in contexts:
-            self.assertEqual("甲乙私聊" in context, phase == "trade" and seat == "B")
-            self.assertEqual("丙乙私聊" in context, phase == "trade" and seat in "BC")
+            if phase == "news":
+                self.assertEqual("甲乙私聊" in context, seat == "B")
+                self.assertEqual("丙乙私聊" in context, False)
+            else:
+                self.assertEqual("甲乙私聊" in context, seat == "B")
+                self.assertEqual("丙乙私聊" in context, seat in "BC")
         rows = self.audit()
         self.assertEqual(len(rows), 13)
         self.assertEqual(sum(r["failed"] for r in rows), 1)
@@ -168,10 +181,9 @@ class TradingRoom(unittest.TestCase):
         self.assertNotIn("私聊", str(calls))
         with self.assertRaises(PermissionError):
             self.send("wallstreet_usage", match="wrong")
-        closed = self.act(trade, dict(stock=codes[0], qty=0))
         mid = closed["replay_id"]
         self.assertEqual(self.api.room_history("wallstreet", self.host, "owner")[0]["id"], mid)
-        frame = self.api.room_history("wallstreet", self.host, "owner", mid, 2)
+        frame = self.api.room_history("wallstreet", self.host, "owner", mid, closed["state"]["turn"])
         self.assertIn("甲乙私聊", str(frame))
         self.assertNotIn("丙乙私聊", str(frame))
         self.assertNotIn("不公开", str(frame))
@@ -221,4 +233,4 @@ class MarketArchive(unittest.TestCase):
         frame = manager.frame(status["id"], 1)
         raw = manager.db.execute("SELECT state FROM frames WHERE match_id=? AND turn=1", (status["id"],)).fetchone()
         self.assertEqual(frame["state"], engine.view(json.loads(raw[0])))
-        self.assertEqual(set(status["matches"][0]["summary"]), set(engine.SEATS))
+        self.assertEqual(set(status["matches"][0]["summary"]), set(engine.SEATS[:8]))

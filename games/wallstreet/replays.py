@@ -29,7 +29,7 @@ def save(db, room, timestamp, seats):
     header = dict(created=int(timestamp), latest=closing["turn"], day=closing["day"],
                   winner=closing["winner"], result=closing["result"], summary=closing["players"],
                   names={s: p["name"] for s, p in seats.items()}, roomSeats=seats,
-                  config=dict(seats=closing["seats"], max_turns=2 * engine.DAYS,
+                  config=dict(seats=closing["seats"], max_turns=engine.DAYS * (len(closing["seats"]) + 1),
                               models={s: p.get("model", "真人") for s, p in seats.items()}))
     db.execute("""INSERT OR IGNORE INTO wallstreet_replays
                   (capture, audience, header, closing, receipts) VALUES (?,?,?,?,?)""",

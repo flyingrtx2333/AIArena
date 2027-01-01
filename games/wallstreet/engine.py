@@ -60,8 +60,10 @@ def _opening(st):
     report = catalog.next_report(rng, st["stocks"], used)
     used.append(report["text"])
     st["report"] = report
-    seats = acting(st)
-    st["insiders"] = rng.sample(seats, min(2, len(seats)))
+    alive = [s for s in st["seats"] if st["players"][s]["alive"]]
+    shift = (st["day"] - 1) % len(alive) if alive else 0
+    st["queue"] = alive[shift:] + alive[:shift]
+    st["insiders"] = rng.sample(alive, min(2, len(alive)))
 
 
 def create(seed, seats=DEFAULT_SEATS, *, names=None, stock_count=STOCK_COUNT):
@@ -81,7 +83,14 @@ def create(seed, seats=DEFAULT_SEATS, *, names=None, stock_count=STOCK_COUNT):
 
 
 def acting(st):
-    return [] if st["result"] else [s for s in st["seats"] if st["players"][s]["alive"]]
+    if st["result"]:
+        return []
+    if st["phase"] == "news":
+        queue = st["queue"] if "queue" in st else st.get("order")
+        if queue is not None:
+            return [s for s in queue[:1] if st["players"][s]["alive"]]
+        return [s for s in st["seats"] if st["players"][s]["alive"]][:1]
+    return [s for s in st["seats"] if st["players"][s]["alive"]]
 
 
 def _exposure(st, player):
@@ -108,6 +117,9 @@ def _visible(row, seat):
 
 def view(st, seat=None):
     data = {k: st[k] for k in ("phase", "turn", "day", "days", "capital", "stocks", "seats", "result", "winner")}
+    queue = st.get("queue", [])
+    data["order"] = list(queue) if st["phase"] == "news" else []
+    data["speaker"] = queue[0] if st["phase"] == "news" and queue and not st["result"] else ""
     data["players"] = {s: {k: p[k] for k in ("name", "equity", "alive", "change")}
                        for s, p in st["players"].items()}
     data["log"] = [row for row in st["log"] if _visible(row, seat)]
@@ -144,7 +156,7 @@ def action(visible, seat, obj):
     to = obj.get("to", "") if dm else ""
     if side not in ("bull", "bear", "flat"):
         raise ValueError("请选择发言立场")
-    if dm and (to == seat or to not in acting(visible)):
+    if dm and (to == seat or to not in [s for s in visible["seats"] if visible["players"][s]["alive"]]):
         raise ValueError("请选择其他在场交易员私聊")
     return dict(stock=symbol, side=side, public=public, to=to, dm=dm)
 
@@ -155,12 +167,17 @@ def _log(st, kind, text, *, seat="", to="", stock="", side="flat", **extra):
 
 
 def _news(st, moves):
+    queue = st.setdefault("queue", [s for s in st["seats"] if st["players"][s]["alive"]])
     for s, order in moves.items():
         for field, kind in (("public", "news"), ("dm", "dm")):
             if order[field]:
                 _log(st, kind, order[field], seat=s, to=order["to"] if kind == "dm" else "",
                      stock=order["stock"], side=order["side"])
-    st["phase"] = "trade"
+        if s in queue:
+            queue.remove(s)
+    st["queue"] = [s for s in queue if st["players"][s]["alive"]]
+    if not st["queue"]:
+        st["phase"] = "trade"
 
 
 def _mark(st, player):
@@ -179,7 +196,7 @@ def _liquidate(st, paths):
     # trigger another margin call at the next mark.
     while True:
         flow = dict.fromkeys(st["stocks"], 0)
-        for s in acting(st):
+        for s in [s for s in st["seats"] if st["players"][s]["alive"]]:
             player = st["players"][s]
             _mark(st, player)
             exposure = _exposure(st, player)

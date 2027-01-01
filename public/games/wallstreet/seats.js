@@ -43,7 +43,8 @@ export function drawSeats(st, people, me, key, recipient = '') {
     const style = characters[name]?.color || '#e9b85c'
     const detail = p.detail || ''
     const isTarget = me && st.phase === 'news' && s === recipient
-    return `<button type="button" data-seat="${s}" style="--actor:${style}" class="${alive ? '' : 'out'}${isTarget ? ' dm-target' : ''}"
+    const isSpeaker = st.phase === 'news' && st.speaker === s
+    return `<button type="button" data-seat="${s}" style="--actor:${style}" class="${alive ? '' : 'out'}${isTarget ? ' dm-target' : ''}${isSpeaker ? ' is-speaker' : ''}"
         aria-label="${esc(p.name)}${detail ? ' · ' + esc(detail) : ''} · 净资产 ${money(equity)}" title="${esc(p.name)}${detail ? ' ' + esc(detail) : ''}">
       <span class="rank">#${rank(st, s)}</span>
       <span class="figure">${characters[name] ? `<canvas width="160" height="217" aria-hidden="true" data-actor="${name}"></canvas>` : portrait(p)}</span>

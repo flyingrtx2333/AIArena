@@ -51,6 +51,8 @@ def run_batch(service, room, jobs, models, task):
     # _bot owns consent checks, usage attribution and billing. Only the room
     # writer commits each sealed answer; a retry keeps the successful ones.
     bots = {s: job for s, job in jobs.items() if s in models}
+    if not bots:
+        return True
     failed = []
     with ThreadPoolExecutor(max_workers=len(bots)) as pool:
         pending = {pool.submit(service._bot, room, job, models): s for s, job in bots.items()}

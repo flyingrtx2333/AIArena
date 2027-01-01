@@ -1,4 +1,4 @@
-"""No live providers. Exercise dynamic stocks, market clearing, visibility and offline agents."""
+"""No live providers. Exercise dynamic stocks, sequential news, market clearing, visibility and offline agents."""
 import json
 import unittest
 from unittest.mock import patch
@@ -13,6 +13,16 @@ def wave(state, stock=None, **changes):
     return engine.step(state, {s: base | changes.get(s, {}) for s in engine.acting(state)})
 
 
+def news_round(state, stock=None, **changes):
+    events = []
+    while state["phase"] == "news" and not state["result"]:
+        acting = engine.acting(state)
+        assert len(acting) == 1
+        state, ev = wave(state, stock=stock, **changes)
+        events.extend(ev)
+    return state, events
+
+
 class Trading(unittest.TestCase):
     def test_model_room_only(self):
         self.assertNotIn("/api/games/wallstreet/practice", PRACTICE_POST)
@@ -22,7 +32,28 @@ class Trading(unittest.TestCase):
         self.assertEqual(len(st["stocks"]), engine.STOCK_COUNT)
         self.assertEqual(st["mine"]["cash"], 100000)
         self.assertEqual(len(st["players"]), 7)
+        self.assertEqual(st["speaker"], "A")
+        self.assertEqual(len(st["order"]), 7)
         self.assertFalse({"seed", "insiders", "report", "used_reports"} & st.keys())
+
+    def test_sequential_speaking_rotates_and_exposes_prior_public_claims(self):
+        st = engine.create(19)
+        self.assertEqual(engine.acting(st), ["A"])
+        st, _ = wave(st, A=dict(side="bull", public="第一席先看多", to="C", dm="仅丙席私信"))
+        self.assertEqual(st["phase"], "news")
+        self.assertEqual(engine.acting(st), ["B"])
+        b_view = engine.view(st, "B")
+        self.assertIn("第一席先看多", str(b_view))
+        self.assertNotIn("仅丙席私信", str(b_view))
+        self.assertIn("仅丙席私信", str(engine.view(st, "C")))
+        with self.assertRaises(ValueError):
+            engine.action(engine.view(st, "C"), "C", dict(stock=next(iter(st["stocks"])), side="bull", public="抢话"))
+        st, _ = news_round(st)
+        self.assertEqual(st["phase"], "trade")
+        self.assertEqual(len(engine.acting(st)), 7)
+        day2, _ = wave(st)
+        self.assertEqual(day2["day"], 2)
+        self.assertEqual(engine.acting(day2), ["B"])
 
     def test_dynamic_stocks_vary_by_seed_and_sectors_are_unique(self):
         seen_sets = set()
@@ -46,7 +77,7 @@ class Trading(unittest.TestCase):
         raw = engine.create(7)
         texts = [raw["report"]["text"]]
         for _ in range(engine.DAYS - 1):
-            raw, _ = wave(raw)
+            raw, _ = news_round(raw)
             raw, _ = wave(raw)
             texts.append(raw["report"]["text"])
         self.assertEqual(len(texts), len(set(texts)))
@@ -62,9 +93,10 @@ class Trading(unittest.TestCase):
             st = engine.create(10 + n, seats=engine.SEATS[:n], stock_count=3 + (n % 3))
             self.assertEqual(st["seats"], list(engine.SEATS[:n]))
             self.assertEqual(len(st["stocks"]), 3 + (n % 3))
-            moves = {s: ai.local(engine.view(st, s), s) for s in st["seats"]}
-            nxt, _ = engine.step(st, moves)
-            self.assertEqual(nxt["phase"], "trade")
+            speaker = engine.acting(st)[0]
+            nxt, _ = engine.step(st, {speaker: ai.local(engine.view(st, speaker), speaker)})
+            self.assertEqual(nxt["phase"], "news")
+            self.assertEqual(engine.acting(nxt), [st["seats"][1]])
         with self.assertRaises(ValueError):
             engine.create(1, seats=engine.SEATS[:3])
         with self.assertRaises(ValueError):
@@ -75,7 +107,7 @@ class Trading(unittest.TestCase):
         informed = [s for s in st["seats"] if engine.view(st, s)["mine"]["tip"]]
         self.assertEqual(len(informed), 2)
         self.assertTrue(all(engine.view(st, s)["mine"]["tip"] == st["report"] for s in informed))
-        trade, events = wave(st, C=dict(side="bull", public="公开做多", to="G", dm="暗中做空"))
+        trade, events = news_round(st, C=dict(side="bull", public="公开做多", to="G", dm="暗中做空"))
         self.assertNotIn("暗中做空", str(events))
         self.assertNotIn("暗中做空", str(engine.view(trade)))
         for seat in trade["seats"]:
@@ -91,8 +123,8 @@ class Trading(unittest.TestCase):
 
     def test_news_affects_decisions_but_cannot_directly_set_price(self):
         st = engine.create(30)
-        up, _ = wave(st, A=dict(side="bull", public="即将大涨", to="F", dm="一起做多"))
-        down, _ = wave(st, A=dict(side="bear", public="即将大跌", to="F", dm="一起做空"))
+        up, _ = news_round(st, A=dict(side="bull", public="即将大涨", to="F", dm="一起做多"))
+        down, _ = news_round(st, A=dict(side="bear", public="即将大跌", to="F", dm="一起做空"))
         self.assertEqual(wave(up)[0]["stocks"], wave(down)[0]["stocks"])
 
         def decisions(state):
@@ -101,7 +133,7 @@ class Trading(unittest.TestCase):
         self.assertNotEqual(decisions(up), decisions(down))
 
     def test_auction_limits_short_and_cover(self):
-        st, _ = wave(engine.create(1))
+        st, _ = news_round(engine.create(1))
         own = engine.view(st, "A")
         code = next(iter(st["stocks"]))
         price = st["stocks"][code]["price"]
@@ -117,7 +149,7 @@ class Trading(unittest.TestCase):
         self.assertEqual(short["players"]["B"]["cash"], engine.CAPITAL - 100 * price)
         self.assertEqual(short["players"]["A"]["change"], -short["players"]["B"]["change"])
         self.assertEqual(short["stocks"][code]["bars"][-1]["auction"], price)
-        flat, _ = wave(wave(short, stock=code)[0], stock=code, A=dict(qty=100))
+        flat, _ = wave(news_round(short, stock=code)[0], stock=code, A=dict(qty=100))
         p = flat["players"]["A"]
         self.assertEqual(p["positions"][code], 0)
         self.assertEqual(p["cash"], p["equity"])
@@ -125,7 +157,7 @@ class Trading(unittest.TestCase):
         fills = [r["price"] for r in bought["log"] if r["kind"] == "fill"]
         self.assertGreater(fills[0], price)
         self.assertEqual(fills[0], fills[1])
-        self.assertEqual(st["turn"], 1)
+        self.assertEqual(st["turn"], len(st["seats"]))
 
     def test_margin_chain_and_elimination(self):
         st = engine.create(2)
@@ -146,7 +178,11 @@ class Trading(unittest.TestCase):
         self.assertTrue(all(not any(p["positions"].values()) for p in st["players"].values()))
 
     def test_mocked_model_keeps_only_usage_and_action(self):
-        st = engine.view(engine.create(3), "D")
+        raw = engine.create(3)
+        # Move turn queue to seat D
+        while engine.acting(raw) != ["D"]:
+            raw, _ = wave(raw)
+        st = engine.view(raw, "D")
         code = next(iter(st["stocks"]))
         payload = dict(stock=code, side="bull", public="消息来了", to="B", dm="有人接盘吗")
         usage = dict(prompt_tokens=201, completion_tokens=46, prompt_tokens_details=dict(cached_tokens=55))
@@ -168,7 +204,7 @@ class Trading(unittest.TestCase):
         st = engine.create(5)
         for day in range(1, engine.DAYS + 1):
             self.assertEqual(st["day"], day)
-            st, _ = wave(st, A=dict(public="利空", side="bear", to="B", dm="留到最后"))
+            st, _ = news_round(st, A=dict(public="利空", side="bear", to="B", dm="留到最后"))
             st, _ = wave(st, A=dict(qty=1))
         self.assertEqual(st["phase"], "end")
         self.assertEqual(len(engine.view(st)["reversals"]), engine.DAYS)

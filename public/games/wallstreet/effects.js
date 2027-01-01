@@ -10,7 +10,7 @@ export function marketCue(before, after, seat) {
     if (!after.mine.alive) return 'bust'
     return Object.values(after.players).some(p => p.equity > after.mine.equity) ? 'close' : 'win'
   }
-  if (after.phase === 'trade') {
+  if (before.phase === 'news' || after.phase === 'trade') {
     if (seat && fresh.some(r => r.kind === 'dm' && r.to === seat)) return 'message'
     return fresh.some(r => r.kind === 'news') ? 'wire' : 'tap'
   }

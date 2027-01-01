@@ -11,7 +11,7 @@ SEAT_COUNTS = (4, 5, 6, 7, 8)
 class WallStreetManager(ArcadeManager):
     title = "AI华尔街"
     default_seed = 318
-    default_turns = turn_limit = 2 * engine.DAYS
+    default_turns = turn_limit = engine.DAYS * (engine.MAX_SEATS + 1)
     player_key = "players"
     summary_keys = ("name", "equity", "alive")
     acting_seats = staticmethod(engine.acting)
