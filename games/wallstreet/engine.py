@@ -115,14 +115,20 @@ def _visible(row, seat):
     return row["kind"] != "dm" or seat in (row["seat"], row["to"])
 
 
-def view(st, seat=None):
+def view(st, seat=None, *, god=False):
     data = {k: st[k] for k in ("phase", "turn", "day", "days", "capital", "stocks", "seats", "result", "winner")}
     queue = st.get("queue", [])
     data["order"] = list(queue) if st["phase"] == "news" else []
     data["speaker"] = queue[0] if st["phase"] == "news" and queue and not st["result"] else ""
-    data["players"] = {s: {k: p[k] for k in ("name", "equity", "alive", "change")}
+    player_keys = ("name", "equity", "alive", "change", "positions") if god else ("name", "equity", "alive", "change")
+    data["players"] = {s: {k: p[k] for k in player_keys}
                        for s, p in st["players"].items()}
-    data["log"] = [row for row in st["log"] if _visible(row, seat)]
+    data["log"] = list(st["log"]) if god else [row for row in st["log"] if _visible(row, seat)]
+    if god:
+        data["insiders"] = list(st.get("insiders", []))
+        if not st["result"]:
+            data["report"] = st.get("report")
+        data["reversals"] = st["reversals"]
     if seat in st["players"]:
         player = st["players"][seat]
         data["mine"] = dict(player, limits=_limits(st, player), exposure=_exposure(st, player),
@@ -253,9 +259,13 @@ def _trade(st, moves):
     for k, stock in st["stocks"].items():
         stock["history"].append(stock["price"])
         stock["bars"].append(dict(high=max(paths[k]), low=min(paths[k]), net=flow[k], auction=auction[k]))
-        change = 100 * (stock["price"] / paths[k][0] - 1)
+        start_price = paths[k][0]
+        auction_pct = round(100 * (auction[k] / start_price - 1), 2)
+        change = 100 * (stock["price"] / start_price - 1)
         _log(st, "market", f"{stock['price']:.2f}  {change:+.2f}%", stock=k,
-             side="bull" if change > 0 else "bear" if change < 0 else "flat")
+             side="bull" if change > 0 else "bear" if change < 0 else "flat",
+             open=start_price, auction=auction[k], close=stock["price"], net=flow[k],
+             auction_pct=auction_pct, total_pct=round(change, 2))
     for s, player in st["players"].items():
         player["change"] = round(player["equity"] - before[s], 2)
     if st["day"] == DAYS or len(acting(st)) <= 1:

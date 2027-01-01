@@ -51,7 +51,7 @@ class WallStreetManager(ArcadeManager):
 
     def frame(self, mid, turn):
         frame = super().frame(mid, turn)
-        frame["state"] = engine.view(frame["state"])
+        frame["state"] = engine.view(frame["state"], god=True)
         return frame
 
 

@@ -29,7 +29,7 @@ function stanceBadge(st, seat, me) {
   return `<span class="badges">${parts.join('')}</span>`
 }
 
-export function drawSeats(st, people, me, key, recipient = '') {
+export function drawSeats(st, people, me, key, recipient = '', godView = false) {
   state = st
   moment = key + ':' + st.turn
   subject = null
@@ -44,9 +44,11 @@ export function drawSeats(st, people, me, key, recipient = '') {
     const detail = p.detail || ''
     const isTarget = me && st.phase === 'news' && s === recipient
     const isSpeaker = st.phase === 'news' && st.speaker === s
+    const isInsider = godView && !me && !st.result && !!st.insiders?.includes(s)
     return `<button type="button" data-seat="${s}" style="--actor:${style}" class="${alive ? '' : 'out'}${isTarget ? ' dm-target' : ''}${isSpeaker ? ' is-speaker' : ''}"
         aria-label="${esc(p.name)}${detail ? ' · ' + esc(detail) : ''} · 净资产 ${money(equity)}" title="${esc(p.name)}${detail ? ' ' + esc(detail) : ''}">
       <span class="rank">#${rank(st, s)}</span>
+      ${isInsider ? '<span class="insider-flag" aria-hidden="true">内幕</span>' : ''}
       <span class="figure">${characters[name] ? `<canvas width="160" height="217" aria-hidden="true" data-actor="${name}"></canvas>` : portrait(p)}</span>
       <span class="trader-data">
         <span class="trader-head"><b translate="no">${p.model && p.model !== 'local' ? logo(p) : ''}${esc(p.name)}</b></span>

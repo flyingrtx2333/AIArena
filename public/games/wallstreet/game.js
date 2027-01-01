@@ -23,6 +23,7 @@ const isRoomMode = params.has('play') || params.has('room')
 
 let state, people, me = null, match, ticket, busy, paused, toastTimer
 let selected = '', tab = 'all', recipient = '', side = 'flat', direction = 1
+let godView = !isRoomMode
 let profiles, arenaStatus = null, arenaMatchId = null, viewTurn = 0, pollTimer = null, playTimer = null
 let draft = null
 let followLive = true, replayPlaying = false
@@ -94,6 +95,14 @@ const room = mountRoom({
 
 $('btn-rooms').onclick = () => location.assign(localPath('/games/wallstreet?play'))
 $('btn-exit-room').onclick = () => location.assign(localPath('/games/wallstreet'))
+$('btn-godview').onclick = () => {
+  godView = !godView
+  $('btn-godview').setAttribute('aria-pressed', String(godView))
+  if (state) {
+    drawSeats(state, people, me, match, recipient, godView)
+    feed()
+  }
+}
 $('btn-usage').onclick = async () => {
   try {
     if (isRoomMode) {
@@ -560,40 +569,97 @@ function standings() {
   }).join(''))
 }
 
-function message(r) {
+function message(r, day) {
   if (r.kind === 'official') return `<article class="official"><b>交易所公告</b> ${tag(r)}<p>${esc(r.text)}</p></article>`
   if (r.kind === 'market' || r.kind === 'fill') return `<p class="print ${r.side}"><span>${r.kind === 'fill' ? '我的成交 · ' : ''}${esc(state.stocks[r.stock].name)}</span>${esc(r.text)}</p>`
   if (r.kind === 'liquidation') return `<p class="alert">${name(r.seat)} · ${esc(r.text)}</p>`
   const dm = r.kind === 'dm', other = r.seat === me ? r.to : r.seat
-  const author = dm && r.seat === me ? '发给 ' + name(r.to) : name(r.seat)
+  const author = dm && r.seat === me ? '发给 ' + name(r.to) : dm && !me ? `${name(r.seat)} → ${name(r.to)}` : name(r.seat)
+  const insider = !isRoomMode && godView && day === state.day && !state.result && state.insiders?.includes(r.seat)
   return `<article class="msg ${dm ? 'dm' : ''}">
     <button aria-label="${author}" data-seat="${other || me || r.seat}">${portrait(people[other || me || r.seat])}</button>
-    <div><b translate="no">${author}</b>${dm ? '<em>私聊</em>' : ''}
+    <div><b translate="no">${author}</b>${insider ? '<em class="insider-dot">内幕</em>' : ''}${dm ? '<em>私聊</em>' : ''}
     ${dm ? `<button data-stock="${r.stock}" class="tag">${esc(state.stocks[r.stock].name)}</button>` : tag(r)}
     ${r.seat === me ? '' : `<button data-recite="${state.log.indexOf(r)}" title="重看发言" aria-label="重看${author}的发言">▶</button>`}
     <p translate="no">${esc(r.text)}</p></div>
   </article>`
 }
 
+function closeCard(day, rows) {
+  const official = rows.find(r => r.kind === 'official')
+  const markets = rows.filter(r => r.kind === 'market')
+  const fills = rows.filter(r => r.kind === 'fill')
+  const liqs = rows.filter(r => r.kind === 'liquidation')
+  if (!official && !markets.length) return ''
+  const revSet = new Set((state.reversals || []).filter(rv => rv.day === day).map(rv => rv.seat + ':' + rv.stock))
+  const traded = markets.filter(m => m.net)
+  const flowHtml = traded.length
+    ? traded.sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).map(m => {
+      const dir = m.net > 0 ? '净买' : '净卖'
+      const toneCls = m.net > 0 ? 'bull' : 'bear'
+      const pct = m.auction_pct != null ? `${m.auction_pct > 0 ? '+' : ''}${m.auction_pct.toFixed(2)}%` : ''
+      return `<div class="cc-row"><span>${esc(state.stocks[m.stock]?.name || m.stock)}</span>
+        <span class="${toneCls}">${dir} ${Math.abs(m.net).toLocaleString('en-US')} 股 → 撮合 ${m.auction?.toFixed(2) ?? ''} ${pct ? `(${pct})` : ''}</span></div>`
+    }).join('')
+    : '<div class="cc-muted">全员观望，买卖未推动股价</div>'
+  const closeHtml = markets.map(m => {
+    const pct = m.total_pct != null ? `${m.total_pct > 0 ? '+' : ''}${m.total_pct.toFixed(2)}%` : ''
+    const isNews = official && official.stock === m.stock
+    return `<div class="cc-row"><span>${esc(state.stocks[m.stock]?.name || m.stock)}${isNews ? ' <em class="news-dot">公告</em>' : ''}</span>
+      <span class="${m.side}">${m.close != null ? m.close.toFixed(2) : ''} ${pct || esc(m.text)}</span></div>`
+  }).join('')
+  const fillsHtml = fills.length
+    ? `<div class="cc-sec"><b>实盘成交</b>${fills.map(f => {
+      const rev = revSet.has(f.seat + ':' + f.stock)
+      const who = f.seat === me ? '我' : name(f.seat)
+      return `<div class="cc-row"><span>${who}${rev ? ' <em class="reversal-tag">反手</em>' : ''}</span>
+        <span class="${f.qty > 0 ? 'bull' : 'bear'}">${f.qty > 0 ? '买' : '卖'} ${Math.abs(f.qty).toLocaleString('en-US')} ${esc(state.stocks[f.stock]?.name || f.stock)} @ ${f.price?.toFixed(2) ?? ''}</span></div>`
+    }).join('')}</div>`
+    : ''
+  const liqHtml = liqs.length
+    ? `<div class="cc-sec">${liqs.map(l => `<p class="alert">${name(l.seat)} · ${esc(l.text)}</p>`).join('')}</div>`
+    : ''
+  return `<section class="close-card">
+    <div class="cc-sec"><b>① 买卖撮合</b>${flowHtml}</div>
+    ${official ? `<div class="cc-sec"><b>② 交易所公告</b><p class="cc-news">${tag(official)} ${esc(official.text)}</p>${closeHtml}</div>` : ''}
+    ${fillsHtml}
+    ${liqHtml}
+  </section>`
+}
+
 function feed() {
+  const showDm = isRoomMode || godView
   const dmTab = document.querySelector('[data-tab=dm]')
-  if (dmTab) dmTab.hidden = !isRoomMode
-  if (!isRoomMode && tab === 'dm') tab = 'all'
+  if (dmTab) dmTab.hidden = !showDm
+  if (!showDm && tab === 'dm') tab = 'all'
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', b.dataset.tab === tab)
   const inbox = me ? state.log.filter(r => r.kind === 'dm' && r.to === me && r.day === state.day) : []
   $('unread').textContent = inbox.length || ''
   const tip = state.mine?.tip
-  $('tip').hidden = !tip
-  if (tip) $('tip').innerHTML = `<b>独家线报</b> ${tag(tip)}<p>${esc(tip.text)}</p>`
-  const items = state.log.filter(r => tab === 'all' || (tab === 'report' ? !['news', 'dm'].includes(r.kind) : r.kind === tab))
+  const godTip = !isRoomMode && godView && state.report && !state.result ? state.report : null
+  $('tip').hidden = !(tip || godTip)
+  if (tip) {
+    $('tip').innerHTML = `<b>独家线报</b> ${tag(tip)}<p>${esc(tip.text)}</p>`
+  } else if (godTip) {
+    const insiders = (state.insiders || []).map(s => name(s)).join('、')
+    $('tip').innerHTML = `<b>上帝视角 · 今日真公告</b> ${tag(godTip)}<p>${esc(godTip.text)}</p>${insiders ? `<small class="tip-insiders">内幕席：${insiders}</small>` : ''}`
+  }
+  const visibleLog = showDm ? state.log : state.log.filter(r => r.kind !== 'dm' && r.kind !== 'fill')
+  const items = visibleLog.filter(r => tab === 'all' || (tab === 'report' ? !['news', 'dm'].includes(r.kind) : r.kind === tab))
   let html = ''
   for (let day = state.day; day >= 1; day--) {
     const rows = items.filter(r => r.day === day)
     if (!rows.length) continue
-    const reports = rows.filter(r => !['news', 'dm'].includes(r.kind))
     html += `<div class="date">第 ${day} 日</div>`
-    html += ['official', 'fill', 'market', 'liquidation'].flatMap(kind => reports.filter(r => r.kind === kind)).map(message).join('')
-    html += rows.filter(r => r.kind === 'dm' || r.kind === 'news').map(message).join('')
+    const reportRows = rows.filter(r => !['news', 'dm'].includes(r.kind))
+    if (reportRows.length && (tab === 'all' || tab === 'report')) {
+      html += closeCard(day, reportRows)
+    }
+    const speechRows = rows.filter(r => r.kind === 'news' || r.kind === 'dm')
+    if (speechRows.length) {
+      if (tab === 'all' && reportRows.length) html += '<div class="phase-label">盘前轮流发言</div>'
+      html += speechRows.map(r => message(r, day)).join('')
+    }
   }
   const speakerName = state.phase === 'news' && state.speaker ? (people[state.speaker]?.name || state.players[state.speaker]?.name || '') : ''
   const empty = {
@@ -772,7 +838,7 @@ function render(next, cast, human, key, prompt) {
   $('foot').hidden = false
   $('round-pill').hidden = false
   updateChrome()
-  drawSeats(state, people, me, key, recipient)
+  drawSeats(state, people, me, key, recipient, godView)
   balance()
   feed()
   if (state.result) finish()
@@ -820,6 +886,8 @@ $('details').onclick = e => {
 async function init() {
   $('btn-rooms').hidden = isRoomMode
   $('btn-exit-room').hidden = !isRoomMode
+  $('btn-godview').hidden = isRoomMode
+  $('btn-godview').setAttribute('aria-pressed', String(godView))
   const status = await api('status')
   profiles = status.profiles
   providers.setProfiles(profiles)

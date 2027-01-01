@@ -117,7 +117,19 @@ class Trading(unittest.TestCase):
             self.assertEqual("暗中做空" in str(ai.messages(visible, seat)), seat in ("C", "G"))
         after, _ = wave(trade, C=dict(qty=-20))
         self.assertEqual(next(r["text"] for r in after["log"] if r["kind"] == "official"), st["report"]["text"])
+        market_rows = [r for r in after["log"] if r["kind"] == "market"]
+        self.assertTrue(market_rows)
+        for row in market_rows:
+            self.assertTrue({"open", "auction", "close", "net", "auction_pct", "total_pct"} <= row.keys())
         self.assertNotIn("reversals", engine.view(after, "A"))
+        self.assertNotIn("report", engine.view(after))
+        self.assertNotIn("insiders", engine.view(after))
+        god_view = engine.view(after, god=True)
+        self.assertEqual(len(god_view["insiders"]), 2)
+        self.assertIn("report", god_view)
+        self.assertIn("暗中做空", str(god_view["log"]))
+        self.assertIn("fill", str(god_view["log"]))
+        self.assertEqual(god_view["reversals"][0]["seat"], "C")
         self.assertEqual(after["reversals"][0]["seat"], "C")
         self.assertNotIn("fill", str(engine.view(after, "G")["log"]))
 
