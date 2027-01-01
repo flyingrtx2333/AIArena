@@ -663,7 +663,7 @@ def action_question(state, models):
     return None
 
 
-def after_move(state, models, current, line):
+def after_move(state, models, current, line, *, receipts=None):
     actor = state["log"][0]["seat"]
     opening = action_question(state, models)
     defer = None
@@ -671,10 +671,10 @@ def after_move(state, models, current, line):
         opening = dict(line, seat=actor, turn=state["turn"])
         if recall.action_request(opening, state["active"]):
             defer = state["active"]
-    return perform(state, models, current, opening=opening, defer=defer)
+    return perform(state, models, current, opening=opening, defer=defer, receipts=receipts)
 
 
-def perform(state, models, current=lambda: True, *, opening=None, defer=None):
+def perform(state, models, current=lambda: True, *, opening=None, defer=None, receipts=None):
     # Only human questions invite a reply. An AI's line is context for people
     # already reacting to the board, never a reason for another round of calls.
     direct = bool(opening and models.get(opening["seat"]) == "玩家" and not state["result"])
@@ -692,7 +692,7 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None):
     seats = seats[:2]
     speak = dialogue(models)
     names = {s: speak(s) for s in g.SEATS}
-    lines, costs, updates = [], [], {}
+    lines, costs, updates = [], receipts if receipts is not None else [], {}
     now = state["log"][0]
     # Silent combats also form memories. No extra model call or private board.
     for side in g.SEATS:

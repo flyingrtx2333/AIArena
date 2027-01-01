@@ -103,7 +103,7 @@ export function createInsights(changeModel) {
     const stream = (thinking || deployment) && status.streams?.[s]
     const pending = stream && stream.turn === (deployment ? 0 : st.turn + 1)
     const updated = report?.turn ?? event?.turn ?? call?.turn
-    const latest = call?.turn === updated && call?.model === model ? call : null
+    const latest = call?.turn === updated && (engine || call?.model === model) ? call : null
     const first = pending ? streamText(stream.thought) : ''
     const saved =
       live && (pending || model !== report?.model)
@@ -119,7 +119,7 @@ export function createInsights(changeModel) {
       else if (ready) text = first || latest?.thought || '阵型已锁定'
       else text = first || (thinking ? '正在推演阵型…' : '等待布阵')
     } else if (pending) text = first || '正在评估走法…'
-    else if (live && (report || call) && (report || call).model !== model) text = '模型已更换，等待行动'
+    else if (!engine && live && (report || call) && (report || call).model !== model) text = '模型已更换，等待行动'
     else if (!text) text = !match.latest ? (s === st.active ? '首手' : '待命') : '尚未行动'
     if (!deployment && !pending && report?.turn === 0 && report.model === model) {
       const visible = !$('perspective').value || $('perspective').value === s
@@ -137,6 +137,10 @@ export function createInsights(changeModel) {
         }
       }
     }
+    const elapsed = latest?.seconds
+      ? engine ? ' · ' + Math.round(latest.seconds * 1000) + 'ms'
+        : model !== 'local' ? ' · ' + Number(latest.seconds).toFixed(1) + 's' : ''
+      : ''
     const stamp = deployment
       ? ready
         ? '已就绪'
@@ -156,10 +160,7 @@ export function createInsights(changeModel) {
           : failed
             ? '本地接管'
             : updated
-              ? '第 ' +
-                updated +
-                ' 步' +
-                (latest?.seconds && model !== 'local' ? ' · ' + Number(latest.seconds).toFixed(1) + 's' : '')
+              ? '第 ' + updated + ' 步' + elapsed
               : updated === 0
                 ? '已布阵'
                 : ''
@@ -173,8 +174,8 @@ export function createInsights(changeModel) {
       text,
       stamp,
       failed,
-      effort: saved === 'forced' ? '唯一走法'
-        : engine ? layout + ' 布阵 · 本地'
+      effort: engine ? layout + ' 布阵 · ' + engine + ' 走棋'
+        : saved === 'forced' ? '唯一走法'
         : live && status.decisionEngine ? [status.decisionEngine, layout].filter(Boolean).join(' · ')
         : effortText(model, live ? status.profiles : null, saved),
     }
@@ -188,7 +189,8 @@ export function createInsights(changeModel) {
       models[s] = model
       const id = identity(s, model, status.models[model])
       const engine = match.config.decisionEngine
-      const name = engine || (model === 'local' ? actorName(id) : shortModelName(describeModel(model, status.models, status.profiles).model))
+      const name = model === 'local' ? engine || actorName(id)
+        : (engine ? '聊天 · ' : '') + shortModelName(describeModel(model, status.models, status.profiles).model)
       const label = model + ':' + name + ':' + id
       if (el.dataset.person !== label) {
         el.dataset.person = label
@@ -196,7 +198,7 @@ export function createInsights(changeModel) {
         face.dataset.id = id
         if (id) face.innerHTML = portraitCanvas(id)
         else face.textContent = name.slice(0, 1).toUpperCase()
-        el.querySelector('.seat-name span').innerHTML = engine ? '' : brandSvg(id, 'seat-brand', 'currentColor')
+        el.querySelector('.seat-name span').innerHTML = engine && model === 'local' ? '' : brandSvg(id, 'seat-brand', 'currentColor')
         const title = el.querySelector('strong')
         title.textContent = name
         title.title = name
@@ -216,9 +218,11 @@ export function createInsights(changeModel) {
       time.textContent = stamp
       time.title = stamp
       const swap = el.querySelector('.swap')
-      swap.hidden = !!status.decisionEngine || status.spectator || !following || !!match.result
+      swap.hidden = (!!status.decisionEngine && !engine) || status.spectator || !following || !!match.result
       swap.disabled = status.running || status.busy
-      swap.title = swap.disabled ? '暂停并等待当前决策完成后换模型' : '换模型'
+      const action = engine ? '换聊天 AI' : '换模型'
+      swap.title = swap.disabled ? '暂停并等待当前决策完成后' + action : action
+      swap.setAttribute('aria-label', names[s] + '军' + action)
       const line = el.querySelector('p')
       if (line.textContent !== text) {
         line.textContent = text
@@ -246,7 +250,7 @@ export function createInsights(changeModel) {
     const html = records
       .map(
         ([turn, body, model]) =>
-          `<section><b>${turn ? '第 ' + turn + ' 步' : '布阵'} ${esc(data.match.config.decisionEngine || (model && model !== 'local' ? shortModelName(model.split('|').at(-1)) : model === 'local' ? '本地策略' : ''))}</b><p>${esc(body)}</p></section>`,
+          `<section><b>${turn ? '第 ' + turn + ' 步' : '布阵'} ${esc((turn ? data.match.config.decisionEngine : data.match.config.layoutEngine) || (model && model !== 'local' ? shortModelName(model.split('|').at(-1)) : model === 'local' ? '本地策略' : ''))}</b><p>${esc(body)}</p></section>`,
       )
       .join('')
     if (!dialog.open || dialog.dataset.side !== s) {

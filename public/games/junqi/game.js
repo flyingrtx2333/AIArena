@@ -337,6 +337,8 @@ function player(s) {
     return { s, id, label: nick || actorName(id), human: !!nick, corner, local: s !== me,
       role: { A: '我方', B: '敌方', C: '盟友', D: '敌方' }[corner] }
   }
+  if (current.config.decisionEngine && !local)
+    return { s, id, label: modelName(model), role: '聊天', local, detail: current.config.decisionEngine + ' 走棋' }
   if (current.config.decisionEngine)
     return { s, id, label: current.config.decisionEngine, role: current.config.layoutEngine, local: true, unbranded: true }
   if (!local && following && !st.result && status.decisionEngine)
@@ -348,7 +350,8 @@ function renderChat() {
   const opened = list.hidden
   list.hidden = false
   const changed = list.dataset.match !== String(current.id)
-  if (!opened && !changed && st.turn === +list.dataset.step) return
+  if (!opened && !changed && st.turn === +list.dataset.step && chatRows.length === +list.dataset.lines) return
+  list.dataset.lines = chatRows.length
   const follow =
     opened || changed || st.turn < +list.dataset.step || list.scrollHeight - list.scrollTop - list.clientHeight < 30
   list.dataset.match = current.id
@@ -423,10 +426,11 @@ function render(speak = false) {
   $('watch').hidden = !human && replayId === null
   $('usage').hidden = human && !table.data?.match
   $('btn-new').hidden = human || status.spectator
-  $('btn-providers').hidden = human || status.spectator || !!status.decisionEngine
+  $('btn-providers').hidden = human || status.spectator
   const localWatch = !human && !!current.config.decisionEngine
   $('insights').textContent = localWatch ? '本地决策' : 'AI 思考'
-  if (localWatch && panel === 'chat') panel = 'insights'
+  const silent = localWatch && !chatRows.length && seats.every(s => current.config.models[s] === 'local')
+  if (silent && panel === 'chat') panel = 'insights'
   $('btn-login').hidden = human || !canLogin || !status.spectator || replayId !== null
   $('rail-tabs').hidden = human || !!replayPlayers
   $('tactics').hidden = human || !!replayPlayers || replayOpening || st.phase === 'deploy' || (!current.latest && !opening)
@@ -435,7 +439,7 @@ function render(speak = false) {
   $('leave-plan').textContent = topic && tour() ? (status.spectator && following ? '收起' : '跳过') : '返回'
   $('rail-list').hidden = human || (panel !== 'insights' && !topic)
   for (const tab of tabs) $(tab).setAttribute('aria-pressed', panel === tab && !topic)
-  $('chat').hidden = !!topic || localWatch
+  $('chat').hidden = !!topic || silent
   if (human || replayPlayers || topic || panel !== 'chat') $('table-chat').hidden = true
   else renderChat()
   if (!human && !replayPlayers)
@@ -499,7 +503,7 @@ function render(speak = false) {
     arranging ? { ...deployment, streams: status.streams, paused: !status.busy && !status.running }
       : table.data?.deployment ? { ...table.data.deployment, paused: table.data.paused } : null,
     speak,
-    human ? st.chat : replayPlayers ? chatRows : null,
+    human ? st.chat : replayPlayers || localWatch ? chatRows : null,
     human ? sound.deferred : null,
   )
   const acting = !topic && !replayOpening && !setup && !st.result && !table.data?.paused &&
@@ -1099,8 +1103,6 @@ async function sync() {
   canLogin = !!raw.can_login
   const ownerView = !raw.spectator
   status = Object.assign(viewing(raw), { ownerView })
-  // viewing() resets shared toolbar visibility on every status update.
-  if (status.decisionEngine) $('btn-providers').hidden = true
   if (!$('new-modal').hidden) validatePicks()
   providers.setProfiles(status.profiles)
   current = status.matches.find((m) => m.id === status.id)
@@ -1337,7 +1339,7 @@ const history = createMatchHistory({
     const matches = status.matches.map(m => {
       const engine = m.config.decisionEngine
       if (!engine) return m
-      const models = Object.fromEntries(seats.map(s => [s, engine]))
+      const models = Object.fromEntries(seats.map(s => [s, m.config.models[s] === 'local' ? engine : m.config.models[s]]))
       return { ...m, config: { ...m.config, models } }
     })
     const view = { ...status, matches }
@@ -1359,10 +1361,11 @@ $('btn-matches').onclick = () =>
     history()
   })
 function switchModel(s) {
-  if (human || status.spectator || status.decisionEngine || current.result || status.running || status.busy || !following) return
+  if (human || status.spectator || (status.decisionEngine && !current.config.decisionEngine) || current.result || status.running || status.busy || !following) return
   const id = current.id
   picker.open({
-    title: '切换' + phaseName(s) + '模型',
+    title: '切换' + phaseName(s) + (status.decisionEngine ? '聊天 AI' : '模型'),
+    localName: status.decisionEngine ? '不聊天' : undefined,
     current: current.config.models[s],
     models: status.models,
     profiles: status.profiles,
@@ -1373,21 +1376,29 @@ function switchModel(s) {
         await sync()
         if (id !== current.id || current.result || status.running || status.busy)
           return notice('对局状态已变化，请重新选择')
-        await control('seat_model', { seat: s, model })
+        await control('seat_model', { seat: s, model, chat: !!status.decisionEngine })
       }),
   })
 }
 function validatePicks() {
-  return validateLineup(choices, status, status.decisionEngine ? () => status.layoutEngine + ' 布阵 · 本地' : undefined)
+  return validateLineup(choices, status, status.decisionEngine ? () => '' : undefined)
 }
 function picks() {
+  $('cast-options').hidden = !status.decisionEngine
+  if (status.decisionEngine) {
+    const enabled = seats.some(s => choices[s] !== 'local')
+    $('cast-options').querySelector('strong').textContent = enabled ? '聊天 AI · 计入用量' : '选择聊天 AI'
+    $('cast-options').querySelector('span').textContent = status.layoutEngine + ' 布阵 · ' + status.decisionEngine + ' 走棋'
+  }
   $('picks').innerHTML = seats
     .map((s) => {
       const id = identity(s, choices[s], status.models[choices[s]])
       const avatar = portraitCanvas(id, 128)
-      if (status.decisionEngine)
-        return `<button data-pick="${s}" data-side="${s}" disabled>${avatar}<strong>${phaseName(s)}</strong><span class="pick-model">${esc(status.decisionEngine)}<small></small></span></button>`
       const model = seatModel(choices[s], status)
+      if (status.decisionEngine && choices[s] === 'local') {
+        model.name = '不聊天'
+        model.title = phaseName(s) + ' · 当前不聊天'
+      }
       return `<button data-pick="${s}" data-side="${s}" title="${model.title}" aria-haspopup="dialog">${avatar}<strong>${phaseName(s)}</strong><span class="pick-model">${model.name}<small>${model.effort}</small></span></button>`
     })
     .join('')
@@ -1415,9 +1426,11 @@ $('btn-new').onclick = () =>
   })
 $('picks').onclick = (e) => {
   const s = e.target.closest('[data-pick]')?.dataset.pick
-  if (!s || status.decisionEngine) return
+  if (!s) return
   openLineupPicker({
-    picker, title: '选择' + phaseName(s) + '模型', seat: s, seats, draft: choices, status, render: picks,
+    picker, title: '选择' + phaseName(s) + (status.decisionEngine ? '聊天 AI' : '模型'),
+    localName: status.decisionEngine ? '不聊天' : undefined,
+    seat: s, seats, draft: choices, status, render: picks,
     assignments: seats.map(id => ({key: choices[id], position: phaseName(id), current: s === id})),
     manage: () => providers.open(status.profiles),
   })
@@ -1430,7 +1443,7 @@ $('launch').onclick = () =>
     $('launch').disabled = true
     $('launch').setAttribute('aria-busy', 'true')
     try {
-      await control('new', { models: choices, seed: +$('seed').value, max_turns: +$('limit').value })
+      await control('new', { models: choices, chat: !!status.decisionEngine, seed: +$('seed').value, max_turns: +$('limit').value })
       closeNew()
     } catch (e) {
       $('new-error').hidden = false
@@ -1485,10 +1498,12 @@ async function poll() {
           }
           if (status.briefing === 'force') sound.cue('pick', 0.5, 1.14)
           render()
-        } else if (following && !voice.busy && current.latest !== st.turn && performance.now() >= openingUntil) {
+        } else if (following && (current.config.decisionEngine || !voice.busy) && current.latest !== st.turn && performance.now() >= openingUntil) {
           // A very quick local move can arrive while the opening is still on
           // screen. Play through short gaps, but jump to live after a long absence.
           await show(current.latest - st.turn <= 3 ? st.turn + 1 : current.latest, true)
+        } else if (following && status.chatTurn && status.chatTurn !== previous.chatTurn && current.latest === st.turn) {
+          await show(st.turn)
         } else if (!playing) {
           if (following && st.phase === 'deploy') {
             if (!previous.running && status.running) phases.deploy(status.speed)
@@ -1527,7 +1542,7 @@ function schedulePoll() {
       ? Math.min(360, 580 / status.speed)
       : !human && current?.result ? 10000 : !human && status?.decisionEngine ? 2500 : 1200
   clearTimeout(pollTimer)
-  pollTimer = setTimeout(poll, behind ? (voice.busy ? 300 : 75) : interval)
+  pollTimer = setTimeout(poll, behind ? (voice.busy && !current.config.decisionEngine ? 300 : 75) : interval)
 }
 document.addEventListener('visibilitychange', () => {
   if (table.data) {

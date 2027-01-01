@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 
 from aiarena.cast import expressions
@@ -33,11 +34,12 @@ class JunqiManager(ArcadeManager):
                     logging.getLogger(__name__).exception("%s warmup failed", label)
                 else:
                     print(f"Junqi {label} ready in {time.monotonic() - start:.3f}s", flush=True)
-        super()._loop()
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="junqi-chat") as self._chat_pool:
+            # Drain an already metered request before Supervisor closes the DB.
+            super()._loop()
 
     def create(self, seed, models, max_turns=None, **options):
         if general.enabled():
-            models = self.default_models(4)
             options.update(decisionEngine=general.LABEL, layoutEngine=general_layout.LABEL)
         return super().create(seed, models, max_turns, **options)
 
@@ -78,25 +80,33 @@ class JunqiManager(ArcadeManager):
             action = body.get("action")
             if general.enabled():
                 if action == "new":
-                    # Old tabs can still post the previous cast. Public games
-                    # have no speaker assignment, even with a stale client.
-                    seats = body.get("models") or self.default_models(4)
-                    if not isinstance(seats, dict) or list(seats) != list(engine.SEATS):
-                        raise ValueError("四国军棋需要四席")
-                    body = dict(body, models=self.default_models(4))
+                    # Old clients copy the last cast automatically. Only explicit
+                    # chat selections may opt a new local match into cloud calls.
+                    if body.get("chat") is not True:
+                        seats = body.get("models") or self.default_models(4)
+                        if not isinstance(seats, dict) or list(seats) != list(engine.SEATS):
+                            raise ValueError("四国军棋需要四席")
+                        body = dict(body, models=self.default_models(4))
                 elif action == "seat_model":
-                    raise ValueError("公开军棋使用本地引擎，不支持更换模型")
+                    config = self.match_info(self.active_id())["config"]
+                    if not config.get("decisionEngine") or body.get("chat") is not True:
+                        raise ValueError("请在本地引擎对局中选择聊天 AI")
+            elif action in ("new", "seat_model") and body.get("chat") is True:
+                raise ValueError("本地军棋引擎未启用，无法只分配聊天角色")
             elif action in ("resume", "play", "step", "seat_model"):
                 mid = int(body["target"]) if action == "resume" else self.active_id()
                 if self.match_info(mid)["config"].get("decisionEngine"):
                     raise ValueError("本地军棋引擎未启用，棋局已保留")
+            if action == "delete" and self._speaking == int(body["target"]):
+                raise ValueError("聊天用量结算中，请稍后再删除")
             if action == "skip_briefing":
                 if self._briefing and body.get("id") == self.active_id():
                     self._briefing = None
                     self.lock.notify_all()
                 return
             super().control(body)
-            if body.get("action") in ("pause", "select", "new", "resume", "delete"):
+            if action in ("pause", "select", "new", "resume", "delete", "seat_model"):
+                self._generation += 1
                 self._briefing = None
 
     def _explain_opening(self):
@@ -203,6 +213,82 @@ class JunqiManager(ArcadeManager):
                         row["only_social"] = row.pop("forced")
         return actions, decisions
 
+    def _after_commit(self, mid, state, config):
+        # One wave at a time, no backlog. The scheduler reads the next position
+        # from SQLite, so the worker owns this already committed snapshot.
+        models = config["models"]
+        if (
+            not state["turn"]
+            or not config.get("decisionEngine")
+            or not general.enabled()
+            or self._speaking is not None
+            or not any("|" in m for m in models.values())
+            or self._closing
+            or not self.status["running"]
+        ):
+            return
+        self._speaking = mid
+        try:
+            self._chat_pool.submit(self._react, mid, state, models, self._generation)
+        except RuntimeError:
+            self._speaking = None
+            logging.getLogger(__name__).exception("Junqi reaction not scheduled")
+
+    def _react(self, mid, state, models, generation):
+        turn = state["turn"]
+        costs = []
+
+        def current():
+            return not self._closing and generation == self._generation
+
+        try:
+            try:
+                scene, _ = social.after_move(state, models, current, None, receipts=costs)
+            finally:
+                # A pause/swap may cancel presentation but never accounting.
+                if costs:
+                    with self.lock, self.db:
+                        for seat, row in costs:
+                            super()._record_call(mid, turn, seat, row)
+            if not scene["updates"] and not scene["lines"]:
+                return
+            with self.lock, self.db:
+                # Only the worker waits. Never overwrite a newer move's journal
+                # with a snapshot read while that move was being computed.
+                while current() and self.status["busy"]:
+                    self.lock.wait(timeout=0.05)
+                if not current() or mid != self.active_id():
+                    return
+                latest = self.match_info(mid)["latest"]
+                speak = dialogue(models)
+                for line in scene["lines"]:
+                    line["model"] = models[line["seat"]]
+                    if line.get("to") in engine.NAMES:
+                        line["addressee"] = speak(line["to"])
+                for t in dict.fromkeys((turn, latest)):
+                    frame = super().frame(mid, t)
+                    board = frame["state"]
+                    event = next((e for e in board["log"] if e["turn"] == turn), None)
+                    if not event:
+                        continue
+                    memory.attach_scene(board, event, models, scene)
+                    p = board["players"][event["seat"]]
+                    if p.get("report", {}).get("turn") == turn:
+                        p["report"] = event["report"]
+                    if t == turn:
+                        frame["events"][0] = event
+                    self.db.execute(
+                        "UPDATE frames SET state=?,events=? WHERE match_id=? AND turn=?",
+                        (json.dumps(board, ensure_ascii=False), json.dumps(frame["events"], ensure_ascii=False), mid, t),
+                    )
+                if scene["lines"]:
+                    self._spoken = mid, turn
+        except Exception:
+            logging.getLogger(__name__).exception("Junqi chat failed at #%d turn %d", mid, turn)
+        finally:
+            with self.lock:
+                self._speaking = None
+
     def _record_call(self, mid, turn, s, d):
         if d.get("attempts"):
             for attempt in d["attempts"]:
@@ -291,6 +377,8 @@ class JunqiManager(ArcadeManager):
                     data["deployment"] = deployment.progress(
                         ready, failed, data["streams"]
                     )
+            if self._spoken[0] == data["id"]:
+                data["chatTurn"] = self._spoken[1]
             if general.enabled():
                 data["decisionEngine"] = general.LABEL
                 data["layoutEngine"] = general_layout.LABEL
@@ -431,6 +519,9 @@ class JunqiManager(ArcadeManager):
         return rows
 
     def __init__(self):
+        self._speaking = None
+        self._spoken = (None, 0)
+        self._generation = 0
         self._mark_version = None
         self._checkpoints = OrderedDict()
         self._briefing = None

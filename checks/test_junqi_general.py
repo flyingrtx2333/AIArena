@@ -153,6 +153,95 @@ class GeneralTests(unittest.TestCase):
         with patch.object(general, "enabled", return_value=False), self.assertRaisesRegex(ValueError, "未启用"):
             manager.control({"action": "play"})
 
+    def _watch(self, send):
+        from games.junqi import runner
+
+        # Keep the actual scheduler, reaction parser, archive and call ledger.
+        self.enterContext(patch.object(general, "session"))
+        self.enterContext(patch.object(general_layout, "assets"))
+        self.enterContext(patch.object(general_layout, "arrange", side_effect=lambda s, f, seed: g.layout(Random(seed))))
+        self.enterContext(patch.object(general, "choose", return_value=1))
+        self.enterContext(patch.object(ai, "agent_chat", side_effect=send))
+        self.enterContext(patch.object(runner.social, "candidates", side_effect=lambda st, *a, **kw: (["A"], True)))
+        self.enterContext(patch.object(runner.JunqiManager, "available", return_value=True))
+        manager = runner.JunqiManager()
+        self.addCleanup(manager.close)
+        manager.control({"action": "speed", "speed": 4})
+        manager.control({"action": "new", "models": MODELS, "seed": 75, "chat": True})
+        manager.start()
+        return manager, manager.active_id()
+
+    def _wait(self, manager, ready):
+        import time
+
+        limit = time.monotonic() + 5
+        with manager.lock:
+            while not ready():
+                if manager.status["error"] or time.monotonic() > limit:
+                    self.fail(manager.status["error"] or "watch scheduler stalled")
+                manager.lock.wait(0.02)
+
+    @patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:")
+    def test_chat_cannot_block_moves_and_lands_once_at_its_original_turn(self):
+        from threading import Event
+
+        release = Event()
+        calls = []
+
+        def send(model, *args, **kwargs):
+            calls.append(model)
+            if len(calls) == 1:
+                release.wait(6)
+                return '{"tool":"speak","speech":"这下热闹了"}', {"prompt_tokens": 5, "completion_tokens": 3}
+            raise TimeoutError("deliberate timeout")
+
+        manager, mid = self._watch(send)
+        self.addCleanup(release.set)
+        self._wait(manager, lambda: manager.match_info(mid)["latest"] >= 3)
+        self.assertEqual(calls, [MODELS["A"]])
+        self.assertFalse(manager.frame(mid, 1)["chat"])
+        release.set()
+        self._wait(manager, lambda: len(calls) >= 2 and manager._speaking is None)
+        manager.control({"action": "pause"})
+        rows = manager.calls(mid)
+        moves = [r for r in rows if not r.get("purpose")]
+        speech = [r for r in rows if r.get("purpose") == "reaction"]
+        self.assertEqual([r["model"] for r in moves[:4]], [general_layout.MODEL] * 4)
+        self.assertTrue(all(r["model"] == general.MODEL for r in moves[4:]))
+        self.assertEqual((speech[0]["turn"], speech[0]["seat"], speech[0]["input_tokens"]), (1, "A", 5))
+        self.assertTrue(speech[1]["failed"])
+        self.assertFalse(manager.status["error"])
+        self.assertFalse(manager.frame(mid, 0)["chat"])
+        for t in (1, 3, manager.match_info(mid)["latest"]):
+            frame = manager.frame(mid, t)
+            self.assertEqual([(r["turn"], r["model"], r["quip"]) for r in frame["chat"]],
+                             [(1, MODELS["A"], "这下热闹了")])
+            self.assertNotIn("_books", frame["state"])
+
+    @patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:")
+    def test_pause_swap_discards_stale_speech_but_keeps_cost(self):
+        from threading import Event
+
+        started, release = Event(), Event()
+
+        def send(*args, **kwargs):
+            started.set()
+            release.wait(6)
+            return '{"tool":"speak","speech":"慢了一步"}', {"completion_tokens": 7}
+
+        manager, mid = self._watch(send)
+        self.addCleanup(release.set)
+        self.assertTrue(started.wait(4))
+        manager.control({"action": "pause"})
+        self._wait(manager, lambda: not manager.status["busy"])
+        manager.control({"action": "seat_model", "seat": "A", "model": "local", "chat": True})
+        release.set()
+        self._wait(manager, lambda: manager._speaking is None)
+        self.assertFalse(manager.frame(mid, 1)["chat"])
+        self.assertEqual(manager.match_info(mid)["config"]["models"]["A"], "local")
+        self.assertEqual([(r["model"], r["output_tokens"]) for r in manager.calls(mid)
+                          if r.get("purpose") == "reaction"], [(MODELS["A"], 7)])
+
     def test_no_fallback_on_bad_model(self):
         with patch.object(general, "choose", side_effect=ValueError), self.assertLogs(ai.__name__):
             answer, row = room.bot(g.create(0), ("A", "move", {}), MODELS)

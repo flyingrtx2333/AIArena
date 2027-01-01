@@ -1884,9 +1884,20 @@ html:lang(en) #mark-options button {
   border: 1px solid var(--line-strong);
   border-radius: 12px;
 }
-#picks button:disabled {
-  cursor: default;
-  opacity: 1;
+#cast-options:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 18px;
+}
+#cast-options span {
+  font-size: 13px;
+  color: var(--muted);
+}
+#cast-options:not([hidden]) + #picks {
+  margin-top: 8px;
 }
 #picks button:enabled:hover {
   background: #fff1;
@@ -3100,6 +3111,9 @@ body[data-mode='watch'] #log {
   text-align: left;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.pick-model small:empty {
+  display: none;
 }
 .pick-model small {
   display: block;

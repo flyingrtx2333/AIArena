@@ -310,6 +310,9 @@ class ArcadeManager(Supervisor):
     def acting_seats(self, state):
         return [s for s in state["seats"] if state[self.player_key][s]["alive"]]
 
+    def _after_commit(self, mid, state, config):
+        """Optional non-blocking notification for the newly archived frame."""
+
     def _loop(self):
         while True:
             with self.lock:
@@ -376,6 +379,7 @@ class ArcadeManager(Supervisor):
                     self.db.commit()
                     self.status["streams"] = {}
                     self.status["busy"] = False
+                    self._after_commit(mid, nxt, m["config"])
                     if nxt.get("result") or self.status.get("single"):
                         self.status["running"] = False
                     else:
