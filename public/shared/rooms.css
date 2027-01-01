@@ -83,7 +83,7 @@ html, body { min-height: 100%; height: auto; overflow: visible }
 .hall-room[data-phase=playing] .room-phase { color: #63ebbf }
 .room-action { gap: 5px; font-size: var(--hall-label); font-weight: 550; white-space: nowrap }
 .room-hall :is(a,button):is(:hover,:focus-visible) .room-action { color: var(--tint) }
-#room-games, .room-loading { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 14px }
+#room-games, .room-loading { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 14px }
 .room-loading > div { height: auto; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
 .room-loading > div::before { content: ''; display: block; aspect-ratio: 1.96; background: #ffffff08; }
 .room-loading > div::after {

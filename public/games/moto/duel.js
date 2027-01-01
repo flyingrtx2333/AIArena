@@ -78,6 +78,13 @@ export function duelMenu(start, pause) {
     dialog.close()
     start({ model, source, world, seed })
   }
+  const params = new URLSearchParams(location.search)
+  if (params.get('duel') === '1') {
+    params.delete('duel')
+    const clean = location.pathname + (params.toString() ? '?' + params.toString() : '')
+    history.replaceState(null, '', clean)
+    button.click()
+  }
 }
 
 const keys = { KeyQ: 'kickLeft', KeyE: 'kickRight', KeyF: 'guard' }

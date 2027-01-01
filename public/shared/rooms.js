@@ -262,7 +262,7 @@ async function refreshRooms() {
 }
 
 function renderGames(index) {
-  $('room-games').innerHTML = Object.entries(index.games).map(([game, info]) => {
+  const cards = Object.entries(index.games).map(([game, info]) => {
     const sizes = [...info.sizes].sort((a, b) => a - b).join(' / ') + (english ? ' players' : ' 人')
     const label = index.owner ? '新建房间' : '登录后创建'
     // Reuse the preload's exact selection, including on high-density displays.
@@ -273,7 +273,15 @@ function renderGames(index) {
       <span class="room-caption"><strong>${esc(t(info.title))}</strong>
       <small>${sizes}</small><span class="room-action">${t(label)} ${arrow}</span></span>`
     return `<button type="button" data-game="${game}" ${index.owner ? '' : 'aria-haspopup="dialog" disabled'}>${body}</button>`
-  }).join('')
+  })
+  cards.push(
+    `<button type="button" data-direct="${localPath('/games/moto?duel=1')}">` +
+      `<img src="/game-previews/moto.webp" alt="" width="840" height="496">` +
+      `<span class="room-caption"><strong>${esc(english ? 'Sierra Run' : '暴力摩托')}</strong>` +
+      `<small>${english ? '1v1 instant race' : '1v1 即开即玩'}</small>` +
+      `<span class="room-action">${english ? 'Race now' : '立即对战'} ${arrow}</span></span></button>`,
+  )
+  $('room-games').innerHTML = cards.join('')
 }
 
 function render(index) {
@@ -308,6 +316,8 @@ function render(index) {
   $('hall-create').querySelector('.room-loading')?.remove()
   $('hall-create').removeAttribute('aria-busy')
   $('room-games').onclick = event => {
+    const direct = event.target.closest('button[data-direct]')
+    if (direct) return location.assign(direct.dataset.direct)
     const button = event.target.closest('button[data-game]')
     if (!button) return
     if (index.owner) return createRoom(button, index)
