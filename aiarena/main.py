@@ -44,11 +44,16 @@ def _share(listen, stop):
 
     for ip in network.lan_addresses():
         bind(ip)
+    # Bind any already-present local tailnet interface right away, and warm peer cache.
+    bound = {ip for ip in network.tailnet_addresses() if bind(ip)}
+    if bound:
+        threading.Thread(target=network.tailnet, daemon=True).start()
+        return
     # launchd can start us before Tailscale can report or bind its address.
     # Only retry our own tailnet listener, never a wildcard or a peer address.
     delay = 2
     while not stop.is_set():
-        local, _ = network.tailnet()
+        local = network.tailnet_addresses() or network.tailnet()[0]
         if any(bind(ip) for ip in local) or stop.wait(delay):
             return
         delay = min(10, delay * 2)

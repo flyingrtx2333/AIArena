@@ -14,7 +14,12 @@ _EMPTY = (frozenset(), frozenset())
 
 def _query_tailnet():
     proc = subprocess.run(
-        [TS, "status", "--json"], timeout=10, capture_output=True, text=True, check=True
+        [TS, "status", "--json"],
+        stdin=subprocess.DEVNULL,
+        timeout=25,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     data = json.loads(proc.stdout)
     own = data["Self"]
@@ -114,10 +119,33 @@ def lan_addresses():
     return result
 
 
+def tailnet_addresses():
+    """Fast local utun 100.64.0.0/10 lookup so macmini:8770 binds immediately."""
+    result = set()
+    try:
+        out = subprocess.check_output(
+            ["/sbin/ifconfig"], text=True, timeout=2, stderr=subprocess.DEVNULL
+        )
+    except (OSError, subprocess.SubprocessError):
+        return result
+    for line in out.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[0] == "inet":
+            try:
+                addr = ipaddress.ip_address(parts[1])
+                if addr in _TAILNET_V4:
+                    result.add(parts[1])
+            except ValueError:
+                continue
+    return result
+
+
 def access(bind, client):
     if bind == "127.0.0.1":
         return "owner"
     if bind.startswith("100."):
+        if client == bind and bind in tailnet_addresses():
+            return "owner"
         local, peers = tailnet()
         return "owner" if bind in local and (client in local or client in peers) else "deny"
     if client == bind:
