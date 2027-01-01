@@ -4001,6 +4001,26 @@ header {
 #formation-list button { color: #ffda80; }
 #formation-list .remove { color: #ffbec5; background: transparent; padding: 0 4px; }
 #formation-list summary { cursor: pointer; color: #c4d7ff; padding-block: 10px; }
+#room-panel .room-friends {
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+#room-panel .room-friends select {
+  appearance: auto;
+  min-height: 34px;
+}
+#room-panel .room-friends button {
+  min-height: 34px;
+  font-size: 13px;
+}
+#room-panel .room-friends .ai-access {
+  width: auto;
+  margin-left: auto;
+  padding: 6px 10px;
+}
+#room-panel > .ai-access {
+  margin-bottom: 10px;
+}
 body #room-panel .first-army {
   align-items: center;
   padding-left: 10px;

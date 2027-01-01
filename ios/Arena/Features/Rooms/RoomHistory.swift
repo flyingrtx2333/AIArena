@@ -6,6 +6,7 @@ struct RoomReplay: Identifiable {
   let game: Game
   let number: Int
   let created: Date
+  let started: Date
   let seats: Field
   let me: String
   let first: Int
@@ -18,6 +19,7 @@ struct RoomReplay: Identifiable {
     self.game = game
     number = row["id"].int
     created = Date(timeIntervalSince1970: row["created"].double)
+    started = row["started_at"].double > 0 ? Date(timeIntervalSince1970: row["started_at"].double) : created
     seats = row["roomSeats"]
     me = row["me"].text
     first = row["start"].int
@@ -25,6 +27,25 @@ struct RoomReplay: Identifiable {
     guard first >= 0, last >= first, seats.keys.contains(where: { seats[$0]["human"].flag }) else { return nil }
     // Junqi archives have no "me". Membership is checked on each server read.
     if game == .mafia && !seats[me]["human"].flag { return nil }
+  }
+
+  var models: [String] {
+    seats.keys.compactMap { key in
+      let seat = seats[key]
+      guard !seat["human"].flag, !seat["model"].text.isEmpty else { return nil }
+      return Hub.shortName(seat["model"].text)
+    }
+  }
+
+  func matches(_ term: String) -> Bool {
+    guard !term.isEmpty else { return true }
+    let names = seats.keys.map { Cast.roomName(seats[$0]) }
+    let text = ArenaLanguage.searchKey(
+      ([game.id, game.searchNames, "真人局"] + names + models + models.map(Hub.label)).joined(separator: " "))
+    return ArenaLanguage.searchKey(term).split(whereSeparator: \.isWhitespace).allSatisfy {
+      if $0.hasPrefix("#") || Int($0) != nil { return $0 == "#\(-number)" || $0 == String(-number) }
+      return $0 == "vs" || text.contains($0)
+    }
   }
 
   static func entries(_ game: Game, status: Field) -> [RoomReplay] {
@@ -42,6 +63,101 @@ struct RoomReplay: Identifiable {
     let state = frame["state"]
     guard framePath(turn) != nil, state["turn"].exists, state["turn"].int == turn else { return false }
     return game == .junqi ? state["board"].strings.count == 129 : state["players"][me].exists
+  }
+}
+
+@MainActor protocol RoomHistorySource {
+  var ref: String { get }
+  func roomHistory(_ game: Game) async throws -> [RoomReplay]
+}
+
+extension PlayerAccount: RoomHistorySource {}
+
+@MainActor @Observable final class ParticipantHistory {
+  private var member = ""
+  private var revision = 0
+  private var archive = [RoomReplay]()
+  private(set) var loading = false
+  private(set) var failed = false
+
+  func rows(for account: any RoomHistorySource) -> [RoomReplay] {
+    !member.isEmpty && member == account.ref ? archive : []
+  }
+
+  func load(_ account: any RoomHistorySource, games: [Game]) async {
+    revision += 1
+    let current = revision
+    if member != account.ref { archive = []; member = account.ref }
+    failed = false
+    loading = true
+    defer { if current == revision { loading = false } }
+    guard !member.isEmpty else { return }
+    var updated = [RoomReplay]()
+    for game in RoomReplay.games where games.contains(game) {
+      guard !Task.isCancelled, current == revision, member == account.ref else { return }
+      let rows = try? await account.roomHistory(game)
+      guard !Task.isCancelled, current == revision, member == account.ref else { return }
+      if let rows {
+        updated += rows
+      } else {
+        failed = true
+        updated += archive.filter { $0.game == game }
+      }
+    }
+    archive = updated.sorted {
+      $0.started == $1.started ? $0.id < $1.id : $0.started > $1.started
+    }
+  }
+}
+
+struct HistoryScope: View {
+  @Binding var onlyMine: Bool
+  var body: some View {
+    Picker(tr("参赛范围", "Participation"), selection: $onlyMine) {
+      Text(tr("全部对局", "All matches")).tag(false)
+      Text(tr("只看我的", "Mine only")).tag(true)
+    }.pickerStyle(.segmented).accessibilityIdentifier("history-scope")
+  }
+}
+
+struct ParticipantMatches: View {
+  let account: PlayerAccount
+  let rows: [RoomReplay]
+  @State private var selected: RoomReplay?
+
+  var body: some View {
+    let member = account.ref
+    LazyVStack(spacing: 0) {
+      ForEach(rows) { row in
+        Button { selected = row } label: {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              Text(row.game.title).font(.headline)
+              Text(tr("我的", "Mine")).font(.caption.bold()).foregroundStyle(Color.ice)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.ice.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+              Spacer()
+              Image(systemName: "play.circle").foregroundStyle(Color.ice)
+            }
+            HStack {
+              Text(row.started, format: .dateTime.year().month().day().hour().minute())
+              Text("·  \(row.last) " + row.game.unit)
+            }.font(.caption).foregroundStyle(Color.dim)
+            Text(row.seats.keys.map { Cast.roomName(row.seats[$0]) }.joined(separator: " · "))
+              .font(.subheadline).lineLimit(3)
+          }.padding(.vertical, 12).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("room-replay-" + row.id)
+        Divider()
+      }
+    }
+    .sheet(item: $selected) { replay in
+      NavigationStack {
+        RoomPlayback(account: account, member: member, replay: replay)
+          .toolbar { ToolbarItem(placement: .cancellationAction) {
+            Button(tr("完成", "Done")) { selected = nil }
+          } }
+      }.preferredColorScheme(.dark)
+    }
   }
 }
 

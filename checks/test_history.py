@@ -75,6 +75,38 @@ class History(unittest.TestCase):
             self.db.execute("DELETE FROM matches")
         self.assertFalse(archive.history_index(flags).models)
 
+    def test_participant_scope_precedes_pagination_and_composes_with_filters(self):
+        def row(game, mid, created, model):
+            return dict(game=game, id=mid, created=created, turns=4, players=["真人", model])
+
+        public = history.Index([row("junqi", i, 1000+i, "public-only") for i in range(1, 22)])
+        combined = public.with_private([row("junqi", -i, i, "xiaoyu") for i in range(1, 17)])
+        other = history.Index([row("mafia", -1, 90, "xiaobai")])
+
+        def fetch(game, *, limit):
+            return {"junqi": combined, "mafia": other}.get(game, [])
+
+        first = pages.history_content("zh-CN", "", fetch)
+        self.assertEqual(first.count('class="mine"'), 15)
+        self.assertLess(first.index("mafia?match=-1"), first.index("junqi?match=-16"))
+        second = pages.history_content("zh-CN", "page=2", fetch, fragment=True)
+        self.assertLess(second.index("junqi?match=-1"), second.index("junqi?match=21"))
+        query = "game=junqi&status=finished&model=xiaoyu&mine=1"
+        scoped = pages.history_content("en", query, fetch)
+        self.assertIn("16 matches", scoped)
+        self.assertIn(">Mine</small>", scoped)
+        self.assertNotIn("public-only", scoped)
+        self.assertIn(query.replace("&", "&amp;") + "&amp;page=2", scoped)
+        self.assertIn('name="mine" value="1" form="history-query"', scoped)
+        self.assertIn('href="/en/history?game=junqi&amp;status=finished&amp;model=xiaoyu"', scoped)
+        empty = pages.history_content("zh-CN", "game=junqi&mine=1", lambda *a, **kw: public)
+        self.assertIn("0 场", empty)
+        self.assertNotIn('class="record"', empty)
+        self.assertNotIn("xiaoyu", empty)
+        guest = pages.history_content("zh-CN", "mine=1", lambda *a, **kw: public)
+        self.assertIn("还没有参与的对局", guest)
+        self.assertNotIn('class="record"', guest)
+
     def test_page_merges_tied_games_without_resorting_all_headers(self):
         groups = {game: history.Index([dict(game=game, id=i, created=100, players=["local"],
                                            turns=1) for i in range(1, 13)])

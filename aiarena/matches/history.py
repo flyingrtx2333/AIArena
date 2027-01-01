@@ -9,8 +9,7 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from html import escape
-from itertools import chain, islice
-from operator import itemgetter
+from itertools import chain, islice, takewhile
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -67,7 +66,13 @@ def _dates(params):
     return values, start, end
 
 
-_order = itemgetter("created", "id", "game")
+def _mine(row):
+    # Only participant-authorized room archives use negative replay IDs.
+    return row["id"] < 0
+
+
+def _order(row):
+    return _mine(row), row["created"], row["id"], row["game"]
 
 
 class Index:
@@ -207,7 +212,9 @@ def _row(row, title, prefix, english):
     if row.get("cup"):
         return _cup_row(row, prefix, english)
     game, mid, players = row["game"], row["id"], row["players"]
-    badge = f"#{mid}" if mid > 0 else ("Private" if english else "真人局")
+    badge = f"<small>#{mid}</small>"
+    if _mine(row):
+        badge = f'<small class="mine" title="{"My room match" if english else "我参与的真人局"}">{"Mine" if english else "我的"}</small>'
     if len(players) == 2:
         lineup = "<em>VS</em>".join(_player(p, 1, english) for p in players)
     else:
@@ -229,7 +236,7 @@ def _row(row, title, prefix, english):
     if status != "live":
         link += f"?match={mid}&amp;replay"
     return f"""<a class="record" href="{link}" data-created="{row["created"]}" data-turns="{turns}">
-      <span class="game"><i data-icon="{game}"></i>{escape(title)} <small>{badge}</small></span>
+      <span class="game"><i data-icon="{game}"></i>{escape(title)} {badge}</span>
       <span class="lineup" translate="no">{lineup}</span>
       <span class="turns">{turns} {suffix}</span>
       {started}{ended}
@@ -327,12 +334,13 @@ def render_page(params, catalog, translations, prefix, fetch, *, fragment=False)
         dates, after, before = {}, time.time() - PERIODS[period] * 86400, None
     else:
         dates, after, before = _dates(params)
-    selected = dict(game=game, status=status, period=period, model=model, category=category, **dates)
+    mine = "1" if param("mine") == "1" else ""
+    selected = dict(game=game, status=status, period=period, model=model, category=category, mine=mine, **dates)
     filters = dict(q=query, **selected)
     path = prefix + "/history"
 
-    def url(tab, page=1):
-        values = dict(filters, game=tab, page=page if page > 1 else "")
+    def url(tab, page=1, **changes):
+        values = dict(filters, game=tab, page=page if page > 1 else "", **changes)
         args = urlencode({k: v for k, v in values.items() if v})
         return escape(path + ("?" + args if args else ""))
 
@@ -350,8 +358,16 @@ def render_page(params, catalog, translations, prefix, fetch, *, fragment=False)
     for g in ([game] if game else available):
         rows = fetch(g, limit=None)
         index = rows if isinstance(rows, Index) else Index(rows)
-        groups.extend(group for group in index.groups if group)
-        models.update(index.models)
+        if mine:
+            # The private prefix of each sorted group ends at the first public row.
+            for group in index.groups:
+                own = list(takewhile(_mine, group))
+                if own:
+                    groups.append(own)
+                    models.update(p for row in own for p in row["players"] if p and p != "真人")
+        else:
+            groups.extend(group for group in index.groups if group)
+            models.update(index.models)
     toolbar = _toolbar(path, filters, sorted(models, key=str.casefold), english)
     if query or model or status or after is not None or before is not None:
         groups = [search(chain.from_iterable(groups), query, terms, status=status,
@@ -383,11 +399,12 @@ def render_page(params, catalog, translations, prefix, fetch, *, fragment=False)
     )
     if not total:
         filtered = any(filters.values())
-        message = (
-            tr("没有找到匹配的对局", "No matches found")
-            if filtered
-            else tr("还没有对局", "No matches yet")
-        )
+        if mine and not any(v for k, v in filters.items() if k != "mine"):
+            message = tr("还没有参与的对局", "No matches played yet")
+        elif filtered:
+            message = tr("没有找到匹配的对局", "No matches found")
+        else:
+            message = tr("还没有对局", "No matches yet")
         reset = (
             f'<a href="{path}">{tr("清除筛选", "Clear filters")}</a>'
             if filtered
@@ -415,7 +432,12 @@ def render_page(params, catalog, translations, prefix, fetch, *, fragment=False)
     return f"""{title}
     <div id="results">
       {hidden}{toolbar}
-      <nav class="filters" aria-label="{tr("筛选游戏", "Filter by game")}">{"".join(tabs)}</nav>
+      <div class="history-scope">
+        <a class="mine-filter" href="{url(game, mine="" if mine else "1")}" aria-current="{"true" if mine else "false"}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>{tr("只看我的", "Mine only")}
+        </a>
+        <nav class="filters" aria-label="{tr("筛选游戏", "Filter by game")}">{"".join(tabs)}</nav>
+      </div>
       <div class="columns">
         <span role="status">{count}</span><span>{tr("参赛模型", "Models")}</span><span>{tr("对局长度", "Length")}</span>
         <span>{tr("开局时间", "Started")} ↓</span><span>{tr("结束时间", "Ended")}</span>

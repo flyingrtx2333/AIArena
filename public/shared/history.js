@@ -221,7 +221,8 @@ async function refresh(url = urlForSearch(), mode = 'replace', focusKey) {
       if (!results.querySelector('[data-filter][aria-current]').dataset.filter) url.searchParams.delete('game')
       history.pushState(null, '', url)
       window.scrollTo(0, 0)
-      const current = (focusKey && results.querySelector('[data-key="' + focusKey + '"] summary')) ||
+      const current = (focusKey === 'mine' && results.querySelector('.mine-filter')) ||
+        (focusKey && results.querySelector('[data-key="' + focusKey + '"] summary')) ||
         results.querySelector('[data-filter][aria-current]')
       current.focus({ preventScroll: true })
     } else if (mode === 'replace') history.replaceState(null, '', url)
@@ -296,10 +297,15 @@ function dismissMenus(event) {
 document.addEventListener('pointerdown', dismissMenus)
 document.addEventListener('focusin', dismissMenus)
 document.addEventListener('click', e => {
-  const link = e.target.closest('#results :is([data-filter], .pager a, .empty a, .reset)')
+  const link = e.target.closest('#results :is([data-filter], .mine-filter, .pager a, .empty a, .reset)')
   if (!link) return
-  const url = link.hasAttribute('data-filter') ? urlForSearch() : new URL(link.href)
-  if (link.hasAttribute('data-filter')) {
+  const mine = link.matches('.mine-filter')
+  const url = mine || link.hasAttribute('data-filter') ? urlForSearch() : new URL(link.href)
+  if (mine) {
+    if (url.searchParams.has('mine')) url.searchParams.delete('mine')
+    else url.searchParams.set('mine', '1')
+    link.href = url.href
+  } else if (link.hasAttribute('data-filter')) {
     if (link.dataset.filter) url.searchParams.set('game', link.dataset.filter)
     else url.searchParams.delete('game')
     link.href = url.href
@@ -311,7 +317,7 @@ document.addEventListener('click', e => {
     requested = null
     return cancel()
   }
-  refresh(url, 'push')
+  refresh(url, 'push', mine ? 'mine' : undefined)
 })
 window.addEventListener('popstate', () => {
   const url = new URL(location.href)

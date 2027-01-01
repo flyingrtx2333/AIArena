@@ -625,6 +625,7 @@ struct Lobby: View {
   @State private var showingHighlights = false
   @State private var filter: Game?
   @State private var options = ReplayOptions()
+  @State private var participation = ParticipantHistory()
   @State private var filtersOpen = false
   @State private var ranking: Game?
   @State private var showingMember = false
@@ -792,7 +793,7 @@ struct Lobby: View {
         replaySection(tr("历史对局", "Matches"), highlights: false)
         replaySection(tr("精彩集锦", "Highlights"), highlights: true)
         Spacer(minLength: 0)
-        if !showingHighlights && library.loadingHistory {
+        if !showingHighlights && (library.loadingHistory || participation.loading) {
           ProgressView().controlSize(.small)
         }
         if !showingHighlights {
@@ -863,6 +864,13 @@ struct Lobby: View {
   }
 
   @ViewBuilder private var historyContent: some View {
+    let personal = participation.rows(for: library.account)
+    if library.account.signedIn {
+      HistoryScope(onlyMine: $options.onlyMine)
+        .task(id: "\(library.account.ref)/\(historyActive)/\(retryIndex)/\(library.availableGames.map(\.id))") {
+          if historyActive { await participation.load(library.account, games: library.availableGames) }
+        }
+    }
     HStack(spacing: 10) {
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
@@ -892,7 +900,7 @@ struct Lobby: View {
           .background(hasFilters ? Color.ice : Color.ice.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
       }.buttonStyle(.plain).accessibilityLabel(tr("筛选", "Filter")).accessibilityIdentifier("filters")
     }.sheet(isPresented: $filtersOpen) {
-      ReplayFilterSheet(games: library.availableGames, rows: library.replayIndex,
+      ReplayFilterSheet(games: library.availableGames, personal: personal, rows: library.replayIndex,
         draft: options, game: filter) { next, selected in
           options = next
           filter = selected
@@ -907,7 +915,8 @@ struct Lobby: View {
           do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
       }
-    let rows = options.results(library, game: filter, query: query)
+    let mine = options.participants(personal, game: filter, query: query)
+    let rows = options.onlyMine ? [] : options.results(library, game: filter, query: query)
     if hasFilters {
       HStack {
         Button { filtersOpen = true } label: {
@@ -919,14 +928,21 @@ struct Lobby: View {
           .foregroundStyle(Color.dim)
       }.font(.subheadline).buttonStyle(.plain)
     }
-    if !library.loadingHistory && (library.incompleteHistory || ((filter == nil || filter == .tank) && library.offline)) {
+    let publicFailure = !options.onlyMine && (library.incompleteHistory || ((filter == nil || filter == .tank) && library.offline))
+    let privateFailure = library.account.signedIn && participation.failed
+    if !library.loadingHistory && (publicFailure || privateFailure) {
       Button(tr("部分历史未加载，点此重试", "Some matches unavailable. Retry")) {
         retryIndex += 1
         if library.offline { Task { await library.refreshTank() } }
       }.font(.callout)
     }
-    if rows.isEmpty && !library.loadingHistory && !library.incompleteHistory {
-      if let game = filter, query.isEmpty, options.labels.isEmpty {
+    if !mine.isEmpty {
+      ParticipantMatches(account: library.account, rows: mine).id(library.account.ref)
+    }
+    if rows.isEmpty && mine.isEmpty && !library.loadingHistory && !participation.loading && !publicFailure && !privateFailure {
+      if options.onlyMine && !hasFilters && query.isEmpty {
+        ContentUnavailableView(tr("还没有参与的对局", "No matches played yet"), systemImage: "person")
+      } else if let game = filter, query.isEmpty, options.labels.isEmpty, !options.onlyMine {
         ContentUnavailableView {
           Label(tr("暂无完赛回放", "No replays yet"), systemImage: "play.rectangle")
         } actions: {
@@ -945,7 +961,7 @@ struct Lobby: View {
       } else {
         ContentUnavailableView(tr("没有符合条件的对局", "No matches found"), systemImage: "line.3.horizontal.decrease.circle")
       }
-    } else {
+    } else if !rows.isEmpty {
       ReplayList(library: library, rows: rows, showHistoryDetails: true)
     }
   }
@@ -1044,7 +1060,8 @@ struct Lobby: View {
     .task(id: library.screen) {
       if library.screen == 0 || library.screen == 1 { await library.refresh() }
     }
-    .onChange(of: library.account.ref) { _, _ in
+    .onChange(of: library.account.ref) { _, member in
+      if member.isEmpty { participation = ParticipantHistory() }
       confirm = false
       ranking = nil
       filter = nil
@@ -1190,7 +1207,8 @@ struct Lobby: View {
   }
 }
 
-private struct ReplayOptions {
+struct ReplayOptions {
+  var onlyMine = false
   var status = ""
   var period = 0
   var model = ""
@@ -1213,22 +1231,31 @@ private struct ReplayOptions {
     return values
   }
 
-  @MainActor func results(_ library: Library, game: Game?, query: String) -> [MatchFeed<Replay>] {
+  private func selection(_ game: Game?) -> (Game?, Date) -> Bool {
     let calendar = Calendar.current
     let lower = period == -1 ? calendar.startOfDay(for: start) : Date().addingTimeInterval(-Double(period) * 86400)
     let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? .distantFuture
-    func includes(_ kind: Game?, _ timestamp: Int) -> Bool {
-      let created = Date(timeIntervalSince1970: TimeInterval(timestamp))
-      return (game == nil || kind == game) && (genre?.contains(kind) ?? true)
+    return { kind, created in
+      (game == nil || kind == game) && (genre?.contains(kind) ?? true)
         && (period == 0 || (created >= lower && (period != -1 || created < upper)))
     }
+  }
+
+  func participants(_ rows: [RoomReplay], game: Game?, query: String) -> [RoomReplay] {
+    guard status.isEmpty || status == "finished" else { return [] }
+    let includes = selection(game)
+    return rows.filter { includes($0.game, $0.started) && $0.matches(query) && (model.isEmpty || $0.models.contains(model)) }
+  }
+
+  @MainActor func results(_ library: Library, game: Game?, query: String) -> [MatchFeed<Replay>] {
+    let includes = selection(game)
     let games = library.replayIndex.filter { row in
-      includes(row.kind, row.created) && row.contains(query)
+      includes(row.kind, Date(timeIntervalSince1970: TimeInterval(row.created))) && row.contains(query)
         && (status.isEmpty || library.historyState(row) == status)
         && (model.isEmpty || row.players.contains(model))
     }
     let cups = library.tankCups.filter { cup in
-      includes(.tank, cup.created) && cup.matches(query)
+      includes(.tank, Date(timeIntervalSince1970: TimeInterval(cup.created))) && cup.matches(query)
         && (status.isEmpty || cup.state == status)
         && (model.isEmpty || cup.players?.contains(model) == true)
     }
@@ -1241,6 +1268,7 @@ private struct ReplayOptions {
 
 private struct ReplayFilterSheet: View {
   let games: [Game]
+  let personal: [RoomReplay]
   let rows: [Replay]
   @State var draft: ReplayOptions
   @State var game: Game?
@@ -1266,7 +1294,8 @@ private struct ReplayFilterSheet: View {
           }.accessibilityIdentifier("filter-genre")
           Picker(tr("参赛模型", "Model"), selection: $draft.model) {
             Text(tr("全部模型", "All models")).tag("")
-            ForEach(Set(rows.flatMap(\.players)).union([draft.model]).subtracting([""]).sorted(), id: \.self) { model in
+            ForEach(Set(personal.flatMap(\.models)).union(draft.onlyMine ? [] : rows.flatMap(\.players))
+              .union([draft.model]).subtracting([""]).sorted(), id: \.self) { model in
               Text(Hub.label(model)).tag(model)
             }
           }.pickerStyle(.navigationLink)

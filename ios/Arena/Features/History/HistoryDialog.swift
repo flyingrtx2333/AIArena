@@ -25,6 +25,9 @@ struct HistoryDialog: View {
   @State private var query = ""
   @State private var selectedModel: String?
   @State private var rows = [HistoryEntry]()
+  @State private var participation = ParticipantHistory()
+  @State private var onlyMine = false
+  private var personal: [RoomReplay] { participation.rows(for: library.account) }
   @State private var expanded: String?
   @State private var loading = true
   @State private var failed = false
@@ -53,11 +56,11 @@ struct HistoryDialog: View {
               resultsMenu
             }.frame(maxWidth: wide ? 294 : .infinity)
           }.padding(.horizontal, 12).padding(.bottom, 10)
-          if RoomReplay.games.contains(game) && library.account.signedIn {
-            RoomHistoryButton(account: library.account, game: game).padding(.horizontal, 12)
+          if RoomReplay.games.contains(game) && library.account.signedIn && tab != .ranks {
+            HistoryScope(onlyMine: $onlyMine).padding(.horizontal, 12).padding(.bottom, 8)
           }
           Color.rule.frame(height: 1)
-          if failed {
+          if failed || participation.failed {
             Button {
               Task { await load() }
             } label: {
@@ -67,7 +70,7 @@ struct HistoryDialog: View {
               .font(.caption).foregroundStyle(Color.sand).frame(maxWidth: .infinity, minHeight: 38)
             }
           }
-          if loading && rows.isEmpty {
+          if (loading || participation.loading) && rows.isEmpty && personal.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
           } else {
             ScrollViewReader { reader in
@@ -75,7 +78,7 @@ struct HistoryDialog: View {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                   if tab == .ranks { standings } else { matches(wide: wide) }
                 }
-              }.id(tab.rawValue + term)
+              }.id(tab.rawValue + term + String(onlyMine))
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await load() }
                 .accessibilityIdentifier("history-list")
@@ -86,11 +89,15 @@ struct HistoryDialog: View {
           }
         }
       }
-    }.task { await load() }
+    }.task(id: library.account.ref) {
+      onlyMine = false
+      await load()
+    }
   }
 
   private func load() async {
     async let games: Void = loadMatches()
+    await participation.load(library.account, games: [game])
     if game == .tank { await library.refreshCups() }
     await games
   }
@@ -120,14 +127,15 @@ struct HistoryDialog: View {
   private var cups: [TankCup] { game == .tank ? library.tankCups : [] }
 
   private var tabs: some View {
-    let total = rows.count + cups.count
-    let done = rows.filter(\.finished).count + cups.filter { $0.state == "finished" }.count
+    let total = personal.count + (onlyMine ? 0 : rows.count + cups.count)
+    let done = personal.count + (onlyMine ? 0 : rows.filter(\.finished).count + cups.filter { $0.state == "finished" }.count)
     return HStack(spacing: 2) {
       ForEach(Tab.allCases, id: \.self) { item in
         let active = tab == item
         if item == .ranks { Color.rule.frame(width: 1, height: 16).padding(.horizontal, 3) }
         Button {
           if (tab == .ranks) != (item == .ranks) {
+            onlyMine = false
             query = ""
             selectedModel = nil
           }
@@ -208,15 +216,22 @@ struct HistoryDialog: View {
   }
 
   @ViewBuilder private func matches(wide: Bool) -> some View {
-    let visible = HistoryEntry.visible(
+    let mine = tab == .unfinished ? [] : personal.filter { row in
+      if let selectedModel { return onlyMine && row.models.contains(Hub.shortName(selectedModel)) }
+      return row.matches(term)
+    }
+    if !mine.isEmpty {
+      ParticipantMatches(account: library.account, rows: mine).id(library.account.ref).padding(.horizontal, 15)
+    }
+    let visible = onlyMine ? [] : HistoryEntry.visible(
       rows, current: current?.key, finished: tab == .all ? nil : tab == .done,
       term: term, model: selectedModel)
-    let events = cups.filter { cup in
+    let events = onlyMine ? [] : cups.filter { cup in
       selectedModel == nil && (tab == .all || (tab == .done) == (cup.state == "finished"))
         && cup.matches(term)
     }
     let feed = MatchFeed.combine(visible, cups: events, pinned: current?.key) { $0.replay }
-    if feed.isEmpty { empty(tr("暂无对局", "No games yet")) }
+    if mine.isEmpty && feed.isEmpty && !participation.loading { empty(tr("暂无对局", "No games yet")) }
     ForEach(feed) { item in
       switch item {
       case .cup(let cup):

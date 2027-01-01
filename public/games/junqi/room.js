@@ -97,6 +97,9 @@ export function createTable(options) {
     update(next, old) {
       if (next.phase === 'lobby' && !next.invited) {
         seatControls(next, old)
+        const panel = document.getElementById('room-panel')
+        const privacy = panel.querySelector('.ai-access')
+        if (privacy) panel.querySelector('.room-friends')?.append(privacy)
         const row = document.createElement('div')
         row.className = 'room-sizes first-army'
         row.setAttribute('role', 'group')
@@ -115,7 +118,7 @@ export function createTable(options) {
           }
           row.append(button)
         }
-        document.querySelector('#room-panel .chairs').before(row)
+        panel.querySelector('.chairs').before(row)
       }
       return options.update(next, old)
     },

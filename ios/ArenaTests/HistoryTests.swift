@@ -3,6 +3,64 @@ import XCTest
 @testable import AIArena
 
 final class HistoryTests: XCTestCase {
+  @MainActor func testPersonalHistoryOrdersAcrossGamesAndRejectsStaleAccounts() async throws {
+    final class Source: RoomHistorySource {
+      var ref = "first"
+      var switchDuringLoad = false
+      func roomHistory(_ game: Game) async throws -> [RoomReplay] {
+        if switchDuringLoad { ref = "second" }
+        let row = Field([
+          "id": -1, "created": game == .mafia ? 310 : 240,
+          "started_at": game == .mafia ? 120 : 150, "latest": 9,
+          "roomSeats": ["A": ["human": true]], "me": "A",
+        ] as [String: Any])
+        return [try XCTUnwrap(RoomReplay(game, row: row))]
+      }
+    }
+    let source = Source()
+    let history = ParticipantHistory()
+    await history.load(source, games: [.mafia, .junqi, .tank])
+    XCTAssertEqual(history.rows(for: source).map(\.id), ["junqi:-1", "mafia:-1"])
+    source.switchDuringLoad = true
+    await history.load(source, games: [.junqi])
+    XCTAssertTrue(history.rows(for: source).isEmpty)
+    source.ref = ""
+    await history.load(source, games: [.junqi])
+    XCTAssertTrue(history.rows(for: source).isEmpty)
+  }
+
+  @MainActor func testParticipantScopeAndPublicIndexStaySeparate() throws {
+    let row = Field([
+      "id": -7, "created": 180, "started_at": 120, "latest": 42,
+      "roomSeats": ["A": ["human": true, "name": "南风"],
+                    "B": ["human": false, "name": "小雨", "model": "xiaoyu"]],
+    ] as [String: Any])
+    let replay = try XCTUnwrap(RoomReplay(.junqi, row: row))
+    XCTAssertEqual(replay.started.timeIntervalSince1970, 120)
+    XCTAssertTrue(replay.matches("#7"))
+    XCTAssertTrue(replay.matches("军棋 南风"))
+    XCTAssertFalse(replay.matches("#17"))
+    var filter = ReplayOptions(onlyMine: true)
+    filter.model = "xiaoyu"
+    filter.status = "finished"
+    XCTAssertEqual(filter.participants([replay], game: .junqi, query: "小雨").map(\.number), [-7])
+    XCTAssertTrue(filter.participants([replay], game: .mafia, query: "").isEmpty)
+    filter.status = "paused"
+    XCTAssertTrue(filter.participants([replay], game: nil, query: "").isEmpty)
+    filter.status = ""
+    filter.period = 1
+    XCTAssertTrue(filter.participants([replay], game: nil, query: "").isEmpty)
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let library = Library(defaults: defaults)
+    library.hub = Hub(catalog: nil, recent: [
+      Replay(game: "junqi", id: -7, created: 180, turns: 42, players: ["真人"]),
+      Replay(game: "junqi", id: 7, created: 180, turns: 42, players: ["真人"]),
+    ], live: nil, leaderboard: nil, films: [])
+    XCTAssertEqual(library.replayIndex.filter { $0.kind == .junqi }.map(\.id), [7])
+  }
+
   func testTankCupArchiveAndReplayWithSameNumber() throws {
     let hub = try JSONDecoder().decode(Hub.self, from: Data("""
       {"recent":[],"films":[],"cups":[{"id":3,"created":50,"name":"春季赛","status":"live",

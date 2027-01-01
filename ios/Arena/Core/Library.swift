@@ -401,7 +401,7 @@ import SwiftUI
   var allReplays: [Replay] {
     let available = Set(availableGames)
     let current = hub.recent.filter {
-      $0.kind != .tank && $0.turns > 0 && $0.kind.map(available.contains) == true
+      $0.id > 0 && $0.kind != .tank && $0.turns > 0 && $0.kind.map(available.contains) == true
     }
     let tank = available.contains(.tank) ? matches.map(Replay.init) : []
     return (current + tank).sorted { $0.created > $1.created }
