@@ -17,8 +17,31 @@ const env = {
   ORBIT_PROFILES:path.join(tmp,'profiles'), ORBIT_PACK:'0', ORBIT_SHARE:'0'
 }
 
+const fixture = `
+import time
+from pathlib import Path
+from aiarena.main import main
+from aiarena.rooms import service
+from games.wallstreet import ai
+
+service.MODELS.clear()
+for name in ("deepseek", "claude", "gemini", "gpt-4o", "qwen", "grok"):
+    service.MODELS["fixture|" + name] = name
+
+def decide(state, seat, model):
+    if not state["turn"]:
+        deadline = time.monotonic() + 60
+        while not (Path.home() / "release").exists() and time.monotonic() < deadline:
+            time.sleep(.05)
+    move = dict(stock="NVA", public="等公告") if state["phase"] == "news" else dict(stock="NVA", qty=0)
+    return dict(action=move, model=model, failed="", seconds=.2, input_tokens=20, output_tokens=5)
+
+ai.decide = decide
+main()
+`
+
 async function run() {
-  const server = spawn(process.env.PYTHON || '.venv/bin/python',['-u','server.py'],{env,stdio:['ignore','pipe','inherit']})
+  const server = spawn(process.env.PYTHON || '.venv/bin/python',['-u','-c',fixture],{env,stdio:['ignore','pipe','inherit']})
   let browser, page
   const shot = async name => page.screenshot({path:path.join(root,name+'.png'),fullPage:true})
   try {
@@ -35,8 +58,26 @@ async function run() {
     page.on('response',res=>{if(res.status()>=400 && res.url().includes('/games/wallstreet')) errors.push(res.status()+' '+res.url())})
     await page.goto(base)
     await require('./owner.cjs')(page,env.ORBIT_OWNER_FILE)
+    const retired = await page.request.post(base+'/api/games/wallstreet/practice',{headers:{Origin:base},data:{action:'new'}})
+    assert.equal(retired.status(),403)
     await page.goto(base+'/games/wallstreet')
     const click = selector => page.locator(selector).click()
+    await page.waitForSelector('#room-go')
+    assert.ok(await page.isDisabled('#room-go'))
+    assert.equal(await page.locator('[data-model]').count(),6)
+    assert.equal(await page.locator('[data-room=reserve],#restart,#new-modal,#btn-rooms').count(),0)
+    await shot('setup')
+    const models = ['deepseek','claude','gemini','gpt-4o','qwen','grok']
+    for (const [i,model] of models.entries()) {
+      await click('#btn-new')
+      await page.waitForSelector('#shared-model-picker[open]')
+      assert.equal(await page.locator('#shared-model-picker .mp-seat-actions button,[data-mp=pick][data-key=local]').count(),0)
+      await click('[data-mp=pick][data-key="fixture|'+model+'"]')
+      if (i < 5) await page.waitForFunction(n=>document.querySelector('#cost').textContent.includes(n+' / 6'),i+1)
+    }
+    await click('[data-room=privacy]')
+    await click('[data-decision=allow]')
+    await click('#room-go')
     await page.waitForSelector('#public')
     await page.waitForFunction(() => {
       const nodes = [...document.querySelectorAll('#traders canvas')]
@@ -74,9 +115,7 @@ async function run() {
     await checkWidth(390,844)
     await shot('mobile')
     await click('#btn-new')
-    await page.waitForSelector('#new-modal[open] #restart')
-    await shot('new-game')
-    await click('#new-modal header button')
+    await click('[data-cancel]')
     await click('#show-chart')
     await click('[data-chart=line]')
     await click('#show-chart')
@@ -86,18 +125,12 @@ async function run() {
     await click('#who')
     await click('[data-recipient=B]')
     await page.fill('#dm','一起做空，先别告诉别人。')
-    let release
-    const pending = new Promise(resolve=>{ release = resolve })
-    await page.route('**/api/games/wallstreet/practice',async route=>{
-      await pending
-      await route.continue()
-    },{times:1})
     await click('#post')
     await page.waitForSelector('#broadcast[data-kind=thinking] .pensive')
     assert.equal(await page.locator('#traders .is-thinking').count(),6)
     await page.waitForTimeout(310)
     await shot('thinking')
-    release()
+    fs.writeFileSync(path.join(tmp,'release'),'')
     await page.waitForSelector('#qty')
     await page.waitForSelector('#broadcast .bubble')
     await page.waitForTimeout(350)
@@ -159,19 +192,6 @@ async function run() {
     assert.match(await page.innerText('#details'),/潮汐新单/)
     await click('#records-back')
     await click('#close')
-    await click('#btn-new')
-    await click('#btn-rooms')
-    await page.waitForSelector('#room-go')
-    assert.equal(await page.locator('[data-model]').count(),6)
-    assert.equal(await page.locator('[data-room=reserve]').count(),0)
-    await click('#room-panel [data-model=B]')
-    await page.waitForSelector('#shared-model-picker:not([hidden])')
-    assert.equal(await page.locator('#shared-model-picker .mp-seat-actions button').count(),0)
-    await click('[data-mp=pick][data-key=local]')
-    await page.waitForSelector('#shared-model-picker',{state:'hidden'})
-    await shot('setup')
-    await click('#room-go')
-    await page.waitForSelector('#public')
     await click('#traders [data-seat=C]')
     await page.fill('#dm','收盘再聊')
     await click('#post')
@@ -183,11 +203,10 @@ async function run() {
     assert.match(await page.innerText('#balance'),/02/)
     await click('#btn-usage')
     await click('[data-um=refresh]')
-    await page.waitForSelector('#shared-usage-modal .um-empty')
+    await page.waitForSelector('#shared-usage-modal .um-charts')
     await click('[data-um=close]')
     await click('#btn-new')
-    await page.waitForSelector('#new-modal[open] #room-reset')
-    await click('#new-modal header button')
+    await click('[data-cancel]')
     await page.emulateMedia({reducedMotion:'reduce'})
     for (let i=2;i<=12;i++) {
       await click('#post')
@@ -203,13 +222,15 @@ async function run() {
     await page.locator('#details summary').last().click()
     assert.match(await page.innerText('#details'),/收盘再聊/)
     await click('#records-usage')
-    await page.waitForSelector('#shared-usage-modal .um-empty')
+    await page.waitForSelector('#shared-usage-modal .um-charts')
     await click('[data-um=close]')
+    await click('#btn-new')
+    await page.waitForSelector('#room-go')
     await page.goto(base+'/games/mystery?play')
     await page.waitForSelector('#room-go')
     assert.equal(await page.locator('#room-panel [data-room=reserve]').count(),5)
     assert.deepEqual(errors,[])
-    console.log('PASS · 12-day practice, portraits, private feed, close short, refresh, rematch, room · 320–1440px')
+    console.log('PASS · two 12-day model games, portraits, private feed, close short, refresh, rematch, room · 320–1440px')
   } catch(e) {
     if (page) {
       await shot('failure').catch(()=>{})

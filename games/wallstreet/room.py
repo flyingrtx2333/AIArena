@@ -8,6 +8,7 @@ from games.wallstreet import ai, engine
 title = "AI华尔街"
 sizes = (len(engine.SEATS),)
 positions = {s: f"{s} 席" for s in engine.SEATS}
+default_model = ""
 paced = ()
 view = engine.view
 

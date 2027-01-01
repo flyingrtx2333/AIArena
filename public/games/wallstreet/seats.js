@@ -22,7 +22,7 @@ export function drawSeats(st, people, me, key) {
     const p = people[s], {equity,alive} = st.players[s], profit = (equity/st.capital-1)*100
     const name = p.avatar || p.art
     const style = characters[name]?.color || '#e9b85c'
-    const detail = p.model !== 'local' ? p.detail : ''
+    const detail = p.detail
     return `<button type="button" data-seat="${s}" style="--actor:${style}" class="${alive?'':'out'}"
         aria-label="${esc(p.name)} · ${esc(detail)} · 净资产 ${money(equity)}" title="${esc(p.name)} ${esc(detail)}">
       <span class="figure">${characters[name] ? `<canvas width="160" height="217" aria-hidden="true" data-actor="${name}"></canvas>` : portrait(p)}</span>

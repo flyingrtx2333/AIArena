@@ -1,10 +1,10 @@
-"""No live providers. Exercise market clearing, visibility, offline agents and practice."""
+"""No live providers. Exercise market clearing, visibility and offline agents."""
 import json
 import unittest
 from unittest.mock import patch
 
-from aiarena.models import model_names
-from games.wallstreet import ai, engine, practice
+from aiarena.registry import PRACTICE_POST
+from games.wallstreet import ai, engine
 
 
 def wave(state, **changes):
@@ -13,26 +13,15 @@ def wave(state, **changes):
 
 
 class Trading(unittest.TestCase):
-    def test_opening_and_shared_practice_cast(self):
-        game = practice.play({"action": "new"})
-        st = game["state"]
+    def test_model_room_only(self):
+        self.assertNotIn("/api/games/wallstreet/practice", PRACTICE_POST)
+
+    def test_opening(self):
+        st = engine.view(engine.create(1), "A")
         self.assertEqual(len(st["stocks"]), 3)
         self.assertEqual(st["mine"]["cash"], 100000)
         self.assertEqual(len(st["players"]), 7)
-        self.assertEqual(list(game["cast"].values()), model_names.CAST["portraits"][:6])
-        for seat, name in model_names.roster(game["cast"]).items():
-            self.assertEqual(st["players"][seat]["name"], name)
-        self.assertFalse({"seed","insiders","report"} & st.keys())
-        move = dict(action="move", turn=0, token=game["token"], order=dict(stock="TID", public="收到新订单"))
-        with patch.object(ai.connections, "chat", side_effect=AssertionError("unexpected provider")):
-            data = practice.play(move)
-        self.assertEqual(data["state"]["phase"], "trade")
-        self.assertEqual(sum(r["kind"]=="news" for r in data["state"]["log"]), 7)
-        with self.assertRaises(ValueError):
-            practice.play(move)
-        self.assertEqual(data, practice.play(dict(action="resume", token=game["token"])))
-        with self.assertRaises(ValueError):
-            practice.play(dict(action="resume", token="other"))
+        self.assertFalse({"seed", "insiders", "report"} & st.keys())
 
     def test_private_tip_and_dm_survive_only_in_participant_views(self):
         st = engine.create(12)

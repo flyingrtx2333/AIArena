@@ -122,7 +122,7 @@ def _pending_work(room):
 def _clear_legacy_seats(room):
     # Old drafts and saved preferences may include local stand-ins, even
     # underneath a human seat or invitation. Never auto-select a paid actor.
-    if _public_lineup(room):
+    if _default_model(room) != "local":
         for seat, key in room["models"].items():
             if key == "local":
                 room["models"][seat] = ""

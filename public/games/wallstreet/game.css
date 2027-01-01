@@ -24,7 +24,7 @@ html { overflow:auto }
 body { overflow:visible; height:auto; font-size:14px }
 #shell { max-width:1780px; margin:auto; padding:0 var(--gutter) var(--gutter); }
 #shell :is(h1,h2,h3,p) { margin:0 }
-:where(#shell) button:where(:not(#arena-locale)), #btn-rooms, .back {
+:where(#shell) button:where(:not(#arena-locale)), .back {
   font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer;
   touch-action:manipulation; transition:background .15s,color .15s,border-color .15s;
 }
@@ -174,13 +174,7 @@ body { overflow:visible; height:auto; font-size:14px }
 #shell #room-error { padding:22px }
 #shell dialog header { padding:12px 19px; border-bottom:1px solid var(--rule) }
 #shell dialog header button { font-size:24px; width:32px }
-#new-modal .choices { display:grid; gap:8px; padding:12px }
-#new-modal .choices > * {
-  display:flex; align-items:center; justify-content:space-between; border-radius:7px;
-  padding:14px; background:var(--hover); font-weight:650; text-decoration:none;
-}
-#new-modal .choices > :hover { background:#ffffff12 }
-#new-modal small,.record small { font-size:12px; font-weight:400; color:var(--secondary) }
+.record small { font-size:12px; font-weight:400; color:var(--secondary) }
 #details .record { display:flex; gap:10px; align-items:center; text-align:left; color:inherit; text-decoration:none }
 .record > span { display:grid; gap:4px }
 .record b { font-size:14px }

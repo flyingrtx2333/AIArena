@@ -1,4 +1,4 @@
-"""A trader only receives their seat's view, in practice and in model rooms."""
+"""A trader only receives their seat's view, in rooms and standalone matches."""
 
 import json
 import random

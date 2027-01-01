@@ -2,17 +2,15 @@ import { localPath } from '/shared/locale.js'
 import { createModelPicker, createProvidersModal, escHtml as esc } from '/shared/providers-modal.js'
 import { gameReady, gameFailed } from '/shared/game-loading.js'
 import { mountRoom } from '/shared/room-table.js'
-import { roomPlayers, portrait } from '/shared/room-players.js'
+import { portrait } from '/shared/room-players.js'
 import { chart, quoteButtons, money, signed, tone } from './market.js'
 import { rank, drawSeats } from './seats.js'
 import { cancelShots, replayLine, stageTurn, waitingFor } from './motion.js'
-import { rememberClose, showHistory, showUsage } from './records.js'
+import { showHistory, showUsage } from './records.js'
 
 const $ = id => document.getElementById(id)
-const home = localPath('/games/wallstreet')
-const storage = 'wallstreet.practice'
 const labels = {bull:'利好',flat:'中性',bear:'利空'}
-let state, people, me, match, token, ticket, busy, paused, toastTimer
+let state, people, me, match, ticket, busy, paused, toastTimer
 let selected = 'NVA', tab = 'all', recipient = '', side = 'flat', direction = 1
 let profiles
 function notice(text) {
@@ -46,17 +44,15 @@ const providers = createProvidersModal({onUpdate(models, next) {
 const room = mountRoom({
   game:'wallstreet', fixedSeats:true, picker:createModelPicker(), notice,
   manage:() => providers.open(profiles),
-  exit:() => location.replace(home),
+  exit:() => location.replace(localPath('/#all-games')),
   update(next, old, table) {
     $('setup').hidden = !!next.state
     $('floor').hidden = !next.state
-    $('btn-rooms').hidden = !!next.state
-    $('restart').hidden = true
     if (!next.state) {
       cancelShots()
       state = null
-      const count = Object.values(next.models || {}).filter(m => m && m !== 'local').length
-      $('cost').textContent = count ? `已选 ${count} 个模型席位，每席每天决策 2 次，整局至多 ${count*24} 次，失败重试另计。` : '当前全员使用本地策略'
+      const count = Object.values(next.models || {}).filter(Boolean).length
+      $('cost').textContent = count < 6 ? `已选模型 ${count} / 6 席` : '整局最多 144 次模型决策，失败重试另计'
       return
     }
     paused = next.paused && (next.pause_reason || '对局已暂停')
@@ -73,37 +69,20 @@ $('btn-matches').onclick = async () => {
   try { await showHistory(api,sheet) }
   catch (err) { notice(err.message) }
 }
-const newModal = $('new-modal')
-$('btn-new').onclick = () => newModal.showModal()
-$('btn-rooms').onclick = e => {
-  if (!room.active) return
-  e.preventDefault()
-  $('room-panel').querySelector('[data-model]')?.focus()
+$('btn-new').onclick = () => {
+  if (state) return $('room-reset').click()
+  const seats = Object.entries(room.data?.models || {})
+  const seat = seats.find(([,model]) => !model)?.[0] || seats[0]?.[0]
+  if (seat) $('room-panel').querySelector(`[data-model="${seat}"]`)?.click()
 }
-newModal.querySelector('header button').onclick = () => newModal.close()
-newModal.addEventListener('click', e => {
-  if (e.target===newModal || e.target.closest('.choices > *')) newModal.close()
-}, true)
 
-async function api(path, body) {
+async function api(path) {
   const response = await fetch('/api/games/wallstreet/'+path, {
     cache:'no-store', signal:AbortSignal.timeout(15000),
-    ...(body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {}),
   })
   const data = await response.json()
   if (!response.ok) throw Error(data.error || '读取对局失败')
   return data
-}
-
-async function practice(action, order) {
-  const result = await api('practice',{action, token, turn:state?.turn, order})
-  token = result.token
-  try { sessionStorage.setItem(storage,token) } catch {}
-  rememberClose(result.state, token)
-  const seats = {A:{human:true,name:'我'}}
-  for (const [s,avatar] of Object.entries(result.cast))
-    seats[s] = {model:'local',avatar,name:result.state.players[s].name}
-  render(result.state, roomPlayers(seats), 'A', token, true)
 }
 
 async function submit(order) {
@@ -111,12 +90,9 @@ async function submit(order) {
   busy = true
   $('action').inert = true
   $('action').classList.add('sending')
-  if (!room.active) waitingFor(state.seats.filter(s=>s!==me && state.players[s].alive))
   try {
-    if (room.active) await room.act('submit',JSON.stringify(order))
-    else await practice('move',order)
+    await room.act('submit',JSON.stringify(order))
   } catch (e) {
-    if (!room.active) waitingFor([])
     notice(e.message)
   } finally {
     busy = false
@@ -293,7 +269,7 @@ function finish() {
   $('reveal').onclick = () => sheet('说一套，做一套',reversals.map(r => `<article class="msg">
     ${portrait(people[r.seat])}<div><b>第 ${r.day} 日 · ${name(r.seat)}</b>
     <p translate="no">“${esc(r.text)}”</p><span class="${r.qty>0?'bull':'bear'}">${esc(state.stocks[r.stock].name)} · 喊${r.qty>0?'空却买入':'多却卖出'} ${Math.abs(r.qty)} 股</span></div></article>`).join('') || '<p>本局没人对喊单的股票做反向交易。</p>')
-  $('again').onclick = () => room.active ? room.change('rematch') : fresh()
+  $('again').onclick = () => room.change('rematch')
 }
 function selectStock(k) {
   selected = k
@@ -327,7 +303,7 @@ function render(next, cast, human, key, prompt) {
   match = key
   ticket = prompt
   $('floor').hidden = false
-  $('mode').textContent = room.active ? '真人房间' : '本地模拟'
+  $('mode').textContent = '模型对战'
   drawSeats(state,people,me,key)
   balance()
   feed()
@@ -362,40 +338,17 @@ $('floor').onclick = e => {
 }
 function nameText(s) {
   const p = people[s]
-  return p.name + (p.model && p.model!=='local' && p.detail ? ' · '+p.detail : '')
+  return p.name + (p.model && p.detail ? ' · '+p.detail : '')
 }
 $('details').onclick = e => {
   const s = e.target.closest('[data-recipient]')?.dataset.recipient
   if (s) { $('sheet').close(); selectRecipient(s) }
 }
 
-async function fresh() {
-  if (busy) return
-  busy = true
-  $('sheet').close()
-  $('floor').inert = true
-  try { await practice('new') }
-  catch (e) { notice(e.message); gameFailed() }
-  finally { busy = false; $('floor').inert = false }
-}
-$('restart').onclick = () => {
-  if (!state || state.result || !state.turn && !$('public')?.value && !$('dm')?.value) return fresh()
-  sheet('重新开局？','<p>当前试玩进度将被替换。</p><button id="confirm-new" class="primary">重新开局</button>')
-  $('confirm-new').onclick = fresh
-}
 async function init() {
-  $('btn-rooms').href = home+'?play'
-  if (room.requested) {
-    const status = await api('status')
-    profiles = status.profiles
-    providers.setProfiles(profiles)
-    return room.open()
-  }
-  try { token = sessionStorage.getItem(storage) } catch {}
-  if (token) {
-    try { return await practice('resume') }
-    catch (e) { if (!e.message.includes('过期')) throw e; notice(e.message) }
-  }
-  await fresh()
+  const status = await api('status')
+  profiles = status.profiles
+  providers.setProfiles(profiles)
+  await room.open()
 }
 init().catch(e => { gameFailed(); notice(e.message) })

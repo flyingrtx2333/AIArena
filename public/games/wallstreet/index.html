@@ -83,20 +83,12 @@
       </aside>
       <div id="fill-flash" hidden role="status"></div>
     </main>
-    <dialog id="new-modal" aria-labelledby="new-title">
-      <header><h2 id="new-title">新对局</h2><button aria-label="关闭">×</button></header>
-      <div class="choices">
-        <button id="restart">本地试玩<small>六名本地对手</small></button>
-        <a id="btn-rooms" href="/games/wallstreet?play">模型对战<small>选择六席模型</small></a>
-        <button id="room-reset" hidden>重新选人<small>返回模型房</small></button>
-        <button id="room-exit" hidden>返回试玩</button>
-      </div>
-    </dialog>
+    <div hidden><button id="room-reset">重新选人</button></div>
     <dialog id="sheet" aria-labelledby="title">
       <header><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></header>
       <div id="details"></div>
     </dialog>
-    <dialog id="room-error"><p></p><a href="/games/wallstreet">返回游戏</a></dialog>
+    <dialog id="room-error"><p></p><button id="room-exit">返回游戏</button><a href="/#all-games">返回大厅</a></dialog>
     <div id="toast" role="alert" hidden></div>
   </div>
   <script type="module" src="/games/wallstreet/game.js"></script>
