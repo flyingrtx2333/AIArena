@@ -208,13 +208,6 @@ function setChanging(value) {
   $('btn-duel').disabled = value
 }
 
-function setLoading(text) {
-  const el = $('loading')
-  if (!el) return
-  el.textContent = text
-  el.hidden = !text
-}
-
 function setStreamBadge(done, total) {
   const el = $('stream-status')
   if (!el) return
@@ -231,7 +224,10 @@ async function load(turn, auto = true) {
     id = app.match.id
   setChanging(true)
   if (playing) pause()
-  if (!display) setLoading(tr('正在载入赛事数据…', 'Loading stage data…'))
+  if (!display) {
+    $('loading-label').textContent = tr('正在载入赛事数据…', 'Loading stage data…')
+    $('loading').hidden = false
+  }
   try {
     const [{ state, events }, logos] = await Promise.all([
       api(`frame?id=${id}&turn=${turn}`),
@@ -263,12 +259,14 @@ async function load(turn, auto = true) {
         a: first.seat,
       }
     $('seek').max = app.duration
-    setLoading('')
     display = hud(app, events, path)
     updateStatus()
     restart(auto)
   } finally {
-    if (token === version) setChanging(false)
+    if (token === version) {
+      $('loading').hidden = true
+      setChanging(false)
+    }
   }
 }
 
@@ -293,9 +291,9 @@ async function select(status, id) {
   playing = false
   display = null
   $('score').disabled = true
-  $('loading').hidden = true
   controls()
   if (!match.latest) {
+    $('loading').hidden = true
     $('order').replaceChildren()
     $('labels').replaceChildren()
     $('events').replaceChildren()
@@ -375,20 +373,21 @@ function animate(now) {
 }
 
 async function start() {
-  setLoading(tr('正在载入核心赛道…', 'Loading core track…'))
+  $('loading-label').textContent = tr('正在载入核心赛道…', 'Loading core track…')
   const cup = new URLSearchParams(location.search).get('cup')
+  const trackHooks = {
+    onProgress(done, total) {
+      // A late texture must not reopen the starter after an error.
+      $('loading-label').textContent = tr(`正在载入核心赛道 (${done}/${total})…`, `Loading core track (${done}/${total})…`)
+    },
+    onTexture() {
+      if ((display || driver) && !playing) render()
+    },
+    onBatch: setStreamBadge,
+  }
   // Fetch status and initialize the minimal 3D core textures in parallel.
   const statusPromise = api('status')
-  const stagePromise =
-    cup !== null
-      ? null
-      : venue($('race'), {
-          onProgress: (done, total) => setLoading(tr(`正在载入核心赛道 (${done}/${total})…`, `Loading core track (${done}/${total})…`)),
-          onTexture: () => {
-            if ((display || driver) && !playing) render()
-          },
-          onBatch: setStreamBadge,
-        })
+  const stagePromise = cup !== null ? null : venue($('race'), trackHooks)
   const status = await statusPromise
   app.status = status
   if (cup !== null) {
@@ -400,16 +399,7 @@ async function start() {
   menu = panels(app)
   sound = motor(render, $, tr)
   try {
-    stage = await (
-      stagePromise ||
-      venue($('race'), {
-        onProgress: (done, total) => setLoading(tr(`正在载入核心赛道 (${done}/${total})…`, `Loading core track (${done}/${total})…`)),
-        onTexture: () => {
-          if ((display || driver) && !playing) render()
-        },
-        onBatch: setStreamBadge,
-      })
-    )
+    stage = await (stagePromise || venue($('race'), trackHooks))
   } catch (e) {
     console.error(e)
     throw Error(

@@ -7,12 +7,88 @@
   <title>暴力摩托</title>
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/games/moto/moto.css">
+  <link rel="stylesheet" href="/games/moto/ignition.css">
   <link rel="stylesheet" href="/games/moto/cups.css">
 </head>
 <body>
   <main id="shell">
     <canvas id="race" aria-label="摩托车比赛"></canvas>
     <div id="shade"></div>
+    <!-- The starter runs before the 3D module and track textures arrive. -->
+    <div id="loading">
+      <svg class="ignition-art pass" aria-hidden="true" viewBox="0 0 1440 800" preserveAspectRatio="none">
+        <defs>
+          <path id="cactus" d="M-5 0l-1-45q-21-1-21-17v-24q4-7 8 0v20q0 10 13 10v-51q6-10 12 0v69q13 0 13-12v-24q4-7 8 0v27q0 17-21 19L5 0Z"/>
+          <g id="guardrail">
+            <path fill="#2f3042" d="M0 430l720 12L0 464z"/>
+            <path fill="#ffb061" d="M0 429l720 13L0 435z"/>
+            <path fill="#161b29" d="M66 453h16v51H66zm220-4h11v37h-11zm141-3h8v24h-8zm89-2h5v17h-5z"/>
+            <path fill="#ff792d" d="M68 420h12v22H68zm219 6h9v15h-9zm141 6h6v10h-6zm88 3h5v6h-5z"/>
+            <path fill="#ffedbc" d="M70 421h8v18h-8zm219 7h5v10h-5zm140 5h4v7h-4zm88 3h3v4h-3z"/>
+          </g>
+        </defs>
+        <path stroke="#ffeac6" stroke-linecap="round" opacity=".65" stroke-width="2"
+          d="M152 122h.1M214 77h.1M276 171h.1M381 107h.1M413 63h.1M488 153h.1M552 88h.1M638 42h.1M680 129h.1M817 71h.1M929 135h.1M1063 62h.1M1143 165h.1M1228 90h.1M1282 113h.1"/>
+        <path fill="#ffb593" opacity=".22"
+          d="M143 252l137-13 40 1 60-7 113 4zm231-40 136-9-39 6zm513 54 153-21 81 3 67 11-97-4zm105-46 114-11-27 8z"/>
+        <path fill="#a24944" d="M0 338l159-44 92 45 34-4 66 33 44-8 104 38 41-15 175 45 128-38 76 6 159-54 40 2 107-53 215 32v147H0Z"/>
+        <path fill="#5a3440" d="M0 306l104-31 144 97 35-6 32-22 8-60 12-6 4-19 56 6 6 12 17 6 9 65 16 4 14 25 147 59h250l119-43 45-40 18-47 95-3 8 35 23 15 61-31 217-17v155H0Z"/>
+        <path fill="#a45042" d="M395 265l6 12 17 6 9 65 16 4 14 25 147 59-187-41-41-42 42 10-19-22zm641 41-18 47-45 40 79-28-14-6 40-20-36 6z"/>
+        <path fill="#291f31" d="M0 179l116 7 13 19 41 3 15 92 22 18 9 29 77 50 76 3 99 27 173 27h240l203-50 83-42 27-36 11-93 34-1 4 49 15 5 16-110 14-20 152-18v342H0Z"/>
+        <path fill="#613344" d="M170 208l15 92 22 18 9 29 77 50-115-50-16-33-37-15 40 4zm1104-32-16 110-15-5-4-49 23 101-46 34 79-29 22-35-39 5 21-10z"/>
+        <g fill="#101725">
+          <path d="M0 334l116 30 112 44 161 15 243 30h183l240-25 151-27 136-59 98-17v475H0Z"/>
+          <use href="#cactus" transform="translate(233 415) scale(.87)"/>
+          <use href="#cactus" transform="translate(276 420) scale(-.36 .36)"/>
+          <use href="#cactus" transform="translate(1120 425) scale(-.62 .62)"/>
+          <use href="#cactus" transform="translate(1340 373) scale(1.45)"/>
+        </g>
+        <path fill="#272838" d="M0 519l720-77 720 77v281H0Z"/>
+        <path fill="#b78166" d="M0 543l720-101L0 563zm1440 0L720 442l720 121z"/>
+        <path fill="#e79a45" d="M38 800l682-358L114 800zm1288 0L720 442l682 358z"/>
+        <use href="#guardrail"/>
+        <use href="#guardrail" transform="translate(1440) scale(-1 1)"/>
+      </svg>
+      <div class="tach" aria-hidden="true" translate="no">
+        <svg class="ignition-art face" viewBox="0 0 400 400" fill="none">
+          <!-- Five subdivisions per 1,000 rpm. The last three divisions are the redline. -->
+          <g stroke="#fff4dc">
+            <path d="M46 289A178 178 0 1 1 354 289" stroke-width="3"/>
+            <path d="M54.5 284A168 168 0 1 1 345.5 284" pathLength="60" stroke-width="10" stroke-dasharray=".14 .86" stroke-dashoffset=".07"/>
+            <path d="M60.57 280.5A161 161 0 0 1 339.43 119.5" pathLength="9" stroke-width="24" stroke-dasharray=".09 .91" stroke-dashoffset=".045"/>
+          </g>
+          <g stroke="#ff4625">
+            <path d="M354 111A178 178 0 0 1 354 289" stroke-width="6"/>
+            <path d="M345.5 116A168 168 0 0 1 345.5 284" pathLength="15" stroke-width="10" stroke-dasharray=".14 .86" stroke-dashoffset=".07"/>
+            <path d="M339.4 119.5A161 161 0 0 1 339.4 280.5" pathLength="3" stroke-width="24" stroke-dasharray=".09 .91" stroke-dashoffset=".045"/>
+          </g>
+          <g class="rpm" fill="#fff4dc" text-anchor="middle" dominant-baseline="central">
+            <text x="94" y="261">0</text><text x="80" y="221">1</text><text x="80" y="179">2</text>
+            <text x="94" y="139">3</text><text x="122" y="107">4</text><text x="158" y="85">5</text>
+            <text x="200" y="78">6</text><text x="242" y="85">7</text><text x="278" y="107">8</text>
+            <g fill="#ff5830">
+              <text x="306" y="139">9</text><text x="320" y="179">10</text>
+              <text x="320" y="221">11</text><text x="306" y="261">12</text>
+            </g>
+          </g>
+          <g text-anchor="middle" fill="#eef2fc">
+            <text class="make" x="200" y="137">SIERRA RUN</text>
+            <text class="unit" x="200" y="156">RPM × 1000</text>
+          </g>
+          <g class="check-lights" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+            <path stroke="#ffb52d" d="M124 269h19v4h4v5l6-4v16l-6-4v4h-15l-5-5h-7v-12h4zm5-5h10m-5 0v5m-19 6v9m0-5h5"/>
+            <path stroke="#ff5434" d="M253 274l6 3h13l10-6 5 5-6-1-9 12h-13l-11-10zM266 268v9m-6-9h12m15 13v4"/>
+          </g>
+          <g class="neutral">
+            <rect x="179" y="256" width="42" height="42" rx="6" stroke="currentColor" stroke-width="2"/>
+            <text x="200" y="289" text-anchor="middle" fill="currentColor">N</text>
+          </g>
+        </svg>
+        <div class="shift-lights"></div>
+        <div class="needle"></div>
+      </div>
+      <span id="loading-label" role="status">正在载入赛道</span>
+    </div>
     <div id="recording" aria-hidden="true"></div>
     <div id="labels"></div>
     <header>
@@ -29,11 +105,11 @@
         <!--locale-->
       </nav>
     </header>
-    <section id="position">
+    <section id="position" hidden>
       <button id="score"><span id="stage"></span><b id="track"></b><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       <div id="order"></div>
     </section>
-    <section id="timing">
+    <section id="timing" hidden>
       <small id="category"></small>
       <strong id="clock">00:00.000</strong>
       <div id="distance"></div><div id="tour-status" hidden></div>
@@ -41,10 +117,9 @@
     <div id="radio-line" hidden><b></b><span></span></div>
     <div id="events" aria-live="polite"></div>
     <div id="feedback" role="status" hidden><span></span><button id="retry" hidden></button></div>
-    <div id="loading" role="status">正在载入核心赛道…</div>
     <div id="stream-status" role="status" hidden></div>
-    <div id="map-wrap"><canvas id="map" width="450" height="364" aria-label="路线图"></canvas></div>
-    <section id="meters" translate="no">
+    <div id="map-wrap" hidden><canvas id="map" width="450" height="364" aria-label="路线图"></canvas></div>
+    <section id="meters" translate="no" hidden>
       <svg id="dial" viewBox="0 0 200 164" fill="none">
         <path d="M26 144A84 84 0 1 1 174 144" stroke="#07111d99" stroke-width="12"/>
         <path id="rev" d="M26 144A84 84 0 1 1 174 144" pathLength="100" stroke="#fff" stroke-width="7"/>

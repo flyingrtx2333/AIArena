@@ -154,6 +154,72 @@ async function checkTrack(p) {
   assert.ok(pixels[1] >= 4, 'The track canvas is blank')
 }
 
+async function holdRequest(p, pattern) {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  await p.route(pattern, async (route) => {
+    await gate
+    await route.continue()
+  })
+  return release
+}
+
+test('ignition animates through track and replay loading, then yields to the first frame', async (t) => {
+  const p = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+  t.after(() => p.close())
+  p.on('pageerror', (e) => errors.push(e.message))
+  const start = await holdRequest(p, '**/three.module.min.js')
+  const asphalt = await holdRequest(p, '**/moto/asphalt.webp')
+  const frame = await holdRequest(p, '**/api/games/moto/frame?*')
+  const detail = await holdRequest(p, '**/moto/asphalt_04_arm.webp')
+  await p.goto(url + base + '?match=1&replay&paused=1', { waitUntil: 'commit' })
+  await p.waitForSelector('#loading-label:text("正在载入赛道")')
+  const needle = p.locator('#loading .needle')
+  const angle = await needle.evaluate((el) => getComputedStyle(el).transform)
+  await p.waitForFunction((start) => getComputedStyle(document.querySelector('.needle')).transform !== start, angle)
+  start()
+  await p.waitForSelector('#loading-label:text("1/2")')
+  assert.ok(await p.locator('#meters').isHidden())
+  assert.ok(await p.locator('footer').isHidden())
+  asphalt()
+  await p.waitForSelector('#loading-label:text("正在载入赛事数据")')
+  assert.ok(await needle.isVisible())
+  await snap(p, 'loading')
+  for (const [width, height] of [[390, 844], [844, 390], [320, 568]]) {
+    await p.setViewportSize({ width, height })
+    const dial = await p.locator('.tach').boundingBox()
+    const label = await p.locator('#loading-label').boundingBox()
+    assert.ok(dial.x > 0 && dial.x + dial.width < width && dial.y > 0)
+    assert.ok(dial.y + dial.height < label.y && label.y + label.height < height)
+    await snap(p, 'loading-' + width)
+  }
+  await p.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await p.locator('#loading').evaluate((el) => el.getAnimations({ subtree: true }).length), 0)
+  frame()
+  await p.waitForSelector('#order .rank')
+  assert.ok(await p.locator('#loading').isHidden())
+  assert.ok(await p.locator('#meters').isVisible())
+  assert.ok(await p.locator('#stream-status').isVisible())
+  await checkTrack(p)
+  detail()
+  await p.waitForSelector('#stream-status', { state: 'hidden' })
+  await checkTrack(p)
+})
+
+test('a late core texture cannot cover a track error with the ignition screen', async (t) => {
+  const p = await browser.newPage()
+  t.after(() => p.close())
+  p.on('pageerror', (e) => errors.push(e.message))
+  const late = await holdRequest(p, '**/moto/sierra.webp')
+  await p.route('**/moto/asphalt.webp', (route) => route.abort())
+  await p.goto(url + '/en' + base, { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('#feedback span:text("Check WebGL")')
+  late()
+  await p.waitForLoadState('networkidle')
+  assert.ok(await p.locator('#feedback').isVisible())
+  assert.ok(await p.locator('#loading').isHidden())
+})
+
 test('exhibition, replay, controls and mobile layout', async (t) => {
   const p = await game(t, base + '?match=1&replay&paused=1')
   assert.equal(await p.getAttribute('#director', 'aria-pressed'), 'true')

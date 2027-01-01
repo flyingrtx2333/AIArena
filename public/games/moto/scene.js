@@ -28,6 +28,28 @@ function placeholderCanvas(rgba) {
   return c
 }
 
+// Cloned maps share the image but may have separate GPU storage for their
+// sampling settings. Retire every 2×2 allocation before uploading the full map.
+class TrackTexture extends T.Texture {
+  pending = [this]
+
+  clone() {
+    const view = super.clone()
+    view.pending = this.pending
+    this.pending?.push(view)
+    return view
+  }
+
+  finish(image) {
+    const views = this.pending
+    for (const view of views) view.pending = null
+    if (!image) return
+    for (const view of views) view.dispose()
+    this.image = image
+    for (const view of views) view.needsUpdate = true
+  }
+}
+
 const FALLBACKS = {
   baja: 'rgba(0,0,0,0)',
   canopy: 'rgba(0,0,0,0)',
@@ -95,13 +117,13 @@ export async function venue(canvas, hooks = {}) {
       active++
       imageLoader
         .loadAsync(folder + job.id + '.webp')
+        .catch(() => null)
         .then((img) => {
-          job.tex.image = img
-          job.tex.needsUpdate = true
+          job.tex.finish(img)
+          if (!img) return
           job.onLoad?.(job.tex)
           onTexture?.(job.id)
         })
-        .catch(() => {})
         .finally(() => {
           active--
           queuedDone++
@@ -115,7 +137,7 @@ export async function venue(canvas, hooks = {}) {
   }
   function streamTexture(id, { srgb = true, wrap = T.RepeatWrapping, anisotropy = 4, priority = 1, onLoad } = {}) {
     if (assets.has(id)) return assets.get(id)
-    const tex = new T.Texture(placeholderCanvas(FALLBACKS[id] || 'rgb(128,128,128)'))
+    const tex = new TrackTexture(placeholderCanvas(FALLBACKS[id] || 'rgb(128,128,128)'))
     tex.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace
     tex.wrapS = tex.wrapT = wrap
     tex.anisotropy = anisotropy

@@ -1,0 +1,184 @@
+/* Keep the race HUD out of the way until it has a frame to describe. */
+#loading:not([hidden]) ~ :not(header) {
+  visibility: hidden;
+}
+#shell #loading:not([hidden]) ~ header nav > button:not(#arena-locale) {
+  display: none;
+}
+#loading:not([hidden]) ~ header h1 {
+  display: flex;
+}
+#loading:not([hidden]) ~ header h1 i {
+  display: inline-block;
+}
+#shell #loading:not([hidden]) ~ header #arena-locale {
+  padding: 0;
+}
+#loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: clamp(12px, 3.6dvh, 36px);
+  padding-top: max(36px, env(safe-area-inset-top));
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 60% 30% at 50% 53%, #ffdb7b 5%, #ff953d96 42%, transparent 100%),
+    linear-gradient(#081528, #28334c 22%, #ad5150 40%, #ff8040 49%, #ffb341 55%, #141a27 56%);
+}
+#loading .pass {
+  position: absolute;
+  width: max(100%, 102dvh);
+  height: 100%;
+}
+#loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(transparent 55%, #080f1c70 68%, #040b16fa),
+    radial-gradient(ellipse 70% 64%, transparent 34%, #04091180 89%, #040911bb);
+}
+#loading-label {
+  position: relative;
+  z-index: 1;
+  font-size: clamp(14px, 1.2vw, 17px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .06em;
+  text-shadow: 0 2px 4px #000;
+}
+.tach {
+  position: relative;
+  z-index: 1;
+  width: min(76vw, 54dvh, 450px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, #101724 52%, #0a101b 88%, #03060b 93%, #393f47 94%, #080a0d 96%, transparent 96.5%),
+    conic-gradient(#bfcad3, #434958 10%, #0c1321 18%, #eca269 24%, #343b47 31%, #080d16 46%,
+      #494d55 55%, #10151f 64%, #ffaf72 76%, #242c3b 81%, #596676 93%, #bfcad3);
+  box-shadow: 0 0 0 2px #070b13, 0 12px 30px #02040ad9, 0 0 70px #ff672454;
+}
+.tach .face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(ellipse 28% 34% at 88% 50%, #f536172b, transparent),
+    radial-gradient(closest-side, transparent 69%, #ffb55d14 85%, transparent 94%);
+  border-radius: 50%;
+  font-family: var(--numbers);
+}
+.tach .rpm {
+  font-size: 29px;
+  font-weight: 850;
+  letter-spacing: -.04em;
+}
+.tach .make {
+  font-size: 18px;
+  font-style: italic;
+  font-weight: 1000;
+  letter-spacing: .04em;
+}
+.tach .unit {
+  font: 600 11px var(--mono);
+  letter-spacing: .12em;
+  fill: #a6b4c7;
+}
+.tach .neutral {
+  color: #65ffad;
+  font: italic 900 34px var(--numbers);
+  filter: drop-shadow(0 0 6px #2aff8194);
+}
+.tach .check-lights {
+  opacity: .25;
+}
+.shift-lights {
+  position: absolute;
+  inset: 81% 33% 16.5%;
+  transform: skew(-20deg);
+  background: #333947;
+  mask: repeating-linear-gradient(90deg, #000 0 8%, transparent 8% 10%);
+}
+.shift-lights::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #ffe58d, var(--accent) 32%, #ff9219 55%, var(--hot) 78%);
+  clip-path: inset(0 80% 0 0);
+}
+/* Rotate a separate layer so the needle can sweep while WebGL builds the scene. */
+.needle {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-94deg);
+  filter: drop-shadow(0 0 5px #ff3e13);
+}
+.needle::before,
+.needle::after {
+  content: '';
+  position: absolute;
+}
+.needle::before {
+  inset: 6% 48.4% 39%;
+  background: linear-gradient(90deg, #fc250b, #ff5022 36%, #fff1ae 50%, #ff5022 64%, #fc250b);
+  clip-path: polygon(38% 0, 62% 0, 100% 100%, 0 100%);
+}
+.needle::after {
+  inset: 44%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 48% 35%, #485161, #1a222e 46%, #070d17 66%);
+  border: 2px solid #ff5920;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #loading[hidden] {
+    opacity: 0;
+    transition: opacity .16s ease-out, display .16s allow-discrete;
+  }
+  .tach .face {
+    animation: backlight .36s ease-out;
+  }
+  .tach .check-lights {
+    animation: lamp-test 1.4s ease-out;
+  }
+  .needle {
+    animation: sweep 1.5s ease-in-out, idle 3.4s 1.5s ease-in-out infinite;
+  }
+  .shift-lights::after {
+    animation: rev-test 1.5s ease-in-out, rev-blip 3.4s 1.5s ease-in-out infinite;
+  }
+}
+@keyframes backlight {
+  from { opacity: .24 }
+  45% { opacity: .76 }
+  60% { opacity: .55 }
+}
+@keyframes lamp-test {
+  0% { opacity: .25 }
+  12%, 82% { opacity: 1 }
+}
+@keyframes sweep {
+  0%, 8% { transform: rotate(-120deg) }
+  46%, 49% { transform: rotate(120deg) }
+  86% { transform: rotate(-106deg) }
+  96% { transform: rotate(-89deg) }
+}
+@keyframes idle {
+  0%, 14%, 50%, 80%, 100% { transform: rotate(-94deg) }
+  7%, 65%, 92% { transform: rotate(-90deg) }
+  25% { transform: rotate(-24deg) }
+  42% { transform: rotate(-98deg) }
+}
+@keyframes rev-test {
+  0%, 8% { clip-path: inset(0 100% 0 0) }
+  46%, 49% { clip-path: inset(0) }
+  86% { clip-path: inset(0 90% 0 0) }
+}
+@keyframes rev-blip {
+  14%, 42% { clip-path: inset(0 80% 0 0) }
+  25% { clip-path: inset(0 50% 0 0) }
+}
