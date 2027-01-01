@@ -433,7 +433,8 @@ body {
   #shell .lots button { padding:0 9px }
   .spark { display:none }
   .q-meta .sector-tag { display:none }
-  #quotes button { padding:7px 6px }
+  #quotes button { padding:7px 5px }
+  #quotes strong { font-size:13px }
 }
 @media(max-width:850px) {
   :root { --gap:8px; --gutter:10px; --foot:40px }

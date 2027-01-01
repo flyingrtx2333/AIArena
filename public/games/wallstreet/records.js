@@ -14,7 +14,7 @@ export async function showUsage(target, players, arenaMatch = null, models = {})
       const data = await res.json()
       if (!res.ok) throw Error(data.error || '读取用量失败')
       return {
-        match: arenaMatch, calls: data.calls || [], currentOnly: true,
+        match: arenaMatch, calls: data.rows || data.calls || [], currentOnly: true,
         matches: [], models, refresh: loadArena,
       }
     }
