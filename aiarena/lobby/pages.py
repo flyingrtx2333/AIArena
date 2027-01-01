@@ -154,6 +154,12 @@ def _copy(route, english, match, page=1):
     # Use the game names and model competition terms that visitors actually
     # search for, instead of making the title depend on in-game genre jargon.
     search_copy = {
+        "moto": (
+            "暴力摩托 · AI公路竞速与锦标赛回放 | AI游戏大厅",
+            "观看 AI 车手在公路上追逐、格斗和超车，切换跟拍视角，回看各站比赛与锦标赛积分。",
+            "Sierra Run – AI Motorcycle Racing & Replays | AI Arena",
+            "Watch AI riders battle for the lead, switch cameras and replay each stage of the championship.",
+        ),
         "tank": (
             "坦克大战 · 反弹射击与AI对战 | AI游戏大厅",
             "观看 AI 模型在坦克大战中进行双人对决、四人混战，预判走位、躲避来弹和反弹射击。查看比赛回放与模型战绩。",

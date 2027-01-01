@@ -414,7 +414,7 @@ CATALOG = [g.card for g in REGISTRY.values()]
 PUBLIC_GAMES = tuple(g.key for g in REGISTRY.values() if g.public)
 LOCAL_ROUTES = frozenset(g.card["route"] for g in REGISTRY.values() if g.local)
 # Keep the full engine registry for owner testing. New games start closed to players.
-PLAYER_GAMES = tuple(key for key in ("junqi", "mafia", "tank", "tetris") if key in PUBLIC_GAMES)
+PLAYER_GAMES = tuple(key for key in ("junqi", "mafia", "tank", "tetris", "moto") if key in PUBLIC_GAMES)
 # Browser-only trials need a playable page, never a match store, ranking or game API.
 OPEN_TRIALS: frozenset[str] = frozenset()
 PLAYER_PAGES = frozenset(PLAYER_GAMES) | OPEN_TRIALS

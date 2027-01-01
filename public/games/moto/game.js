@@ -355,7 +355,12 @@ async function start() {
   const status = await api('status')
   app.status = status
   const cup = new URLSearchParams(location.search).get('cup')
-  if (cup !== null) return openCups(app, cup)
+  if (cup !== null) {
+    if (!status.spectator) return openCups(app, cup)
+    // Shared championship links open the replay, never the management desk.
+    const match = status.matches.find((m) => m.latest && m.config.max_turns > 1 && (!cup || m.id === Number(cup)))
+    if (match) pinned = match.id
+  }
   menu = panels(app)
   sound = motor(render, $, tr)
   try {
@@ -434,7 +439,7 @@ async function start() {
   if (!pinned && current?.result && !current.config.traffic) {
     pinned = status.matches.find((m) => m.config.demo)?.id
   }
-  if (!pinned && current?.config.max_turns > 1) {
+  if (!status.spectator && !pinned && current?.config.max_turns > 1) {
     pinned = status.matches.find((m) => m.config.max_turns === 1 && m.latest)?.id
     if (!pinned) return location.replace('?cup=' + status.id)
   }

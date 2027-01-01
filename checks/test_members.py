@@ -143,7 +143,7 @@ class MembersTest(unittest.TestCase):
         room, _ = tables.request(self.req, role, dict(action="create", game="junqi", size=4), member)
         self.assertTrue(room["owner"])
         self.req.server.players = self.api
-        available = {"junqi", "mafia", "tank", "tetris"}
+        available = {"junqi", "mafia", "tank", "tetris", "moto"}
         sources = available | {"tycoon"}
         self.req.app = SimpleNamespace(
             private_rooms=tables, sources=sources, public_archives={},

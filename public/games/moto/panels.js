@@ -495,7 +495,7 @@ export function panels(app) {
           return `<div class="record">
           <div><strong>#${m.id}　${raceName(m)}　${m.latest}/${m.config.max_turns}</strong>
           <small>${entrants}</small><small>${new Date(m.created * 1000).toLocaleString()} · ${label} · ${tr('种子', 'Seed')} ${m.seed}</small></div>
-          ${cup ? `<button data-cup="${m.id}">${tr('赛事详情', 'Details')}</button>` : ''}
+          ${cup && !status.spectator ? `<button data-cup="${m.id}">${tr('赛事详情', 'Details')}</button>` : ''}
           ${m.latest ? `<button data-watch="${m.id}">${tr('回放', 'Replay')}</button>` : ''}
           ${action ? `<button data-resume="${m.id}">${tr('继续', 'Resume')}</button>` : ''}
           ${running && !cup && !status.spectator ? `<button data-pause>${tr('本站后暂停', 'Pause after stage')}</button>` : ''}
@@ -517,7 +517,7 @@ export function panels(app) {
         <div class="stages">${tabs}</div>
         ${teamBoard(f.teamStandings, label)}
         ${recap(app.director, label)}
-        <div class="stages">${app.director.clips.length > 1 ? `<button data-reel>▶ ${tr('连播集锦', 'Highlight reel')}</button>` : ''}<button data-drive>${tr('挑战本站 · 计时赛', 'Race the ghosts')}</button></div>
+        <div class="stages">${app.director.clips.length > 1 ? `<button data-reel>▶ ${tr('连播集锦', 'Highlight reel')}</button>` : ''}${status.spectator ? '' : `<button data-drive>${tr('挑战本站 · 计时赛', 'Race the ghosts')}</button>`}</div>
         ${pressRoom(f, label)}
         <table><thead><tr><th>${tr('分站名次', 'Place')}</th><th>${tr('命中', 'Hits')}</th><th>${tr('用时', 'Time')}</th><th>${tr('积分', 'Points')}</th></tr></thead>
         <tbody>${board.map((r) => `<tr><td>${r.place}　${label(r.seat)}</td><td>${r.hits}</td><td>${r.out ? r.cause==='coil' ? tr('二维化退赛','Flattened') : tr('淘汰', 'Out') : r.time ? r.time.toFixed(4) + ' s' : esc(r.fault || tr('超时', 'Timeout'))}</td><td>+${r.points}${r.bonus ? ` (★${r.bonus})` : ''}</td></tr>`).join('')}</tbody></table>
@@ -585,9 +585,7 @@ export function panels(app) {
     await api('control', { action: 'resume', target: app.match.id })
     await app.active()
   })
-  if (app.status.spectator) {
-    for (const id of ['btn-new', 'cup', 'strategy']) $(id).hidden = true
-  }
+  for (const id of ['btn-new', 'cup', 'strategy']) $(id).hidden = app.status.spectator
   if (location.search.includes('replay')) $('home').href = localPath('/games/moto')
   return { results: () => view('scores'), strategy: guard(strategy) }
 }
