@@ -34,7 +34,7 @@ class _TailnetCache:
     def __init__(self):
         self.changed = threading.Condition()
         self.refreshing = False
-        self.expires = self.retry_at = 0
+        self.expires = self.retry_at = self.stale_until = 0
         self.value = _EMPTY
 
     def _refresh(self):
@@ -48,27 +48,39 @@ class _TailnetCache:
             with self.changed:
                 now = time.monotonic()
                 if result is None:
-                    self.retry_at = now + 1
+                    self.retry_at = now + 5
                 else:
                     self.value = result
-                    self.expires = now + 30
+                    self.expires = now + 120
+                    self.stale_until = now + 600
                 self.refreshing = False
                 self.changed.notify_all()
-        return result if result is not None else _EMPTY
+        if result is not None:
+            return result
+        return self.value if time.monotonic() < self.stale_until else _EMPTY
 
     def read(self):
         with self.changed:
             while True:
                 now = time.monotonic()
                 if now < self.expires:
-                    # Only active traffic in the last five seconds triggers an early refresh.
-                    if now >= self.expires - 5 and now >= self.retry_at and not self.refreshing:
+                    # Only active traffic near expiry triggers a background refresh.
+                    if now >= self.expires - 15 and now >= self.retry_at and not self.refreshing:
                         self.refreshing = True
                         try:
                             threading.Thread(target=self._refresh, daemon=True).start()
                         except RuntimeError:
                             self.refreshing = False
-                            self.retry_at = now + 1
+                            self.retry_at = now + 5
+                    return self.value
+                if now < self.stale_until:
+                    if now >= self.retry_at and not self.refreshing:
+                        self.refreshing = True
+                        try:
+                            threading.Thread(target=self._refresh, daemon=True).start()
+                        except RuntimeError:
+                            self.refreshing = False
+                            self.retry_at = now + 5
                     return self.value
                 if now < self.retry_at:
                     return _EMPTY
