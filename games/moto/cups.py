@@ -1,13 +1,29 @@
 """Championship preparation runs on the arcade worker, without advancing race turns."""
 
+import io
 import json
 import time
+import zipfile
 
 from aiarena.matches import strategy
 from aiarena.matches.arcade import TurnPaused
 from aiarena.matches.strategy_sandbox import BadStrategy
 from aiarena.models.model_names import route_key
 from games.moto import engine, policies, series
+
+
+def stage_archive(cup, frame, turn=None):
+    """One standalone replay per stage, retaining the original turn and standings."""
+    if not cup["latest"] or (turn is not None and not 1 <= turn <= cup["latest"]):
+        raise ValueError("没有可导出的分站")
+    turns = [turn] if turn is not None else range(1, cup["latest"] + 1)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for n in turns:
+            data = dict(format="aiarena-moto-championship-v1", championship=cup, stages=[frame(cup["id"], n)])
+            archive.writestr(f"moto-championship-{cup['id']}-stage-{n}.json",
+                             json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    return buffer.getvalue()
 
 
 class Championships:

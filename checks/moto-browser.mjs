@@ -635,6 +635,16 @@ test('two offline model submissions, three stages, standings, history and usage'
   await p.click('[data-do=start]')
   await p.waitForSelector('.mc-meter [data-state=finished]')
   await snap(p, 'finished')
+  for (const stage of ['', '2']) {
+    await p.selectOption('[data-stage-export]', stage)
+    const download = p.waitForEvent('download')
+    await p.click('[data-export="zip"]')
+    const file = await download
+    const bytes = readFileSync(await file.path())
+    assert.equal(bytes.readUInt32LE(0), 0x04034b50)
+    assert.equal(bytes.readUInt16LE(bytes.length - 12), stage ? 1 : 3)
+    assert.ok(bytes.includes(Buffer.from('-stage-2.json')))
+  }
   assert.equal(await p.locator('a.mc-leg').count(), 3)
   assert.deepEqual(await p.locator('a.mc-leg > span:first-of-type small').allTextContents(), lengths)
   await p.setViewportSize({ width: 390, height: 844 })

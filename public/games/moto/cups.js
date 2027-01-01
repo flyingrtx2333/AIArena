@@ -201,7 +201,10 @@ function detail(c) {
   return `<div class="mc-wrap">
     <div class="mc-lead">
       <div class="mc-event"><h1>${title(c)}</h1><small>${stamp(c)}　·　${field(c)}　·　${tr('种子', 'Seed')} ${c.seed}</small></div>
-      <div class="mc-actions">${c.config.archive_only ? '' : `<button data-usage>${tr('AI 用量', 'AI usage')}</button>`}${c.latest ? `<button data-export="download">${tr('导出 JSON', 'Export JSON')}</button><button data-export="copy">${tr('复制 JSON', 'Copy JSON')}</button>` : ''}${controls(c, ready)}</div>
+      <div class="mc-actions">${c.config.archive_only ? '' : `<button data-usage>${tr('AI 用量', 'AI usage')}</button>`}${c.latest ? `<select data-stage-export aria-label="${tr('导出范围', 'Export range')}">
+        <option value="">${tr('全部分站', 'All stages')}</option>
+        ${Array.from({ length: c.latest }, (_, i) => `<option value="${i+1}">${tr('第 ' + (i+1) + ' 站', 'Stage ' + (i+1))}</option>`).join('')}
+      </select><button data-export="zip">${tr('分站 ZIP', 'Stage ZIP')}</button><button data-export="download">${tr('导出 JSON', 'Export JSON')}</button><button data-export="copy">${tr('复制 JSON', 'Copy JSON')}</button>` : ''}${controls(c, ready)}</div>
     </div>
     <div class="mc-meter">${badge(c.phase)}
       ${preparation ? progress(ready, c.players.length, tr('车手就绪', 'Riders ready')) : progress(c.latest, c.config.max_turns, tr('分站', 'Stages'))}
@@ -327,7 +330,10 @@ export async function openCups(app, route) {
   function paint(html) {
     if (markup === html) return
     const scroll = [...content.querySelectorAll('.mc-table')].map((el) => el.scrollLeft)
+    const stage = content.querySelector('[data-stage-export]')?.value
     content.innerHTML = markup = html
+    const scope = content.querySelector('[data-stage-export]')
+    if (scope && stage && scope.options[stage]) scope.value = stage
     content.querySelectorAll('.mc-table').forEach((el, i) => {
       el.scrollLeft = scroll[i] || 0
     })
@@ -366,25 +372,38 @@ export async function openCups(app, route) {
       sending = true
       b.disabled = true
       try {
-        const cup = await api('cups?id=' + id)
-        const stages = await Promise.all(Array.from({ length: cup.latest }, (_, i) => api(`frame?id=${id}&turn=${i + 1}`)))
-        const data = JSON.stringify({ format: 'aiarena-moto-championship-v1', championship: cup, stages }, null, 2)
-        if (b.dataset.export === 'copy') {
-          await navigator.clipboard.writeText(data)
-          b.textContent = tr('已复制', 'Copied')
+        const turn = Number(content.querySelector('[data-stage-export]').value)
+        const zip = b.dataset.export === 'zip'
+        let blob
+        if (zip) {
+          const response = await fetch(`/api/games/moto/cups?id=${id}&export=zip${turn ? '&turn=' + turn : ''}`)
+          if (!response.ok || !response.headers.get('content-type')?.startsWith('application/zip'))
+            throw Error(tr('分站导出失败', 'Stage export failed'))
+          blob = await response.blob()
         } else {
-          const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
-          const link = document.createElement('a')
-          link.href = url
-          link.download = `moto-championship-${id}.json`
-          link.click()
-          setTimeout(() => URL.revokeObjectURL(url), 1000)
+          const cup = await api('cups?id=' + id)
+          const turns = turn ? [turn] : Array.from({ length: cup.latest }, (_, i) => i + 1)
+          const stages = await Promise.all(turns.map(n => api(`frame?id=${id}&turn=${n}`)))
+          const data = JSON.stringify({ format: 'aiarena-moto-championship-v1', championship: cup, stages })
+          if (b.dataset.export === 'copy') {
+            await navigator.clipboard.writeText(data)
+            b.textContent = tr('已复制', 'Copied')
+            return
+          }
+          blob = new Blob([data], { type: 'application/json' })
         }
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `moto-championship-${id}${turn ? '-stage-' + turn : ''}.${zip ? 'zip' : 'json'}`
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
       } catch (error) {
         fail(error)
       } finally {
         sending = false
         b.disabled = false
+        if (!app.match.result || app.match.busy) refresh()
       }
       return
     }

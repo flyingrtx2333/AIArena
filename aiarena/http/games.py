@@ -148,6 +148,13 @@ def get(request, role, game, action, url):
             return request.send({}, 403, cache="private, no-store")
         try:
             params = parse_qs(url.query, keep_blank_values=True)
+            if params.get("export") == ["zip"]:
+                from games.moto.cups import stage_archive
+
+                cup = mgr.cups.detail(int(params["id"][0]))
+                turn = int(params["turn"][0]) if "turn" in params else None
+                return request.send(stage_archive(cup, mgr.frame, turn), mime="application/zip",
+                                    cache="private, no-store")
             data = mgr.cups.detail(int(params["id"][0])) if "id" in params else mgr.cups.listing()
         except (ValueError, OverflowError, KeyError):
             return request.send({}, 404, cache="private, no-store")
