@@ -20,6 +20,7 @@ from games.junqi import (
     chat,
     deployment,
     engine,
+    general,
     marks,
     memory,
     recall,
@@ -129,7 +130,8 @@ def bot(service, room, task, models, **options):
                 service.meter("junqi", row["decision_model"], row)
             if row["failed"]:
                 raise _RoomPause(junqi.pause_reason(room["state"], seat, "policy"))
-            answer["_caption"] = row["reason"]
+            if not deploying:
+                answer["_caption"] = row["reason"]
             return answer, None
         return answer, row
 
@@ -241,8 +243,10 @@ play_actions = {"mark": mark, "junqi_chat": chat.send, "junqi_surrender": surren
 
 def begin(room):
     room.pop("junqi_swaps", None)
-    # Local formations are already on the initial board. No worker or
-    # extra poll is needed for them.
+    # X2 submissions go through the normal metered worker, including local seats.
+    if general.enabled():
+        return
+    # Legacy local formations are already on the initial board.
     models = _desk(room)
     for slot, task in _tasks(room).items():
         if models.get(slot) == "local":

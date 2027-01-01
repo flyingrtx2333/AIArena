@@ -1,10 +1,11 @@
 """Private inference contracts. No weights or model providers required."""
 
 import os
+from random import Random
 import unittest
 from unittest.mock import Mock, patch
 
-from games.junqi import ai, deployment, engine as g, general, multiplayer, room, thinking
+from games.junqi import ai, deployment, engine as g, general, general_layout, multiplayer, practice, room, thinking
 
 MODELS = dict.fromkeys(g.SEATS, "openai|gpt-6-luna")
 
@@ -82,22 +83,25 @@ class GeneralTests(unittest.TestCase):
                 np.testing.assert_array_equal(first[key], second[key], err_msg=key)
 
     def test_version_in_replay_and_policy_error(self):
-        self.assertEqual(general.MODEL, "local|junqizero-general-1.4")
-        self.assertEqual(general.LABEL, "军长1.4")
-        self.assertEqual(room.pause_reason(g.create(0), "A", "policy"), "南军军长1.4 暂不可用，棋局已保留")
+        self.assertEqual(general.MODEL, "local|junqizero-general-1.5")
+        self.assertEqual(general.LABEL, "军长1.5")
+        self.assertEqual(room.pause_reason(g.create(0), "A", "policy"), "南军军长1.5 暂不可用，棋局已保留")
         with patch.object(general, "choose", return_value=1):
             row = ai.decide_turn(g.create(0), {"models": MODELS})["A"]
         self.assertEqual(row["audit"]["effort"], general.LABEL)
         self.assertTrue(row["reason"].startswith(general.LABEL))
 
-    def test_no_llm_for_setup_moves_or_study(self):
+    @patch.object(general_layout, "arrange", side_effect=lambda seat, first, seed: g.layout(Random(seed)))
+    def test_no_llm_for_setup_moves_or_study(self, arrange):
         with patch.object(ai, "agent_chat", side_effect=AssertionError), patch.object(
             general, "choose", return_value=2
         ) as pick:
             s = g.create(7, deploying=True)
             rows = deployment.decide(s, {"models": MODELS})
             s, _ = deployment.settle(s, {k: v["action"] for k, v in rows.items()})
-            self.assertEqual(s["board"], g.create(7)["board"])
+            self.assertEqual(s["layoutEngines"], dict.fromkeys(g.SEATS, "X2"))
+            self.assertEqual(arrange.call_count, 4)
+            self.assertTrue(all(r["decision_model"] == general_layout.MODEL for r in rows.values()))
             self.assertFalse(thinking.enabled({"matchTag": "test"}))
             for model in ("local", MODELS["A"]):
                 s = room.begin(g.SEATS)
@@ -109,6 +113,7 @@ class GeneralTests(unittest.TestCase):
                 self.assertEqual(row["requests"], [])
                 self.assertEqual(action["move"], list(list(ai.menu_for(g.command_view(s, "A")).values())[1][:2]))
             self.assertEqual(pick.call_count, 2)
+            self.assertEqual(arrange.call_count, 12)
 
     def test_no_fallback_on_bad_model(self):
         with patch.object(general, "choose", side_effect=ValueError), self.assertLogs(ai.__name__):
@@ -129,3 +134,76 @@ class GeneralTests(unittest.TestCase):
         self.assertIn("move", answer)
         service.meter.assert_called_once()
         self.assertEqual(service.meter.call_args.args[1], general.MODEL)
+
+    def test_private_pools_are_legal_in_all_roles(self):
+        import numpy as np
+
+        class Scores:
+            def run(_, outputs, inputs):
+                self.assertEqual(set(inputs), {"layouts", "roles"})
+                self.assertEqual(inputs["layouts"].shape, (256, 25))
+                self.assertTrue((inputs["roles"] == role).all())
+                return np.arange(256), -np.arange(256)
+
+        book = [general_layout.candidates(12, None)] * 4
+        for seed in range(4):
+            for library in [None, book]:
+                for row in general_layout.candidates(seed, library):
+                    g.validate([tuple(g.ARMY)[i] for i in row])
+            role = (seed - 2) % 4
+            with patch.object(general_layout, "assets", return_value=(Scores(), book)):
+                g.validate(general_layout.arrange(g.SEATS[seed], "C", seed))
+
+    def test_neural_practice_seals_only_bots(self):
+        pieces, human = g.layout(Random(11)), g.layout(Random(52))
+        with patch.object(general_layout, "arrange", return_value=pieces) as arrange:
+            meter = Mock()
+            game = practice.play(dict(action="new", seat="C"), meter=meter)
+            token = game["token"]
+            self.addCleanup(practice._sessions.pop, token)
+            st = practice.play(dict(action="start", token=token, pieces=human))["frames"][0]
+            self.assertEqual(room._pieces(st, "C"), human)
+            self.assertEqual(st["layoutEngines"], dict.fromkeys("ABD", "X2"))
+            self.assertEqual(sum(p.endswith("?") for p in st["board"]), 75)
+            self.assertEqual([c.args[:2] for c in arrange.call_args_list], [(s, "C") for s in "ABD"])
+            self.assertEqual([c.args[1] for c in meter.call_args_list], [general_layout.MODEL] * 3)
+
+    def test_local_deploy_does_not_bypass_meter_or_replace_human(self):
+        from contextlib import nullcontext
+
+        s = room.begin(g.SEATS)
+        models = dict.fromkeys("BCD", "local")
+        game = dict(state=s, phase="playing", game="junqi", models=models, answers={})
+        multiplayer.begin(game)
+        self.assertFalse(game["answers"])
+        submitted = room.human(s, ("A", "deploy", {}), "deploy", "1")
+        game["answers"]["A"] = submitted
+        service = Mock()
+        with patch.object(multiplayer.room_usage, "scope", return_value=nullcontext()), patch.object(
+            general_layout, "arrange", return_value=g.layout(Random(21))
+        ):
+            for seat in "BCD":
+                answer, row = multiplayer.bot(service, game, (seat, "deploy", {}), models)
+                self.assertIsNone(row)
+                game["answers"][seat] = answer
+        ready = room.resolve(s, game["answers"])
+        self.assertEqual(room._pieces(ready, "A"), submitted)
+        self.assertEqual(ready["layoutEngines"], dict.fromkeys("BCD", "X2"))
+        self.assertEqual([c.args[1] for c in service.meter.call_args_list], [general_layout.MODEL] * 3)
+
+    def test_new_layout_failure_is_metered_and_old_answers_survive(self):
+        meter = Mock()
+        with patch.object(general_layout, "arrange", side_effect=OSError), self.assertLogs(deployment.__name__):
+            with self.assertRaises(ValueError):
+                practice.play(dict(action="new"), meter=meter)
+        meter.assert_called_once()
+        self.assertTrue(meter.call_args.args[2]["failed"])
+        state = g.create(7, deploying=True)
+        saved = g.layout(Random(3))
+        state["pending"] = {"A": dict(model=MODELS["A"], pieces=saved, effort="local")}
+        with patch.object(general_layout, "arrange", return_value=g.layout(Random(6))) as arrange:
+            rows = deployment.decide(state, dict(models=MODELS))
+            ready, _ = deployment.settle(state, {s: r["action"] for s, r in rows.items()})
+        self.assertEqual(arrange.call_count, 3)
+        self.assertEqual(room._pieces(ready, "A"), saved)
+        self.assertNotIn("A", ready["layoutEngines"])

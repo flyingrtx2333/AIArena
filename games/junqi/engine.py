@@ -176,13 +176,19 @@ def validate(pieces):
             raise ValueError("炸弹不能放在第一排")
 
 
-def create(seed, seats=SEATS, max_turns=MAX_TURNS, *, human=False, deploying=False):
+def create(seed, seats=SEATS, max_turns=MAX_TURNS, *, human=False, deploying=False, formations=None):
     if list(seats) != list(SEATS):
         raise ValueError("四国军棋须有南、西、北、东四席")
     rng = Random(seed)
     board = [""] * len(POINTS)
     for j, seat in enumerate(SEATS):
-        pieces = ["?"] * len(SLOTS) if deploying else layout(rng)
+        if deploying:
+            pieces = ["?"] * len(SLOTS)
+        elif formations and seat in formations:
+            pieces = formations[seat]
+            validate(pieces)
+        else:
+            pieces = layout(rng)
         for i, kind in zip(SLOTS, pieces):
             board[j * 30 + i] = seat + kind
     state = {

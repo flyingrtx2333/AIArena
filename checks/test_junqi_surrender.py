@@ -15,6 +15,7 @@ class Surrender(unittest.TestCase):
     history = test_junqi_replays.JunqiReplays.history
 
     def start(self, humans="A"):
+        self.api._edit(self.room, "A", "junqi_first", {"seat": "A"})
         for seat in humans[1:]:
             self.room["members"][seat] = {
                 "id": "player:" + seat,

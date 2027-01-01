@@ -2,7 +2,7 @@
 
 import secrets
 
-from games.junqi import ai, deployment, general, marks, memory, social, table
+from games.junqi import ai, deployment, general, general_layout, marks, memory, social, table
 from games.junqi import engine as g
 
 title = "四国军棋"
@@ -104,7 +104,7 @@ def bot(state, task, models, *, correction=False, allow_study=False):
     # The shared roster disambiguates multiple humans without account data.
     lineup = {s: models.get(s, "玩家") for s in g.SEATS}
     if kind == "deploy":
-        if general.enabled() or models[seat] == "local":
+        if not general.enabled() and models[seat] == "local":
             return _pieces(state, seat), None
         row = deployment.submit(seat, lineup, state.get("first", "A"), correction=correction)
         return row["action"], row
@@ -163,6 +163,8 @@ def resolve(state, answers, *, performance=None):
         for s in g.SEATS:
             answer = answers[s]
             if isinstance(answer, dict):
+                if answer.get("effort") == general_layout.LABEL:
+                    state.setdefault("layoutEngines", {})[s] = general_layout.LABEL
                 memory.store(
                     state,
                     s,

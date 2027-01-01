@@ -8,7 +8,7 @@ from aiarena.cast import expressions
 from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.matches.replay_cache import revision
 from aiarena.paths import database_path
-from games.junqi import ai, deployment, engine, general, marks, memory, protocol, social, table
+from games.junqi import ai, deployment, engine, general, general_layout, marks, memory, protocol, social, table
 from games.junqi.dialogue import dialogue
 
 
@@ -169,8 +169,6 @@ class JunqiManager(ArcadeManager):
             for attempt in d["attempts"]:
                 self._record_call(mid, turn, s, attempt)
             d = dict(d, requests=d["requests"][-1:])
-        if turn == 0 and general.enabled():
-            return  # Seeded formations make no provider request.
         if not d.get("only_social"):
             if policy := d.get("decision_model"):
                 seq = super()._record_call(mid, turn, s, dict(d, model=policy))
@@ -255,6 +253,7 @@ class JunqiManager(ArcadeManager):
                     )
             if general.enabled():
                 data["decisionEngine"] = general.LABEL
+                data["layoutEngine"] = general_layout.LABEL
             data["efforts"] = {s: ai.idle_effort(m) for s, m in models.items()}
             for seat, stream in data["streams"].items():
                 if stream.get("effort"):

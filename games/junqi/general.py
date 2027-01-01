@@ -1,4 +1,4 @@
-"""Frozen 军长 1.4 policy. The private model is installed separately from the site."""
+"""Frozen 军长 1.5 policy. The private model is installed separately from the site."""
 
 import hashlib
 import os
@@ -10,10 +10,10 @@ from statistics import median
 
 from games.junqi import engine as g, intelligence, tactics
 
-VERSION = "1.4"
+VERSION = "1.5"
 MODEL = f"local|junqizero-general-{VERSION}"
 LABEL = f"军长{VERSION}"
-WEIGHTS = "c9604136f692eded43d96450d5b416d553a68a918f48bc741a1b1bcbcaf6339d"
+WEIGHTS = "dcb6003a8ba7551e3cd0501c7dd1de11a5c3ad8d5a792abc72be779a5c606738"
 _lock = threading.Lock()
 _session = None
 _rank = {name: i + 1 for i, name in enumerate(g.ARMY)}
@@ -145,18 +145,26 @@ def inputs(view, legal, moves):
     )
 
 
+def verified(path, digest):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"{LABEL} 权重校验失败")
+    return data
+
+
+def load(path, digest):
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+    return ort.InferenceSession(verified(path, digest), opts, providers=["CPUExecutionProvider"])
+
+
 def session():
     global _session
     with _lock:
         if _session is None:
-            import onnxruntime as ort
-
-            data = Path(os.environ["ORBIT_JUNQI_POLICY"]).read_bytes()
-            if hashlib.sha256(data).hexdigest() != WEIGHTS:
-                raise ValueError(f"{LABEL} 权重校验失败")
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = opts.inter_op_num_threads = 1
-            _session = ort.InferenceSession(data, opts, providers=["CPUExecutionProvider"])
+            _session = load(Path(os.environ["ORBIT_JUNQI_POLICY"]), WEIGHTS)
         return _session
 
 

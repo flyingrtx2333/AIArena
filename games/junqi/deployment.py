@@ -1,6 +1,8 @@
 """Simultaneous, independent submissions before the first move."""
 
+import logging
 import re
+import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from random import Random
@@ -9,7 +11,7 @@ from unicodedata import normalize
 from aiarena.agents import Agent, Limits, Tool
 from aiarena.models import connections
 from aiarena.models.model_names import route_key
-from games.junqi import ai, general, memory, orders, player
+from games.junqi import ai, general, general_layout, memory, orders, player
 from games.junqi import engine as g
 from games.junqi.formations import LEGACY as FORMATIONS
 from games.junqi.formations import OPENINGS, mirror
@@ -170,7 +172,7 @@ def _intent(response):
     }
 
 
-def submit(seat, lineup, first, local=None, publish=None, *, correction=False):
+def submit(seat, lineup, first, local=None, publish=None, *, correction=False, seed=None):
     started = time.monotonic()
     model = lineup[seat]
     row = {"model": model, "response": "", "failed": ""}
@@ -179,7 +181,16 @@ def submit(seat, lineup, first, local=None, publish=None, *, correction=False):
     pieces = None
     command = {}
 
-    if general.enabled() or model == "local":
+    if general.enabled():
+        effort = general_layout.LABEL
+        row["decision_model"] = general_layout.MODEL
+        try:
+            pieces = general_layout.arrange(seat, first, secrets.randbits(128) if seed is None else seed)
+            row["response"] = "已提交阵型"
+        except Exception as exc:
+            logging.getLogger(__name__).error("X2 failed (%s)", type(exc).__name__)
+            row.update(failure_kind="policy", failed=f"{general.LABEL} 布阵暂不可用")
+    elif model == "local":
         pieces = local
         g.validate(pieces)
     else:
@@ -236,9 +247,10 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
     models = config["models"]
     ready = saved(state, models)
 
-    def prepare(seat, local):
+    def prepare(seat, local, seed):
         def request(correction=False):
-            return submit(seat, models, state["first"], local, publish, correction=correction)
+            return submit(seat, models, state["first"], local, publish,
+                          correction=correction, seed=seed)
 
         row = request()
         if (
@@ -264,9 +276,11 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="junqi-deploy") as pool:
         jobs = {}
         for s in g.SEATS:
-            local = g.layout(rng) if general.enabled() or "local" in models.values() else None
+            # Advance even for saved seats so retries keep their original pool.
+            seed = rng.getrandbits(128) if general.enabled() else None
+            local = g.layout(rng) if seed is None and "local" in models.values() else None
             if s not in ready:
-                jobs[s] = pool.submit(prepare, s, local)
+                jobs[s] = pool.submit(prepare, s, local, seed)
         return {s: job.result() for s, job in jobs.items()}
 
 
@@ -314,6 +328,8 @@ def settle(state, actions):
     for j, s in enumerate(g.SEATS):
         row = pending[s]
         g.validate(row["pieces"])
+        if row["effort"] == general_layout.LABEL:
+            nxt.setdefault("layoutEngines", {})[s] = row["effort"]
         nxt["plans"][s] = row.get("intent", {})
         memory.store(
             nxt,

@@ -5,7 +5,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from games.junqi import engine, general, marks, room
+from games.junqi import deployment, engine, general, general_layout, marks, room
 
 _sessions = OrderedDict()
 _lock = threading.Lock()
@@ -26,7 +26,19 @@ def play(body, *, meter=None):
             me = body.get("seat", "A")
             if not isinstance(me, str) or me not in engine.NAMES:
                 raise ValueError("请选择有效座位")
-            st = engine.create(secrets.randbits(128), human=True)
+            formations = {}
+            if general.enabled():
+                bots = {s: "local" for s in engine.SEATS if s != me}
+                for seat in bots:
+                    row = deployment.submit(seat, bots, me)
+                    if meter:
+                        meter("junqi", row["decision_model"], row)
+                    if row["failed"]:
+                        raise ValueError(row["failed"])
+                    formations[seat] = row["action"]["pieces"]
+            st = engine.create(secrets.randbits(128), human=True, formations=formations)
+            if formations:
+                st["layoutEngines"] = dict.fromkeys(formations, general_layout.LABEL)
             st["active"] = me
             setup = True
             token = secrets.token_urlsafe(24)
@@ -64,6 +76,8 @@ def play(body, *, meter=None):
                     if answer is None:
                         raise ValueError(f"{general.LABEL} 暂不可用，请稍后重试")
                     st = room.resolve(st, {seat: answer})
+                    if row and row.get("decision_model") == general.MODEL:
+                        st["decisionEngine"] = general.LABEL
                 frames.append(room.view(st, me))
                 if st["result"] or st["active"] == me:
                     break
