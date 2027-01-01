@@ -90,6 +90,20 @@ class PublicLobby(unittest.TestCase):
             row, = recent_matches({game: summary.matches})
             self.assertEqual(row["players"], [character(model)])
 
+    def test_moto_archive_is_named_and_unranked(self):
+        from aiarena.lobby.leaderboard import leaderboard
+        from aiarena.matches.history_store import public_matches, recent_matches
+
+        with self.writer:
+            self.writer.execute("""UPDATE matches SET config=json_set(config, '$.rounds', 3,
+                '$.cup_name', '狂野格斗', '$.models.A', 'private|gpt-6', '$.archive_only', 1)""")
+        reader = PublicArchive("moto", self.writer, self.guard)
+        self.addCleanup(reader.db.close)
+        games = {"moto": reader.summary()[0].matches}
+        self.assertEqual(recent_matches(games)[0]["cupName"], "狂野格斗")
+        self.assertEqual(public_matches("moto", self.writer)[0]["cupName"], "狂野格斗")
+        self.assertEqual(leaderboard(games), [])
+
     def test_tank_standings_keep_only_finished_programs_without_hiding_history(self):
         from aiarena.lobby.leaderboard import leaderboard
 

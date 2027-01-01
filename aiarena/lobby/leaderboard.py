@@ -44,6 +44,8 @@ def ranked_match_sql(game):
     """Regular match archives only. Tank cups have their own schedule."""
     if game == "tank":
         return PUBLIC_MATCH + " AND json_extract(config, '$.decision_mode') = 'program'"
+    if game == "moto":
+        return PUBLIC_MATCH + " AND NOT COALESCE(json_extract(config, '$.archive_only'), 0)"
     return PUBLIC_MATCH
 
 
@@ -169,7 +171,7 @@ def leaderboard(archives, labels=None, tokens_by_game=None, *, cup_scores=()):
             if not m.get("result") and not m.get("winner"):
                 continue
             cfg = m.get("config") or {}
-            if cfg.get("demo"):
+            if cfg.get("demo") or cfg.get("archive_only"):
                 continue
             if game_id == "tank" and (
                 cfg.get("decision_mode") != "program" or m.get("latest") == 0 or m.get("result") == "null"

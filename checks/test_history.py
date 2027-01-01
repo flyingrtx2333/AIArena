@@ -238,7 +238,7 @@ class History(unittest.TestCase):
         calls.clear()
         action = "game=mafia&status=paused&category=action"
         paused = pages.history_content("zh-CN", action, fetch)
-        self.assertEqual(calls, [("tank", None)])
+        self.assertEqual(calls, [("tank", None), ("moto", None)])
         calls.clear()
         pages.history_content("zh-CN", action, fetch, spectator=False)
         available = set(history.CATEGORIES["action"]).intersection(pages.PUBLIC_GAMES)

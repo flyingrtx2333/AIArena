@@ -808,6 +808,9 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
                 players = " vs ".join(
                     local if p == "local" else p for p in row["players"][:2]
                 )
+                if row.get("cupName"):
+                    players = row["cupName"]
+                    href = f'{LANGUAGES[lang]}/games/moto?cup={row["id"]}'
                 links.append(
                     f'<a class="match" href="{escape(href)}">'
                     f'<span class="game">{EN.get(title, title) if english else title}<small>#{row["id"]}</small></span>'

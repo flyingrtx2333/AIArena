@@ -493,7 +493,7 @@ export function panels(app) {
               : tr('已暂停', 'Paused')
           const entrants = m.config.seats.map((k) => esc(rider(m, k))).join(' · ')
           return `<div class="record">
-          <div><strong>#${m.id}　${raceName(m)}　${m.latest}/${m.config.max_turns}</strong>
+          <div><strong>#${m.id}　${esc(m.config.cup_name || raceName(m))}　${m.latest}/${m.config.max_turns}</strong>
           <small>${entrants}</small><small>${new Date(m.created * 1000).toLocaleString()} · ${label} · ${tr('种子', 'Seed')} ${m.seed}</small></div>
           ${cup && !status.spectator ? `<button data-cup="${m.id}">${tr('赛事详情', 'Details')}</button>` : ''}
           ${m.latest ? `<button data-watch="${m.id}">${tr('回放', 'Replay')}</button>` : ''}

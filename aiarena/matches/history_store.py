@@ -51,9 +51,13 @@ def _header_builder():
     # keys only for this batch, including when reading a private room.
     public_id = lru_cache(maxsize=128)(model_id)
 
-    def header(game, mid, created, turns, models):
-        return {"game": game, "id": mid, "created": created, "turns": turns,
+    def header(game, mid, created, turns, models, rounds=None, name=None):
+        row = {"game": game, "id": mid, "created": created, "turns": turns,
                 "players": [public_id(v) for v in models.values()]}
+
+        if game == "moto" and type(rounds) is int and rounds > 1:
+            row["cupName"] = name or f"摩托锦标赛 #{mid}"
+        return row
 
     return header
 
@@ -62,7 +66,7 @@ def public_matches(game, db, *, mid=None, limit=12):
     """Only read public match headers. Don't load gameplay, usage or model calls."""
     if game not in PUBLIC_GAMES:
         return []
-    sql = f"SELECT id, created, latest, json_extract(config, '$.models'), json_extract(config, '$.decision_mode') FROM matches WHERE {PUBLIC_MATCH}"
+    sql = f"SELECT id, created, latest, json_extract(config, '$.models'), json_extract(config, '$.decision_mode'), json_extract(config, '$.rounds'), json_extract(config, '$.cup_name') FROM matches WHERE {PUBLIC_MATCH}"
     if mid is not None:
         sql += " AND id = ?"
     sql += " ORDER BY id DESC"
@@ -73,8 +77,8 @@ def public_matches(game, db, *, mid=None, limit=12):
     # SQL already excluded unfinished matches and demos. Preserve the ID
     # limit before sorting by creation time, with decreasing IDs on ties.
     header = _header_builder()
-    rows = [header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)))
-            for mid, created, turns, models, mode in db.execute(sql, args) if models]
+    rows = [header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)), rounds, name)
+            for mid, created, turns, models, mode, rounds, name in db.execute(sql, args) if models]
     rows.sort(key=itemgetter("created"), reverse=True)
     return rows
 
@@ -90,7 +94,8 @@ def _finished(matches, limit):
 def recent_matches(archives, limit=12):
     """Keep a few finished matches per game, even when another game dominates."""
     header = _header_builder()
-    rows = [header(game, m["id"], m["created"], m["latest"], public_models(m["config"]))
+    rows = [header(game, m["id"], m["created"], m["latest"], public_models(m["config"]),
+                   m["config"].get("rounds"), m["config"].get("cup_name"))
             for game, matches in archives.items() for m in _finished(matches, limit)]
     rows.sort(key=itemgetter("created"), reverse=True)
     return rows
@@ -130,7 +135,7 @@ def headers(game, db):
     active_sql, stamp = spec.active, spec.stamp
     rows = db.execute(f"""
         SELECT m.id, m.created, m.latest, json_extract(m.config, '$.models'),
-               json_extract(m.config, '$.decision_mode'), json_extract(m.config, '$.rounds'),
+               json_extract(m.config, '$.decision_mode'), json_extract(m.config, '$.rounds'), json_extract(m.config, '$.cup_name'),
                m.id = ({active_sql}), m.result NOT IN ('', 'null'), f.ended,
                CASE WHEN f.ended IS NULL AND m.result NOT IN ('', 'null') THEN
                    (SELECT MAX(c.{stamp}) FROM calls c
@@ -142,9 +147,9 @@ def headers(game, db):
     """)
     header = _header_builder()
     matches = []
-    for mid, created, turns, models, mode, rounds, selected, finished, ended, estimate in rows:
+    for mid, created, turns, models, mode, rounds, name, selected, finished, ended, estimate in rows:
         if models:
-            row = header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)))
+            row = header(game, mid, created, turns, public_models(dict(models=json.loads(models), decision_mode=mode)), rounds, name)
             if mode == "program" and type(rounds) is int and rounds > 1:
                 # A series has one continuous replay. Only Tank Cups use the separate cup URL.
                 row["rounds"] = rounds
@@ -197,7 +202,7 @@ def _match_details(row):
     match = _scorecard(row)
     match.update({k: row[k] for k in ("seed", "day", "names", "seats") if k in row})
     config = row["config"]
-    match["config"].update({k: config[k] for k in ("limit", "max_turns", "max_days") if k in config})
+    match["config"].update({k: config[k] for k in ("limit", "max_turns", "max_days", "cup_name") if k in config})
     usage = row.get("usage") or {}
     match["usage"] = {k: usage[k] for k in ("tokens", "failed", "missing") if k in usage}
     return match

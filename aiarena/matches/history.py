@@ -121,7 +121,7 @@ def search(rows, query, games, *, status="", model="", start=None, end=None):
             if row.get("cup"):
                 haystack += f' 坦克大战锦标赛 坦克锦标赛 坦克錦標賽 tankcup tournament 第{number}届 {normalize(row["name"])}'
             elif row.get("rounds"):
-                haystack += " 锦标赛 錦標賽 tournament"
+                haystack += " 锦标赛 錦標賽 tournament " + normalize(row.get("cupName", ""))
             if row["id"] < 0:
                 haystack += " 真人局"
             if not all(word == number or word in haystack for word in words):
@@ -214,7 +214,7 @@ def _row(row, title, prefix, english):
         lineup = "".join(_player(p, n, english) for p, n in Counter(players).items())
     if row.get("rounds"):
         label = f'Tournament · {row["rounds"]} rounds' if english else f'锦标赛 · {row["rounds"]} 轮'
-        lineup = f'<small class="series-label">{label}</small>' + lineup
+        lineup = f'<small class="series-label">{escape(row.get("cupName") or label)}</small>' + lineup
     status = row.get("status", "finished")
     state = STATES[status][english]
     started = _clock(row.get("started", row["created"]), "start", english)

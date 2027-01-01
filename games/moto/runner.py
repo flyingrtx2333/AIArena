@@ -96,7 +96,7 @@ class MotoManager(ArcadeManager):
             except BadStrategy as exc:
                 raise ValueError("编程沙盒不可用，请检查 QuickJS 环境") from exc
         mid = super().create(seed, models, max_turns=stages, demo=demo, decision_mode="program",
-                             rounds=stages, traffic=True, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True,
+                             rounds=stages, cup_name=cup_name or "", traffic=True, duels=True, collisions=True, ragdoll=True, reactions=True, soft=True,
                              extended=True, handling=True, impact=True, budget=strategy.common_budget("moto", models),
                              **({"series": rules} if rules else {}))
         if cup_name is not None:

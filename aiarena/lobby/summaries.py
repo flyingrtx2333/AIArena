@@ -112,15 +112,19 @@ class PublicArchive:
         # Project only public standings fields, never frames or transcripts.
         game = schema(self.game)
         winner = "NULL" if game.json_result else "winner"
+        extra = ("json_extract(config, '$.rounds'), json_extract(config, '$.cup_name'), "
+                 "json_extract(config, '$.archive_only')" if self.game == "moto" else "NULL, NULL, NULL")
         rows = self.db.execute(
             f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
-            "json_extract(config, '$.demo'), json_extract(config, '$.decision_mode') FROM matches ORDER BY id DESC"
+            "json_extract(config, '$.demo'), json_extract(config, '$.decision_mode'), "
+            f"{extra} FROM matches ORDER BY id DESC"
         )
         matches = [
             dict(id=mid, created=created, latest=latest, result=json.loads(result) if game.json_result else result,
                  winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo,
+                                         **(dict(rounds=rounds, cup_name=name, archive_only=archive) if rounds else {}),
                                          **({"decision_mode": decision} if decision else {})))
-            for mid, created, latest, result, won, models, demo, decision in rows
+            for mid, created, latest, result, won, models, demo, decision, rounds, name, archive in rows
         ]
         # Cup duels have a separate replay namespace. Keep them out of recent matches.
         cups = tank_cup_scores(self.db) if self.game == "tank" else ()

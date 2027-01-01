@@ -25,6 +25,10 @@ class Championships:
                 started INTEGER NOT NULL DEFAULT 0, trial TEXT, skipped TEXT)""")
             if "skipped" not in {r[1] for r in db.execute("PRAGMA table_info(moto_cups)")}:
                 db.execute("ALTER TABLE moto_cups ADD COLUMN skipped TEXT")
+            # Older championships kept their title only in the private cup table.
+            db.execute("""UPDATE matches SET config=json_set(config, '$.cup_name', c.name)
+                          FROM moto_cups c WHERE matches.id=c.match_id AND c.name!=''
+                          AND json_extract(config, '$.cup_name') IS NULL""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS clear_moto_cups AFTER DELETE ON matches
                 BEGIN DELETE FROM moto_cups WHERE match_id=old.id; END""")
 
@@ -308,7 +312,7 @@ class Championships:
                     # Model settings may have changed since this cup was created.
                     configured = strategy.common_budget("moto", {seat: key})
                     retry_limit = min(filter(None, (configured, info["config"].get("budget"))), default=0)
-                players.append(dict(seat=seat, author=author, phase=status, attempts=attempts,
+                players.append(dict(seat=seat, author=author, phase="archived" if info["config"].get("archive_only") else status, attempts=attempts,
                                     seconds=round(seconds, 2), tokens=tokens,
                                     can_retry=can_retry, retry_limit=retry_limit,
                                     revision=revision, can_revise=bool(trial and phase == "ready"

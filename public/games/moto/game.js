@@ -258,6 +258,8 @@ async function select(status, id) {
   setChanging(false)
   app.status = status
   app.match = match
+  $('strategy').hidden = status.spectator || !!match.config.archive_only
+  $('usage').hidden = !!match.config.archive_only
   const cup = match.config.max_turns > 1 && !status.spectator
   $('home').href = cup ? '?cup=' + match.id : localPath('/')
   $('home').setAttribute(

@@ -118,7 +118,7 @@ function controls(c, ready) {
       return button('resume', tr('继续比赛', 'Resume'))
     case 'finished':
       return (
-        (c.busy ? '' : button('rematch', tr('复仇赛 · 复用策略', 'Rematch · Reuse code'), false) + newCup) +
+        (c.busy || c.config.archive_only ? '' : button('rematch', tr('复仇赛 · 复用策略', 'Rematch · Reuse code'), false) + newCup) +
         `<a class="mc-go" href="${replayLink('moto', c.id)}&turn=1">▶ ${tr('从首站观看', 'Watch from start')}</a>`
       )
     default:
@@ -197,11 +197,11 @@ function board(c, trial) {
 function detail(c) {
   const ready = c.players.filter((p) => ['ready', 'local'].includes(p.phase)).length
   const preparation = ['ready', 'testing', 'revising', 'writing', 'failed'].includes(c.phase)
-  const report = `<h2>${tr('策略编写', 'Strategies')}</h2>${submissions(c)}`
+  const report = c.config.archive_only ? '' : `<h2>${tr('策略编写', 'Strategies')}</h2>${submissions(c)}`
   return `<div class="mc-wrap">
     <div class="mc-lead">
       <div class="mc-event"><h1>${title(c)}</h1><small>${stamp(c)}　·　${field(c)}　·　${tr('种子', 'Seed')} ${c.seed}</small></div>
-      <div class="mc-actions"><button data-usage>${tr('AI 用量', 'AI usage')}</button>${c.latest ? `<button data-export="download">${tr('导出 JSON', 'Export JSON')}</button><button data-export="copy">${tr('复制 JSON', 'Copy JSON')}</button>` : ''}${controls(c, ready)}</div>
+      <div class="mc-actions">${c.config.archive_only ? '' : `<button data-usage>${tr('AI 用量', 'AI usage')}</button>`}${c.latest ? `<button data-export="download">${tr('导出 JSON', 'Export JSON')}</button><button data-export="copy">${tr('复制 JSON', 'Copy JSON')}</button>` : ''}${controls(c, ready)}</div>
     </div>
     <div class="mc-meter">${badge(c.phase)}
       ${preparation ? progress(ready, c.players.length, tr('车手就绪', 'Riders ready')) : progress(c.latest, c.config.max_turns, tr('分站', 'Stages'))}

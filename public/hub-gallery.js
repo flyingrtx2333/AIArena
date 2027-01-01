@@ -39,14 +39,15 @@ function row(entry) {
       <span class="watch" data-status="${status}">${state} ↗</span>
     </a>`
   }
+  const href = entry.cupName ? localPath('/games/moto?cup=' + id) : replayLink(game, id)
   const duel = players.length === 2
   const lineup = duel ? players.map(model).join('<em>VS</em>') :
     `<span class="group-logos">${players.map(p => brandSvg(matchModelBrand(p), 'logo')).join('')}</span>
     <span>${players.length} ${game === 'starorbit' ? '国对局' : '人局'}</span>`
-  return `<a class="match" href="${replayLink(game, id)}" title="${escHtml(players.join(' / '))} · ${date.toLocaleString(english ? 'en' : 'zh-CN')}">
+  return `<a class="match" href="${href}" title="${escHtml(players.join(' / '))} · ${date.toLocaleString(english ? 'en' : 'zh-CN')}">
     <span class="game"><svg viewBox="0 0 24 24" aria-hidden="true">${games[game]}</svg>${escHtml(titles.get(game))}<small>${id < 0 ? (english ? 'Private' : '真人局') : '#' + id}</small></span>
-    <span class="pair">${lineup}</span>
-    <span class="turns">${turns} ${game === 'mafia' ? '阶段' : game === 'junqi' ? '步' : '回合'}</span>
+    <span class="pair">${entry.cupName ? `<bdi>${escHtml(entry.cupName)}</bdi>` : lineup}</span>
+    <span class="turns">${turns} ${game === 'moto' ? (english ? 'stages' : '站') : game === 'mafia' ? '阶段' : game === 'junqi' ? '步' : '回合'}</span>
     <time datetime="${date.toISOString()}">${stamp}</time>
     <span class="watch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7Z"/></svg>回放</span>
   </a>`
@@ -154,13 +155,14 @@ export function mountGallery(summary) {
     titles.set(g.id, g.title)
     if (available.has(g.id)) options.push(new Option(g.title, g.id))
   }
-  if (summary.cups?.length) {
+  const cups = recent.filter(m => m.cup || m.cupName)
+  if (cups.length) {
     available.add('cup')
     options.push(new Option(t('锦标赛'), 'cup'))
   }
   filter.replaceChildren(filter.options[0], ...options)
   if (available.has(selected)) filter.value = selected
-  const filtered = () => filter.value === 'cup' ? summary.cups : recent.filter(m => !filter.value || m.game === filter.value)
+  const filtered = () => filter.value === 'cup' ? cups : recent.filter(m => !filter.value || m.game === filter.value)
   filter.onchange = () => showMatches(filtered(), true)
   showMatches(filtered(), selected !== filter.value)
 }
