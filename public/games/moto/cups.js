@@ -201,7 +201,7 @@ function detail(c) {
   return `<div class="mc-wrap">
     <div class="mc-lead">
       <div class="mc-event"><h1>${title(c)}</h1><small>${stamp(c)}　·　${field(c)}　·　${tr('种子', 'Seed')} ${c.seed}</small></div>
-      <div class="mc-actions"><button data-usage>${tr('AI 用量', 'AI usage')}</button>${controls(c, ready)}</div>
+      <div class="mc-actions"><button data-usage>${tr('AI 用量', 'AI usage')}</button>${c.latest ? `<button data-export="download">${tr('导出 JSON', 'Export JSON')}</button><button data-export="copy">${tr('复制 JSON', 'Copy JSON')}</button>` : ''}${controls(c, ready)}</div>
     </div>
     <div class="mc-meter">${badge(c.phase)}
       ${preparation ? progress(ready, c.players.length, tr('车手就绪', 'Riders ready')) : progress(c.latest, c.config.max_turns, tr('分站', 'Stages'))}
@@ -362,6 +362,32 @@ export async function openCups(app, route) {
     const b = e.target.closest('button')
     if (!b || sending) return
     if (b.hasAttribute('data-usage')) return $('usage').click()
+    if (b.dataset.export) {
+      sending = true
+      b.disabled = true
+      try {
+        const cup = await api('cups?id=' + id)
+        const stages = await Promise.all(Array.from({ length: cup.latest }, (_, i) => api(`frame?id=${id}&turn=${i + 1}`)))
+        const data = JSON.stringify({ format: 'aiarena-moto-championship-v1', championship: cup, stages }, null, 2)
+        if (b.dataset.export === 'copy') {
+          await navigator.clipboard.writeText(data)
+          b.textContent = tr('已复制', 'Copied')
+        } else {
+          const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
+          const link = document.createElement('a')
+          link.href = url
+          link.download = `moto-championship-${id}.json`
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+        }
+      } catch (error) {
+        fail(error)
+      } finally {
+        sending = false
+        b.disabled = false
+      }
+      return
+    }
     if (b.dataset.source != null) return menu.strategy(+b.dataset.source)
     if (!b.dataset.do) return
     const seat = b.dataset.rider
