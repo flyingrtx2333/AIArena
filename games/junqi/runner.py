@@ -1,6 +1,7 @@
 """Archived AI games. Human games never enter the scheduler."""
 
 import json
+import logging
 import time
 from collections import OrderedDict
 
@@ -19,8 +20,29 @@ class JunqiManager(ArcadeManager):
     default_seed = 4
     default_turns = turn_limit = engine.MAX_TURNS
 
+    def _loop(self):
+        # The scheduler has its own thread. Load and verify both graphs there,
+        # before the four seats compete for the same cold session. No inference.
+        if general.enabled():
+            for label, load in ((general_layout.LABEL, general_layout.assets), (general.LABEL, general.session)):
+                start = time.monotonic()
+                try:
+                    load()
+                except Exception:
+                    # The normal decision path records failures and pauses safely.
+                    logging.getLogger(__name__).exception("%s warmup failed", label)
+                else:
+                    print(f"Junqi {label} ready in {time.monotonic() - start:.3f}s", flush=True)
+        super()._loop()
+
+    def create(self, seed, models, max_turns=None, **options):
+        if general.enabled():
+            models = self.default_models(4)
+            options.update(decisionEngine=general.LABEL, layoutEngine=general_layout.LABEL)
+        return super().create(seed, models, max_turns, **options)
+
     @staticmethod
-    def new_state(seed, seats, max_turns):
+    def new_state(seed, seats, max_turns, *, decisionEngine=None, layoutEngine=None):
         return engine.create(seed, seats, max_turns, deploying=True)
 
     def _opening(self, state, match):
@@ -53,7 +75,22 @@ class JunqiManager(ArcadeManager):
 
     def control(self, body):
         with self.lock:
-            if body.get("action") == "skip_briefing":
+            action = body.get("action")
+            if general.enabled():
+                if action == "new":
+                    # Old tabs can still post the previous cast. Public games
+                    # have no speaker assignment, even with a stale client.
+                    seats = body.get("models") or self.default_models(4)
+                    if not isinstance(seats, dict) or list(seats) != list(engine.SEATS):
+                        raise ValueError("四国军棋需要四席")
+                    body = dict(body, models=self.default_models(4))
+                elif action == "seat_model":
+                    raise ValueError("公开军棋使用本地引擎，不支持更换模型")
+            elif action in ("resume", "play", "step", "seat_model"):
+                mid = int(body["target"]) if action == "resume" else self.active_id()
+                if self.match_info(mid)["config"].get("decisionEngine"):
+                    raise ValueError("本地军棋引擎未启用，棋局已保留")
+            if action == "skip_briefing":
                 if self._briefing and body.get("id") == self.active_id():
                     self._briefing = None
                     self.lock.notify_all()
@@ -96,7 +133,9 @@ class JunqiManager(ArcadeManager):
             decisions = deployment.decide(
                 state, config, on_retry=self._retry_deployment, **callbacks
             )
-            # Give even instantaneous local openings one visible deployment beat.
+            if general.enabled():
+                return decisions
+            # Legacy matches include a timed presentation before play.
             with self.lock:
                 duration = 1.45 / max(1, self.status["speed"])
             time.sleep(max(0, duration - (time.monotonic() - started)))
@@ -149,7 +188,7 @@ class JunqiManager(ArcadeManager):
                 detail = "模型通道暂不可用" if row.get("backoff") else "决策失败"
                 raise TurnPaused(f"{engine.NAMES[seat]}军{detail}，棋局已保留，请重试")
             lineup = config["models"]
-            if any("|" in m for m in lineup.values()):
+            if not general.enabled() and any("|" in m for m in lineup.values()):
                 move, _, plan = actions[seat]
                 settled, _ = engine.step(state, {seat: move})
                 plan["scene"], costs = social.after_move(
@@ -197,7 +236,8 @@ class JunqiManager(ArcadeManager):
                     self.status.update(
                         running=False, error=f"{missing}布阵失败，请重试布阵"
                     )
-            else:
+            elif not general.enabled():
+                # The viewer can still open 布阵解读 without blocking the match.
                 with self.lock:
                     if self.status["running"] and not self.status.get("single"):
                         self._briefing = "mines"

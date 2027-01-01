@@ -1,9 +1,6 @@
 const storage = 'arena.junqi.sound'
-const clips = [
-  'deploy', 'march', 'pick', 'slide', 'place', 'rail', 'shelter',
-  'capture', 'rebuff', 'clash', 'blast', 'mine', 'defuse',
-  'warning', 'flag', 'victory', 'defeat',
-]
+// Prime only opening cues. Other clips share the on-demand cache in cue().
+const clips = ['deploy', 'march', 'pick', 'slide', 'place']
 
 function score(state, arranging) {
   if (arranging) return 'council'
@@ -359,7 +356,7 @@ export function createSound() {
     'click',
     (e) => {
       if (!panel.hidden && !panel.contains(e.target) && !button.contains(e.target)) toggle(false)
-      if (!ready()) unlock()
+      if (!ready() && !e.target.closest('#btn-new')) unlock()
     },
     true,
   )
@@ -445,5 +442,10 @@ export function createSound() {
       duck(delay)
     } else if (impact && gain === 1) duck(impact === 'blast' ? 0.35 : 0.16)
   }
-  return { music, travel, land, cue, clear, duck, dialogue, deferred }
+  // Audio device startup can block a click. Paint the silent picker first.
+  // On browsers requiring a gesture, the Start button still resumes the context.
+  function prime() {
+    if (!ctx) requestAnimationFrame(() => setTimeout(unlock, 0))
+  }
+  return { music, travel, land, cue, clear, duck, dialogue, deferred, prime }
 }

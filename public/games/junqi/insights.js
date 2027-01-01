@@ -87,6 +87,8 @@ export function createInsights(changeModel) {
     const { st, status, match, following, opening } = data
     const p = st.players[s]
     const live = following && st.turn === match.latest && !st.result
+    const engine = match.config.decisionEngine
+    const layout = st.layoutEngines?.[s] || match.config.layoutEngine
     const event = st.log.find((e) => e.seat === s)
     // Reactions count toward usage, but are never a move or a failed move.
     const rows = calls.filter((r) => r.seat === s && r.turn <= st.turn &&
@@ -122,6 +124,7 @@ export function createInsights(changeModel) {
     if (!deployment && !pending && report?.turn === 0 && report.model === model) {
       const visible = !$('perspective').value || $('perspective').value === s
       if (!visible) text = '暗棋视角 · 阵型隐藏'
+      else if (layout) text = layout + ' 布阵完成'
       else if (!opening) text = '等待行军'
       else if (!latest?.thought || model === 'local') {
         const defense = readOpening(opening, s, 'mines')
@@ -170,7 +173,10 @@ export function createInsights(changeModel) {
       text,
       stamp,
       failed,
-      effort: effortText(model, live ? status.profiles : null, saved),
+      effort: saved === 'forced' ? '唯一走法'
+        : engine ? layout + ' 布阵 · 本地'
+        : live && status.decisionEngine ? [status.decisionEngine, layout].filter(Boolean).join(' · ')
+        : effortText(model, live ? status.profiles : null, saved),
     }
   }
 
@@ -181,8 +187,8 @@ export function createInsights(changeModel) {
       const { model, pending, text, stamp, effort, failed, thinking, ready } = info(s)
       models[s] = model
       const id = identity(s, model, status.models[model])
-      const name =
-        model === 'local' ? actorName(id) : shortModelName(describeModel(model, status.models, status.profiles).model)
+      const engine = match.config.decisionEngine
+      const name = engine || (model === 'local' ? actorName(id) : shortModelName(describeModel(model, status.models, status.profiles).model))
       const label = model + ':' + name + ':' + id
       if (el.dataset.person !== label) {
         el.dataset.person = label
@@ -190,10 +196,13 @@ export function createInsights(changeModel) {
         face.dataset.id = id
         if (id) face.innerHTML = portraitCanvas(id)
         else face.textContent = name.slice(0, 1).toUpperCase()
-        el.querySelector('.seat-name span').innerHTML = brandSvg(id, 'seat-brand', 'currentColor')
+        el.querySelector('.seat-name span').innerHTML = engine ? '' : brandSvg(id, 'seat-brand', 'currentColor')
         const title = el.querySelector('strong')
         title.textContent = name
         title.title = name
+        const read = el.querySelector('.read')
+        read.title = engine ? '查看决策记录' : '查看思考记录'
+        read.setAttribute('aria-label', names[s] + '军' + (engine ? '决策记录' : '思考记录'))
       }
       const active = thinking || (s === st.active && !st.result)
       el.classList.toggle('deployed', !!ready)
@@ -207,7 +216,7 @@ export function createInsights(changeModel) {
       time.textContent = stamp
       time.title = stamp
       const swap = el.querySelector('.swap')
-      swap.hidden = status.spectator || !following || !!match.result
+      swap.hidden = !!status.decisionEngine || status.spectator || !following || !!match.result
       swap.disabled = status.running || status.busy
       swap.title = swap.disabled ? '暂停并等待当前决策完成后换模型' : '换模型'
       const line = el.querySelector('p')
@@ -237,7 +246,7 @@ export function createInsights(changeModel) {
     const html = records
       .map(
         ([turn, body, model]) =>
-          `<section><b>${turn ? '第 ' + turn + ' 步' : '布阵'} ${esc(model && model !== 'local' ? shortModelName(model.split('|').at(-1)) : model === 'local' ? '本地策略' : '')}</b><p>${esc(body)}</p></section>`,
+          `<section><b>${turn ? '第 ' + turn + ' 步' : '布阵'} ${esc(data.match.config.decisionEngine || (model && model !== 'local' ? shortModelName(model.split('|').at(-1)) : model === 'local' ? '本地策略' : ''))}</b><p>${esc(body)}</p></section>`,
       )
       .join('')
     if (!dialog.open || dialog.dataset.side !== s) {

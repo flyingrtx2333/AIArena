@@ -1,9 +1,11 @@
 """Private X2 opening selector. One seat, one batch, no board or roster input."""
 
 import json
+import logging
 import os
 import random
 import threading
+import time
 from pathlib import Path
 
 from games.junqi import engine as g, general
@@ -65,11 +67,20 @@ def select(session, rows, role, seed):
 
 
 def arrange(seat, first, seed):
+    start = time.monotonic()
     session, library = assets()
+    loaded = time.monotonic()
     template = random.Random(str(seed) + "pool").getrandbits(1)
     rows = candidates(seed, library if template else None)
     role = (g.SEATS.index(seat) - g.SEATS.index(first)) % 4
+    prepared = time.monotonic()
     idx = select(session, rows, role, seed)
+    end = time.monotonic()
+    if end - start >= 0.5:
+        logging.getLogger(__name__).warning(
+            "Slow X2 layout: assets %.3fs, candidates %.3fs, inference %.3fs",
+            loaded - start, prepared - loaded, end - prepared,
+        )
     ranks = tuple(g.ARMY)
     pieces = [ranks[i] for i in rows[idx]]
     g.validate(pieces)

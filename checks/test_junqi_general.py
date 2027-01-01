@@ -115,6 +115,44 @@ class GeneralTests(unittest.TestCase):
             self.assertEqual(pick.call_count, 2)
             self.assertEqual(arrange.call_count, 12)
 
+    @patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:")
+    def test_public_watch_is_local_even_with_old_picker_or_old_cast(self):
+        from games.junqi.runner import JunqiManager
+
+        manager = JunqiManager()
+        self.addCleanup(manager.close)
+        with patch.object(general, "enabled", return_value=False):
+            legacy = manager.create(31, MODELS)
+        manager.control({"action": "new", "models": MODELS, "seed": 75})
+        mid = manager.active_id()
+        config = manager.match_info(mid)["config"]
+        self.assertEqual(config["models"], dict.fromkeys(g.SEATS, "local"))
+        self.assertEqual((config["decisionEngine"], config["layoutEngine"]), (general.LABEL, "X2"))
+        with (
+            patch.object(general_layout, "arrange", side_effect=lambda s, f, seed: g.layout(Random(seed))) as arrange,
+            patch.object(general, "choose", return_value=1) as choose,
+            patch.object(ai, "agent_chat", side_effect=AssertionError("cloud")),
+            patch("games.junqi.runner.social.after_move", side_effect=AssertionError("speaker")),
+            patch("games.junqi.runner.time.sleep", side_effect=AssertionError("blocking tour")),
+        ):
+            state = g.create(75, deploying=True)
+            actions, _ = manager._collect_turn(mid, state, config)
+            state, _ = manager.simulate(state, actions)
+            self.assertEqual(arrange.call_count, 4)
+            self.assertIsNone(manager._briefing)
+            self.assertEqual(state["layoutEngines"], dict.fromkeys(g.SEATS, "X2"))
+            for game in (mid, legacy):
+                actions, rows = manager._collect_turn(game, state, manager.match_info(game)["config"])
+                self.assertEqual(rows[state["active"]]["decision_model"], general.MODEL)
+                self.assertFalse(rows[state["active"]].get("social_calls"))
+            self.assertEqual(choose.call_count, 2)
+        manager.control({"action": "pause"})
+        with self.assertRaisesRegex(ValueError, "本地引擎"):
+            manager.control({"action": "seat_model", "seat": "A", "model": MODELS["A"]})
+        self.assertEqual(manager.match_info(legacy)["config"]["models"], MODELS)
+        with patch.object(general, "enabled", return_value=False), self.assertRaisesRegex(ValueError, "未启用"):
+            manager.control({"action": "play"})
+
     def test_no_fallback_on_bad_model(self):
         with patch.object(general, "choose", side_effect=ValueError), self.assertLogs(ai.__name__):
             answer, row = room.bot(g.create(0), ("A", "move", {}), MODELS)

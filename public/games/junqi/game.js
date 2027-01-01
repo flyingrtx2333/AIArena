@@ -42,7 +42,7 @@ const providers = createProvidersModal({
   onUpdate(models, profiles) {
     Object.assign(status, { models, profiles })
     if (table.data) guard(table.poll)
-    if (!$('new-modal').hidden) validateLineup(choices, status)
+    if (!$('new-modal').hidden) validatePicks()
   },
 })
 const usage = createUsageModal({ game: 'junqi', seatColors: colors })
@@ -337,6 +337,10 @@ function player(s) {
     return { s, id, label: nick || actorName(id), human: !!nick, corner, local: s !== me,
       role: { A: '我方', B: '敌方', C: '盟友', D: '敌方' }[corner] }
   }
+  if (current.config.decisionEngine)
+    return { s, id, label: current.config.decisionEngine, role: current.config.layoutEngine, local: true, unbranded: true }
+  if (!local && following && !st.result && status.decisionEngine)
+    return { s, id, label: modelName(model), role: '角色', local, detail: status.decisionEngine }
   return { s, id, label: local ? actorName(id) : modelName(model), role: local ? '本地' : '', local }
 }
 function renderChat() {
@@ -418,7 +422,11 @@ function render(speak = false) {
   $('human').hidden = human
   $('watch').hidden = !human && replayId === null
   $('usage').hidden = human && !table.data?.match
-  $('btn-new').hidden = $('btn-providers').hidden = human || status.spectator
+  $('btn-new').hidden = human || status.spectator
+  $('btn-providers').hidden = human || status.spectator || !!status.decisionEngine
+  const localWatch = !human && !!current.config.decisionEngine
+  $('insights').textContent = localWatch ? '本地决策' : 'AI 思考'
+  if (localWatch && panel === 'chat') panel = 'insights'
   $('btn-login').hidden = human || !canLogin || !status.spectator || replayId !== null
   $('rail-tabs').hidden = human || !!replayPlayers
   $('tactics').hidden = human || !!replayPlayers || replayOpening || st.phase === 'deploy' || (!current.latest && !opening)
@@ -427,7 +435,7 @@ function render(speak = false) {
   $('leave-plan').textContent = topic && tour() ? (status.spectator && following ? '收起' : '跳过') : '返回'
   $('rail-list').hidden = human || (panel !== 'insights' && !topic)
   for (const tab of tabs) $(tab).setAttribute('aria-pressed', panel === tab && !topic)
-  $('chat').hidden = !!topic
+  $('chat').hidden = !!topic || localWatch
   if (human || replayPlayers || topic || panel !== 'chat') $('table-chat').hidden = true
   else renderChat()
   if (!human && !replayPlayers)
@@ -1053,7 +1061,7 @@ $('guide').onclick = (e) => {
 
 const controlsSpeed = () => following && !status.spectator && !current.result
 function toolbar() {
-  const arranging = replayOpening || !!layer() || st.phase === 'deploy'
+  const arranging = replayOpening || !!layer() || (st.phase === 'deploy' && !current.config.decisionEngine)
   sound.music(st, playing || (following && (status.running || status.busy)), arranging)
   const controllable = controlsSpeed()
   $('toggle').textContent = controllable
@@ -1091,7 +1099,9 @@ async function sync() {
   canLogin = !!raw.can_login
   const ownerView = !raw.spectator
   status = Object.assign(viewing(raw), { ownerView })
-  if (!$('new-modal').hidden) validateLineup(choices, status)
+  // viewing() resets shared toolbar visibility on every status update.
+  if (status.decisionEngine) $('btn-providers').hidden = true
+  if (!$('new-modal').hidden) validatePicks()
   providers.setProfiles(status.profiles)
   current = status.matches.find((m) => m.id === status.id)
   replayPlayers = current.roomSeats ? roomPlayers(current.roomSeats) : null
@@ -1134,8 +1144,11 @@ async function show(turn, animate = false) {
   render(animate)
   gameReady()
   if (playing) replayFrames.warm(current.id, st.turn + 1, current.latest)
-  if (entering) phases.deploy(rate)
-  if (starting && !tour()) openingUntil = performance.now() + phases.start(st, rate) * 0.82
+  if (entering && !current.config.decisionEngine) phases.deploy(rate)
+  if (starting && !tour()) {
+    const duration = phases.start(st, rate)
+    if (!current.config.decisionEngine) openingUntil = performance.now() + duration * 0.82
+  }
   if (animate && st.turn > 0 && !layer()) phases.turn(st, rate)
   if (reports) {
     await reports
@@ -1318,7 +1331,18 @@ $('usage').onclick = () =>
 const history = createMatchHistory({
   game: 'junqi',
   colors,
-  status: () => table.data ? { ...status, spectator: true, id: table.data.replay_id } : status,
+  status: () => {
+    // The shared history calls an unqualified 'local' seat a heuristic.
+    // Present the version saved at creation, never today's server version.
+    const matches = status.matches.map(m => {
+      const engine = m.config.decisionEngine
+      if (!engine) return m
+      const models = Object.fromEntries(seats.map(s => [s, engine]))
+      return { ...m, config: { ...m.config, models } }
+    })
+    const view = { ...status, matches }
+    return table.data ? { ...view, spectator: true, id: table.data.replay_id } : view
+  },
   act: async (action, target) => {
     if (busy) throw Error('请稍候')
     busy = true
@@ -1335,7 +1359,7 @@ $('btn-matches').onclick = () =>
     history()
   })
 function switchModel(s) {
-  if (human || status.spectator || current.result || status.running || status.busy || !following) return
+  if (human || status.spectator || status.decisionEngine || current.result || status.running || status.busy || !following) return
   const id = current.id
   picker.open({
     title: '切换' + phaseName(s) + '模型',
@@ -1353,17 +1377,22 @@ function switchModel(s) {
       }),
   })
 }
+function validatePicks() {
+  return validateLineup(choices, status, status.decisionEngine ? () => status.layoutEngine + ' 布阵 · 本地' : undefined)
+}
 function picks() {
   $('picks').innerHTML = seats
     .map((s) => {
       const id = identity(s, choices[s], status.models[choices[s]])
       const avatar = portraitCanvas(id, 128)
+      if (status.decisionEngine)
+        return `<button data-pick="${s}" data-side="${s}" disabled>${avatar}<strong>${phaseName(s)}</strong><span class="pick-model">${esc(status.decisionEngine)}<small></small></span></button>`
       const model = seatModel(choices[s], status)
       return `<button data-pick="${s}" data-side="${s}" title="${model.title}" aria-haspopup="dialog">${avatar}<strong>${phaseName(s)}</strong><span class="pick-model">${model.name}<small>${model.effort}</small></span></button>`
     })
     .join('')
   stage.preview($('picks'))
-  validateLineup(choices, status)
+  validatePicks()
 }
 $('btn-new').onclick = () =>
   guard(async () => {
@@ -1374,7 +1403,7 @@ $('btn-new').onclick = () =>
     choices = Object.fromEntries(
       seats.map((s) => {
         const key = current.config.models[s]
-        return [s, status.models[key] && key.includes('|') ? key : 'local']
+        return [s, !status.decisionEngine && status.models[key] && key.includes('|') ? key : 'local']
       }),
     )
     $('seed').value = Math.floor(Math.random() * 900000 + 100000)
@@ -1382,10 +1411,11 @@ $('btn-new').onclick = () =>
     clearLineupUndo()
     picks()
     $('new-modal').hidden = false
+    sound.prime()
   })
 $('picks').onclick = (e) => {
   const s = e.target.closest('[data-pick]')?.dataset.pick
-  if (!s) return
+  if (!s || status.decisionEngine) return
   openLineupPicker({
     picker, title: '选择' + phaseName(s) + '模型', seat: s, seats, draft: choices, status, render: picks,
     assignments: seats.map(id => ({key: choices[id], position: phaseName(id), current: s === id})),
@@ -1396,7 +1426,7 @@ $('btn-providers').onclick = () => providers.open(status.profiles)
 $('launch').onclick = () =>
   guard(async () => {
     await providers.settled()
-    if ($('new-modal').hidden || !validateLineup(choices, status) || !$('seed').reportValidity() || status.spectator) return
+    if ($('new-modal').hidden || !validatePicks() || !$('seed').reportValidity() || status.spectator) return
     $('launch').disabled = true
     $('launch').setAttribute('aria-busy', 'true')
     try {
@@ -1407,7 +1437,7 @@ $('launch').onclick = () =>
       $('new-error').textContent = e.message
     } finally {
       $('launch').removeAttribute('aria-busy')
-      validateLineup(choices, status)
+      validatePicks()
     }
   })
 function closeNew() {
@@ -1476,22 +1506,26 @@ async function poll() {
             seats.some((s) => current.config.models[s] !== old.config.models[s])
           )
             render()
-          else if (!layer()) rail.render(st, status, current, following, opening)
+          else if (!layer() && (status.busy || previous.busy)) rail.render(st, status, current, following, opening)
         }
       })
       await refreshing
       refreshing = null
     }
   }
+  schedulePoll()
+}
+function schedulePoll() {
   if (table.data) return scheduleRoomPoll()
-  const streaming = !human && following && status?.busy && status.ownerView
+  if (!human && replayId !== null) return
+  const streaming = !human && following && status?.busy && status.ownerView && !status.decisionEngine
   const behind =
     !document.hidden && !human && following && current?.latest > st?.turn && performance.now() >= openingUntil
   const interval = streaming
     ? 200
     : !human && status?.running
       ? Math.min(360, 580 / status.speed)
-      : !human && current?.result ? 10000 : 1200
+      : !human && current?.result ? 10000 : !human && status?.decisionEngine ? 2500 : 1200
   clearTimeout(pollTimer)
   pollTimer = setTimeout(poll, behind ? (voice.busy ? 300 : 75) : interval)
 }
@@ -1510,9 +1544,10 @@ guard(async () => {
   if (replayId !== null && seats.includes(perspective)) $('perspective').value = perspective
   board = createBoard(map, cell)
   if (replayId === null && (table.id || new URLSearchParams(location.search).has('play'))) await openHuman()
-  else await watch(false)
+  else {
+    if (!current.config.decisionEngine) voice.install()
+    await watch(false)
+  }
   gameReady()
-  poll()
+  schedulePoll()
 })
-
-if (!table.id && !new URLSearchParams(location.search).has('play')) voice.install()

@@ -1884,7 +1884,11 @@ html:lang(en) #mark-options button {
   border: 1px solid var(--line-strong);
   border-radius: 12px;
 }
-#picks button:hover {
+#picks button:disabled {
+  cursor: default;
+  opacity: 1;
+}
+#picks button:enabled:hover {
   background: #fff1;
 }
 #picks canvas {
@@ -1901,7 +1905,7 @@ html:lang(en) #mark-options button {
   color: var(--tint);
   white-space: nowrap;
 }
-#picks button:after {
+#picks button:enabled:after {
   content: '›';
   margin-left: auto;
   font-size: 20px;

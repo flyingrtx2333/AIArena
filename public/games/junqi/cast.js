@@ -194,7 +194,7 @@ export function createCast(root, onPick) {
         : null
 
       root.innerHTML = people
-        .map(({ s, id, label, role, local, corner, editable, human: real, detail, avatar }) => {
+        .map(({ s, id, label, role, local, corner, editable, human: real, detail, avatar, unbranded }) => {
           const canChange = editable ?? setup
           const tag = canChange || !human ? 'button' : 'div'
           const hint =
@@ -207,8 +207,8 @@ export function createCast(root, onPick) {
           <${tag} class="portrait">${seatPortrait(id, avatar)}${canChange ? '<span class="change" aria-hidden="true">⇄</span>' : ''}<span class="turn-mark"></span>
             <i class="hq-emote" aria-hidden="true"></i>
           </${tag}>
-          <div class="nameplate${label.length > 21 ? ' long' : ''}">${real ? '' : brandSvg(id, 'brand', 'currentColor')}<strong${real ? ' translate="no"' : ''}>${esc(label)}</strong></div>
-          <div class="tally"><em>${names[s]}军</em>${role ? `<b>${role}</b>` : ''}<span></span><span></span>
+          <div class="nameplate${label.length > 21 ? ' long' : ''}">${real || unbranded ? '' : brandSvg(id, 'brand', 'currentColor')}<strong${real ? ' translate="no"' : ''}>${esc(label)}</strong></div>
+          <div class="tally"><em>${names[s]}军</em>${role ? `<b>${esc(role)}</b>` : ''}<span></span><span></span>
             <div class="deploy-state" hidden><i aria-hidden="true"></i><strong role="status"></strong><time></time></div>
           </div>
           <small hidden></small><span class="quip" role="status" hidden></span></div>`
