@@ -9,7 +9,7 @@ export const modes = {
   wild: tr('狂野格斗', 'Wild'),
   endurance: tr('耐力赛', 'Endurance'),
 }
-const regions = {
+export const regions = {
   coast: tr('滨海长桥', 'Coastal Crossing'),
   city: tr('霓虹都市', 'Neon City'),
   forest: tr('雾松公路', 'Pine Highway'),

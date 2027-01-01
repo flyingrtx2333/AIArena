@@ -166,3 +166,15 @@ test('remount on the shoulder starts at the resting tyre, outside the riding cor
   close(line(0.001).x, -7.27)
   close(line(0.4).x, -7.19)
 })
+
+test('live heading and lean at the latest sample do not depend on the next command', () => {
+  const frame = {
+    samples: [row(0, 0, 30, 2), row(6, 0.4, 30, 2), row(12, 0.8, 30, 2)],
+    dt: 0.2, seats: ['A'], course: { handling: 1 }, live: true,
+  }
+  const position = racingLine(frame, [], 0)(0.4)
+  close(position.vx, 2)
+  close(position.ax, 0)
+  frame.samples.push(row(18, 1, 30, 0))
+  assert.deepEqual(racingLine(frame, [], 0)(0.4), position)
+})

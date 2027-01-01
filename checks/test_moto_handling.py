@@ -155,3 +155,46 @@ class Handling(unittest.TestCase):
                 self.assertEqual((a[2], b[2]), (8, 8))
                 self.assertTrue(engine.DT < a[0] < 2 * engine.DT)
                 self.assertEqual(len(a), 8)
+
+
+class MovingTraffic(unittest.TestCase):
+    def test_off_centre_impact_changes_line_and_policy_clearance_only_after_contact(self):
+        car = dict(s=8., x=-1.64, v=-20., handling=1)
+        track = road(impact=1, traffic=[car])
+        events = advance(track, dict(A=engine.Bike("A", -.9, v=41)))
+        hit = next(e for e in events if e["kind"] == "traffic")
+        self.assertEqual(physics.lane_at(car, hit["contact"]), car["x"])
+        self.assertNotEqual(physics.lane_at(car, .2), car["x"])
+        self.assertGreater(physics.clearance(car, .2), 1.31)
+        views = engine.grid_views(dict(B=engine.Bike("B", 1)), 1, True, True)
+        view = engine.observation(track, 1, 1, views, "B")
+        seen = view["traffic"][0]
+        self.assertEqual(seen["x"], round(physics.lane_at(car, .2), 4))
+        self.assertEqual(seen["nextX"], round(physics.lane_at(car, 1.2), 3))
+        self.assertGreater(seen["clearance"], 1.31)
+        self.assertNotEqual(seen["vx"], 0.)
+        self.assertNotIn("kicks", seen)
+        self.assertEqual(physics.lane_at(car, 5), car["x"])
+        del track["impact"]
+        self.assertEqual(set(engine.observation(track, 1, 1, views, "B")["traffic"][0]), {"x", "s", "v"})
+
+    def test_pileup_hits_moving_estate_and_later_recoil_preserves_the_past(self):
+        # Following rider on the bridge. No primary collision or parked queue.
+        car = dict(s=5.23, x=-1.64, v=-8., model=1, handling=1)
+        track = road(traffic=[car], impact=1)
+        bike = engine.Bike("D", -2.38, v=44)
+        with rig.Solver() as solver:
+            crash = solver.launch(track, physics.Motion(bike, 44, 0), "pileup", 1, 36, 0)
+            self.assertIn(0, solver.launches["D"]["queue"])
+            bike.crash = crash
+            before = crash["frames"]
+            physics.recoil(car, .08, .6, 7, -.4, 2.25)
+            solver.refresh([bike], [car], .08, .2)
+            self.assertEqual(before[:3], crash["frames"][:3])
+            self.assertNotEqual(before[12], crash["frames"][12])
+            for i, row in enumerate(crash["frames"]):
+                t = i / 30
+                s, _ = physics.traffic_at(car, t)
+                lane = physics.lane_at(car, t)
+                for z, x, y in [(row[0], row[1], row[8] + .48), (row[5], row[6], row[14] / 1000)]:
+                    self.assertFalse(abs(z - s) < 1. and abs(x - lane) < .8 and y < 1.68)

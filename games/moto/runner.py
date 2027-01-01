@@ -13,6 +13,7 @@ from aiarena.models.model_names import route_key
 from aiarena.paths import database_path
 from games.moto import engine, policies, rig, series
 from games.moto.cups import Championships
+from games.moto.duel import Duels
 
 
 class MotoManager(ArcadeManager):
@@ -25,6 +26,7 @@ class MotoManager(ArcadeManager):
     def __init__(self, path=None):
         super().__init__(path or database_path("moto"), game="moto")
         self.cups = Championships(self)
+        self.duels = Duels(self)
         # Only the built-in exhibition follows engine updates. Never resimulate
         # or rewrite a player's completed race or an unfinished championship.
         for (mid,) in self.db.execute("""SELECT id FROM matches
@@ -44,6 +46,10 @@ class MotoManager(ArcadeManager):
                 PRIMARY KEY(match_id,seat))""")
             self.db.execute("""CREATE TRIGGER IF NOT EXISTS clear_moto_scripts AFTER DELETE ON matches
                 BEGIN DELETE FROM moto_scripts WHERE match_id=old.id; END""")
+
+    def close(self):
+        self.duels.close()
+        super().close()
 
     @staticmethod
     def default_models(count=4):

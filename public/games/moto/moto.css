@@ -1243,3 +1243,64 @@ footer {
     font-size: 12px;
   }
 }
+
+#shell #btn-duel {
+  background: #101724ca;
+  border: 1px solid #ffd146af;
+  color: #ffda60;
+  font-weight: 750;
+  margin: 0 4px;
+}
+#shell #btn-duel[hidden] { display: none }
+#duel-picker {
+  width: min(490px, calc(100vw - 24px));
+  max-height: calc(100dvh - 30px);
+  padding: 0;
+  background: #101620;
+  color: #f8faff;
+  border: 1px solid #ffffff26;
+  border-radius: 16px;
+  margin: auto;
+}
+#duel-picker::backdrop { background: #02060cb3 }
+#duel-picker form { display: grid; padding: 18px; gap: 13px }
+#duel-picker .options { margin: 0 }
+.duel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+.duel-head h3 { margin: 0; font-size: 21px; font-style: italic }
+.duel-head [type=button] { background: none; border: 0; font-size: 24px; color: #b6c0cd; cursor: pointer }
+#duel-picker small { color: #aab6c9; font-size: 12px }
+#duel-picker [type=submit] { background: var(--accent); color: #121620; white-space: nowrap }
+#duel-options { display: grid; gap: 5px; max-height: min(386px, 45dvh); overflow: auto; font-size: 14px }
+#duel-options label {
+  display: flex; gap: 10px; align-items: center; cursor: pointer; padding: 8px 12px;
+  border: 1px solid #ffffff17; border-radius: 8px; background: #ffffff04;
+}
+#duel-options label:has(:checked) { border-color: var(--accent); background: #ffcf2410 }
+#duel-options input { accent-color: var(--accent); margin: 0 }
+#duel-options svg { width: 24px; height: 24px; flex: none }
+#duel-options span { display: grid; min-width: 0 }
+#duel-options b, #duel-options small, .duel-live div b {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#duel-options strong { margin-left: auto; color: #ffd951; font-variant-numeric: tabular-nums }
+.duel-live div button { white-space: nowrap }
+.duel-live strong { margin: 8px 0 4px }
+.duel-gap { margin-top: 5px; font-size: 14px; font-weight: 700; text-shadow: 0 1px 3px #000 }
+.duel-live aside { gap: clamp(3px, 1vw, 10px); margin-bottom: 8px }
+.duel-live aside button { width: min(11vw, 86px); padding: 0; font-size: clamp(12px, 2vw, 16px) }
+.duel-live aside button:nth-child(6) { margin-left: auto }
+.duel-live button.held { background: #ffcf26; color: #101620 }
+@media (max-width: 480px) {
+  #shell header { gap: 6px }
+  #shell #btn-duel { margin: 0 }
+  #shell #cup { margin-left: 0; padding: 0 6px }
+  #shell #cup svg, #shell h1 i { display: none }
+  .duel-live strong { font-size: 20px; margin-top: 12px }
+  .duel-live output { font-size: 12px; padding: 6px }
+  .duel-live aside button { width: 12.4vw }
+  #duel-picker form { padding: 12px }
+  #duel-options label { gap: 7px; padding: 8px }
+}
+@media (max-width: 365px) {
+  #shell h1 { display: none }
+}

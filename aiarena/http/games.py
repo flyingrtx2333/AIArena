@@ -297,6 +297,9 @@ def post(request, control, body):
     if request.path == "/api/games/wilds/plan" and "wilds" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "wilds")
         return request.send(REGISTRY["wilds"].module("guide").choose(body, chat=chat), cache="no-store")
+    if control == "/api/games/moto/control" and str(body.get("action")).startswith("duel_"):
+        # Owner control authorization already ran. A driving tick must not lock model configuration.
+        return request.send(request.app.controls[control].duels.command(body), compress=True, cache="no-store")
     if control in request.app.controls:
         result = {"ok": True}
         with request.app.model_lock:

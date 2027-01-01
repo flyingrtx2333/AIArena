@@ -148,7 +148,13 @@ export async function venue(canvas) {
       bike.setLogo(logos[seat])
       return bike
     })
-    return { path, life }
+    // Keep GPU resources, road and traffic identities alive between driving ticks.
+    function update() {
+      fight = combat(frame, events, path)
+      damage = damageLog(frame, events)
+      Object.assign(life, raceLife(frame, events))
+    }
+    return { path, life, update }
   }
 
   function draw(t, follow, mode, partner = -1, phone, after, driver) {

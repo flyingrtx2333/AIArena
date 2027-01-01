@@ -117,8 +117,8 @@ _GAMES = [
             "route": "/games/moto",
             "accent": "#ff5734",
             "cover": "/game-previews/moto.webp",
-            "desc": "AI 编写赛车策略，在峡谷公路上借尾流、抢弯、近身交锋，争夺分站冠军和总积分。",
-            "players": "2–8 AI · 单站与锦标赛",
+            "desc": "亲自上场挑战 AI 的历史最佳策略，或观看多名 AI 在单站赛和锦标赛中争冠。",
+            "players": "真人 VS AI · 2–8 AI 竞赛",
         },
     ),
     Game(

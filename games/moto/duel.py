@@ -1,0 +1,184 @@
+"""Short-lived human races. Only completed, stored programs enter the sandbox."""
+import json
+import secrets
+import threading
+import time
+from contextlib import ExitStack
+from copy import deepcopy
+
+from aiarena.matches.strategy_sandbox import BadStrategy, DuelSeat
+from aiarena.models.model_names import route_key
+from games.moto import engine, policies, rig, series
+
+
+def best_programs(db):
+    # Fetch scores only, not hundreds of frames or the private strategy text.
+    rows = db.execute("""
+            SELECT m.id, json_extract(m.config,'$.models'), json_extract(f.state,'$.scores'),
+                   s.seat
+            FROM matches m JOIN frames f ON f.match_id=m.id AND f.turn=m.latest
+            JOIN moto_scripts s ON s.match_id=m.id
+            WHERE m.latest>0 AND m.latest=json_extract(m.config,'$.max_turns')
+              AND m.result NOT IN ('','null') AND NOT coalesce(json_extract(m.config,'$.demo'),0)
+              AND length(trim(s.code))>0
+        """).fetchall()
+    best = {}
+    for mid, models, scores, author in rows:
+        models = json.loads(models)
+        model = route_key(models.get(author, "local"))
+        if model == "local" or not scores:
+            continue
+        seats = {k for k, v in models.items() if route_key(v) == model}
+        runs = [r for stage in json.loads(scores) for r in stage if r["seat"] in seats]
+        if not runs or any(r.get("fault") for r in runs):
+            continue
+        points = sum(r["points"] - r.get("bonus", 0) for r in runs)
+        wins = sum(r["place"] == 1 and bool(r["time"]) for r in runs)
+        finished = sum(bool(r["time"]) for r in runs)
+        n = len(runs)
+        rank = (points / n, wins / n, finished / n, n, mid)
+        if model not in best or rank > best[model][0]:
+            best[model] = rank, dict(model=model, source=mid, author=author, average=round(points / n, 2),
+                                     wins=wins, runs=n, finished=finished)
+    return [item for _, item in sorted(best.values(), key=lambda pair: pair[0], reverse=True)]
+
+
+class Duel:
+    def __init__(self, code, seed, world):
+        self.code = code
+        self.worker = DuelSeat()
+        self.resources = ExitStack()
+        self.resources.callback(self.worker.close)
+        self.solver = self.resources.enter_context(rig.Solver(soft=True))
+        self.last = time.monotonic()
+        self.tick = 0
+        rules = series.options(dict(mode="race", world=world), dict.fromkeys("AB"))
+        state = engine.initial(seed, ["A", "B"], 1, rules=rules)
+        self.steps = engine.stage_steps(state, self.decide, self.solver)
+        track, self.bikes, samples, self.events = next(self.steps)
+        self.track = track
+        self.cars = deepcopy(track["traffic"])
+        self.opening = dict(live=True, course=deepcopy(track), seats=state["seats"], series=rules,
+                            dt=engine.DT, samples=deepcopy(samples), ragdoll=True, handling=1,
+                            scores=[[dict(seat=k, time=None) for k in state["seats"]]])
+
+    def close(self):
+        self.steps.close()
+        self.resources.close()
+
+    def decide(self, seat, view):
+        if seat == "B":
+            return policies.execute(self.worker, self.code, view)
+        me = view["me"]
+        target = me["x"] + (2.5 * self.steer if self.steer else .06 * me["vx"])
+        return dict(x=engine.clamp(target, -6, 6), gas=-1 if self.brake else 1,
+                    kick=self.kick, guard=self.guard, boost=self.boost and not self.brake)
+
+    def step(self, body):
+        if type(body.get("tick")) is not int or body["tick"] != self.tick:
+            raise ValueError("对战进度已变化，请重试")
+        if any(type(body.get(k)) is not int or abs(body[k]) > 1 for k in ("steer", "kick")) or any(
+                type(body.get(k)) is not bool for k in ("brake", "boost", "guard")):
+            raise ValueError("无效的驾驶指令")
+        self.steer, self.kick = body["steer"], body["kick"]
+        self.brake, self.boost, self.guard = body["brake"], body["boost"], body["guard"]
+        start, contact = len(self.events), len(self.track["contacts"])
+        # A secondary strike may replace an earlier fall's rig trajectory.
+        falls = [(i, e["frames"]) for i, e in enumerate(self.events) if e["kind"] == "fall"]
+        _, bikes, samples, events = next(self.steps)
+        self.tick += 1
+        self.last = time.monotonic()
+        if bikes["B"].fault:
+            raise ValueError("该历史策略运行失败，本局已停止，未重新生成策略")
+        cars = {}
+        for i, car in enumerate(self.track["traffic"]):
+            if self.cars[i] != car:
+                cars[i] = self.cars[i] = deepcopy(car)
+        changes = {i: events[i] for i, old in falls if old is not events[i]["frames"]}
+        changes.update(enumerate(events[start:], start))
+        # Soft-body patches are private solver inputs. Replay uses contact damage.
+        updates = {i: {k: v for k, v in e.items() if k != "impacts"} for i, e in changes.items()}
+        times = {k: b.finish for k, b in bikes.items() if b.finish is not None}
+        done = bool(times) or self.tick * engine.DT >= self.track["timeLimit"]
+        return dict(tick=self.tick, sample=samples[-1], cars=cars, events=deepcopy(updates),
+                    contacts=self.track["contacts"][contact:], done=done, times=times,
+                    cooldown=round(bikes["A"].cooldown * engine.DT, 1))
+
+
+class Duels:
+    """Independent from the selected match and from the AI tournament scheduler."""
+    def __init__(self, manager):
+        self.manager = manager
+        self.lock = threading.Lock()
+        self.games = {}
+        self.timer = None
+
+    def drop(self, key):
+        game = self.games.pop(key, None)
+        if game:
+            game.close()
+
+    def sweep(self):
+        with self.lock:
+            self.timer = None
+            for key, game in list(self.games.items()):
+                if time.monotonic() - game.last > 120:
+                    self.drop(key)
+            self.schedule()
+
+    def schedule(self):
+        if self.games and not self.timer:
+            self.timer = threading.Timer(30, self.sweep)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def close(self):
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            for key in list(self.games):
+                self.drop(key)
+
+    def command(self, body):
+        action = body["action"]
+        if action == "duel_list":
+            with self.manager.lock:
+                return dict(opponents=best_programs(self.manager.db))
+        with self.lock:
+            if action == "duel_start":
+                if len(self.games) >= 4:
+                    raise ValueError("有多场对战进行中，请先退出旧对战")
+                seed, world = body.get("seed"), body.get("world")
+                if type(seed) is not int or not 0 <= seed < 2**31 or world not in series.WORLDS:
+                    raise ValueError("请选择有效路线和种子")
+                with self.manager.lock:
+                    choices = best_programs(self.manager.db)
+                    best = next((r for r in choices if r["model"] == body.get("model")), None)
+                    if not best or best["source"] != body.get("source"):
+                        raise ValueError("历史策略不可用或已更新，请重新选择")
+                    code, = self.manager.db.execute("SELECT code FROM moto_scripts WHERE match_id=? AND seat=?",
+                                                    (best["source"], best["author"])).fetchone()
+                key = secrets.token_urlsafe(24)
+                self.games[key] = game = Duel(code, seed, world)
+                self.schedule()
+                return dict(session=key, frame=game.opening)
+            key = body.get("session")
+            if not isinstance(key, str):
+                raise ValueError("缺少对战编号")
+            if action == "duel_exit":
+                self.drop(key)
+                return dict(ok=True)
+            if action != "duel_step" or key not in self.games:
+                raise ValueError("对战已结束或已过期，请重新开赛")
+            try:
+                out = self.games[key].step(body)
+            except (BadStrategy, rig.SimulationError, StopIteration) as exc:
+                self.drop(key)
+                raise ValueError("对战模拟中断，请重新开赛") from exc
+            except ValueError:
+                if self.games[key].bikes["B"].fault:
+                    self.drop(key)
+                raise
+            if out["done"]:
+                self.drop(key)
+            return out

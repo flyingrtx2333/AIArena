@@ -1,0 +1,233 @@
+import { escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
+import { upstreamSource, upstreamVendors } from '/shared/model-text.js'
+import { english } from '/shared/locale.js'
+import { $, api, tr } from './panels.js'
+import { regions } from './series.js'
+import { drivingControls } from './ghost.js'
+import { suitLogos } from './leathers.js'
+
+const name = (key) => shortModelName(key.split('|').pop())
+const request = (action, body = {}) =>
+  api('control', { action: 'duel_' + action, ...body }, AbortSignal.timeout(15000))
+
+export function duelMenu(start, pause) {
+  const button = $('btn-duel')
+  const dialog = document.createElement('dialog')
+  dialog.id = 'duel-picker'
+  dialog.setAttribute('aria-labelledby', 'duel-title')
+  const q = (sel) => dialog.querySelector(sel)
+  const title = tr('真人 VS AI', 'Player vs AI')
+  dialog.innerHTML = `<form>
+    <div class="duel-head"><h3 id="duel-title">${title}</h3>
+    <button type="button" aria-label="${tr('关闭', 'Close')}">×</button></div>
+    <div class="options">
+      <label>${tr('路线', 'Route')}<select name="world">${Object.entries(regions)
+        .map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
+      <label>${tr('种子', 'Seed')}<input name="seed" required type="number" min="0" max="2147483647"></label>
+    </div>
+    <div class="duel-head"><b>${tr('选择对手', 'Opponent')}</b><small>${tr('最佳策略 · 每车每站均分', 'Best strategy · Points per start')}</small></div>
+    <div id="duel-options"></div>
+    <div class="duel-head"><small>${tr('复用历史代码 · 不消耗 Token', 'Saved code · No tokens')}</small>
+      <button class="ar-btn primary" disabled type="submit">${tr('开始对战', 'Start duel')}</button></div></form>`
+  document.body.append(dialog)
+  const options = q('#duel-options')
+  const launch = q('[type=submit]')
+  q('[type=button]').onclick = () => dialog.close()
+  button.hidden = false
+  button.textContent = title
+  const seedField = q('[name=seed]')
+  let list = [], version = 0
+  button.onclick = async () => {
+    pause()
+    const id = ++version
+    launch.disabled = true
+    options.textContent = tr('正在读取历史成绩…', 'Loading results…')
+    seedField.value = Math.floor(Math.random() * 1000000)
+    dialog.showModal()
+    try {
+      const { opponents } = await request('list')
+      if (version !== id || !dialog.open) return
+      list = opponents
+      if (!list.length) {
+        options.textContent = tr('暂无可用策略，请先完成一场 AI 比赛。', 'No saved programs. Finish an AI race first.')
+        return
+      }
+      options.innerHTML = list.map((r, i) => {
+        const [provider, route] = r.model.split('|')
+        const upstream = upstreamSource(route)
+        const source = (!english && upstreamVendors.get(upstream)?.[1]) || upstream || provider
+        return `<label title="${esc(r.model)}"><input type="radio" name="opponent" value="${i}" ${i ? '' : 'checked'}>
+          ${modelLogoSvg(r.model)}<span><b>${esc(name(r.model))}</b>
+          <small>${esc(source)} · ${tr('赛事', 'Race')} #${r.source} · ${r.wins}/${r.runs} ${tr('胜', 'wins')}</small></span>
+          <strong>${r.average.toFixed(2)}</strong></label>`
+      }).join('')
+      options.scrollTop = 0
+      launch.disabled = false
+    } catch (e) {
+      options.textContent = e.message
+    }
+  }
+  q('form').onsubmit = (e) => {
+    e.preventDefault()
+    if (launch.disabled) return
+    const { model, source } = list[+q(':checked[type=radio]').value]
+    const world = q('select').value
+    const seed = seedField.valueAsNumber
+    dialog.close()
+    start({ model, source, world, seed })
+  }
+}
+
+const keys = { KeyQ: 'kickLeft', KeyE: 'kickRight', KeyF: 'guard' }
+export function duelDriver(options, stage, sound, leave) {
+  const panel = document.createElement('section')
+  panel.className = 'ghost duel-live'
+  const q = (sel) => panel.querySelector(sel)
+  const controls = {
+    left: '←', right: '→', kickLeft: tr('左踢', 'Kick L'), guard: tr('格挡', 'Guard'),
+    kickRight: tr('右踢', 'Kick R'), brake: tr('刹车', 'Brake'), boost: tr('氮气', 'Boost'),
+  }
+  panel.innerHTML = `<div><b>01 ${tr('你', 'You')}　VS　02 ${esc(name(options.model))}</b>
+      <button data-exit>${tr('退出', 'Exit')}</button></div>
+    <strong></strong><output></output><span class="duel-gap"></span>
+    <button data-restart hidden>${tr('再战一局', 'Rematch')}</button>
+    <aside>${Object.entries(controls).map(([key, label]) =>
+      `<button data-hold="${key}" class="${key === 'boost' ? 'accent' : ''}">${label}</button>`).join('')}</aside>
+    <small>${tr('自动油门 · A/D 转向 · Q/E 踢击 · F 格挡 · S 刹车 · 空格加速',
+      'Auto throttle · A/D steer · Q/E kick · F guard · S brake · Space boost')}</small>`
+  const shell = $('shell')
+  shell.append(panel)
+  shell.classList.add('driving')
+  const { controller, taps, clear, held } = drivingControls(panel, leave, keys)
+  const title = q('strong'), info = q('output'), gap = q('.duel-gap'), retry = q('[data-restart]')
+  const buttons = [...panel.querySelectorAll('[data-hold]')]
+  let frame, events, update, session, result, pending, countdown, tick, time, done, cooldown, finishTime
+  const disposed = () => controller.signal.aborted
+  function exit(key) {
+    if (key) request('exit', { session: key }).catch(() => {})
+  }
+  function finish(label) {
+    done = true
+    sound.pause()
+    title.textContent = label
+    q('aside').hidden = q('small').hidden = true
+    retry.hidden = false
+  }
+  function failed(e) {
+    exit(session)
+    session = null
+    finish(tr('对战中断', 'Race stopped'))
+    info.textContent = e.message
+  }
+  async function reset() {
+    clear()
+    result = frame = null
+    pending = done = false
+    time = tick = cooldown = 0
+    finishTime = Infinity
+    countdown = 3
+    retry.hidden = true
+    q('aside').hidden = q('small').hidden = false
+    title.textContent = tr('准备发车', 'Preparing')
+    info.textContent = regions[options.world] + ' · #' + options.source
+    gap.textContent = ''
+    try {
+      const data = await request('start', options)
+      if (disposed()) return exit(data.session)
+      session = data.session
+      const [logos, art] = await Promise.all([
+        suitLogos({ A: 'local', B: options.model }), stage.environment(data.frame.course),
+      ])
+      if (disposed()) return
+      events = []
+      const scene = stage.load(data.frame, events, logos, art)
+      update = scene.update
+      frame = data.frame
+      sound.load(frame, events, scene.life)
+    } catch (e) {
+      if (!disposed()) failed(e)
+    }
+  }
+  async function step() {
+    pending = true
+    const down = (key) => held(key) || taps.has(key)
+    const command = {
+      session, tick, steer: Number(down('right')) - Number(down('left')),
+      kick: Number(down('kickRight')) - Number(down('kickLeft')),
+      guard: down('guard'), brake: down('brake'), boost: down('boost'),
+    }
+    taps.clear()
+    try {
+      const packet = await request('step', command)
+      if (disposed()) return
+      tick = packet.tick
+      cooldown = packet.cooldown
+      frame.samples.push(packet.sample)
+      frame.course.contacts.push(...packet.contacts)
+      for (const [i, car] of Object.entries(packet.cars)) Object.assign(frame.course.traffic[i], car)
+      for (const [i, event] of Object.entries(packet.events)) events[i] = event
+      if (packet.done) {
+        result = packet.times
+        finishTime = Math.min(frame.course.timeLimit, ...Object.values(result))
+        session = null
+        for (const r of frame.scores[0]) r.time = result[r.seat] ?? null
+      }
+      update()
+    } catch (e) {
+      if (!disposed()) failed(e)
+    } finally {
+      pending = false
+    }
+  }
+  function advance(dt) {
+    if (!frame) return
+    countdown = Math.max(0, countdown - dt)
+    if (countdown > 0) return
+    // Stay within a single decision step. Slow connections stall the
+    // clock instead of applying unconfirmed inputs or skipping contacts.
+    const end = tick * frame.dt
+    time = Math.min(result ? finishTime : end, time + dt)
+    if (!result && !pending && end - time < 0.075) step()
+  }
+  function draw() {
+    if (!frame || done) return
+    const riders = stage.draw(time, 0, 0)
+    const [me, other] = riders
+    for (const button of buttons) button.classList.toggle('held', held(button.dataset.hold))
+    if (countdown > 0) {
+      title.textContent = Math.ceil(countdown)
+      return
+    }
+    const diff = me[0] - other[0]
+    title.textContent = me.wreck ? tr('摔车恢复中', 'Recovering') : Math.round(me[2] * 3.6) + ' km/h'
+    info.textContent = `${Math.max(0, Math.ceil(frame.course.length - me[0]))} m · HP ${Math.max(0, me[3])} · N₂O ${Math.round(me[4])}%`
+    const distance = `${diff >= 0 ? tr('领先', 'Ahead') : tr('落后', 'Behind')} ${Math.abs(diff).toFixed(1)} m`
+    gap.textContent = `${time.toFixed(1)} s · ${distance}` +
+      (cooldown ? ` · ${tr('踢击', 'Kick')} ${cooldown.toFixed(1)} s` : '')
+    if (result && time >= finishTime) {
+      const { A, B } = result
+      finish(!A && !B ? tr('双方超时', 'Time limit') : A === B ? tr('平局', 'Draw') :
+        A && (!B || A < B) ? tr('你赢了', 'You win') : tr('AI 获胜', 'AI wins'))
+      info.textContent = finishTime.toFixed(A || B ? 4 : 0) + ' s'
+      gap.textContent = A && B
+        ? tr('冲线时差 ', 'Finish gap ') + Math.abs(A - B).toFixed(4) + ' s'
+        : distance
+      return
+    }
+    sound.play({ t: time, rider: me, riders, seat: 0 })
+  }
+  retry.onclick = reset
+  window.addEventListener('pagehide', leave, { once: true, signal: controller.signal })
+  reset()
+  return {
+    live: true, draw, advance,
+    get done() { return done },
+    dispose() {
+      controller.abort()
+      exit(session)
+      panel.remove()
+      shell.classList.remove('driving')
+      sound.pause()
+    },
+  }
+}

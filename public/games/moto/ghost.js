@@ -11,6 +11,42 @@ const commands = {
   Space: 'boost',
 }
 
+export function drivingControls(panel, leave, extra = {}) {
+  const bindings = { ...commands, ...extra }
+  const controller = new AbortController()
+  const q = (sel) => panel.querySelector(sel)
+  const keys = new Map()
+  const taps = new Set()
+  function press(id, key) {
+    if (!keys.has(id)) taps.add(key)
+    keys.set(id, key)
+  }
+  const clear = () => { keys.clear(); taps.clear() }
+  const held = (value) => [...keys.values()].includes(value)
+  const listen = (target, name, fn) => target.addEventListener(name, fn, { signal: controller.signal })
+  for (const el of panel.querySelectorAll('[data-hold]')) {
+    listen(el, 'pointerdown', (e) => {
+      e.preventDefault()
+      el.setPointerCapture(e.pointerId)
+      press(e.pointerId, el.dataset.hold)
+    })
+    listen(el, 'lostpointercapture', (e) => keys.delete(e.pointerId))
+  }
+  listen(window, 'keydown', (e) => {
+    if (e.code === 'Escape') return leave()
+    if (e.target.closest?.('#levels, #mix-button, #sound')) return
+    if (bindings[e.code]) {
+      e.preventDefault()
+      press(e.code, bindings[e.code])
+    }
+  })
+  listen(window, 'keyup', (e) => keys.delete(e.code))
+  listen(window, 'blur', clear)
+  listen(document, 'visibilitychange', clear)
+  q('[data-exit]').onclick = leave
+  return { held, clear, controller, taps }
+}
+
 // A separate local clock and bike. Recorded opponents, collisions and scores stay read-only.
 export function challenge(frame, shell, tr, leave) {
   const course = frame.course,
@@ -26,31 +62,7 @@ export function challenge(frame, shell, tr, leave) {
   const q = (sel) => panel.querySelector(sel)
   shell.append(panel)
   shell.classList.add('driving')
-  const controller = new AbortController()
-  const keys = new Map()
-  const clear = () => keys.clear()
-  const held = (value) => [...keys.values()].includes(value)
-  const listen = (target, name, fn) => target.addEventListener(name, fn, { signal: controller.signal })
-  for (const el of panel.querySelectorAll('[data-hold]')) {
-    listen(el, 'pointerdown', (e) => {
-      e.preventDefault()
-      el.setPointerCapture(e.pointerId)
-      keys.set(e.pointerId, el.dataset.hold)
-    })
-    listen(el, 'lostpointercapture', (e) => keys.delete(e.pointerId))
-  }
-  listen(window, 'keydown', (e) => {
-    if (e.code === 'Escape') return leave()
-    if (e.target.closest?.('#levels, #mix-button, #sound')) return
-    if (commands[e.code]) {
-      e.preventDefault()
-      keys.set(e.code, commands[e.code])
-    }
-  })
-  listen(window, 'keyup', (e) => keys.delete(e.code))
-  listen(window, 'blur', clear)
-  listen(document, 'visibilitychange', clear)
-  q('[data-exit]').onclick = leave
+  const { held, clear, controller } = drivingControls(panel, leave)
   q('[data-restart]').onclick = reset
   const contacts = new Set()
   let s, x, v, fuel, steer, ax, pending, time, hit, impact, impactPower, done, reason, boost, brake

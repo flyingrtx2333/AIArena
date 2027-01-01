@@ -44,7 +44,7 @@ function cubic(a, b, dt, u, v, w) {
   return a + u * (v * dt + u * (3 * d - (2 * v + w) * dt + u * ((v + w) * dt - 2 * d)))
 }
 
-export function racingLine({ samples, seats, course, dt }, events, i) {
+export function racingLine({ samples, seats, course, dt, live }, events, i) {
   const seat = seats[i]
   const current = !!course?.handling
   const keys = []
@@ -147,6 +147,14 @@ export function racingLine({ samples, seats, course, dt }, events, i) {
   // interval so it cannot flip from full left to full right on impact.
   return (t) => {
     const p = sample(t)
+    if (live) {
+      // The next command is unknown. Measure bank and heading from the
+      // travelled arc so a packet arriving cannot tilt a stationary frame.
+      const recent = sample(t - 0.16).x
+      p.vx = (p.x - recent) / 0.16
+      p.ax = (p.x - 2 * recent + sample(t - 0.32).x) / (0.16 * 0.16)
+      return p
+    }
     const before = sample(t - 0.16).x,
       after = sample(t + 0.16).x
     p.vx = (after - before) / 0.32

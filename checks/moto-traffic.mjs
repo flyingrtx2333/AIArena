@@ -1,3 +1,4 @@
+import { clearCrossings } from '../public/games/moto/clearance.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -65,4 +66,43 @@ test('a rear-end strike on outbound traffic dents the tail on the correct side',
   dentCar(position, { setXYZ() {} }, hits, true)
   assert.equal(z[0], 2.31)
   assert.ok(z[1] > -2.1 && z[2] < -2.26)
+})
+
+test('an eccentric impulse moves the centre and yaws the body independently of the lane tangent', () => {
+  const car = { s: 100, v: -26, x: -1.64, handling: 1, kicks: [[1, -0.9, 1.8]] }
+  assert.equal(carLane(car, 1), car.x)
+  assert.equal(pose(car, 1).heading, 0)
+  const hit = pose(car, 1.2)
+  assert.ok(hit.heading > 0.13 && hit.roll < 0)
+  assert.ok(carLane(car, 1.2) < car.x)
+  assert.ok(carLane(car, 1.8) > car.x)
+  assert.ok(pose(car, 1.8).heading < 0)
+  assert.equal(carLane(car, 6), car.x)
+  car.kicks.push([1.4, 1.1, -1.6])
+  assert.deepEqual(pose(car, 1.2), hit)
+})
+
+test('an archived secondary fall passes the door on one side and remains seekable', () => {
+  const car = { s: 5.23, v: -12, x: -1.64, handling: 1, model: 1 }
+  const course = { handling: 1, traffic: [car] }
+  const frames = Array.from({ length: 46 }, (_, i) => {
+    const row = Array(56).fill(0)
+    row[0] = row[5] = i * 0.25
+    row[1] = row[6] = -2.38 + i * 0.13
+    row[14] = 1260
+    row[12] = row[19] = row[23] = 10000
+    return row
+  })
+  const fall = { cause: 'pileup', rest: 'left', frames, fps: 30, contact: 0 }
+  const copy = structuredClone(fall)
+  const result = clearCrossings(fall, course.traffic)
+  for (let i = 5; i <= 11; i++) {
+    const row = result.frames[i]
+    assert.ok(Math.abs(row[1] - car.x) > 1.3)
+    assert.ok(Math.abs(row[6] - car.x) > 1.2)
+  }
+  assert.deepEqual(result.frames[0], frames[0])
+  assert.deepEqual(result.frames.at(-1), frames.at(-1))
+  assert.deepEqual(fall, copy)
+  assert.deepEqual(clearCrossings(fall, course.traffic), result)
 })

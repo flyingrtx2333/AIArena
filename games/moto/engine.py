@@ -477,6 +477,16 @@ def run(state, decide):
 
 
 def _run(state, decide, solver):
+    stages = stage_steps(state, decide, solver)
+    try:
+        while True:
+            next(stages)
+    except StopIteration as result:
+        return result.value
+
+
+def stage_steps(state, decide, solver):
+    """Expose the same simultaneous decisions and contacts to interactive and batch races."""
     stage = state["turn"] + 1
     extended = bool(state.get("extended"))
     timeout = TIMEOUT if extended else SPRINT_TIMEOUT
@@ -499,6 +509,7 @@ def _run(state, decide, solver):
     rivals = {k: {o: dict(v) for o, v in row.items()} for k, row in state.get("rivals", {}).items()}
     points = {k: row["points"] for k, row in state["riders"].items()}
     recent = []
+    yield track, bikes, samples, events
     for tick in range(round(timeout / DT)):
         active = {k: b for k, b in bikes.items() if b.finish is None and not b.fault and not b.out}
         if not active:
@@ -545,6 +556,7 @@ def _run(state, decide, solver):
                 rivals[b][a][passive_key] += 1
                 recent.append(e)
         samples.append(pack(bikes, state.get("handling")))
+        yield track, bikes, samples, events
 
     def rank(b):
         return (b.finish is None, b.finish or timeout, bool(b.fault), bool(b.out), -b.out, -b.s)

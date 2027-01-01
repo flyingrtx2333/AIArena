@@ -80,6 +80,10 @@ main()`,
   await p.waitForSelector('#all-games [data-game=moto][aria-disabled=true]')
   assert.equal((await p.request.get(url + '/api/games/moto/strategies?id=1')).status(), 403)
   assert.equal((await p.request.get(url + '/api/games/moto/cups')).status(), 403)
+  const unauthorized = await p.request.post(url + '/api/games/moto/control', {
+    headers: { Origin: url }, data: { action: 'duel_list' },
+  })
+  assert.equal(unauthorized.status(), 403)
   await signIn(p, env.ORBIT_OWNER_FILE)
   await p.waitForSelector('#all-games [data-game=moto][href="/games/moto"]')
   session = await p.context().storageState()
@@ -356,15 +360,16 @@ test('asphalt stays lit and textured across dry, wet and snowy courses', async (
   const replay = await (await p.request.get(url + '/api/games/moto/frame?id=1&turn=1')).json()
   await p.route('**/api/games/moto/frame?*', (route) => route.fulfill({ json: replay }))
   const results = []
-  // Same replay, same lens. At 52.8 s the inner lane left of the bike fills
-  // this patch. A working sky, rider and HUD can mask a black pavement shader.
+  // Sample the sunlit straight at 4 s, before the first crash changes the pack.
+  // At 52.8 s the new exhibition has already entered the shade. A working
+  // sky, rider and HUD can mask a black pavement shader.
   for (const world of ['demo', 'city', 'snow']) {
     if (world !== 'demo') {
       Object.assign(replay.state.course, { world, phase: 0.24 })
       await p.reload()
       await p.waitForSelector('#order .rank', { timeout: 30000 })
     }
-    await seek(p, 52.8)
+    await seek(p, 4)
     const patch = await p.evaluate(() => {
       const gl = document.querySelector('#race').getContext('webgl2')
       document.querySelector('#seek').dispatchEvent(new Event('input'))
@@ -933,4 +938,53 @@ test('cold start stays audible before any MP3 arrives and switches to the full s
   await p.waitForFunction(() => window.audible())
   await p.click('#play')
   await p.waitForFunction(() => !window.audible())
+})
+
+test('human duel runs a saved strategy against live inputs and restores the replay', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  const created = await p.request.post(url + '/api/games/moto/control', {
+    headers: { Origin: url },
+    data: { action: 'new', seed: 6727, models: { A: 'openai|offline-1', B: 'openai|offline-2' } },
+  })
+  assert.ok(created.ok(), await created.text())
+  for (let i = 0; ; i++) {
+    const status = await (await p.request.get(url + '/api/games/moto/status')).json()
+    const current = status.matches.find((m) => m.id === status.id)
+    if (current.result && current.config.models.B === 'openai|offline-2') break
+    assert.ok(i < 60, status.error || 'Offline race did not finish')
+    await p.waitForTimeout(250)
+  }
+  await seek(p, 5)
+  await p.click('#btn-duel')
+  await p.locator('#duel-options label', { hasText: 'offline-2' }).click()
+  await p.selectOption('#duel-picker select', 'city')
+  await p.fill('#duel-picker [name=seed]', '934379')
+  await snap(p, 'duel')
+  await p.setViewportSize({ width: 390, height: 844 })
+  await snap(p, 'duel-phone')
+  assert.ok(await p.locator('#duel-picker').evaluate((d) => d.scrollWidth <= d.clientWidth))
+  const first = p.waitForResponse((r) => r.url().endsWith('/moto/control') &&
+    r.request().postDataJSON()?.action === 'duel_step', { timeout: 30000 })
+  await p.click('#duel-picker [type=submit]')
+  await p.keyboard.down('a')
+  await p.keyboard.press('e')
+  const response = await first
+  assert.ok(response.ok(), await response.text())
+  const packet = await response.json()
+  assert.equal(packet.sample[0][6], 1)
+  assert.equal(response.request().postDataJSON().steer, -1)
+  await p.keyboard.up('a')
+  assert.match(await p.innerText('.duel-live div b'), /offline-2/)
+  await p.waitForSelector('.duel-gap:not(:empty)')
+  await checkTrack(p)
+  await snap(p, 'duel-live')
+  const press = p.waitForRequest((r) => r.url().endsWith('/moto/control') && r.postDataJSON()?.guard === true)
+  await p.click('.duel-live [data-hold=guard]')
+  await press
+  await p.setViewportSize({ width: 1280, height: 720 })
+  await snap(p, 'duel-drive')
+  await p.click('.duel-live [data-exit]')
+  await p.waitForSelector('#order .rank')
+  assert.equal(await p.innerText('#clock'), '00:05.000')
+  await checkTrack(p)
 })

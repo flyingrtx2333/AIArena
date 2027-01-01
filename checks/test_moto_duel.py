@@ -1,0 +1,116 @@
+"""Interactive races are read-only consumers of archived model programs."""
+import importlib.util
+import json
+import sqlite3
+import sys
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from games.moto import engine, policies
+from games.moto.duel import Duels
+
+MODEL = "openai|offline"
+CODE = "function decide(g){return {x:g.me.x,gas:1,guard:g.others[0].x<3}}"
+INPUT = dict(steer=0, kick=0, guard=False, boost=False, brake=False)
+HAS_JS = sys.platform == "darwin" and importlib.util.find_spec("quickjs")
+
+
+class DuelTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE matches (id, config, latest, result);
+            CREATE TABLE frames (match_id, turn, state);
+            CREATE TABLE moto_scripts (match_id, seat, code);
+        """)
+        self.duels = Duels(SimpleNamespace(db=self.db, lock=threading.Lock()))
+        self.addCleanup(self.duels.close)
+        self.command = self.duels.command
+        generate = patch.object(policies, "generate", side_effect=AssertionError("must not regenerate"))
+        generate.start()
+        self.addCleanup(generate.stop)
+
+    def save(self, mid, points, *, model=MODEL, code=CODE, fault="", demo=False, remaining=0, bonus=0):
+        seats = list("AB"[:len(points)])
+        config = dict(models=dict.fromkeys(seats, model), max_turns=1 + remaining, demo=demo)
+        scores = [dict(seat=k, points=p, bonus=bonus, place=1 if p - bonus == 25 else 2, time=60,
+                       fault=fault) for k, p in zip(seats, points)]
+        self.db.execute("INSERT INTO matches VALUES (?,?,1,'finished')", (mid, json.dumps(config)))
+        self.db.execute("INSERT INTO frames VALUES (?,1,?)", (mid, json.dumps(dict(scores=[scores]))))
+        self.db.execute("INSERT INTO moto_scripts VALUES (?,'A',?)", (mid, code))
+
+    def start(self, source=1):
+        return self.command(dict(action="duel_start", source=source, model=MODEL, seed=6727, world="city"))
+
+    def test_best_valid_program_per_route_and_stale_selection(self):
+        self.assertEqual(self.command(dict(action="duel_list"))["opponents"], [])
+        self.save(1, [18])
+        self.save(2, [25, 8])
+        self.save(3, [25], fault="failed")
+        self.save(4, [25], demo=True)
+        self.save(5, [25], remaining=2)
+        self.save(6, [25], code=" ")
+        self.save(7, [25], model="local")
+        self.save(8, [19], bonus=4)
+        self.save(9, [25], model="another|offline")
+        choices = self.command(dict(action="duel_list"))["opponents"]
+        self.assertEqual([(o["model"], o["source"]) for o in choices], [("another|offline", 9), (MODEL, 1)])
+        self.assertNotIn(CODE, json.dumps(choices))
+        self.save(10, [25, 18])
+        with self.assertRaisesRegex(ValueError, "已更新"):
+            self.start()
+        best = self.command(dict(action="duel_list"))["opponents"][1]
+        self.assertEqual((best["source"], best["average"], best["runs"]), (10, 21.5, 2))
+
+    def test_invalid_input_exit_and_idle_cleanup(self):
+        self.save(1, [25])
+        session = self.start()["session"]
+        step = dict(action="duel_step", session=session, tick=0, **INPUT)
+        for invalid in (dict(tick=1), dict(steer=2), dict(guard=1), dict(kick=True)):
+            with self.assertRaises(ValueError):
+                self.command({**step, **invalid})
+        self.assertEqual(self.duels.games[session].tick, 0)
+        self.command(dict(action="duel_exit", session=session))
+        with self.assertRaisesRegex(ValueError, "过期"):
+            self.command(step)
+        session = self.start()["session"]
+        self.duels.games[session].last -= 121
+        self.duels.timer.cancel()
+        self.duels.sweep()
+        self.assertFalse(self.duels.games)
+
+    @unittest.skipUnless(HAS_JS, "requires the macOS QuickJS sandbox")
+    def test_saved_code_reacts_to_human_and_finishes_without_changing_history(self):
+        self.save(1, [25])
+        self.save(2, [18], code="function decide(){throw Error()}")
+        before = self.db.total_changes
+        game = self.start()
+        self.assertNotIn(CODE, json.dumps(game))
+        self.assertEqual(game["frame"]["course"]["world"], "city")
+        step = dict(action="duel_step", session=game["session"], **INPUT)
+        packet = self.command(dict(step, tick=0, kick=1, steer=1))
+        self.assertTrue(packet["sample"][1][5] & engine.BLOCK)
+        self.assertTrue(any(e["kind"] == "block" for e in packet["events"].values()))
+        with self.assertRaisesRegex(ValueError, "进度"):
+            self.command(dict(step, tick=0))
+        for tick in range(1, round(engine.TIMEOUT / engine.DT)):
+            packet = self.command(dict(step, tick=tick, boost=True, steer=1 if tick < 3 else 0))
+            if tick == 4:
+                self.assertFalse(packet["sample"][1][5] & engine.BLOCK)
+            if packet["done"]:
+                break
+        self.assertTrue(packet["done"])
+        self.assertTrue(packet["times"])
+        self.assertFalse(self.duels.games)
+        self.assertEqual(before, self.db.total_changes)
+
+    @unittest.skipUnless(HAS_JS, "requires the macOS QuickJS sandbox")
+    def test_incompatible_script_stops_without_substitution(self):
+        self.save(1, [25], code="function decide(){throw Error()}")
+        session = self.start()["session"]
+        with self.assertRaisesRegex(ValueError, "历史策略运行失败"):
+            self.command(dict(action="duel_step", session=session, tick=0, **INPUT))
+        self.assertFalse(self.duels.games)

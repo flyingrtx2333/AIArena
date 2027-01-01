@@ -245,7 +245,8 @@ function buildCues(frame, events, life) {
 
 export function soundscape(mix, frame, events, life) {
   const { course, series, seats } = frame
-  const cues = buildCues(frame, events, life)
+  let cues = buildCues(frame, events, life)
+  let revision = life.sounds
   const track = ['city', 'pass', 'snow'].includes(course.world)
     ? 'midnight'
     : ['forest', 'coast'].includes(course.world)
@@ -263,6 +264,12 @@ export function soundscape(mix, frame, events, life) {
     mix.stop()
   }
   function draw({ t, rider, riders, seat, phone, after, outro, aerial, front, slow, seek, driver }) {
+    if (revision !== life.sounds) {
+      revision = life.sounds
+      cues = buildCues(frame, events, life)
+      cueIndex = 0
+      while (last && cueIndex < cues.length && cues[cueIndex].t <= last.t) cueIndex++
+    }
     const [distance, lane, velocity, , , flags] = rider
     const w = rider.wreck
     const stopped = !!(flags & 16) || !!w || (distance >= course.length && !after)

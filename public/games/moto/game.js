@@ -6,6 +6,7 @@ import { suitLogos } from './leathers.js'
 import { $, tr, api, panels } from './panels.js'
 import { hud } from './hud.js'
 import { motor } from './sound.js'
+import { duelMenu, duelDriver } from './duel.js'
 import { challenge } from './ghost.js'
 import { direct } from './director.js'
 
@@ -24,7 +25,8 @@ const app = {
 }
 const speeds = [0.5, 1, 2, 4]
 const cameras = tr(['追车', '车阵', '迎面', '航拍'], ['Chase', 'Pack', 'Front', 'Aerial'])
-let driver,
+let playback,
+  driver,
   stage,
   menu,
   display,
@@ -108,7 +110,28 @@ function drive() {
   stamp = performance.now()
   render()
 }
+function duel(options) {
+  if (driver || changing) return
+  pause()
+  const previous = clip
+  clip = null
+  $('shell').classList.remove('phone', 'podium', 'refocus')
+  driver = duelDriver(options, stage, sound, () => {
+    driver.dispose()
+    driver = null
+    clip = previous
+    if (display && playback) {
+      const { life } = stage.load(...playback)
+      app.life = life
+      sound.load(app.frame, playback[1], life)
+    }
+    pause()
+    stamp = performance.now()
+  })
+  stamp = performance.now()
+}
 function render(seek = false) {
+  if (driver?.live) return driver.draw()
   if (!display) return
   if (driver) {
     const sample = driver.sample()
@@ -179,10 +202,15 @@ function updateStatus() {
   }
 }
 
+function setChanging(value) {
+  changing = value
+  $('btn-duel').disabled = value
+}
+
 async function load(turn, auto = true) {
   const token = ++version,
     id = app.match.id
-  changing = true
+  setChanging(true)
   if (playing) pause()
   try {
     const [{ state, events }, logos] = await Promise.all([
@@ -197,7 +225,8 @@ async function load(turn, auto = true) {
     $('score').disabled = false
     app.frame = state
     app.director = direct(state, events)
-    const { path, life } = stage.load(state, events, logos, art)
+    playback = [state, events, logos, art]
+    const { path, life } = stage.load(...playback)
     app.life = life
     sound.load(state, events, life)
     app.director.phone = life.phone
@@ -218,7 +247,7 @@ async function load(turn, auto = true) {
     updateStatus()
     restart(auto)
   } finally {
-    if (token === version) changing = false
+    if (token === version) setChanging(false)
   }
 }
 
@@ -226,7 +255,7 @@ async function select(status, id) {
   const match = status.matches.find((m) => m.id === id)
   if (!match) throw Error(tr('找不到赛事', 'Event not found'))
   version++
-  changing = false
+  setChanging(false)
   app.status = status
   app.match = match
   const cup = match.config.max_turns > 1 && !status.spectator
@@ -262,12 +291,12 @@ async function active() {
 }
 
 async function poll() {
-  if (driver || polling || changing || document.hidden || !app.match) return
+  if (driver || polling || changing || document.hidden || !app.match || $('duel-picker')?.open) return
   polling = true
   const token = version
   try {
     const status = await api('status')
-    if (driver || token !== version) return
+    if (driver || token !== version || $('duel-picker')?.open) return
     if (!pinned && status.id !== app.match.id) return await select(status, status.id)
     app.status = status
     app.match = status.matches.find((m) => m.id === app.match.id) || app.match
@@ -410,6 +439,7 @@ async function start() {
     if (!pinned) return location.replace('?cup=' + status.id)
   }
   await select(status, pinned ?? status.id)
+  if (!status.spectator) duelMenu(duel, pause)
   requestAnimationFrame(animate)
   // Follow incomplete events without repeatedly pulling the whole archive during replay.
   setInterval(() => {

@@ -29,7 +29,7 @@ export async function api(path, body, signal) {
   const r = await fetch(
     '/api/games/moto/' + path,
     body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }
       : { signal },
   )
   const data = await r.json()
