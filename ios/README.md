@@ -87,6 +87,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、反弹点及音频解码和停止。[游戏界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐沿用项目媒体。
 
+## TestFlight 1.0 (40)
+
+2027-01-02 游戏目录与回放同步更新。iOS 源码 `8db45001`，正式站 `7acbf409`，交付编号 `931617fd-e4b0-4c58-8d17-91a972eb72fd`，`BUILD-STATUS: VALID`。已核对 IPA、三语说明及 flyingrtx 内测组 `IN_BETA_TESTING`，回执在 `build/TestFlight-1.0-40/`。
+
+大厅从 `/api/hub/summary` 读取角色可用目录和游戏配置。修改注册表后，在仓库根目录执行 `.venv/bin/python -m ios.Tools.catalog_snapshot` 刷新随包游客快照。同步请求将 `partial` 设为 true 时，响应的 `rejected` 返回本批未写入项的零基下标。客户端保留对应本地修改，下次同步重试。旧客户端仍按整批确认。
+
 ## TestFlight 1.0 (39)
 
 2027-01-02 在构建 38 的基础上合入个人中心、头像编辑和积分卡改版。源码 `6c785c04`，交付编号 `a03e5787-86f3-4f9e-b085-b70c9033d0e6`，`BUILD-STATUS: VALID`，安装包校验一致，flyingrtx 内测组 `IN_BETA_TESTING`。回执保存在 `build/TestFlight-1.0-39/`。
