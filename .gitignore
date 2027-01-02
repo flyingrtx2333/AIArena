@@ -170,6 +170,8 @@
 !/ios/**/*.md
 !/ios/**/*.json
 !/ios/**/*.webp
+!/ios/Arena/Resources/moto-*.bin
+!/ios/Arena/Resources/moto-pass.jpg
 !/ios/**/*.wav
 !/ios/Arena/Resources/*.mp3
 !/ios/Arena/Resources/stage-*.mp4

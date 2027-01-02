@@ -18,6 +18,7 @@ final class MotoRaceController {
   var replayTime: Double = 0
   var replaySpeed: Double = 1.0
   var replayFocusIndex: Int = 0
+  var camera: MotoCamera = .chase
   var replayError: String?
   var raceError: String?
   var savedReplayID: Int?
@@ -50,7 +51,7 @@ final class MotoRaceController {
   var touchRight = false
   var controls = MotoControls()
 
-  let sceneController = MotoSceneController()
+  var sceneController = MotoSceneController()
   let gyro = MotoGyroController()
   let audio = MotoAudio()
 
@@ -135,9 +136,15 @@ final class MotoRaceController {
       let frame = try await MotoAPI.startLocalRace(
         opponents: picked, world: world, seed: currentSeed, account: account)
       let sim = MotoSimulation(frame: frame)
+      let renderer = await Task.detached(priority: .userInitiated) {
+        let renderer = MotoSceneController()
+        renderer.load(simulation: sim)
+        return renderer
+      }.value
+      guard !Task.isCancelled, phase == .loading else { return }
+      sceneController = renderer
       simulation = sim
       lastCountdownTick = 4
-      sceneController.load(simulation: sim)
       updateHUD(from: sim)
       if gyroEnabled && gyro.isAvailable {
         gyro.start()
@@ -153,19 +160,26 @@ final class MotoRaceController {
     await startRace(account: account, soundEnabled: soundEnabled)
   }
 
-  func loadReplay(replay: Replay, stageNumber: Int? = nil, library: Library) async {
+  func loadReplay(replay: Replay, stageNumber: Int? = nil, paused: Bool = false, library: Library) async {
     stopHardware()
     phase = .replayLoading
     replayError = nil
-    let targetStage = max(1, stageNumber ?? (replay.turns > 0 ? 1 : 1))
+    let targetStage = max(1, min(replay.turns, stageNumber ?? 1))
     do {
       let stage = try await MotoAPI.loadReplayStage(
         matchID: replay.id, stage: targetStage, players: replay.players)
+      let renderer = await Task.detached(priority: .userInitiated) {
+        let renderer = MotoSceneController()
+        renderer.loadReplay(stage: stage)
+        return renderer
+      }.value
+      guard !Task.isCancelled, phase == .replayLoading else { return }
+      sceneController = renderer
       replayStage = stage
       replayTime = 0
       replayFocusIndex = 0
-      replayPlaying = true
-      sceneController.loadReplay(stage: stage)
+      camera = .chase
+      replayPlaying = !paused
       updateReplayHUD(stage: stage, time: 0)
       library.save(replay, turn: stage.stage)
       phase = .replay
@@ -227,6 +241,7 @@ final class MotoRaceController {
     stopHardware()
     simulation = nil
     replayStage = nil
+    sceneController = MotoSceneController()
     phase = .picker
   }
 
@@ -411,18 +426,20 @@ struct MotoScreen: View {
       }
     }
     .preferredColorScheme(.dark)
-    .statusBarHidden(controller.phase == .racing)
+    .statusBarHidden(controller.phase == .racing || controller.phase == .replay)
     .onAppear {
       controller.configure(route: route)
       controller.audio.enabled = library.sound
+    }
+    .task {
       if !route.practice, let replay = route.replay {
-        Task { await controller.loadReplay(replay: replay, library: library) }
+        await controller.loadReplay(replay: replay, stageNumber: route.start, paused: route.paused, library: library)
       } else {
-        Task { await controller.loadOpponents(account: library.account) }
+        await controller.loadOpponents(account: library.account)
       }
     }
     .onDisappear {
-      controller.stopHardware()
+      controller.backToPicker()
     }
     .onChange(of: scenePhase) { _, next in
       if next != .active {
@@ -685,47 +702,31 @@ struct MotoScreen: View {
   // MARK: - Loading View
 
   private var loadingView: some View {
-    VStack(spacing: 16) {
-      ProgressView().controlSize(.large).tint(Color.sand)
-      Text(tr("准备发车…", "Preparing grid…"))
-        .font(.headline).foregroundStyle(.white)
-      Text("\(controller.world.title) · \(controller.selectedOpponents.count) AI")
-        .font(.subheadline).foregroundStyle(Color.dim)
-    }
+    MotoIgnition(label: tr("准备发车…", "Preparing grid…"))
   }
 
-  // MARK: - Replay Loading & 3D Playback View
-
   private var replayLoadingView: some View {
-    VStack(spacing: 16) {
-      HStack {
-        Button { dismiss() } label: {
-          Image(systemName: "chevron.down")
-            .font(.headline).foregroundStyle(.white)
-            .frame(width: 44, height: 44)
-        }
-        Spacer()
+    ZStack(alignment: .topLeading) {
+      if let err = controller.replayError {
+        VStack(spacing: 16) {
+          Text(err).font(.subheadline).foregroundStyle(.orange).multilineTextAlignment(.center)
+          if let replay = route.replay {
+            Button(tr("重试加载", "Retry")) {
+              Task { await controller.loadReplay(replay: replay, stageNumber: route.start, paused: route.paused, library: library) }
+            }
+            .buttonStyle(.borderedProminent).tint(.sand).foregroundStyle(.black)
+          }
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        MotoIgnition(label: tr("正在载入赛道…", "Loading track…"))
+      }
+      Button { dismiss() } label: {
+        Image(systemName: "chevron.down")
+          .font(.headline).foregroundStyle(.white)
+          .frame(width: 44, height: 44)
       }
       .padding(.horizontal, 8)
-      Spacer()
-      if let err = controller.replayError {
-        Text(err).font(.subheadline).foregroundStyle(.orange).multilineTextAlignment(.center)
-          .padding(.horizontal, 24)
-        if let replay = route.replay {
-          Button(tr("重试加载", "Retry")) {
-            Task { await controller.loadReplay(replay: replay, library: library) }
-          }
-          .buttonStyle(.borderedProminent).tint(.sand).foregroundStyle(.black)
-        }
-      } else {
-        ProgressView().controlSize(.large).tint(Color.sand)
-        Text(tr("正在加载 3D 回放…", "Loading 3D replay…"))
-          .font(.headline).foregroundStyle(.white)
-        if let replay = route.replay {
-          Text("#\(replay.id)").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
-        }
-      }
-      Spacer()
+      .accessibilityLabel(tr("返回大厅","Close"))
     }
   }
 
@@ -738,7 +739,7 @@ struct MotoScreen: View {
         // Top bar
         HStack(alignment: .top, spacing: 10) {
           VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
               Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
                   .font(.subheadline.bold()).foregroundStyle(.white)
@@ -768,7 +769,7 @@ struct MotoScreen: View {
                     }
                   } label: {
                     HStack(spacing: 4) {
-                      Text(tr("赛段 \(stage.stage)/\(stage.totalStages)", "S\(stage.stage)/\(stage.totalStages)"))
+                      Text("\(stage.stage)/\(stage.totalStages)")
                       Image(systemName: "chevron.down").font(.caption2)
                     }
                     .font(.caption.bold()).foregroundStyle(Color.sand)
@@ -783,12 +784,17 @@ struct MotoScreen: View {
                 Task { await controller.loadOpponents(account: library.account) }
               } label: {
                 Label(tr("亲自上场", "Play"), systemImage: "gamecontroller.fill")
+                  .labelStyle(.iconOnly)
+                  .frame(width: 24)
                   .font(.caption.bold()).foregroundStyle(.black)
                   .padding(.horizontal, 10).frame(height: 32)
                   .background(Color.ice, in: Capsule())
               }
               .buttonStyle(.plain)
             }
+
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
 
             // Telemetry badge for followed rider
             VStack(alignment: .leading, spacing: 4) {
@@ -877,12 +883,31 @@ struct MotoScreen: View {
 
               Spacer()
 
+              Menu {
+                ForEach(MotoCamera.allCases, id: \.self) { option in
+                  Button {
+                    controller.camera = option
+                    controller.sceneController.mode = option
+                    controller.seekReplay(to: controller.replayTime)
+                  } label: {
+                    if controller.camera == option {
+                      Label(option.title, systemImage: "checkmark")
+                    } else { Text(option.title) }
+                  }
+                }
+              } label: {
+                Image(systemName: "video.fill").frame(width: 36, height: 36)
+                  .background(.white.opacity(0.14), in: Circle())
+              }
+              .foregroundStyle(.white)
+              .accessibilityLabel(controller.camera.title)
+
               Button {
                 let speeds = [0.5, 1.0, 1.5, 2.0]
                 let cur = speeds.firstIndex(of: controller.replaySpeed) ?? 1
                 controller.replaySpeed = speeds[(cur + 1) % speeds.count]
               } label: {
-                Text(String(format: "%.1g×", controller.replaySpeed))
+                Text(String(format: "%g×", controller.replaySpeed))
                   .font(.caption.bold().monospacedDigit()).foregroundStyle(.white)
                   .padding(.horizontal, 12).frame(height: 32)
                   .background(.white.opacity(0.14), in: Capsule())
@@ -1057,7 +1082,7 @@ struct MotoScreen: View {
   private var controlsOverlay: some View {
     VStack(spacing: 10) {
       // Combat action row (Kick L / Guard / Kick R)
-      HStack(spacing: 10) {
+      HStack(spacing: 6) {
         MotoHoldButton(
           label: tr("左踢", "Kick L"),
           active: controller.controls.kickLeft,
@@ -1095,16 +1120,16 @@ struct MotoScreen: View {
       }
 
       // Main driving pedals / steering
-      HStack(alignment: .bottom, spacing: 12) {
+      HStack(alignment: .bottom, spacing: 8) {
         if !controller.gyroEnabled || !controller.gyro.isAvailable {
-          HStack(spacing: 10) {
+          HStack(spacing: 6) {
             MotoHoldButton(
               label: "←",
               active: controller.touchLeft,
               highlight: false,
               accent: .white
             ) { controller.touchLeft = $0 }
-            .frame(width: 76, height: 68)
+            .frame(minWidth: 44, maxWidth: 76, minHeight: 68, maxHeight: 68)
 
             MotoHoldButton(
               label: "→",
@@ -1112,7 +1137,7 @@ struct MotoScreen: View {
               highlight: false,
               accent: .white
             ) { controller.touchRight = $0 }
-            .frame(width: 76, height: 68)
+            .frame(minWidth: 44, maxWidth: 76, minHeight: 68, maxHeight: 68)
           }
         } else {
           MotoHoldButton(
@@ -1124,9 +1149,9 @@ struct MotoScreen: View {
           .frame(width: 88, height: 68)
         }
 
-        Spacer()
+        Spacer(minLength: 0)
 
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
           if !controller.gyroEnabled || !controller.gyro.isAvailable {
             MotoHoldButton(
               label: tr("刹车", "Brake"),
@@ -1134,7 +1159,7 @@ struct MotoScreen: View {
               highlight: false,
               accent: .red
             ) { controller.controls.brake = $0 }
-            .frame(width: 68, height: 68)
+            .frame(minWidth: 44, maxWidth: 68, minHeight: 68, maxHeight: 68)
           }
 
           MotoHoldButton(
@@ -1143,7 +1168,7 @@ struct MotoScreen: View {
             highlight: controller.nitro >= 10,
             accent: .ice
           ) { controller.controls.boost = $0 }
-          .frame(width: 74, height: 68)
+          .frame(minWidth: 44, maxWidth: 74, minHeight: 68, maxHeight: 68)
 
           MotoHoldButton(
             label: tr("油门", "Gas"),
@@ -1151,7 +1176,7 @@ struct MotoScreen: View {
             highlight: false,
             accent: .sand
           ) { controller.controls.throttle = $0 }
-          .frame(width: 92, height: 74)
+          .frame(minWidth: 44, maxWidth: 92, minHeight: 74, maxHeight: 74)
         }
       }
     }

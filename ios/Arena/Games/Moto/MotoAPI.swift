@@ -1,5 +1,4 @@
 import Foundation
-import UIKit
 
 enum MotoWorld: String, CaseIterable, Identifiable, Codable {
   case coast, city, forest, pass, snow, dunes
@@ -13,48 +12,6 @@ enum MotoWorld: String, CaseIterable, Identifiable, Codable {
     case .pass: tr("雷雨山路", "Storm Pass")
     case .snow: tr("雪山隘口", "Alpine Pass")
     case .dunes: tr("风沙大漠", "Desert Run")
-    }
-  }
-
-  var skyColor: UIColor {
-    switch self {
-    case .coast: UIColor(red: 0.38, green: 0.68, blue: 0.94, alpha: 1)
-    case .city: UIColor(red: 0.05, green: 0.06, blue: 0.14, alpha: 1)
-    case .forest: UIColor(red: 0.48, green: 0.60, blue: 0.66, alpha: 1)
-    case .pass: UIColor(red: 0.18, green: 0.22, blue: 0.30, alpha: 1)
-    case .snow: UIColor(red: 0.68, green: 0.80, blue: 0.92, alpha: 1)
-    case .dunes: UIColor(red: 0.88, green: 0.66, blue: 0.42, alpha: 1)
-    }
-  }
-
-  var fogColor: UIColor {
-    switch self {
-    case .coast: UIColor(red: 0.62, green: 0.80, blue: 0.95, alpha: 1)
-    case .city: UIColor(red: 0.08, green: 0.07, blue: 0.18, alpha: 1)
-    case .forest: UIColor(red: 0.56, green: 0.66, blue: 0.68, alpha: 1)
-    case .pass: UIColor(red: 0.22, green: 0.26, blue: 0.34, alpha: 1)
-    case .snow: UIColor(red: 0.78, green: 0.86, blue: 0.94, alpha: 1)
-    case .dunes: UIColor(red: 0.86, green: 0.70, blue: 0.50, alpha: 1)
-    }
-  }
-
-  var groundColor: UIColor {
-    switch self {
-    case .coast: UIColor(red: 0.10, green: 0.44, blue: 0.68, alpha: 1)
-    case .city: UIColor(red: 0.07, green: 0.08, blue: 0.12, alpha: 1)
-    case .forest: UIColor(red: 0.14, green: 0.28, blue: 0.16, alpha: 1)
-    case .pass: UIColor(red: 0.18, green: 0.20, blue: 0.18, alpha: 1)
-    case .snow: UIColor(red: 0.86, green: 0.90, blue: 0.95, alpha: 1)
-    case .dunes: UIColor(red: 0.76, green: 0.56, blue: 0.34, alpha: 1)
-    }
-  }
-
-  var railColor: UIColor {
-    switch self {
-    case .city: UIColor(red: 0.25, green: 0.82, blue: 1.0, alpha: 1)
-    case .coast: UIColor(red: 0.86, green: 0.90, blue: 0.94, alpha: 1)
-    case .dunes: UIColor(red: 0.74, green: 0.64, blue: 0.54, alpha: 1)
-    default: UIColor(red: 0.74, green: 0.78, blue: 0.82, alpha: 1)
     }
   }
 
@@ -102,6 +59,15 @@ struct MotoTrafficCar {
   let passing: Double?
   let spill: Double?
   let veer: Double
+  var model = 0
+  var paint = 0
+  var cargo = ""
+
+  var asset: String {
+    if ["fruit", "coil", "drum"].contains(cargo) { return cargo }
+    if ["truck", "bus", "tanker"].contains(kind) { return kind }
+    return "car\(min(2, max(0, model)))"
+  }
 }
 
 struct MotoAISample {
@@ -122,6 +88,14 @@ struct MotoCourse {
   let bends: [MotoBend]
   let hills: [MotoHill]
   let traffic: [MotoTrafficCar]
+  var sun: Double = 0
+  var rails: [MotoRail]? = nil
+}
+
+struct MotoRail {
+  let side: Int
+  let start: Double
+  let end: Double
 }
 
 struct MotoDuelFrame {
@@ -140,7 +114,7 @@ struct MotoReplaySample {
   let nitro: Double
   let flags: Int
   let kick: Int
-  let vx: Double
+  let vx: Double?
 }
 
 struct MotoReplayStage {
@@ -172,14 +146,30 @@ struct MotoReplayStage {
     }
     let a = samples[i][seatIndex]
     let b = samples[j][seatIndex]
+    // trajectory.js uses a short window for steering and a longer one for bank.
+    // Modern recordings include lateral tangents. Older ones only supply positions.
+    func lateral(_ t: Double) -> Double {
+      let tick = MotoTrafficMath.clamp(t / dt, 0, Double(samples.count - 1))
+      let left = Int(tick), right = min(left + 1, samples.count - 1)
+      guard samples[left].indices.contains(seatIndex), samples[right].indices.contains(seatIndex)
+      else { return a.x }
+      let p = samples[left][seatIndex], q = samples[right][seatIndex]
+      let u = tick - Double(left)
+      let d = q.x - p.x
+      guard let v = p.vx, let w = q.vx else { return p.x + d * u }
+      let x = p.x + u * (v * dt + u * (3 * d - (2 * v + w) * dt + u * ((v + w) * dt - 2 * d)))
+      return MotoTrafficMath.clamp(x, min(-6.86, p.x, q.x), max(6.86, p.x, q.x))
+    }
+    let t = dt * u
     var bike = MotoBikeState(
       seat: seat,
       aiIndex: seatIndex,
       s: a.s + (b.s - a.s) * f,
-      x: a.x + (b.x - a.x) * f
+      x: lateral(t)
     )
     bike.v = a.v + (b.v - a.v) * f
-    bike.vx = a.vx + (b.vx - a.vx) * f
+    bike.vx = (lateral(t + 0.16) - lateral(t - 0.16)) / 0.32
+    bike.ax = (lateral(t + 0.42) + lateral(t - 0.42) - 2 * bike.x) / (0.42 * 0.42)
     bike.hp = a.hp + (b.hp - a.hp) * f
     bike.nitro = a.nitro + (b.nitro - a.nitro) * f
     bike.lean = MotoTrafficMath.clamp(bike.vx * 0.16, -0.95, 0.95)
@@ -283,16 +273,24 @@ enum MotoAPI {
     let raw = try await MatchService.shared.read(
       .moto, "frame?id=\(matchID)&turn=\(stage)", cacheKey: "moto-\(matchID)-\(stage)")
     let state = raw["state"].exists ? raw["state"] : raw
+    return try parseReplayStage(state, matchID: matchID, stage: stage, players: players)
+  }
+
+  static func parseReplayStage(
+    _ state: Field, matchID: Int, stage: Int, players: [String]
+  ) throws -> MotoReplayStage {
     guard state["course"].exists, !state["samples"].rows.isEmpty else {
       throw MemberError(tr("未能加载该场回放数据", "Unable to load replay data"))
     }
-    let course = parseCourse(state["course"], fallbackWorld: .coast)
+    let course = parseCourse(state["course"], fallbackWorld: .dunes)
     let seats = state["seats"].strings
     let dt = state["dt"].double > 0 ? state["dt"].double : 0.2
     let totalStages = max(stage, state["max_turns"].int)
+    let handling = state["course"]["handling"].int != 0
     let samples: [[MotoReplaySample]] = state["samples"].rows.map { tickRow in
       tickRow.rows.map { bikeRow in
         let v = bikeRow.rows
+        let velocity = v.count >= 10 ? 10 : 7
         return MotoReplaySample(
           s: v.count > 0 ? v[0].double : 0,
           x: v.count > 1 ? v[1].double : 0,
@@ -301,7 +299,7 @@ enum MotoAPI {
           nitro: v.count > 4 ? v[4].double : 0,
           flags: v.count > 5 ? v[5].int : 0,
           kick: v.count > 6 ? v[6].int : 0,
-          vx: v.count > 7 ? v[7].double : 0
+          vx: handling && v.indices.contains(velocity) ? v[velocity].double : nil
         )
       }
     }
@@ -351,7 +349,7 @@ enum MotoAPI {
         x: row["x"].double,
         v: row["v"].double,
         half: row["half"].double > 0 ? row["half"].double : 2.35,
-        kind: row["kind"].text.isEmpty ? "sedan" : row["kind"].text,
+        kind: row["vehicle"].stringValue ?? row["kind"].stringValue ?? "sedan",
         change: row["change"].exists ? row["change"].double : nil,
         brake: row["brake"].exists ? row["brake"].double : nil,
         swerve: row["swerve"].double,
@@ -363,7 +361,10 @@ enum MotoAPI {
         origin: row["origin"].exists ? row["origin"].double : row["x"].double,
         passing: row["passing"].exists ? row["passing"].double : nil,
         spill: row["spill"].exists ? row["spill"].double : nil,
-        veer: row["veer"].double
+        veer: row["veer"].double,
+        model: row["model"].int,
+        paint: max(0, row["paint"].int),
+        cargo: row["cargo"].text
       )
     }
     return MotoCourse(
@@ -374,7 +375,11 @@ enum MotoAPI {
       phase: phase,
       bends: bends,
       hills: hills,
-      traffic: traffic
+      traffic: traffic,
+      sun: c["sun"].double,
+      rails: c["rails"].exists ? c["rails"].rows.map {
+        MotoRail(side: $0["side"].int, start: $0["start"].double, end: $0["end"].double)
+      } : nil
     )
   }
 

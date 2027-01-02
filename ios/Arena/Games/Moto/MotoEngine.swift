@@ -133,14 +133,13 @@ struct MotoTrackPoint {
 }
 
 final class MotoTrackGeometry {
-  let step: Double = 4.0
   let length: Double
   let samples: [MotoTrackPoint]
   let minimapPoints: [SIMD2<Float>]
 
   init(course: MotoCourse) {
     self.length = course.length
-    let count = Int(ceil(course.length / step)) + 2
+    let count = Int(ceil(course.length)) + 431
     var pts: [MotoTrackPoint] = []
     pts.reserveCapacity(count)
 
@@ -148,24 +147,14 @@ final class MotoTrackGeometry {
     var wz: Double = 0
     var yaw: Double = 0
 
+    // Match road.js buildPath, including the approach behind the grid and the run-off.
+    let grade: Double = course.world == .coast ? 0.13 : course.world == .city ? 0.25 : 1
     func curvature(at s: Double) -> Double {
       for b in course.bends where s >= b.start && s < b.end {
-        let span = max(1e-3, b.end - b.start)
-        let pulse = sin(Double.pi * (s - b.start) / span)
-        return (Double.pi * b.angle * pulse) / (2 * span)
+        let span = b.end - b.start
+        return Double.pi * b.angle * sin(Double.pi * (s + 0.5 - b.start) / span) / (2 * span)
       }
       return 0
-    }
-
-    func elevation(at s: Double) -> Double {
-      var y = 0.0
-      for h in course.hills where s >= h.start && s <= h.end {
-        let span = max(1e-3, h.end - h.start)
-        let u = (s - h.start) / span
-        let bell = sin(Double.pi * u)
-        y += h.height * bell * bell
-      }
-      return y
     }
 
     var minX = Float.greatestFiniteMagnitude
@@ -174,10 +163,10 @@ final class MotoTrackGeometry {
     var maxZ = -Float.greatestFiniteMagnitude
 
     for i in 0..<count {
-      let s = Double(i) * step
+      let s = Double(i - 100)
       let k = curvature(at: s)
-      let y = elevation(at: s)
-      let dy = (elevation(at: s + 1.0) - elevation(at: max(0, s - 1.0))) * 0.5
+      let y = grade * (sin(s / 68 + course.sun) * 2.8 + sin(s / 146) * 5 + sin(s / 37) * 0.65)
+      let dy = grade * (cos(s / 68 + course.sun) * 2.8 / 68 + cos(s / 146) * 5 / 146 + cos(s / 37) * 0.65 / 37)
       let pitch = Float(atan2(dy, 1.0))
 
       let fx = Float(sin(yaw))
@@ -197,17 +186,15 @@ final class MotoTrackGeometry {
         )
       )
 
-      minX = min(minX, pos.x)
-      maxX = max(maxX, pos.x)
-      minZ = min(minZ, pos.z)
-      maxZ = max(maxZ, pos.z)
-
-      // Midpoint integration along curve
-      let kMid = curvature(at: s + step * 0.5)
-      let yawMid = yaw + kMid * step * 0.5
-      wx += sin(yawMid) * step
-      wz += -cos(yawMid) * step
-      yaw += kMid * step
+      if s >= 0 && s <= course.length {
+        minX = min(minX, pos.x)
+        maxX = max(maxX, pos.x)
+        minZ = min(minZ, pos.z)
+        maxZ = max(maxZ, pos.z)
+      }
+      yaw += k
+      wx += sin(yaw)
+      wz -= cos(yaw)
     }
     self.samples = pts
 
@@ -218,13 +205,12 @@ final class MotoTrackGeometry {
     let offZ = (scale - spanZ) * 0.5
     let strideCount = max(1, pts.count / 120)
     var mapPts: [SIMD2<Float>] = []
-    for idx in stride(from: 0, to: pts.count, by: strideCount) {
+    for idx in stride(from: 100, to: 100 + Int(course.length), by: strideCount) {
       let p = pts[idx].pos
       mapPts.append(SIMD2<Float>((p.x - minX + offX) / scale, (p.z - minZ + offZ) / scale))
     }
-    if let last = pts.last?.pos {
-      mapPts.append(SIMD2<Float>((last.x - minX + offX) / scale, (last.z - minZ + offZ) / scale))
-    }
+    let last = pts[100 + Int(course.length)].pos
+    mapPts.append(SIMD2<Float>((last.x - minX + offX) / scale, (last.z - minZ + offZ) / scale))
     self.minimapPoints = mapPts
     self.mapBounds = (minX, minZ, scale, offX, offZ)
   }
@@ -237,7 +223,7 @@ final class MotoTrackGeometry {
         s: s, pos: .zero, forward: SIMD3<Float>(0, 0, -1), right: SIMD3<Float>(1, 0, 0),
         heading: 0, pitch: 0, curvature: 0)
     }
-    let u = MotoTrafficMath.clamp(s / step, 0, Double(samples.count - 1))
+    let u = MotoTrafficMath.clamp(s + 100, 0, Double(samples.count - 1))
     let i = Int(floor(u))
     let j = min(samples.count - 1, i + 1)
     let f = Float(u - Double(i))
