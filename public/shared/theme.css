@@ -423,6 +423,59 @@ html[data-theme="light"] #join-room {
 html[data-theme="light"] #join-room:hover {
   background: #f1f5f9;
 }
+html[data-theme="light"] #room-games > * {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+}
+html[data-theme="light"] #room-games > :is(:hover, :focus-visible) {
+  border-color: #0284c7;
+}
+html[data-theme="light"] .room-loading > div::before {
+  background: rgba(15, 23, 42, 0.06);
+}
+html[data-theme="light"] .room-loading > div::after {
+  background:
+    linear-gradient(rgba(15, 23, 42, 0.1) 0 0) 14px 14px / 40% 13px no-repeat,
+    linear-gradient(rgba(15, 23, 42, 0.07) 0 0) 14px 40px / 25% 10px no-repeat;
+}
+html[data-theme="light"] .room-host i {
+  background: #e2e8f0;
+  color: #334155;
+}
+html[data-theme="light"] .room-dates time {
+  color: #334155;
+}
+html[data-theme="light"] .hall-close {
+  color: #dc2626;
+}
+html[data-theme="light"] .hall-close:hover,
+html[data-theme="light"] .hall-close:focus-visible {
+  color: #b91c1c;
+}
+html[data-theme="light"] .hall-room[data-phase=playing] .room-phase {
+  color: #059669;
+}
+html[data-theme="light"] #join-form input,
+html[data-theme="light"] #join-form select,
+html[data-theme="light"] #watch-form input {
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+}
+html[data-theme="light"] #join-form button {
+  --spinner-color: #ffffff;
+  color: #ffffff;
+  background: #0f172a;
+}
+html[data-theme="light"] #join-form p {
+  color: #dc2626;
+}
+html[data-theme="light"] #watch-form button,
+html[data-theme="light"] #room-quick button {
+  background: rgba(2, 132, 199, 0.08);
+  border-color: rgba(2, 132, 199, 0.35);
+}
 
 /* Shared non-mini game shell */
 html[data-theme="light"] .arena-shell:not(.mini) .arena-bar,
