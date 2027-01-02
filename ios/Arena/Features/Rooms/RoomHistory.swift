@@ -193,7 +193,7 @@ struct RoomHistoryButton: View {
         Label(tr("我的房间回放", "My room replays"), systemImage: "clock.arrow.circlepath")
         Spacer()
         Image(systemName: "chevron.right").font(.caption)
-      }.font(.subheadline.bold()).frame(minHeight: 40).foregroundStyle(Color.ice).contentShape(Rectangle())
+      }.font(.subheadline.bold()).frame(minHeight: 44).foregroundStyle(Color.ice).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier("room-history")
       .sheet(isPresented: $showing) {
         RoomHistory(library: library, member: account.ref, game: game)
@@ -256,7 +256,7 @@ struct RoomHistory: View {
                 }
                 Text(replay.seats.keys.map { Cast.roomName(replay.seats[$0]) }.joined(separator: " · "))
                   .font(.subheadline).lineLimit(3)
-                Text("\(replay.last) " + replay.game.unit).font(.caption).foregroundStyle(Color.sand)
+                Text("\(replay.last) " + replay.game.unit).font(.footnote).foregroundStyle(Color.ice)
               }.padding(.vertical, 5)
               Group {
                 if replay.game == .junqi {
@@ -270,7 +270,7 @@ struct RoomHistory: View {
               }.accessibilityIdentifier("room-replay-" + replay.id)
             }
           }
-        }.refreshable { await load() }
+        }.refreshable { await load() }.arenaForm()
       }
       .navigationTitle(tr("我的房间回放", "My room replays")).navigationBarTitleDisplayMode(.inline)
       .toolbar { Button(tr("完成", "Done")) { dismiss() } }

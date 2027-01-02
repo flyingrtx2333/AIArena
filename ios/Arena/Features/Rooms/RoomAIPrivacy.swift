@@ -50,7 +50,7 @@ struct RoomAIPrivacySheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           Label(info.providers.joined(separator: " · "), systemImage: "network")
-            .font(.headline).accessibilityIdentifier("ai-recipients")
+            .font(.headline).foregroundStyle(Color.ice).padding(.vertical, 10).accessibilityIdentifier("ai-recipients")
           Text(tr("为了让 AI 决策和回复，游戏厅会向上述服务及其接入的模型提供商发送你的房间昵称、席位、局面、行动，以及该 AI 可见的发言（含阵营交流和赛后讨论）。",
                   "To make moves and reply, the services above and their model providers receive your room nickname, seat, game state, moves and messages visible to the AI, including team chat and post-game discussion."))
           Text(tr("不会发送登录凭证、邮箱或举报材料。请勿在发言中透露个人隐私。",
@@ -59,22 +59,22 @@ struct RoomAIPrivacySheet: View {
           Text(tr("全员同意后才能使用在线 AI。已发出的请求无法收回。",
                   "Everyone must agree to use online AI. Sent requests cannot be recalled."))
           Link(tr("隐私政策", "Privacy policy"), destination: Hub.origin.appendingPathComponent("ios/privacy"))
-        }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding()
+        }.font(.body).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).padding(20)
       }
+      .background(Color.ink.ignoresSafeArea())
       .navigationTitle(tr("第三方 AI 授权", "Third-party AI access"))
       .navigationBarTitleDisplayMode(.inline)
       .safeAreaInset(edge: .bottom) {
         HStack(spacing: 12) {
-          Spacer(minLength: 0)
           Button(info.allowed ? tr("取消", "Cancel") : tr("暂不同意", "Decline")) { dismiss() }
-            .frame(minHeight: 44).accessibilityIdentifier("ai-consent-cancel")
-          Button {
+            .buttonStyle(ArenaAction(primary: false)).accessibilityIdentifier("ai-consent-cancel")
+          Button(role: info.allowed ? .destructive : nil) {
             dismiss()
             confirm()
           } label: {
             Text(info.allowed ? tr("撤回授权", "Withdraw permission") : tr("同意并授权", "Allow sharing"))
               .padding(.horizontal, 4).frame(minHeight: 32)
-          }.buttonStyle(.borderedProminent).tint(info.allowed ? Color.red : .blue)
+          }.buttonStyle(ArenaAction())
             .accessibilityIdentifier("ai-consent-confirm")
         }.font(.subheadline).padding(.horizontal).padding(.vertical, 8).background(.regularMaterial)
       }

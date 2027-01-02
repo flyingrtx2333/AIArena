@@ -301,6 +301,7 @@ struct RoomCommunity<Content: View>: View {
         }
       }
       .refreshable { await update() }
+      .arenaForm()
       .navigationTitle(tr("房间成员", "Members")).navigationBarTitleDisplayMode(.inline)
       .toolbar { Button(tr("完成", "Done")) { members = false } }
     }.preferredColorScheme(.dark)

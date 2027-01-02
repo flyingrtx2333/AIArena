@@ -239,7 +239,7 @@ struct RoomPanel: View {
 
   var body: some View {
     hallView
-      .background(Color(rgb: 0x050507).ignoresSafeArea())
+      .background(Color.ink.ignoresSafeArea())
       .arenaSwipeBack(enabled: id.isEmpty && !login, back)
       .navigationTitle(tr("房间大厅", "Rooms"))
       .navigationBarTitleDisplayMode(.inline)
@@ -374,17 +374,13 @@ struct RoomPanel: View {
         enter(.join)
       } label: {
         Label(tr("加入房间", "Join room"), systemImage: "number")
-          .foregroundStyle(Color.ink).frame(maxWidth: .infinity, minHeight: 52)
-          .background(Color.ice, in: RoundedRectangle(cornerRadius: 15))
-      }
+      }.buttonStyle(ArenaAction())
       .accessibilityIdentifier("room-join")
       Button { showWatch = true } label: {
         Label(tr("观战", "Watch"), systemImage: "eye")
-          .foregroundStyle(Color.ice).frame(maxWidth: .infinity, minHeight: 52)
-          .background(Color.ice.opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
-      }
+      }.buttonStyle(ArenaAction(primary: false))
       .accessibilityIdentifier("room-watch")
-    }.font(.headline).buttonStyle(.plain)
+    }
   }
 
   private var hallView: some View {
@@ -415,17 +411,16 @@ struct RoomPanel: View {
         if account.signedIn && !sortedRooms.isEmpty {
           VStack(alignment: .leading, spacing: 8) {
             Text(tr("我的房间", "My rooms"))
-              .font(.system(size: 15, weight: .semibold))
+              .font(.title3.bold())
               .foregroundStyle(Color(rgb: 0xf5f5f7))
 
             VStack(spacing: 0) {
               ForEach(sortedRooms.indices, id: \.self) { i in
+                if i != 0 { Divider() }
                 roomRow(sortedRooms[i])
               }
             }
-            .overlay(alignment: .top) {
-              Rectangle().fill(.white.opacity(0.14)).frame(height: 1)
-            }
+            .padding(.horizontal, 14).arenaSurface()
           }
         }
 
@@ -467,7 +462,7 @@ struct RoomPanel: View {
                       .font(.system(size: 13, weight: .medium))
                       .foregroundStyle(Color(rgb: 0x80ddff))
                       .padding(.horizontal, 11)
-                      .frame(minHeight: 34)
+                      .frame(minHeight: 44)
                       .background(Color(rgb: 0x77cfff).opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                       .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: 0x77cfff).opacity(0.26)))
                     }
@@ -479,7 +474,7 @@ struct RoomPanel: View {
           }
 
           LobbyMotion(name: "directory", enabled: id.isEmpty && !login && !showJoin && !showWatch) { player in
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
               ForEach(gameOptions.filter { $0.id != featured?.id }) { option in
                 gameCard(option, player: player)
               }
@@ -488,8 +483,8 @@ struct RoomPanel: View {
           }
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 14)
+      .padding(.horizontal, 20)
+      .padding(.top, 16)
       .padding(.bottom, 28)
       .frame(maxWidth: 640)
       .frame(maxWidth: .infinity)
@@ -519,8 +514,8 @@ struct RoomPanel: View {
   }
 
   @ViewBuilder private func roomDates(_ r: Field) -> some View {
-    Text(tr("创建 ", "Created ") + roomTime(r["createdAt"]))
-    Text(tr("上局结束 ", "Last ended ") + roomTime(r["lastEndedAt"]))
+    if r["createdAt"].double > 0 { Text(tr("创建 ", "Created ") + roomTime(r["createdAt"])) }
+    if r["lastEndedAt"].double > 0 { Text(tr("上局结束 ", "Last ended ") + roomTime(r["lastEndedAt"])) }
   }
 
   private func roomRow(_ r: Field) -> some View {
@@ -545,93 +540,47 @@ struct RoomPanel: View {
     let hostLabel = hostName.isEmpty || hostName == "房主"
       ? tr("房主", "Host") : tr("房主 · \(hostName)", "Host · \(hostName)")
 
-    return VStack(spacing: 0) {
-      HStack(alignment: .center, spacing: 10) {
-        Button {
-          send("read", ["id": r["id"].text])
-        } label: {
-          VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 9) {
-              if let gameKind = Game(rawValue: r["game"].text) {
-                GameIcon(game: gameKind).padding(.top, 2)
-              } else {
-                Image(systemName: "person.2.fill").foregroundStyle(Color.ice).frame(width: 22, height: 22)
-              }
-              VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                  Text(gameText(r["title"].text))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color(rgb: 0xf5f5f7))
-                  if RoomGovernance.allowsGuests(r["game"].text) {
-                    Text(r["code"].text)
-                      .font(.system(size: 11, design: .monospaced))
-                      .foregroundStyle(Color(rgb: 0xa8a8b4))
-                  }
-                }
-                HStack(spacing: 8) {
-                  if avatar.isEmpty {
-                    Image(systemName: "person.circle.fill").font(.system(size: 20))
-                  } else {
-                    PlayerFace(avatar: avatar, size: 22).accessibilityHidden(true)
-                  }
-                  Text(hostLabel).lineLimit(1).truncationMode(.tail)
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(Color(rgb: 0xd3d3db))
-                HStack(spacing: 8) {
-                  Text(tr("\(r["count"].int) 位真人 · \(r["size"].int) 席", "\(r["count"].int) human · \(r["size"].int) seats"))
-                  HStack(spacing: 4) {
-                    Circle().fill(statusColor).frame(width: 5, height: 5)
-                    Text(statusText).foregroundStyle(statusColor)
-                  }
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(Color(rgb: 0xa8a8b4))
-              }
-              Spacer(minLength: 4)
-              VStack(alignment: .trailing, spacing: 8) {
-                HStack(spacing: 3) {
-                  Text(actionText)
-                  Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold))
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(rgb: 0x80ddff))
-
-                if r["host"].flag {
-                  Text(tr("解散房间", "Close room")).font(.system(size: 12)).hidden()
-                }
-              }
+    return HStack(spacing: 8) {
+      Button { send("read", ["id": r["id"].text]) } label: {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            if let game = Game(rawValue: r["game"].text) { GameIcon(game: game) }
+            Text(gameText(r["title"].text)).font(.headline)
+            if RoomGovernance.allowsGuests(r["game"].text) {
+              Text(r["code"].text).font(.footnote.monospacedDigit()).foregroundStyle(Color.dim)
             }
-            ViewThatFits(in: .horizontal) {
-              HStack(spacing: 14) { roomDates(r) }
-              VStack(alignment: .leading, spacing: 3) { roomDates(r) }
-            }
-            .font(.system(size: 11).monospacedDigit())
-            .foregroundStyle(Color(rgb: 0xa8a8b4))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+            Text(statusText).font(.footnote.weight(.medium)).foregroundStyle(statusColor)
           }
-          .padding(.vertical, 10)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-      }
-      .overlay(alignment: .topTrailing) {
-        if r["host"].flag {
-          Button(tr("解散房间", "Close room")) {
+          HStack(spacing: 6) {
+            PlayerFace(avatar: avatar, size: 24).accessibilityHidden(true)
+            Text(hostLabel).lineLimit(1)
+            Text("·")
+            Label("\(r["count"].int)/\(r["size"].int)", systemImage: "person.2")
+            Spacer(minLength: 0)
+            Text(actionText).foregroundStyle(Color.ice)
+          }.font(.subheadline).foregroundStyle(Color.dim)
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { roomDates(r) }
+            VStack(alignment: .leading, spacing: 3) { roomDates(r) }
+          }.font(.caption.monospacedDigit()).foregroundStyle(Color.dim)
+        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+      if r["host"].flag {
+        Menu {
+          Button(tr("解散房间", "Close room"), role: .destructive) {
             closingRoom = r
             closing = r["closeVersion"].text
           }
-          .font(.system(size: 12))
-          .foregroundStyle(Color(rgb: 0xefa19d))
-          .padding(.top, 36)
-        }
+        } label: {
+          Image(systemName: "ellipsis").arenaTarget().foregroundStyle(Color.dim)
+        }.accessibilityLabel(tr("房间操作", "Room actions"))
       }
-      Rectangle().fill(.white.opacity(0.14)).frame(height: 1)
-    }
+    }.padding(.vertical, 14)
   }
 
   private var motoQuickCard: some View {
-    let accent = Color.sand
+    let accent = Color.dim
     let shape = RoundedRectangle(cornerRadius: 18)
     return Button {
       library.launch(.moto, practice: true)
@@ -649,7 +598,7 @@ struct RoomPanel: View {
           Color.clear.frame(maxWidth: .infinity)
         }
       }
-      .frame(minHeight: 120)
+      .frame(minHeight: 116)
       .background(alignment: .trailing) {
         if !typeSize.isAccessibilitySize {
           GeometryReader { proxy in
@@ -665,8 +614,8 @@ struct RoomPanel: View {
           }
         }
       }
-      .background(LinearGradient(colors: [accent.opacity(0.14), .black], startPoint: .topLeading, endPoint: .trailing))
-      .clipShape(shape).overlay(shape.stroke(accent.opacity(0.28)))
+      .background(LinearGradient(colors: [Color.panel, .black], startPoint: .topLeading, endPoint: .trailing))
+      .clipShape(shape).overlay(shape.strokeBorder(Color.hairline))
       .contentShape(shape)
     }
     .buttonStyle(.plain).accessibilityIdentifier("play-moto-duel")
@@ -676,7 +625,7 @@ struct RoomPanel: View {
   private func gameCard(_ option: RoomGameOption, player: AVPlayer?) -> some View {
     let game = Game(rawValue: option.id)
     let sizes = option.sizes.map(String.init).joined(separator: " / ") + tr(" 人", " players")
-    let accent: Color = game == .mafia ? .sand : .ice
+    let accent: Color = .dim
     let featured = preferredGame?.id == option.id
     let shape = RoundedRectangle(cornerRadius: 18)
     return Button {
@@ -701,7 +650,7 @@ struct RoomPanel: View {
           Color.clear.frame(maxWidth: .infinity)
         }
       }
-      .frame(minHeight: 120)
+      .frame(minHeight: 116)
       .background(alignment: .trailing) {
         if !typeSize.isAccessibilitySize {
           GeometryReader { proxy in
@@ -721,8 +670,8 @@ struct RoomPanel: View {
           }
         }
       }
-      .background(LinearGradient(colors: [accent.opacity(0.12), .black], startPoint: .topLeading, endPoint: .trailing))
-      .clipShape(shape).overlay(shape.stroke(accent.opacity(featured ? 0.8 : 0.22)))
+      .background(LinearGradient(colors: [Color.panel, .black], startPoint: .topLeading, endPoint: .trailing))
+      .clipShape(shape).overlay(shape.strokeBorder(featured ? Color.ice : Color.hairline))
       .contentShape(shape)
     }
     .buttonStyle(.plain).accessibilityIdentifier("create-" + option.id)
@@ -783,9 +732,7 @@ struct RoomPanel: View {
           Image(systemName: "chevron.left")
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: 34, height: 34)
-            .background(.white.opacity(0.08), in: Circle())
-            .overlay(Circle().stroke(.white.opacity(0.18)))
+            .arenaTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tr("房间大厅", "Rooms"))
@@ -803,7 +750,7 @@ struct RoomPanel: View {
               .foregroundStyle(Color(rgb: 0xc4d5f2))
               .padding(.horizontal, 8)
               .padding(.vertical, 4)
-              .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+              .background(Color.raised, in: RoundedRectangle(cornerRadius: 8)).arenaTarget()
           }
           .buttonStyle(.plain)
         }
@@ -846,7 +793,10 @@ struct RoomPanel: View {
       }
       .refreshable { await load("read") }
     }
-    .background(Color(rgb: 0x050507).ignoresSafeArea())
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if waiting { roomControls }
+    }
+    .background(Color.ink.ignoresSafeArea())
     .overlay {
       if busy {
         ProgressView()
@@ -899,18 +849,48 @@ struct RoomPanel: View {
     }
   }
 
+  private var roomControls: some View {
+    let keys = room["seats"].keys
+    let openByCode = keys.filter { room["seats"][$0]["reserved"].flag && room["seats"][$0]["byCode"].flag }.count
+    let humanWaiting = keys.contains { room["seats"][$0]["human"].flag && !room["seats"][$0]["ready"].flag }
+    let pendingNonCode = keys.contains { room["seats"][$0]["reserved"].flag && !room["seats"][$0]["byCode"].flag }
+    let canFill = openByCode > 0 && room["canFill"].flag && keys.allSatisfy {
+      !room["seats"][$0]["human"].flag || room["seats"][$0]["ready"].flag || room["seats"][$0]["byCode"].flag
+    }
+    return VStack(spacing: 6) {
+      if host {
+        RoomStartButton(
+          room: room,
+          title: canFill
+            ? tr("AI 补齐并开始", "Fill with AI & Start")
+            : pendingNonCode
+              ? tr("等待好友加入", "Waiting for friends")
+              : humanWaiting
+                ? tr("等待好友准备", "Waiting for ready")
+                : tr("开始游戏", "Start game"),
+          disabled: (humanWaiting && !canFill) || pendingNonCode
+        ) {
+          send("start", canFill ? ["fill": true] : [:])
+        }
+        .padding(.top, 8)
+      } else {
+        let ready = room["seats"][seat]["ready"].flag
+        FlagGoldButton(title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready")) {
+          send("ready", ["ready": !ready])
+        }
+        .padding(.top, 8)
+      }
+    }.arenaDock()
+  }
+
   private var genericLobby: some View {
+    let canInvite = RoomGovernance(room: room).canInviteByCode
     let faces = RoomFaces(room["seats"])
     let keys = room["seats"].keys
     let sizes = room["sizes"].numbers.sorted()
     let openByCode = keys.filter { room["seats"][$0]["reserved"].flag && room["seats"][$0]["byCode"].flag }.count
     let freeSlots = keys.filter { !room["seats"][$0]["human"].flag || (room["seats"][$0]["reserved"].flag && room["seats"][$0]["byCode"].flag) }.count
-    let humanWaiting = keys.contains { room["seats"][$0]["human"].flag && !room["seats"][$0]["ready"].flag }
-    let pendingNonCode = keys.contains { room["seats"][$0]["reserved"].flag && !room["seats"][$0]["byCode"].flag }
-    let canInvite = RoomGovernance(room: room).canInviteByCode
-    let canFill = openByCode > 0 && room["canFill"].flag && keys.allSatisfy {
-      !room["seats"][$0]["human"].flag || room["seats"][$0]["ready"].flag || room["seats"][$0]["byCode"].flag
-    }
+
 
     return VStack(alignment: .leading, spacing: 12) {
       if room["game"].text == "mystery" {
@@ -928,7 +908,7 @@ struct RoomPanel: View {
               Text("\(n)" + tr(" 人", " seats"))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(selected ? Color(rgb: 0x80ddff) : Color(rgb: 0xa8a8b4))
-                .frame(maxWidth: .infinity, minHeight: 34)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(selected ? .white.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
@@ -1038,7 +1018,7 @@ struct RoomPanel: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
-                .frame(minHeight: 30)
+                .frame(minHeight: 44)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.18)))
               } else if player["human"].flag && !player["host"].flag {
@@ -1078,28 +1058,7 @@ struct RoomPanel: View {
         .padding(.vertical, 4)
       }
 
-      if host {
-        RoomStartButton(
-          room: room,
-          title: canFill
-            ? tr("AI 补齐并开始", "Fill with AI & Start")
-            : pendingNonCode
-              ? tr("等待好友加入", "Waiting for friends")
-              : humanWaiting
-                ? tr("等待好友准备", "Waiting for ready")
-                : tr("开始游戏", "Start game"),
-          disabled: (humanWaiting && !canFill) || pendingNonCode
-        ) {
-          send("start", canFill ? ["fill": true] : [:])
-        }
-        .padding(.top, 8)
-      } else {
-        let ready = room["seats"][seat]["ready"].flag
-        FlagGoldButton(title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready")) {
-          send("ready", ["ready": !ready])
-        }
-        .padding(.top, 8)
-      }
+
     }
   }
 
@@ -1220,7 +1179,7 @@ struct RoomCodeField: View {
       }
     }
     .padding(.leading, 15).padding(.trailing, code.isEmpty ? 15 : 4)
-    .frame(minHeight: 54).background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+    .frame(minHeight: 54).background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
     .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? Color.ice : .white.opacity(0.14))
       .allowsHitTesting(false))
   }
@@ -1314,7 +1273,7 @@ struct JoinRoomSheet: View {
         }.padding(20)
       }
       .scrollDismissesKeyboard(.interactively)
-      .background(Color(rgb: 0x101116).ignoresSafeArea())
+      .background(Color.ink.ignoresSafeArea())
       .arenaSwipeBack(enabled: !joining) { dismiss() }
       .navigationTitle(tr("加入房间", "Join room"))
       .navigationBarTitleDisplayMode(.inline)
@@ -1350,10 +1309,10 @@ struct JoinRoomSheet: View {
           .onChange(of: nickname) { failure = "" }
         if !nickname.isEmpty {
           Button { nickname = ""; editingName = true } label: {
-            Image(systemName: "xmark.circle.fill").foregroundStyle(Color.slate).frame(width: 40, height: 44)
+            Image(systemName: "xmark.circle.fill").foregroundStyle(Color.slate).arenaTarget()
           }.accessibilityLabel(tr("清空昵称", "Clear nickname"))
         }
-      }.padding(.leading, 12).disabled(joining)
+      }.padding(.horizontal, 14).frame(minHeight: 52).disabled(joining)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
       if !validName {
         Text(tr("昵称限 1 至 12 个字，可用中文、字母或数字", "Use 1–12 letters or digits"))

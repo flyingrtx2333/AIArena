@@ -153,6 +153,7 @@ struct RoomSafetyControls: View {
           }
           if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
         }
+        .arenaForm()
         .navigationTitle(tr("举报玩家", "Report player")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
@@ -201,7 +202,11 @@ struct RoomSafetyList: View {
       ForEach(rows.indices, id: \.self) { i in
         let row = rows[i]
         VStack(alignment: .leading, spacing: 8) {
-          Text(row["name"].text).font(.headline)
+          HStack(spacing: 12) {
+            PlayerFace(avatar: row["avatar"].text, size: 40, initials: row["name"].text)
+              .accessibilityHidden(true)
+            Text(row["name"].text).font(.headline)
+          }
           if reports {
             HStack {
               Text((Game(rawValue: row["game"].text)?.title ?? row["game"].text) + " · " + row["seat"].text)
@@ -220,10 +225,11 @@ struct RoomSafetyList: View {
               pending = row
               confirm = true
             }
-          }.buttonStyle(.bordered).disabled(busy)
-        }.padding(.vertical, 4)
+          }.buttonStyle(.bordered).controlSize(.large).disabled(busy)
+        }.padding(.vertical, 6).listRowBackground(Color.panel)
       }
-    }.navigationTitle(reports ? tr("玩家举报", "Player reports") : tr("已屏蔽玩家", "Blocked players"))
+    }.arenaForm()
+      .navigationTitle(reports ? tr("玩家举报", "Player reports") : tr("已屏蔽玩家", "Blocked players"))
       .navigationBarTitleDisplayMode(.inline)
       .overlay { if busy { ProgressView() } }
       .task(id: account.ref) { rows = []; await load() }

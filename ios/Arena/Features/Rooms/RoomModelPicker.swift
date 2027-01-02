@@ -98,7 +98,7 @@ struct RoomModelPickerSheet: View {
             }
             .frame(maxWidth: .infinity)
             .padding(24)
-            .background(Color(rgb: 0x161822), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.1)))
           } else {
             VStack(spacing: 0) {
@@ -118,18 +118,18 @@ struct RoomModelPickerSheet: View {
                         Image(systemName: "cpu")
                           .font(.system(size: 14, weight: .semibold))
                           .foregroundStyle(Color.ice)
-                          .frame(width: 24, height: 24)
+                          .frame(width: 34, height: 34)
                           .background(Color.ice.opacity(0.12), in: Circle())
                       } else if Cast.publicNames[key] != nil {
                         PlayerFace(avatar: key, size: 36)
                       } else {
                         ModelMark(model: key)
-                          .frame(width: 24, height: 24)
+                          .frame(width: 34, height: 34)
                           .background(.white.opacity(0.08), in: Circle())
                       }
                       VStack(alignment: .leading, spacing: 3) {
                         Text(label)
-                          .font(.system(size: 14, weight: selected ? .bold : .medium))
+                          .font(.body.weight(selected ? .semibold : .regular))
                           .foregroundStyle(selected ? Color.sand : .white)
                           .lineLimit(2)
                         if !badge.isEmpty {
@@ -146,7 +146,7 @@ struct RoomModelPickerSheet: View {
                           .foregroundStyle(Color.sand)
                       }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .frame(maxWidth: .infinity, minHeight: 58)
                     .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
@@ -156,14 +156,9 @@ struct RoomModelPickerSheet: View {
                       dismiss()
                       onPick(key, true)
                     } label: {
-                      Text(tr("用于全部 AI", "Use for all AI seats"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(rgb: 0xc4d5f2))
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 32)
-                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.16)))
-                        .frame(minHeight: 44).contentShape(Rectangle())
+                      Label(tr("用于全部 AI", "Use for all AI seats"), systemImage: "person.2").font(.footnote)
+                        .foregroundStyle(Color.dim).arenaTarget()
+                        .accessibilityLabel(tr("用于全部 AI", "Use for all AI seats"))
                     }
                     .buttonStyle(.plain)
                   }
@@ -181,9 +176,9 @@ struct RoomModelPickerSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.12)))
           }
         }
-        .padding(12)
+        .padding(18)
       }
-      .background(Color(rgb: 0x0d0f17).ignoresSafeArea())
+      .background(Color.ink.ignoresSafeArea())
       .arenaSwipeBack { dismiss() }
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)

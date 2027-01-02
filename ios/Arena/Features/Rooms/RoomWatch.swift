@@ -106,7 +106,7 @@ struct RoomWatch: View {
                 .focused($editingName).submitLabel(.done).accessibilityIdentifier("watch-name")
             }
             .padding(.horizontal, 15).frame(minHeight: 54)
-            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(editingName ? Color.ice : .white.opacity(0.14))
               .allowsHitTesting(false))
             if !code.isEmpty && !RoomCodeRequest.valid(code) && (!focused || code.utf8.count >= 6) {
@@ -136,7 +136,7 @@ struct RoomWatch: View {
           .disabled(applying)
       }
       .scrollDismissesKeyboard(.interactively)
-      .background(Color(rgb: 0x101116).ignoresSafeArea())
+      .background(Color.ink.ignoresSafeArea())
       .navigationTitle(pass.isEmpty ? tr("观战", "Watch") : tr("观战", "Watch") + " · " + code)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
