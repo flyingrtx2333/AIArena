@@ -41,7 +41,9 @@ struct LobbyMotion<Content: View>: View {
       .task(id: active ? name : nil) {
         guard !Task.isCancelled else { return }
         stop()
-        guard active, let url = Bundle.main.url(forResource: "stage-" + name, withExtension: "mp4")
+        // Moto uses a live native PBR 3D SceneKit showcase on the home stage instead of a video loop.
+        guard active, name != Game.moto.id,
+          let url = Bundle.main.url(forResource: "stage-" + name, withExtension: "mp4")
         else { return }
         let asset = AVURLAsset(url: url)
         // AVPlayerLooper otherwise reads the duration synchronously on the UI thread.
@@ -62,6 +64,8 @@ struct LobbyArtwork: View {
   let game: Game
   let player: AVPlayer?
   var directory = false
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.accessibilityReduceMotion) private var reduced
 
   // Two-column atlas from render_lobby_motion.cjs, independent of the
   // server's catalog order and of which titles the current user can open.
@@ -73,7 +77,9 @@ struct LobbyArtwork: View {
     Color.black.aspectRatio(540 / 268, contentMode: .fit)
       .overlay { Artwork(name: "stage-" + game.id) }
       .overlay {
-        if let player {
+        if game == .moto && !directory {
+          MotoLobbyShowcaseView(active: phase == .active && !reduced)
+        } else if let player {
           if !directory {
             PreviewLayer(player: player, tile: nil)
           } else if let tile = Self.tiles.firstIndex(of: game) {

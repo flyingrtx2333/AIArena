@@ -1105,3 +1105,124 @@ struct MotoMinimapView: View {
     .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.18)))
   }
 }
+
+// MARK: - Live PBR 3D Lobby Showcase (No Video)
+
+final class MotoLobbyShowcaseRenderer: NSObject, SCNSceneRendererDelegate {
+  let controller = MotoSceneController()
+  private let sim: MotoSimulation
+  private var startTime: TimeInterval?
+
+  override init() {
+    let course = MotoCourse(
+      world: .coast,
+      length: 1400,
+      timeLimit: 120,
+      weather: "",
+      phase: 0,
+      bends: [
+        MotoBend(start: 80, end: 320, angle: 0.56, safe: 55),
+        MotoBend(start: 380, end: 640, angle: -0.68, safe: 52),
+        MotoBend(start: 710, end: 980, angle: 0.62, safe: 54),
+        MotoBend(start: 1040, end: 1280, angle: -0.48, safe: 56),
+      ],
+      hills: [
+        MotoHill(start: 140, end: 380, height: 7.5),
+        MotoHill(start: 540, end: 820, height: 9.0),
+        MotoHill(start: 920, end: 1180, height: 6.5),
+      ],
+      traffic: [
+        MotoTrafficCar(s: 140, x: -3.4, v: 22, half: 2.35, kind: "sedan", change: nil, brake: nil, swerve: 0, handling: false, waits: [], impulses: [], kicks: [], tip: nil, origin: -3.4, passing: nil, spill: nil, veer: 0),
+        MotoTrafficCar(s: 260, x: 3.6, v: -20, half: 2.35, kind: "sedan", change: nil, brake: nil, swerve: 0, handling: false, waits: [], impulses: [], kicks: [], tip: nil, origin: 3.6, passing: nil, spill: nil, veer: 0),
+        MotoTrafficCar(s: 390, x: 1.8, v: 24, half: 2.35, kind: "sedan", change: nil, brake: nil, swerve: 0, handling: false, waits: [], impulses: [], kicks: [], tip: nil, origin: 1.8, passing: nil, spill: nil, veer: 0),
+        MotoTrafficCar(s: 520, x: -3.8, v: -21, half: 2.35, kind: "sedan", change: nil, brake: nil, swerve: 0, handling: false, waits: [], impulses: [], kicks: [], tip: nil, origin: -3.8, passing: nil, spill: nil, veer: 0),
+        MotoTrafficCar(s: 670, x: 3.2, v: 21, half: 2.35, kind: "sedan", change: nil, brake: nil, swerve: 0, handling: false, waits: [], impulses: [], kicks: [], tip: nil, origin: 3.2, passing: nil, spill: nil, veer: 0),
+        MotoTrafficCar(s: 830, x: -2.6, v: -23, half: 2.35, kind: "sedan", change: nil, brake: nil, swerve: 0, handling: false, waits: [], impulses: [], kicks: [], tip: nil, origin: -2.6, passing: nil, spill: nil, veer: 0),
+        MotoTrafficCar(s: 980, x: 2.8, v: 20, half: 2.35, kind: "sedan", change: nil, brake: nil, swerve: 0, handling: false, waits: [], impulses: [], kicks: [], tip: nil, origin: 2.8, passing: nil, spill: nil, veer: 0),
+      ]
+    )
+    let dummyTrack = [MotoAISample(s: 0, x: 0, v: 55, flags: 0, kick: 0, vx: 0)]
+    let frame = MotoDuelFrame(
+      course: course,
+      seats: ["A", "B", "C", "D"],
+      dt: 0.2,
+      ais: [dummyTrack, dummyTrack, dummyTrack],
+      gridX: [-0.8, 1.8, -2.2, 0.9]
+    )
+    self.sim = MotoSimulation(frame: frame)
+    self.sim.countdown = 0
+    super.init()
+    controller.load(simulation: sim)
+    updateDemo(elapsed: 0)
+  }
+
+  func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
+    if startTime == nil { startTime = time }
+    updateDemo(elapsed: time - (startTime ?? time))
+  }
+
+  private func updateDemo(elapsed: Double) {
+    let baseS = 45.0 + (elapsed * 48.0).truncatingRemainder(dividingBy: 1050.0)
+    let pt = sim.geometry.sample(at: baseS)
+    let curveLean = MotoTrafficMath.clamp(Double(pt.curvature) * 190.0, -0.80, 0.80)
+
+    sim.time = elapsed
+    let heroX = -0.6 + sin(elapsed * 0.85) * 1.6
+    let heroVx = cos(elapsed * 0.85) * 1.6 * 0.85
+    sim.me.s = baseS
+    sim.me.x = heroX
+    sim.me.v = 60
+    sim.me.vx = heroVx
+    sim.me.lean = MotoTrafficMath.clamp(curveLean + heroVx * 0.22, -0.92, 0.92)
+    sim.me.nitro = 80
+
+    let pack: [(ds: Double, baseX: Double, freq: Double, amp: Double, phase: Double)] = [
+      (4.6, 2.1, 0.72, 1.3, 1.2),
+      (8.8, -2.4, 0.82, 1.4, 2.5),
+      (-3.8, 1.4, 0.95, 1.2, 3.8),
+    ]
+    for (idx, cfg) in pack.enumerated() where idx < sim.ais.count {
+      let x = cfg.baseX + sin(elapsed * cfg.freq + cfg.phase) * cfg.amp
+      let vx = cos(elapsed * cfg.freq + cfg.phase) * cfg.amp * cfg.freq
+      sim.ais[idx].s = baseS + cfg.ds
+      sim.ais[idx].x = x
+      sim.ais[idx].v = 60
+      sim.ais[idx].vx = vx
+      sim.ais[idx].lean = MotoTrafficMath.clamp(curveLean + vx * 0.22, -0.92, 0.92)
+    }
+
+    var ctrl = MotoControls()
+    ctrl.boost = sin(elapsed * 1.35) > 0.25
+    controller.sync(simulation: sim, controls: ctrl)
+  }
+}
+
+struct MotoLobbyShowcaseView: UIViewRepresentable {
+  let active: Bool
+
+  func makeCoordinator() -> MotoLobbyShowcaseRenderer {
+    MotoLobbyShowcaseRenderer()
+  }
+
+  func makeUIView(context: Context) -> SCNView {
+    let view = SCNView()
+    view.scene = context.coordinator.controller.scene
+    view.pointOfView = context.coordinator.controller.cameraNode
+    view.delegate = context.coordinator
+    view.backgroundColor = .black
+    view.antialiasingMode = .multisampling4X
+    view.preferredFramesPerSecond = 60
+    view.rendersContinuously = active
+    view.isPlaying = active
+    view.isUserInteractionEnabled = false
+    return view
+  }
+
+  func updateUIView(_ uiView: SCNView, context: Context) {
+    if uiView.isPlaying != active {
+      uiView.isPlaying = active
+      uiView.rendersContinuously = active
+    }
+  }
+}
+
