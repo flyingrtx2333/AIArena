@@ -173,7 +173,7 @@ final class MotoBikeVisual {
     let accentLeather = MotoPalette.pbrPaint(color, metalness: 0.15, roughness: 0.45, clearCoat: 0.2)
 
     // Build realistic spoked wheels (SCNTorus tire + rim + brake disc)
-    func buildWheel(into container: SCNNode, z: Float, tireWidth: CGFloat) {
+    func buildWheel(into container: SCNNode, parent: SCNNode, z: Float, tireWidth: CGFloat) {
       container.position = SCNVector3(0, 0.34, z)
       let tire = SCNTorus(ringRadius: 0.255, pipeRadius: tireWidth)
       tire.ringSegmentCount = 24
@@ -195,10 +195,10 @@ final class MotoBikeVisual {
       hubNode.eulerAngles = SCNVector3(0, 0, Float.pi * 0.5)
       container.addChildNode(hubNode)
 
-      tiltNode.addChildNode(container)
+      parent.addChildNode(container)
     }
-    buildWheel(into: rearWheelNode, z: 0.74, tireWidth: 0.105)
-    buildWheel(into: frontWheelNode, z: -0.78, tireWidth: 0.082)
+    buildWheel(into: rearWheelNode, parent: tiltNode, z: 0.74, tireWidth: 0.105)
+    buildWheel(into: frontWheelNode, parent: tiltNode, z: -0.78, tireWidth: 0.082)
 
     // Lower engine block + swingarm
     let engineBlock = SCNNode(geometry: SCNBox(width: 0.38, height: 0.36, length: 0.62, chamferRadius: 0.06))
