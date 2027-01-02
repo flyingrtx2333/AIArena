@@ -31,7 +31,7 @@ class Policy(NamedTuple):
 
     def tags(self):
         tags = {"decisionEngine": self.label, "layoutEngine": "X2"}
-        if self == L:
+        if self != LEGACY:
             tags["decisionBuild"] = self.build
         return tags
 
@@ -39,9 +39,19 @@ class Policy(NamedTuple):
         if self == LEGACY:
             return choose(view, legal, moves)
         start = time.perf_counter()
-        result = general16.choose(view, legal, moves)
+        if self == V23:
+            general16.observation(view)
+            menu = sorted((a, b) for a, ends in legal.items() for b in ends)
+            features = inputs(view, legal, menu)
+            payload = {k: features[k].tolist() for k in ("board", "meta", "moves", "ranks")}
+            index = general16.request({"actor23": payload})
+            if type(index) is not int or not 0 <= index < len(menu):
+                raise ValueError("军长2.3 非法走法")
+            result = [(a, b) for a, b, *_ in moves].index(menu[index]) + 1
+        else:
+            result = general16.choose(view, legal, moves)
         with _metrics_lock:
-            _recent_l.append((time.perf_counter() - start) * 1000)
+            (_recent23 if self == V23 else _recent_l).append((time.perf_counter() - start) * 1000)
         return result
 
 
@@ -49,13 +59,20 @@ LEGACY = Policy(LABEL, MODEL, VERSION)
 L = Policy("军长1.6", "local|junqizero-general-1.6L", "1.6L")
 
 
+V23 = Policy("军长2.3", "local|junqizero-general-2.3", "2.3")
+
+
 def current():
     # This setting only selects the default for newly created games.
+    if enabled() and os.environ.get("ORBIT_JUNQI_16L") and os.environ.get("ORBIT_JUNQI_23"):
+        return V23
     return L if enabled() and os.environ.get("ORBIT_JUNQI_16L") else LEGACY
 
 
 def bound(record):
     # Old rooms predate engine tags. Never upgrade an unlabelled game on resume.
+    if record.get("decisionBuild") == V23.build:
+        return V23
     return L if record.get("decisionBuild") == L.build else LEGACY
 
 
@@ -205,16 +222,17 @@ def session():
 
 
 _recent = deque(maxlen=256)
+_recent23 = deque(maxlen=256)
 _recent_l = deque(maxlen=256)
 _metrics_lock = threading.Lock()
 
 
 def performance():
     policy = current()
-    recent = _recent_l if policy == L else _recent
+    recent = {V23: _recent23, L: _recent_l, LEGACY: _recent}[policy]
     with _metrics_lock:
         values = sorted(recent)
-    loaded = general16.loaded() if policy == L else _session is not None
+    loaded = general16.loaded() if policy != LEGACY else _session is not None
     return dict(label=policy.label, enabled=enabled(), loaded=loaded,
                 samples=len(values), limit=recent.maxlen,
                 median=round(median(values), 2) if values else None,

@@ -26,8 +26,8 @@ class JunqiManager(ArcadeManager):
         # before the four seats compete for the same cold session. No inference.
         if general.enabled():
             loaders = [(general_layout.LABEL, general_layout.assets), (general.LABEL, general.session)]
-            if general.current() == general.L:
-                loaders.append((general.L.label, general.general16.request))
+            if general.current() != general.LEGACY:
+                loaders.append((general.current().label, general.general16.request))
             for label, load in loaders:
                 start = time.monotonic()
                 try:
@@ -49,8 +49,9 @@ class JunqiManager(ArcadeManager):
     @staticmethod
     def new_state(seed, seats, max_turns, *, decisionEngine=None, layoutEngine=None, decisionBuild=None):
         state = engine.create(seed, seats, max_turns, deploying=True)
-        if decisionBuild == general.L.build:
-            state.update(general.L.tags())
+        policy = general.bound({"decisionBuild": decisionBuild})
+        if policy != general.LEGACY:
+            state.update(policy.tags())
         return state
 
     def _opening(self, state, match):

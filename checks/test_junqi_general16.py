@@ -88,3 +88,32 @@ class General16Tests(unittest.TestCase):
             setup = deployment.submit("A", CAST, "A")
             self.assertEqual(setup["failure_kind"], "policy")
             self.assertEqual(state["turn"], 0)
+
+
+@patch.dict(os.environ, ORBIT_JUNQI_POLICY="old", ORBIT_JUNQI_16L="L",
+            ORBIT_JUNQI_23="actor", ORBIT_JUNQI_DB=":memory:")
+class General23Tests(unittest.TestCase):
+    def test_pinned_after_default_changes(self):
+        manager = JunqiManager()
+        self.addCleanup(manager.close)
+        mid = manager.create(37, CAST)
+        config = manager.match_info(mid)["config"]
+        self.assertEqual(manager.status_payload()["decisionBuild"], "2.3")
+        self.assertEqual(general.bound(room.begin(g.SEATS)), general.V23)
+        with patch.dict(os.environ, ORBIT_JUNQI_23=""):
+            self.assertEqual(general.current(), general.L)
+            self.assertEqual(general.bound(config), general.V23)
+            self.assertEqual(general.bound(general.L.tags()), general.L)
+            self.assertEqual(general.bound({}), general.LEGACY)
+
+    def test_actor_receives_only_seat_features(self):
+        view = general.observe(g.create(0))
+        legal = g.moves(view)
+        menu = list(ai.menu_for(view).values())[::-1]
+        with patch.object(general16, "request", return_value=0) as request:
+            index = general.V23.move(view, legal, menu)
+            data = request.call_args.args[0]["actor23"]
+            self.assertEqual(set(data), {"board", "meta", "moves", "ranks"})
+            pairs = sorted((a,b) for a in legal for b in legal[a])
+            self.assertEqual(len(data["moves"][0]), len(pairs))
+            self.assertEqual(tuple(menu[index-1][:2]), pairs[0])

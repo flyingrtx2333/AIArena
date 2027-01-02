@@ -186,7 +186,7 @@ def submit(seat, lineup, first, local=None, publish=None, *, correction=False, s
         effort = general_layout.LABEL
         row["decision_model"] = policy.model + "-x2"
         try:
-            arrange = general.general16.arrange if policy == general.L else general_layout.arrange
+            arrange = general.general16.arrange if policy != general.LEGACY else general_layout.arrange
             pieces = arrange(seat, first, secrets.randbits(128) if seed is None else seed)
             row["response"] = "已提交阵型"
         except Exception as exc:

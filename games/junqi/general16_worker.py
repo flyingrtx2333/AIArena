@@ -15,6 +15,29 @@ def verified(path, digest):
     return raw
 
 
+def load_actor(path, torch):
+    import io
+    import importlib.util
+
+    weights = verified(path, "61b263f7e984f56e52d1d0b8bf0a05af135736274f7f9918b5f7864e27762398")
+    spec = importlib.util.spec_from_file_location("actor23", Path(__file__).with_name("general23_actor.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    actor = module.Actor()
+    actor.load_state_dict(torch.load(io.BytesIO(weights), map_location="cpu", weights_only=True))
+    actor.eval().requires_grad_(False)
+
+    @torch.inference_mode()
+    def choose(data):
+        obs = module.Observation(*(torch.tensor(data[k]) for k in ("board", "meta", "moves", "ranks")))
+        scores = actor(obs)[0][0]
+        if len(scores) != len(data["moves"][0]) or not torch.isfinite(scores).all():
+            raise ValueError("invalid scores")
+        return int(scores.argmax())
+
+    return choose
+
+
 def main():
     root = Path.cwd() / "engine"
     manifest = verified(root / "runtime-L.sha256", MANIFEST)
@@ -39,11 +62,17 @@ def main():
         return infer()
 
     player = Player(forward, device="cpu")
+    actor = load_actor(Path(sys.argv[1]), torch) if sys.argv[1] else None
     print(json.dumps({"ready": "1.6L", "params": player.parameters}))
     for line in sys.stdin.buffer:
         try:
             data = json.loads(line)
-            if "view" in data:
+            if "actor23" in data:
+                # After switching defaults back to L, existing 2.3 games remain pinned.
+                if actor is None:
+                    actor = load_actor(root.parents[1] / "general-2.3" / "A104.pt", torch)
+                result = actor(data["actor23"])
+            elif "view" in data:
                 view = data["view"]
                 for key in ("tracks", "inactive"):
                     view[key] = {int(i): v for i, v in view[key].items()}
