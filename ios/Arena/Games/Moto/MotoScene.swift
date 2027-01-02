@@ -738,3 +738,303 @@ struct MotoMinimapView: View {
     .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.18)))
   }
 }
+
+// MARK: - Live 3D Lobby Showcase (Retina SceneKit)
+
+final class MotoLobbyShowcaseRenderer: NSObject, SCNSceneRendererDelegate {
+  let scene = SCNScene()
+  let cameraNode = SCNNode()
+  private let track: MotoTrackGeometry
+  private var bikes: [MotoBikeVisual] = []
+  private var carNodes: [SCNNode] = []
+  private var startTime: TimeInterval?
+
+  private struct DemoCar {
+    let baseS: Double
+    let lane: Double
+    let speed: Double
+  }
+
+  private let demoCars: [DemoCar] = [
+    DemoCar(baseS: 90, lane: -3.2, speed: 22),
+    DemoCar(baseS: 170, lane: 3.4, speed: -20),
+    DemoCar(baseS: 260, lane: 1.4, speed: 24),
+    DemoCar(baseS: 360, lane: -4.2, speed: -22),
+    DemoCar(baseS: 460, lane: 3.6, speed: 20),
+    DemoCar(baseS: 570, lane: -1.6, speed: -24),
+    DemoCar(baseS: 680, lane: -3.4, speed: 23),
+    DemoCar(baseS: 790, lane: 4.0, speed: -19),
+    DemoCar(baseS: 910, lane: 1.8, speed: 21),
+    DemoCar(baseS: 1030, lane: -2.8, speed: -21),
+  ]
+
+  override init() {
+    let demoCourse = MotoCourse(
+      world: .coast,
+      length: 1200,
+      timeLimit: 120,
+      weather: "",
+      phase: 0,
+      bends: [
+        MotoBend(start: 80, end: 290, angle: 0.55, safe: 55),
+        MotoBend(start: 350, end: 600, angle: -0.68, safe: 52),
+        MotoBend(start: 680, end: 940, angle: 0.62, safe: 54),
+        MotoBend(start: 990, end: 1160, angle: -0.45, safe: 56),
+      ],
+      hills: [
+        MotoHill(start: 140, end: 360, height: 7.5),
+        MotoHill(start: 520, end: 780, height: 9.0),
+        MotoHill(start: 880, end: 1100, height: 6.0),
+      ],
+      traffic: []
+    )
+    self.track = MotoTrackGeometry(course: demoCourse)
+    super.init()
+    buildScene()
+  }
+
+  private func buildScene() {
+    let world = MotoWorld.coast
+    scene.background.contents = UIColor(red: 0.14, green: 0.34, blue: 0.62, alpha: 1)
+    scene.fogColor = UIColor(red: 0.48, green: 0.72, blue: 0.94, alpha: 1)
+    scene.fogStartDistance = 120
+    scene.fogEndDistance = 380
+    scene.fogDensityExponent = 1.25
+
+    let cam = SCNCamera()
+    cam.zNear = 0.4
+    cam.zFar = 450
+    cam.fieldOfView = 56
+    cameraNode.camera = cam
+    scene.rootNode.addChildNode(cameraNode)
+
+    let sun = SCNNode()
+    sun.light = SCNLight()
+    sun.light?.type = .directional
+    sun.light?.intensity = 1200
+    sun.light?.color = UIColor(red: 1.0, green: 0.95, blue: 0.86, alpha: 1)
+    sun.eulerAngles = SCNVector3(-0.62, 0.58, 0)
+    scene.rootNode.addChildNode(sun)
+
+    let ambient = SCNNode()
+    ambient.light = SCNLight()
+    ambient.light?.type = .ambient
+    ambient.light?.intensity = 580
+    ambient.light?.color = UIColor(red: 0.72, green: 0.84, blue: 0.98, alpha: 1)
+    scene.rootNode.addChildNode(ambient)
+
+    // Reflective ocean floor
+    let ocean = SCNFloor()
+    ocean.reflectivity = 0.22
+    let oceanMat = SCNMaterial()
+    oceanMat.diffuse.contents = world.groundColor
+    oceanMat.roughness.contents = 0.35
+    ocean.firstMaterial = oceanMat
+    let oceanNode = SCNNode(geometry: ocean)
+    oceanNode.position = SCNVector3(0, -1.2, 0)
+    scene.rootNode.addChildNode(oceanNode)
+
+    // Road ribbon
+    let pts = track.samples
+    let halfW: Float = 7.6
+    var verts: [SCNVector3] = []
+    var normals: [SCNVector3] = []
+    var uvs: [CGPoint] = []
+    var indices: [Int32] = []
+    for (i, pt) in pts.enumerated() {
+      let left = pt.pos - pt.right * halfW
+      let right = pt.pos + pt.right * halfW
+      verts.append(SCNVector3(left.x, left.y, left.z))
+      verts.append(SCNVector3(right.x, right.y, right.z))
+      normals.append(SCNVector3(0, 1, 0))
+      normals.append(SCNVector3(0, 1, 0))
+      let vCoord = CGFloat(pt.s / 18.0)
+      uvs.append(CGPoint(x: 0, y: vCoord))
+      uvs.append(CGPoint(x: 1, y: vCoord))
+      if i > 0 {
+        let base = Int32((i - 1) * 2)
+        indices.append(contentsOf: [base, base + 1, base + 2, base + 1, base + 3, base + 2])
+      }
+    }
+    let roadGeo = SCNGeometry(
+      sources: [
+        SCNGeometrySource(vertices: verts),
+        SCNGeometrySource(normals: normals),
+        SCNGeometrySource(textureCoordinates: uvs),
+      ],
+      elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+    )
+    let roadMat = SCNMaterial()
+    roadMat.diffuse.contents = MotoPalette.makeRoadTexture(isNight: false)
+    roadMat.diffuse.wrapS = .clamp
+    roadMat.diffuse.wrapT = .repeat
+    roadMat.roughness.contents = 0.72
+    roadGeo.firstMaterial = roadMat
+    scene.rootNode.addChildNode(SCNNode(geometry: roadGeo))
+
+    // Guardrails
+    let railMat = SCNMaterial()
+    railMat.diffuse.contents = world.railColor
+    railMat.isDoubleSided = true
+    for side in [-1.0 as Float, 1.0 as Float] {
+      var rVerts: [SCNVector3] = []
+      var rIdx: [Int32] = []
+      for (i, pt) in pts.enumerated() {
+        let p = pt.pos + pt.right * (side * 7.55)
+        rVerts.append(SCNVector3(p.x, p.y, p.z))
+        rVerts.append(SCNVector3(p.x, p.y + 0.95, p.z))
+        if i > 0 {
+          let b = Int32((i - 1) * 2)
+          rIdx.append(contentsOf: [b, b + 1, b + 2, b + 1, b + 3, b + 2])
+        }
+      }
+      let railGeo = SCNGeometry(
+        sources: [SCNGeometrySource(vertices: rVerts)],
+        elements: [SCNGeometryElement(indices: rIdx, primitiveType: .triangles)]
+      )
+      railGeo.firstMaterial = railMat
+      scene.rootNode.addChildNode(SCNNode(geometry: railGeo))
+    }
+
+    // Iconic red coastal bridge towers + crossbeams
+    let towerMat = SCNMaterial()
+    towerMat.diffuse.contents = UIColor(red: 0.86, green: 0.24, blue: 0.18, alpha: 1)
+    let colGeo = SCNBox(width: 1.15, height: 22, length: 1.5, chamferRadius: 0.12)
+    colGeo.firstMaterial = towerMat
+    let beamGeo = SCNBox(width: 19.6, height: 1.1, length: 1.2, chamferRadius: 0.1)
+    beamGeo.firstMaterial = towerMat
+    var s = 45.0
+    while s < track.length - 40 {
+      let pt = track.sample(at: s)
+      let arch = SCNNode()
+      arch.position = SCNVector3(pt.pos.x, pt.pos.y, pt.pos.z)
+      arch.eulerAngles = SCNVector3(0, -pt.heading, 0)
+      for side in [-9.2 as Float, 9.2 as Float] {
+        let col = SCNNode(geometry: colGeo)
+        col.position = SCNVector3(side, 10.2, 0)
+        arch.addChildNode(col)
+      }
+      let beam = SCNNode(geometry: beamGeo)
+      beam.position = SCNVector3(0, 17.5, 0)
+      arch.addChildNode(beam)
+      scene.rootNode.addChildNode(arch)
+      s += 72.0
+    }
+
+    // 4 pack racing bikes
+    for i in 0..<4 {
+      let v = MotoBikeVisual(color: MotoPalette.bikeColors[i])
+      scene.rootNode.addChildNode(v.root)
+      bikes.append(v)
+    }
+
+    // Traffic silhouettes
+    for (idx, _) in demoCars.enumerated() {
+      let root = SCNNode()
+      let mat = SCNMaterial()
+      mat.diffuse.contents = MotoPalette.carColors[idx % MotoPalette.carColors.count]
+      mat.specular.contents = UIColor.white
+      let body = SCNNode(geometry: SCNBox(width: 1.95, height: 1.22, length: 4.2, chamferRadius: 0.18))
+      body.geometry?.firstMaterial = mat
+      body.position = SCNVector3(0, 0.88, 0)
+      root.addChildNode(body)
+      let cabin = SCNNode(geometry: SCNBox(width: 1.62, height: 0.62, length: 2.0, chamferRadius: 0.12))
+      let glass = SCNMaterial()
+      glass.diffuse.contents = UIColor(red: 0.12, green: 0.18, blue: 0.26, alpha: 1)
+      cabin.geometry?.firstMaterial = glass
+      cabin.position = SCNVector3(0, 1.62, 0.15)
+      root.addChildNode(cabin)
+      scene.rootNode.addChildNode(root)
+      carNodes.append(root)
+    }
+
+    updateFrame(elapsed: 0)
+  }
+
+  func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
+    if startTime == nil { startTime = time }
+    let elapsed = time - (startTime ?? time)
+    updateFrame(elapsed: elapsed)
+  }
+
+  private func updateFrame(elapsed: Double) {
+    // Seamless 18-second loop along the curved coastal bridge
+    let baseS = 35.0 + (elapsed * 46.0).truncatingRemainder(dividingBy: 980.0)
+    let heroPt = track.sample(at: baseS)
+    let curveLean = Double(MotoTrafficMath.clamp(Double(heroPt.curvature) * 180.0, -0.78, 0.78))
+
+    let offsets: [(ds: Double, baseLane: Double, swayFreq: Double, swayAmp: Double, phase: Double, boost: Bool)] = [
+      (0.0, -0.6, 0.9, 1.6, 0.0, sin(elapsed * 1.4) > 0.25),
+      (4.2, 2.2, 0.7, 1.3, 1.2, sin(elapsed * 1.1 + 1.5) > 0.4),
+      (7.8, -2.5, 0.8, 1.5, 2.4, false),
+      (-3.6, 1.4, 1.0, 1.2, 3.6, sin(elapsed * 1.6 + 0.5) > 0.5),
+    ]
+
+    var heroX = 0.0
+    for (idx, cfg) in offsets.enumerated() where idx < bikes.count {
+      let s = baseS + cfg.ds
+      let x = cfg.baseLane + sin(elapsed * cfg.swayFreq + cfg.phase) * cfg.swayAmp
+      let vx = cos(elapsed * cfg.swayFreq + cfg.phase) * cfg.swayAmp * cfg.swayFreq
+      let lean = MotoTrafficMath.clamp(curveLean + vx * 0.22, -0.92, 0.92)
+      if idx == 0 { heroX = x }
+      var bike = MotoBikeState(seat: "A", aiIndex: idx, s: s, x: x)
+      bike.v = 56
+      bike.vx = vx
+      bike.lean = lean
+      bikes[idx].update(bike: bike, track: track, time: elapsed, braking: false, boosting: cfg.boost)
+    }
+
+    for (idx, car) in demoCars.enumerated() where idx < carNodes.count {
+      let rawS = car.baseS + elapsed * car.speed
+      let wrappedS = ((rawS.truncatingRemainder(dividingBy: 1120.0)) + 1120.0).truncatingRemainder(dividingBy: 1120.0)
+      let pt = track.sample(at: wrappedS)
+      let pos = pt.pos + pt.right * Float(car.lane)
+      let node = carNodes[idx]
+      node.position = SCNVector3(pos.x, pos.y, pos.z)
+      node.eulerAngles = SCNVector3(pt.pitch * (car.speed < 0 ? -1 : 1), -pt.heading + (car.speed < 0 ? Float.pi : 0), 0)
+    }
+
+    // Cinematic low sweeping chase camera
+    let sweep = Float(sin(elapsed * 0.55) * 2.1)
+    let aheadPt = track.sample(at: baseS + 26)
+    let camPos = heroPt.pos
+      - heroPt.forward * 7.8
+      + heroPt.right * (Float(heroX * 0.65) + sweep)
+      + SIMD3<Float>(0, 2.75, 0)
+    let lookAt = aheadPt.pos
+      + aheadPt.right * Float(heroX * 0.35)
+      + SIMD3<Float>(0, 1.45, 0)
+    cameraNode.position = SCNVector3(camPos.x, camPos.y, camPos.z)
+    cameraNode.look(at: SCNVector3(lookAt.x, lookAt.y, lookAt.z))
+  }
+}
+
+struct MotoLobbyShowcaseView: UIViewRepresentable {
+  let active: Bool
+
+  func makeCoordinator() -> MotoLobbyShowcaseRenderer {
+    MotoLobbyShowcaseRenderer()
+  }
+
+  func makeUIView(context: Context) -> SCNView {
+    let view = SCNView()
+    view.scene = context.coordinator.scene
+    view.pointOfView = context.coordinator.cameraNode
+    view.delegate = context.coordinator
+    view.backgroundColor = .black
+    view.antialiasingMode = .multisampling2X
+    view.preferredFramesPerSecond = 60
+    view.rendersContinuously = active
+    view.isPlaying = active
+    view.isUserInteractionEnabled = false
+    return view
+  }
+
+  func updateUIView(_ uiView: SCNView, context: Context) {
+    if uiView.isPlaying != active {
+      uiView.isPlaying = active
+      uiView.rendersContinuously = active
+    }
+  }
+}
+
