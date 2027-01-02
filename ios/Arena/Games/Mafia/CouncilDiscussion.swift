@@ -39,18 +39,18 @@ struct DiscussionEntry: View {
     let targets = row["to"].text.isEmpty ? row["responders"].strings : [row["to"].text]
     VStack(alignment: .leading, spacing: 5) {
       HStack {
-        Text(name(row["seat"].text)).bold().foregroundStyle(Color.sand)
+        Text(name(row["seat"].text)).bold().foregroundStyle(Color.ice)
         if !targets.isEmpty {
           Image(systemName: "arrow.right").foregroundStyle(Color.dim)
           Text(targets.map(name).joined(separator: CouncilText.separator))
         }
-      }.font(.caption)
+      }.font(.footnote)
       if row["error"].flag || !row["error"].text.isEmpty {
         Text(tr("未能回复，未扣次数", "No response. No reply used.")).foregroundStyle(.orange)
       } else {
         ArenaOriginalText(row["text"].text).lineSpacing(3)
       }
-    }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+    }.font(.body).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
@@ -119,7 +119,7 @@ struct CouncilDiscussion: View {
               ForEach(rows.indices, id: \.self) { i in
                 let seat = rows[i]["seat"].text
                 HStack(alignment: .top, spacing: 9) {
-                  faces.face(seat, size: 30)
+                  faces.face(seat, size: 36)
                   DiscussionEntry(row: rows[i], name: name)
                 }.id(i)
               }
@@ -158,7 +158,7 @@ struct CouncilDiscussion: View {
             Text(tr("AI 回复剩余 \(data["remaining"].int) 次", "\(data["remaining"].int) AI replies left"))
               .font(.caption).foregroundStyle(Color.dim)
           }
-        }.font(.subheadline.bold()).frame(minHeight: 36)
+        }.font(.subheadline.bold()).frame(minHeight: 44)
         HStack(alignment: .bottom) {
           TextField(tr("聊聊这局，或点名追问", "Discuss this match"), text: $draft.text, axis: .vertical)
             .focused($typing).lineLimit(1...4).padding(12).plate(12).disabled(sending)
@@ -172,6 +172,7 @@ struct CouncilDiscussion: View {
         }
         if draft.message.count > 220 { RoomSpeechCounter(message: draft.message) }
       }.padding(.horizontal, 14).padding(.bottom, 8)
+        .background(Color.ink.ignoresSafeArea())
         .navigationTitle(tr("赛后讨论", "Discussion")).navigationBarTitleDisplayMode(.inline)
         .toolbar { Button(tr("完成", "Done")) { dismiss() }.disabled(sending) }
         .sheet(isPresented: $picking) {
@@ -188,9 +189,10 @@ struct CouncilDiscussion: View {
                   Text(title).foregroundStyle(.white)
                   Spacer()
                   if draft.target == seat { Image(systemName: "checkmark") }
-                }.frame(minHeight: 40).contentShape(Rectangle())
+                }.frame(minHeight: 44).contentShape(Rectangle())
               }.accessibilityLabel(title)
             }
+            .arenaForm()
             .navigationTitle(tr("提问对象", "Recipient")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("取消", "Cancel")) { picking = false } }
           }.presentationDetents([.medium, .large])

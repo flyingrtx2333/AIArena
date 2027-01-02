@@ -50,12 +50,12 @@ struct CouncilLineupButton: View {
         showing = true
       } label: {
         Label(tr("调整阵容", "Edit roles"), systemImage: "slider.horizontal.3")
-          .font(.subheadline.bold()).frame(minHeight: 38)
+          .font(.subheadline.bold()).frame(minHeight: 44)
       }.disabled(busy).accessibilityIdentifier("edit-lineup")
         .sheet(isPresented: $showing) {
           if let draft = Binding($deck) {
             NavigationStack {
-              editor(draft)
+              editor(draft).arenaForm()
                 .navigationTitle(tr("调整阵容", "Edit roles")).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                   ToolbarItem(placement: .cancellationAction) {

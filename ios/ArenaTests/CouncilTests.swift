@@ -286,6 +286,8 @@ import XCTest
     let first = try XCTUnwrap(CouncilScene(s).people.first)
     XCTAssertEqual(first.name, "GPT")
     XCTAssertEqual(first.actor, "openai")
+    XCTAssertEqual(first.illustration, Cast.artwork("openai"))
+    XCTAssertNotEqual(first.illustration, CouncilScene(s).people.last?.illustration)
     XCTAssertEqual(first.model, "gemini")
     let seats = Field(["A": ["model": "gemini", "avatar": "openai"]])
     XCTAssertEqual(RoomFaces(seats).portraits["A"], "openai")

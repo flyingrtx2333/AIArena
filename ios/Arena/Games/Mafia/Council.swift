@@ -16,13 +16,15 @@ struct CouncilScene {
     var human = false
     var reserved = false
     var originalName = ""
+    var replayArt: String?
+    var illustration: String { replayArt ?? actor }
 
     @MainActor @ViewBuilder func face(size: CGFloat) -> some View {
       if reserved || actor == "unassigned" {
         Image(systemName: "person.badge.plus").foregroundStyle(Color.dim)
           .frame(width: size, height: size).background(Color.ice.opacity(0.15), in: Circle())
       } else {
-        PlayerFace(avatar: actor, size: size, initials: name)
+        PlayerFace(avatar: illustration, size: size, initials: name)
       }
     }
   }
@@ -61,6 +63,11 @@ struct CouncilScene {
     resting = false
     hasPublicSpeech = landed && Self.matchesSpeech(beat, records.last)
     let seats = s.seats
+    let actors = seats.map { seat in
+      let selected = s.frame["actors"][seat].text
+      return selected.isEmpty ? s.model(seat) : selected
+    }
+    let illustrations = Cast.artwork(for: actors)
     let originalNames = seats.map(s.name)
     let names = CouncilText.distinctNames(originalNames.map(CouncilText.publicName))
     let atEnd = cue.kind == .finish && s.director.landed
@@ -87,7 +94,7 @@ struct CouncilScene {
       let cause = dead && (s.reveal || atEnd) ? final["death_cause"].text : ""
       return Member(
         id: seat, model: s.model(seat),
-        actor: s.frame["actors"][seat].text.isEmpty ? s.model(seat) : s.frame["actors"][seat].text,
+        actor: actors[i],
         name: name, role: known ? p["role_name"].text : "",
         alive: alive.contains(seat), color: color,
         dot: Color(
@@ -96,7 +103,7 @@ struct CouncilScene {
             0x86e3ed, 0xc9f47e, 0xf0ac6f, 0xf2859d,
           ][i % 12]), sheriff: seat == sheriff && !dead,
         cause: dead && cause.isEmpty ? "出局" : cause, deathDay: dead ? final["death_day"].int : 0,
-        originalName: originalNames[i])
+        originalName: originalNames[i], replayArt: illustrations[i])
     }
     votes = records.compactMap { r in
       guard r["turn"].int == s.node.turn, ["vote", "election_vote"].contains(r["type"].text),
@@ -186,7 +193,7 @@ struct CouncilScene {
       let roleName = waiting ? "" : p["role_name"].text
       let alive = waiting || !p.exists || p["alive"].flag
       let displayName = names[key] ?? key
-      let portrait = info["human"].flag ? info["avatar"].text : faces.portraits[key] ?? "deepseek"
+      let portrait = info["human"].flag ? info["avatar"].text : faces.portraits[key] ?? Cast.lineup[i % Cast.lineup.count]
       let cause = alive ? "" : (p["cause"].text.isEmpty ? p["death_cause"].text : p["cause"].text)
       return Member(
         id: key,
@@ -568,7 +575,7 @@ struct CouncilDetail: View {
               if member.human || member.reserved {
                 member.face(size: 76)
               } else {
-                Portrait(model: member.actor).frame(width: 82, height: 102)
+                Portrait(model: member.illustration).frame(width: 82, height: 102)
               }
               VStack(alignment: .leading, spacing: 7) {
                 Text(member.name).font(.title3.bold())

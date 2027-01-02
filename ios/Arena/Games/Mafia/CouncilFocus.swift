@@ -197,7 +197,7 @@ struct CouncilFocus: View {
         width: 29, height: 29
       )
       .background(.black.opacity(0.4), in: Circle()).overlay(Circle().stroke(.white.opacity(0.24)))
-      .padding(3)
+      .arenaTarget()
     }.accessibilityLabel(gameText(label)).accessibilityIdentifier(id)
   }
   private func actor(_ p: CouncilScene.Member, _ item: CouncilDecision, main: Bool, paired: Bool)
@@ -226,14 +226,14 @@ struct CouncilFocus: View {
       HStack(spacing: 5) {
         Text(member.name).font(.system(size: 19, weight: .semibold, design: .serif))
         if !member.role.isEmpty {
-          Text(gameText(member.role)).font(.system(size: 10, weight: .bold)).foregroundStyle(tint)
+          Text(gameText(member.role)).font(.system(size: 12, weight: .bold)).foregroundStyle(tint)
             .padding(3).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(tint.opacity(0.45)))
         }
       }.lineLimit(1).minimumScaleFactor(0.63)
       if !member.human && !member.reserved,
         Hub.shortName(member.model).caseInsensitiveCompare(member.name) != .orderedSame {
-        Text(Hub.shortName(member.model)).font(.system(size: 9, design: .monospaced))
+        Text(Hub.shortName(member.model)).font(.system(size: 11, design: .monospaced))
           .lineLimit(2).minimumScaleFactor(0.78).foregroundStyle(.white.opacity(0.8))
       }
     }.shadow(color: .black, radius: 2).padding(.leading, 8)
@@ -271,7 +271,7 @@ struct CouncilFocus: View {
             Text(!manual && scene.beat.kind == .tally ? tr("本轮发言", "This round") : tr("决策理由", "Reason"))
               .foregroundStyle(tint).font(.caption.bold())
           }
-          Text(item.reason).font(.system(size: compact ? 13 : 15, design: .serif)).lineSpacing(4)
+          Text(item.reason).font(.system(size: compact ? 14 : 16, design: .default)).lineSpacing(4)
             .accessibilityLabel(
               manual || scene.beat.kind == .tally || scene.narration.isEmpty
                 ? item.reason : scene.narration

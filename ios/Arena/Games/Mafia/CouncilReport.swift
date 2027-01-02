@@ -13,7 +13,7 @@ struct CouncilReport: View {
         VStack(alignment: .leading, spacing: 6) {
           Text(tr("终局复盘", "Recap") + "   #\(s.match?.id ?? 0)   ·   \(scene.people.count)" + tr(" 人局", " players")).font(.caption)
           Label(scene.result, systemImage: "crown").foregroundStyle(Color.sand)
-            .font(.system(size: 25, weight: .bold, design: .serif))
+            .font(.title2.bold())
           Text(CouncilText.round(scene.beat.day, night: s.state["finish_phase"].text == "night")
             + " · " + gameText(scene.beat.text)).font(.subheadline)
         }
@@ -36,10 +36,10 @@ struct CouncilReport: View {
             events = page
           } label: {
             Label(page ? tr("关键回合", "Highlights") : tr("身份揭晓", "Roles"), systemImage: page ? "clock.arrow.circlepath" : "person.2")
-              .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 42)
-              .foregroundStyle(page == events ? Color.sand : .dim)
+              .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
+              .foregroundStyle(page == events ? Color.ice : .dim)
               .overlay(alignment: .bottom) {
-                if page == events { Rectangle().fill(Color.sand).frame(height: 2) }
+                if page == events { Rectangle().fill(Color.ice).frame(height: 2) }
               }
           }.accessibilityIdentifier(page ? "council-key" : "council-roles")
         }
@@ -69,10 +69,9 @@ struct CouncilReport: View {
         } label: {
           Label(tr("再看一遍", "Replay"), systemImage: "play.fill").fixedSize()
         }
-        .buttonStyle(.borderedProminent).tint(Color.sand).foregroundStyle(.black)
+        .buttonStyle(.borderedProminent).tint(Color.ice).foregroundStyle(Color.ink)
       }.font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.74).padding(10)
-    }.background(Color(rgb: 0x11141f)).clipShape(RoundedRectangle(cornerRadius: 18))
-      .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.sand.opacity(0.4)))
+    }.clipShape(RoundedRectangle(cornerRadius: 18)).arenaSurface()
       .padding(7).background(.black.opacity(0.83))
   }
   private func group(_ wolves: Bool) -> some View {
@@ -88,7 +87,7 @@ struct CouncilReport: View {
       Divider()
       ForEach(people) { p in
         HStack(spacing: 6) {
-          DuelPortrait(model: p.actor, index: 0, mood: .idle, active: false).frame(
+          DuelPortrait(model: p.illustration, index: 0, mood: .idle, active: false).frame(
             width: 34, height: 45
           )
           .offset(y: 7).frame(width: 35, height: 35).background(.white.opacity(0.08)).clipShape(
@@ -102,7 +101,7 @@ struct CouncilReport: View {
                 + " · " + (p.cause == "放逐" ? gameText("被放逐") : gameText(p.cause))
           )
           .font(.caption2).foregroundStyle(p.alive ? Color.mint : .dim)
-        }.lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 5).frame(height: 44)
+        }.lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 5).frame(minHeight: 48)
           .background(
             p.alive ? .white.opacity(0.035) : .clear, in: RoundedRectangle(cornerRadius: 8))
       }

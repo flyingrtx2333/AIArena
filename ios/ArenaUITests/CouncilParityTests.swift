@@ -67,6 +67,8 @@ import XCTest
     app.buttons["seat-B"].tap()
     XCTAssertTrue(app.buttons["council-previous"].waitForExistence(timeout: 4))
     capture("Manual")
+    app.buttons["stage-more"].tap()
+    XCTAssertTrue(app.buttons["council-mix"].waitForExistence(timeout: 4))
     app.buttons["council-mix"].tap()
     XCTAssertTrue(app.buttons["council-mix-close"].waitForExistence(timeout: 5))
     for slider in ["背景音乐", "环境声", "动作音效"] { XCTAssertTrue(app.sliders[slider].exists) }

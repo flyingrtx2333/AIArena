@@ -327,6 +327,9 @@ struct CouncilRoom: View {
         }
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if waiting { lobbyControls }
+    }
     .background(Color(rgb: 0x080a14).ignoresSafeArea())
     .safeAreaInset(edge: .bottom) {
       if !error.isEmpty {
@@ -461,9 +464,7 @@ struct CouncilRoom: View {
         Image(systemName: "chevron.left")
           .font(.system(size: 15, weight: .semibold))
           .foregroundStyle(.white)
-          .frame(width: 34, height: 34)
-          .background(.white.opacity(0.09), in: Circle())
-          .overlay(Circle().stroke(.white.opacity(0.24), lineWidth: 1))
+          .arenaTarget()
       }
       .buttonStyle(.plain)
       .accessibilityLabel(tr("房间大厅", "Rooms"))
@@ -484,16 +485,14 @@ struct CouncilRoom: View {
 
       Spacer(minLength: 4)
 
-      HStack(spacing: 5) {
+      HStack(spacing: 0) {
         Button {
           automaticCamera.toggle()
         } label: {
           Image(systemName: automaticCamera ? "video.fill" : "video.slash")
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(automaticCamera ? Color.sand : Color.dim)
-            .frame(width: 32, height: 30)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.2)))
+            .arenaTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(automaticCamera ? gameText("切换全景") : gameText("开启自动运镜"))
@@ -504,9 +503,7 @@ struct CouncilRoom: View {
           Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash")
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(soundOn ? Color.ice : Color.dim)
-            .frame(width: 32, height: 30)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.2)))
+            .arenaTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tr("音效", "Sound"))
@@ -521,7 +518,7 @@ struct CouncilRoom: View {
               .lineLimit(1)
               .fixedSize(horizontal: true, vertical: false)
               .padding(.horizontal, 8)
-              .frame(minHeight: 30)
+              .frame(minHeight: 44)
               .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
               .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.2)))
           }
@@ -535,7 +532,7 @@ struct CouncilRoom: View {
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
-            .frame(minHeight: 30)
+            .frame(minHeight: 44)
             .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: 0xefa19d).opacity(0.32)))
             .buttonStyle(.plain)
@@ -546,7 +543,7 @@ struct CouncilRoom: View {
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
-            .frame(minHeight: 30)
+            .frame(minHeight: 44)
             .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.2)))
             .buttonStyle(.plain)
@@ -631,17 +628,55 @@ struct CouncilRoom: View {
     }
   }
 
-  private func lobbyPanel(faces: RoomFaces) -> some View {
+  private var lobbyControls: some View {
     let keys = seatKeys
-    let sizes = room["sizes"].numbers.sorted()
     let openByCode = keys.filter { seats[$0]["reserved"].flag && seats[$0]["byCode"].flag }.count
-    let freeSlots = keys.filter { !seats[$0]["human"].flag || (seats[$0]["reserved"].flag && seats[$0]["byCode"].flag) }.count
     let humanWaiting = keys.contains { seats[$0]["human"].flag && !seats[$0]["ready"].flag }
     let pendingNonCode = keys.contains { seats[$0]["reserved"].flag && !seats[$0]["byCode"].flag }
     let hasInvalidModel = host && keys.contains(where: aiSeatInvalid)
     let canFill = openByCode > 0 && room["canFill"].flag && keys.allSatisfy {
       !seats[$0]["human"].flag || seats[$0]["ready"].flag || seats[$0]["byCode"].flag
     }
+    return VStack(spacing: 6) {
+      if host {
+        RoomCreditLine(credit: room["credit"]) { onAction("claimCredits", [:]) }
+        let label = hasInvalidModel
+          ? tr("请选择大模型或邀请真人", "Select models or invite friends")
+          : canFill
+            ? tr("AI 补齐并开始", "Fill with AI & Start")
+            : pendingNonCode
+              ? tr("等待好友加入", "Waiting for friends")
+              : humanWaiting
+                ? tr("等待好友准备", "Waiting for ready")
+                : tr("开始游戏", "Start game")
+        RoomStartButton(room: room,
+          title: ArenaCredits.start(label, room),
+          minHeight: 48,
+          fontSize: 16,
+          disabled: !room["credit"]["error"].text.isEmpty || hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
+        ) {
+          onAction("start", canFill ? ["fill": true] : [:])
+        }
+        .padding(.top, 4)
+      } else {
+        let ready = seats[me]["ready"].flag
+        FlagGoldButton(
+          title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready"),
+          minHeight: 48,
+          fontSize: 16
+        ) {
+          onAction("ready", ["ready": !ready])
+        }
+        .padding(.top, 4)
+      }
+    }.arenaDock()
+  }
+
+  private func lobbyPanel(faces: RoomFaces) -> some View {
+    let keys = seatKeys
+    let sizes = room["sizes"].numbers.sorted()
+    let openByCode = keys.filter { seats[$0]["reserved"].flag && seats[$0]["byCode"].flag }.count
+    let freeSlots = keys.filter { !seats[$0]["human"].flag || (seats[$0]["reserved"].flag && seats[$0]["byCode"].flag) }.count
     let lineup = lineupSummary()
 
     return VStack(alignment: .leading, spacing: 11) {
@@ -673,7 +708,7 @@ struct CouncilRoom: View {
               Text("\(n)" + tr(" 人", " seats"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(selected ? Color(rgb: 0x80ddff) : Color(rgb: 0xbac3d9))
-                .frame(maxWidth: .infinity, minHeight: 33)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(selected ? .white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
@@ -764,11 +799,11 @@ struct CouncilRoom: View {
 
             RoomSeatLabel(editable: host && isAI, pick: { pickingSeat = key }) {
               HStack(spacing: 9) {
-                faces.face(key, size: 34)
+                faces.face(key, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
                   HStack(spacing: 4) {
                     Text(p["reserved"].flag ? tr("真人", "Player") : Cast.roomName(p))
-                      .font(.system(size: 13, weight: .semibold))
+                      .font(.subheadline.weight(.semibold))
                       .foregroundStyle(.white)
                       .lineLimit(1)
                     if key == me {
@@ -784,7 +819,7 @@ struct CouncilRoom: View {
                   }
                   if !subtitle.isEmpty {
                     Text(subtitle)
-                      .font(.system(size: 11))
+                      .font(.footnote)
                       .foregroundStyle(
                         invalid
                           ? Color.sand
@@ -864,41 +899,9 @@ struct CouncilRoom: View {
       }
       .padding(.top, 2)
 
-      if host {
-        RoomCreditLine(credit: room["credit"]) { onAction("claimCredits", [:]) }
-        let label = hasInvalidModel
-          ? tr("请选择大模型或邀请真人", "Select models or invite friends")
-          : canFill
-            ? tr("AI 补齐并开始", "Fill with AI & Start")
-            : pendingNonCode
-              ? tr("等待好友加入", "Waiting for friends")
-              : humanWaiting
-                ? tr("等待好友准备", "Waiting for ready")
-                : tr("开始游戏", "Start game")
-        RoomStartButton(room: room,
-          title: ArenaCredits.start(label, room),
-          minHeight: 48,
-          fontSize: 16,
-          disabled: !room["credit"]["error"].text.isEmpty || hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
-        ) {
-          onAction("start", canFill ? ["fill": true] : [:])
-        }
-        .padding(.top, 4)
-      } else {
-        let ready = seats[me]["ready"].flag
-        FlagGoldButton(
-          title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready"),
-          minHeight: 48,
-          fontSize: 16
-        ) {
-          onAction("ready", ["ready": !ready])
-        }
-        .padding(.top, 4)
-      }
+
     }
-    .padding(14)
-    .background(Color(rgb: 0x0e1220).opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
-    .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.14)))
+    .padding(.horizontal, 6)
   }
 
   private var canDraft: Bool {
@@ -971,7 +974,7 @@ struct CouncilRoom: View {
           } label: {
             Label(tr("自爆", "Self-destruct"), systemImage: "flame.fill")
               .font(.caption.bold()).foregroundStyle(Color(rgb: 0xffa0a3))
-              .padding(.horizontal, 10).frame(minHeight: 30)
+              .padding(.horizontal, 10).frame(minHeight: 44)
               .background(Color.red.opacity(0.09), in: Capsule())
               .overlay(Capsule().stroke(Color.red.opacity(0.34)))
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -1313,19 +1316,11 @@ struct CouncilRoom: View {
 
   private func seatActionButton(_ title: String, highlight: Bool = false, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Text(title)
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(highlight ? Color(rgb: 0x2c2010) : .white)
-        .padding(.horizontal, 8)
-        .frame(minHeight: 28)
-        .background(
-          highlight ? Color.sand : Color.white.opacity(0.1),
-          in: RoundedRectangle(cornerRadius: 7)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 7)
-            .stroke(highlight ? Color.sand : Color.white.opacity(0.2))
-        )
+      Text(title).font(.footnote.weight(.semibold))
+        .foregroundStyle(highlight ? Color.ice : .white)
+        .padding(.horizontal, 12).frame(minHeight: 34)
+        .background(highlight ? Color.ice.opacity(0.12) : Color.raised, in: Capsule())
+        .arenaTarget()
     }
     .buttonStyle(.plain)
   }

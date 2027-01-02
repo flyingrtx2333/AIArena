@@ -99,7 +99,7 @@ extension CouncilScene.Member {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     } else {
-      StagePortrait(model: actor, index: index, cue: cue, playing: playing, speed: speed)
+      StagePortrait(model: illustration, index: index, cue: cue, playing: playing, speed: speed)
     }
   }
 }
@@ -179,7 +179,7 @@ struct CouncilStage: View {
                 Text(member.name).lineLimit(1).minimumScaleFactor(0.76)
                   .accessibilityIdentifier("council-name-" + member.id)
                 if own {
-                  Text(tr("我", "Me")).font(.system(size: 9, weight: .bold))
+                  Text(tr("我", "Me")).font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.black).padding(.horizontal, 2)
                     .background(Color.sand, in: RoundedRectangle(cornerRadius: 3))
                 }
@@ -512,8 +512,8 @@ extension CouncilShot {
     size: Double
   ) {
     let tile = [0, 4, 12, 8, 10, 13][pose]
-    let image = DuelCast.frame(m.actor, tile: tile)
-    if let img = image ?? Cast.portrait(m.actor, pose) {
+    let image = DuelCast.frame(m.illustration, tile: tile)
+    if let img = image ?? Cast.portrait(m.illustration, pose) {
       let w = size * 1.12 * img.size.width / img.size.height
       ctx.draw(
         Image(uiImage: img),
