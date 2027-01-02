@@ -296,23 +296,6 @@ export function spectate(world, scene, game) {
       game.notify('无法保存，请检查浏览器存储空间')
     }
   }
-  function savedRun(id) {
-    if (!isLife(id)) return
-    try {
-      const rows = JSON.parse(sessionStorage.getItem(slot(id)))
-      if (!Array.isArray(rows) || !rows.length || rows.length > duration(id)) return
-      const last = rows.pop()
-      if (!Array.isArray(last) || last.length > actors.length) return
-      if (actors.every((_, i) => last[i])) rows.push(last)
-      if (
-        !rows.every((row) => Array.isArray(row) && row.length === actors.length && row.every((d) => d?.act))
-      )
-        return
-      return { rows, partial: rows.at(-1) === last ? [] : last }
-    } catch {
-      return
-    }
-  }
   const picker = createModelPicker()
   const usage = createUsageModal({
     game: 'wilds',

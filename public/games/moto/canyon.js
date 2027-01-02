@@ -9,17 +9,6 @@ const { smoothstep } = T.MathUtils
 // Local 1K WebP transcodes of Poly Haven CC0 scans:
 // https://polyhaven.com/a/cliff_side (Dario Barresi, James Ray Cock, Jenelle van Heerden)
 // https://polyhaven.com/a/sandy_gravel_02 (Dario Barresi)
-export async function loadCanyon(loader) {
-  return Promise.all(
-    ['cliff_side', 'cliff_side_nor_gl', 'sandy_gravel_02'].map(async (id, i) => {
-      const map = await loader.loadAsync('/games/moto/' + id + '.webp')
-      if (i !== 1) map.colorSpace = T.SRGBColorSpace
-      map.wrapS = map.wrapT = T.RepeatWrapping
-      map.anisotropy = 4
-      return map
-    }),
-  )
-}
 
 function geometry(vertices, texels, indices, colors) {
   const geo = new T.BufferGeometry()

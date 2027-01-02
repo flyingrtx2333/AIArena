@@ -60,7 +60,6 @@ export const roster = entries.map(([id, name, style, cloth, light, finisher]) =>
   art: arts[id][0],
 }))
 export const byId = Object.fromEntries(roster.map((c) => [c.id, c]))
-export const keyNames = ['轻拳', '轻脚', '重拳', '重脚']
 export const keys = [
   ['J', 'K', 'U', 'I', 'L', 'O'],
   ['1', '2', '4', '5', '3', '6'],

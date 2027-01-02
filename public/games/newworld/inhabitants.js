@@ -1,4 +1,4 @@
-import { clamp, random } from './cosmos.js'
+import { random } from './cosmos.js'
 import { arrival, climate, local, weather } from './climate.js'
 import { bodyAtBirth, metabolize, pace, ingest } from './body.js'
 import { equip, motor, motorPlan, stepHands, proprioception, resolveSteps, sides } from './hands.js'

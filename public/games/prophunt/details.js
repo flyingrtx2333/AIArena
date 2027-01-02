@@ -1,6 +1,5 @@
 import * as T from '/three.module.min.js'
-import {solid,V,pi,paint} from './masonry.js'
-import {street} from './borgo.js'
+import {V,pi,paint} from './masonry.js'
 
 export function details(scene,kit,mat,model,stock){
  const {at,add,box,line,rod,place,sheet}=kit

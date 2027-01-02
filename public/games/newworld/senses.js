@@ -21,7 +21,7 @@ function kind(camp, p) {
   return { tree: '树', water: '水边', rock: '石块' }[p.type]
 }
 
-export function clearRay(land, a, p) {
+function clearRay(land, a, p) {
   const dx = p.x - a.x,
     dz = p.z - a.z,
     d2 = dx * dx + dz * dz

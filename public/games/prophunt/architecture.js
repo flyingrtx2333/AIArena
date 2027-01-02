@@ -1,4 +1,3 @@
-import * as T from '/three.module.min.js'
 import {solid,pi,paint} from './masonry.js'
 import {street} from './borgo.js'
 

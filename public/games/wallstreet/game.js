@@ -13,7 +13,6 @@ import { showHistory, showUsage } from './records.js'
 
 const $ = id => document.getElementById(id)
 const labels = { bull: '利好', flat: '中性', bear: '利空' }
-const phaseLabels = { news: '盘前发言', trade: '同步交易', end: '终局结算' }
 const SEAT_LETTERS = [...'ABCDEFGH']
 const SEAT_COUNTS = [4, 5, 6, 7, 8]
 const STOCK_COUNTS = [3, 4, 5]

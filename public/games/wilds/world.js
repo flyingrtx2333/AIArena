@@ -304,7 +304,7 @@ export class World {
 }
 
 // Local +z is the front door.
-export function cottage() {
+function cottage() {
   const blocks = []
   for (let z = -2; z <= 2; z++)
     for (let x = -2; x <= 2; x++) {

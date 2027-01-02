@@ -23,7 +23,7 @@ export function crossings(frame, s) {
 }
 
 // Choose a real sight line for the spectator holding the phone.
-export function phoneClip(frame, events) {
+function phoneClip(frame, events) {
   const { seats, dt, samples } = frame
   const crashes = events.filter((e) => e.frames && e.kind === 'fall')
   const event =

@@ -63,7 +63,6 @@ export function setRouterPrices(quotes) {
   }
 }
 
-export const routerSnapshot = routerSeed.at
 function routerRate(model, time, input, quote) {
   const latest = routerUpdates.get(model)
   const snapshot = quote || (latest && (!time || latest.at <= time) ? latest : null)

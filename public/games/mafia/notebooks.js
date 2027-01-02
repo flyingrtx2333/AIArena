@@ -10,7 +10,7 @@ export const phases = {
   farewell:'遗言', direction:'发言方向', day_speech:'发言', day_vote:'投票', badge:'移交警徽', hunter_shot:'猎人开枪',
 }
 
-export function noteFields(changes, names, faces = {}) {
+function noteFields(changes, names, faces = {}) {
   const expand = seatText(names)
   const player = s => `<span class="note-player" translate="no">${faces[s] || ''}${esc(names[s] || '未知玩家')}</span>`
   return Object.entries(labels).flatMap(([key,label]) => {

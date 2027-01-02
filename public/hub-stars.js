@@ -1,4 +1,4 @@
-import { tau, dot, line, path, glow, starfield, random, ease } from './hub-draw.js'
+import { dot, line, path, glow, starfield, random, ease } from './hub-draw.js'
 
 // Positions on an inclined orbital plane, relative to the event horizon.
 const nodes = [

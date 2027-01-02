@@ -42,7 +42,3 @@ export function logo(p) {
 export function playerName(p) {
   return `<span class="player-name" title="${esc([p.name, p.detail].filter(Boolean).join(' · '))}">${logo(p)}<span>${esc(p.name)}</span></span>`
 }
-
-export function pickerAttrs(seat, player) {
-  return `data-model="${seat}" aria-haspopup="dialog" aria-label="选择模型 · ${esc(player.name)}${player.detail ? '，当前' + esc(player.detail) : ''}"`
-}

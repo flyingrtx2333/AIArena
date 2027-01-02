@@ -17,7 +17,7 @@ function orient(target, m) {
   target.setFromRotationMatrix(turn)
 }
 
-export function puppet(name) {
+function puppet(name) {
   const d = design(name),
     mat = ink()
   const root = new T.Group()

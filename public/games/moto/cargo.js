@@ -106,7 +106,7 @@ function produce(kind) {
   }
   return [geo, mat]
 }
-export function makeLoad(kind) {
+function makeLoad(kind) {
   const root = new T.Group()
   if (kind === 'coil') steel(root)
   else if (kind === 'drum') drum(root)

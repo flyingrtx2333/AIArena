@@ -154,7 +154,7 @@ export function recordOutcome(p) {
   e.seen = p.senses.last.map(eventText)
 }
 
-export function eventText(r) {
+function eventText(r) {
   return (
     r.name + ' ' + r.action + ' [' + r.at + ']' + (r.count > 1 && r.action !== '移动' ? ' ×' + r.count : '')
   )
