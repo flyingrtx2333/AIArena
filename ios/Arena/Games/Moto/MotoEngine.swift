@@ -268,6 +268,7 @@ final class MotoSimulation {
   var recorded: [[[Double]]] = []
   var lastCollisionImpulse: Double = 0
   var lastKickHit: Bool = false
+  private(set) var cues: [MotoCue] = []
 
   private var pending: Double = 0
   private var nextRecord: Double = 0.2
@@ -290,6 +291,7 @@ final class MotoSimulation {
   }
 
   func advance(dt: Double, controls: inout MotoControls) {
+    cues.removeAll(keepingCapacity: true)
     guard result == nil else { return }
     let clampedDt = min(0.05, max(0, dt))
     if countdown > 0 {
@@ -448,6 +450,7 @@ final class MotoSimulation {
         me.cooldown = 1.1
         me.kickSide = kick
         me.kickUntil = time + 0.34
+        cues.append(MotoCue(sound: "air", side: Double(kick)))
         var bestIdx: Int?
         var bestDist = Double.infinity
         for i in ais.indices {
@@ -463,6 +466,7 @@ final class MotoSimulation {
         }
         if let idx = bestIdx {
           lastKickHit = true
+          cues.append(MotoCue(sound: ais[idx].guardUntil > time ? "block" : "kick", side: Double(kick)))
           if ais[idx].guardUntil > time {
             me.vx -= Double(kick) * 1.4
             me.hit = time
@@ -514,6 +518,7 @@ final class MotoSimulation {
           me.v *= 0.72
           me.vx = side * max(2, min(4.2, abs(me.vx) * 0.55))
           lastCollisionImpulse = max(lastCollisionImpulse, 0.55)
+          cues.append(MotoCue(sound: "rail", side: -side))
           if me.hp <= 0 { knockDown(&me, side: side) }
         } else {
           me.vx = side * abs(me.vx) * 0.25
@@ -547,6 +552,7 @@ final class MotoSimulation {
           me.v *= car.v > 0 ? 0.45 : 0.22
           me.vx = side * max(2.4, abs(me.vx) * 0.5)
           lastCollisionImpulse = max(lastCollisionImpulse, bumper ? 1.0 : 0.7)
+          cues.append(MotoCue(sound: bumper ? "crash" : "dent", side: -side))
           if me.hp <= 0 { knockDown(&me, side: side) }
         }
         if bumper {
@@ -607,12 +613,14 @@ final class MotoSimulation {
               ais[i].vx -= Double(dir) * 1.4
               ais[i].hit = time
               lastCollisionImpulse = max(lastCollisionImpulse, 0.35)
+              cues.append(MotoCue(sound: "block", side: -Double(dir)))
             } else {
               me.hp -= 14
               me.v = max(8, me.v - 3.2)
               me.vx += Double(dir) * 3.8
               me.hit = time
               lastCollisionImpulse = max(lastCollisionImpulse, 0.75)
+              cues.append(MotoCue(sound: "kick", side: -Double(dir)))
               if me.hp <= 0 { knockDown(&me, side: Double(dir)) }
             }
           }
@@ -648,6 +656,7 @@ final class MotoSimulation {
           me.x = newAX
           if rel < 0 { me.vx -= side * rel * 0.65 }
           lastCollisionImpulse = max(lastCollisionImpulse, 0.3)
+          cues.append(MotoCue(sound: "bump", side: side))
         } else {
           ais[i - 1].x = newAX
           if rel < 0 { ais[i - 1].vx -= side * rel * 0.65 }

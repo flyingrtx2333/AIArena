@@ -127,6 +127,8 @@ struct MotoReplayStage {
   let dt: Double
   let samples: [[MotoReplaySample]]  // [tick][seatIndex]
   let geometry: MotoTrackGeometry
+  var cues: [MotoCue] = []
+  var motors: [String] = []
 
   var duration: Double {
     max(dt, Double(max(0, samples.count - 1)) * dt)
@@ -273,11 +275,12 @@ enum MotoAPI {
     let raw = try await MatchService.shared.read(
       .moto, "frame?id=\(matchID)&turn=\(stage)", cacheKey: "moto-\(matchID)-\(stage)")
     let state = raw["state"].exists ? raw["state"] : raw
-    return try parseReplayStage(state, matchID: matchID, stage: stage, players: players)
+    return try parseReplayStage(state, matchID: matchID, stage: stage, players: players,
+      events: raw["events"].exists ? raw["events"].rows : state["events"].rows)
   }
 
   static func parseReplayStage(
-    _ state: Field, matchID: Int, stage: Int, players: [String]
+    _ state: Field, matchID: Int, stage: Int, players: [String], events: [Field] = []
   ) throws -> MotoReplayStage {
     guard state["course"].exists, !state["samples"].rows.isEmpty else {
       throw MemberError(tr("未能加载该场回放数据", "Unable to load replay data"))
@@ -315,7 +318,9 @@ enum MotoAPI {
       names: names,
       dt: dt,
       samples: samples,
-      geometry: MotoTrackGeometry(course: course)
+      geometry: MotoTrackGeometry(course: course),
+      cues: MotoCue.timeline(events, dt: dt),
+      motors: seats.map { state["series"]["bikes"][$0].text }
     )
   }
 

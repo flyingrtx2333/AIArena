@@ -15,6 +15,7 @@ final class MotoRaceController {
   var simulation: MotoSimulation?
   var replayStage: MotoReplayStage?
   var replayPlaying = true
+  var scrubbing = false
   var replayTime: Double = 0
   var replaySpeed: Double = 1.0
   var replayFocusIndex: Int = 0
@@ -131,6 +132,7 @@ final class MotoRaceController {
     resetInputs()
     audio.enabled = soundEnabled
     audio.prepareHaptics()
+    audio.ignite()
 
     do {
       let frame = try await MotoAPI.startLocalRace(
@@ -151,6 +153,7 @@ final class MotoRaceController {
       }
       phase = .racing
     } catch {
+      audio.stop()
       raceError = error.localizedDescription
       phase = .picker
     }
@@ -179,6 +182,7 @@ final class MotoRaceController {
       replayTime = 0
       replayFocusIndex = 0
       camera = .chase
+      scrubbing = false
       replayPlaying = !paused
       updateReplayHUD(stage: stage, time: 0)
       library.save(replay, turn: stage.stage)
@@ -189,11 +193,14 @@ final class MotoRaceController {
   }
 
   func stepReplay(dt: Double) {
-    guard phase == .replay, let stage = replayStage else { return }
+    guard phase == .replay, !scrubbing, let stage = replayStage else { return }
     if replayPlaying {
+      let from = replayTime
       replayTime = min(stage.duration, replayTime + dt * replaySpeed)
+      audio.replay(stage, focus: replayFocusIndex, from: from, to: replayTime, camera: camera)
       if replayTime >= stage.duration {
         replayPlaying = false
+        audio.finish()
       }
     }
     sceneController.syncReplay(stage: stage, time: replayTime, focusIndex: replayFocusIndex)
@@ -202,6 +209,7 @@ final class MotoRaceController {
 
   func seekReplay(to time: Double) {
     guard let stage = replayStage else { return }
+    audio.reset()
     replayTime = MotoTrafficMath.clamp(time, 0, stage.duration)
     sceneController.syncReplay(stage: stage, time: replayTime, focusIndex: replayFocusIndex)
     updateReplayHUD(stage: stage, time: replayTime)
@@ -209,6 +217,7 @@ final class MotoRaceController {
 
   func selectReplayRider(_ index: Int) {
     guard let stage = replayStage else { return }
+    audio.reset()
     replayFocusIndex = min(max(0, index), max(0, stage.seats.count - 1))
     sceneController.syncReplay(stage: stage, time: replayTime, focusIndex: replayFocusIndex)
     updateReplayHUD(stage: stage, time: replayTime)
@@ -290,14 +299,11 @@ final class MotoRaceController {
         audio.triggerTick()
       }
     }
-    if sim.lastCollisionImpulse > 0.25 {
-      audio.triggerCollision(intensity: sim.lastCollisionImpulse)
-    } else if sim.lastKickHit {
-      audio.triggerKick()
+    if sim.countdown <= 0 && lastCountdownTick != 0 {
+      lastCountdownTick = 0
+      audio.triggerTick(go: true)
     }
-
-    let boosting = !controls.brake && controls.boost && sim.me.nitro >= 0.5 && sim.countdown <= 0
-    audio.update(speed: sim.me.v, boosting: boosting, active: sim.countdown <= 0 && sim.result == nil)
+    audio.race(sim, controls: controls)
 
     updateHUD(from: sim)
 
@@ -347,7 +353,7 @@ final class MotoRaceController {
 
   private func finishRace(sim: MotoSimulation, result: [String: Double], account: PlayerAccount) {
     gyro.stop()
-    audio.stop()
+    audio.finish()
     phase = .finished
 
     let myTime = result["A"]
@@ -401,6 +407,9 @@ struct MotoScreen: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reducedMotion
   @State private var controller = MotoRaceController()
+  @AppStorage("moto.music") private var music = true
+  @AppStorage("moto.effects") private var effects = true
+  @Environment(\.verticalSizeClass) private var verticalSize
   @State private var copiedInvite = false
 
   private var currentOrientation: UIInterfaceOrientation {
@@ -425,12 +434,18 @@ struct MotoScreen: View {
         replayView
       }
     }
+    .background(MotoOrientation().allowsHitTesting(false))
     .preferredColorScheme(.dark)
-    .statusBarHidden(controller.phase == .racing || controller.phase == .replay)
+    .statusBarHidden(true)
     .onAppear {
       controller.configure(route: route)
       controller.audio.enabled = library.sound
+      controller.audio.effects = effects
+      controller.audio.music = music
     }
+    .onChange(of: music) { _, value in controller.audio.music = value }
+    .onChange(of: effects) { _, value in controller.audio.effects = value }
+    .onChange(of: library.sound) { _, value in controller.audio.enabled = value }
     .task {
       if !route.practice, let replay = route.replay {
         await controller.loadReplay(replay: replay, stageNumber: route.start, paused: route.paused, library: library)
@@ -449,10 +464,10 @@ struct MotoScreen: View {
         controller.gyro.start()
       }
     }
-    .task(id: controller.phase == .racing) {
-      guard controller.phase == .racing else { return }
+    .task(id: controller.phase == .racing && scenePhase == .active) {
+      guard controller.phase == .racing && scenePhase == .active else { return }
       await GameFrameClock.run(
-        while: { controller.phase == .racing },
+        while: { controller.phase == .racing && scenePhase == .active },
         reduced: { reducedMotion }
       ) { dt in
         controller.stepFrame(
@@ -475,7 +490,7 @@ struct MotoScreen: View {
   private var pickerView: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
           // Route + Seed row
           HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
@@ -570,7 +585,7 @@ struct MotoScreen: View {
               .font(.subheadline).foregroundStyle(Color.dim)
               .frame(maxWidth: .infinity).padding(.vertical, 28)
           } else {
-            LazyVStack(spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 10)], spacing: 10) {
               ForEach(controller.opponents) { opp in
                 opponentRow(opp)
               }
@@ -578,7 +593,7 @@ struct MotoScreen: View {
           }
         }
         .padding(16)
-        .frame(maxWidth: 640)
+        .frame(maxWidth: 940)
         .frame(maxWidth: .infinity)
       }
       .safeAreaInset(edge: .bottom) {
@@ -595,6 +610,7 @@ struct MotoScreen: View {
           }
           .accessibilityLabel(tr("关闭", "Close"))
         }
+        ToolbarItem(placement: .topBarTrailing) { soundMenu }
         ToolbarItem(placement: .topBarTrailing) {
           ShareLink(item: MotoAPI.inviteURL(world: controller.world, seed: controller.parsedSeed)) {
             Image(systemName: "square.and.arrow.up")
@@ -695,7 +711,7 @@ struct MotoScreen: View {
       .buttonStyle(.plain)
       .disabled(controller.selectedOpponents.isEmpty)
     }
-    .padding(.horizontal, 16).padding(.vertical, 12)
+    .padding(.horizontal, 16).padding(.vertical, 6)
     .background(.ultraThinMaterial)
   }
 
@@ -728,6 +744,49 @@ struct MotoScreen: View {
       .padding(.horizontal, 8)
       .accessibilityLabel(tr("返回大厅","Close"))
     }
+  }
+
+  @ViewBuilder private var riders: some View {
+    // Rider camera switcher pills
+    if let stage = controller.replayStage, stage.seats.count > 1 {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(stage.seats.indices, id: \.self) { idx in
+            let active = controller.replayFocusIndex == idx
+            let dotColor = Color(MotoPalette.bikeColors[idx % MotoPalette.bikeColors.count])
+            Button {
+              controller.selectReplayRider(idx)
+            } label: {
+              HStack(spacing: 5) {
+                Circle().fill(dotColor).frame(width: 8, height: 8)
+                Text(stage.names[idx]).font(.caption.weight(active ? .bold : .medium))
+                  .lineLimit(1)
+              }
+              .foregroundStyle(active ? .black : .white)
+              .padding(.horizontal, 10).frame(height: 30)
+              .background(active ? Color.sand : .black.opacity(0.58), in: Capsule())
+              .overlay(Capsule().stroke(active ? Color.sand : .white.opacity(0.18)))
+            }
+            .buttonStyle(.plain)
+          }
+        }
+      }
+    }
+  }
+
+  private func replaySlider(_ stage: MotoReplayStage) -> some View {
+    Slider(
+      value: Binding(
+        get: { controller.replayTime },
+        set: { controller.seekReplay(to: $0) }
+      ),
+      in: 0...max(0.2, stage.duration),
+      onEditingChanged: { editing in
+        controller.scrubbing = editing
+        if editing { controller.audio.reset() }
+      }
+    )
+    .tint(Color.sand)
   }
 
   private var replayView: some View {
@@ -819,56 +878,26 @@ struct MotoScreen: View {
 
           Spacer()
 
+          if verticalSize == .compact { riders.frame(height: 36) }
           if let stage = controller.replayStage {
             MotoMinimapView(geometry: stage.geometry, playerS: controller.playerS, aiS: controller.aiS)
           }
         }
 
-        // Rider camera switcher pills
-        if let stage = controller.replayStage, stage.seats.count > 1 {
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-              ForEach(stage.seats.indices, id: \.self) { idx in
-                let active = controller.replayFocusIndex == idx
-                let dotColor = Color(MotoPalette.bikeColors[idx % MotoPalette.bikeColors.count])
-                Button {
-                  controller.selectReplayRider(idx)
-                } label: {
-                  HStack(spacing: 5) {
-                    Circle().fill(dotColor).frame(width: 8, height: 8)
-                    Text(stage.names[idx]).font(.caption.weight(active ? .bold : .medium))
-                      .lineLimit(1)
-                  }
-                  .foregroundStyle(active ? .black : .white)
-                  .padding(.horizontal, 10).frame(height: 30)
-                  .background(active ? Color.sand : .black.opacity(0.58), in: Capsule())
-                  .overlay(Capsule().stroke(active ? Color.sand : .white.opacity(0.18)))
-                }
-                .buttonStyle(.plain)
-              }
-            }
-          }
-        }
-
         Spacer()
 
+        if verticalSize != .compact { riders.frame(height: 36) }
         // Bottom playback scrubber bar
         if let stage = controller.replayStage {
-          VStack(spacing: 8) {
-            Slider(
-              value: Binding(
-                get: { controller.replayTime },
-                set: { controller.seekReplay(to: $0) }
-              ),
-              in: 0...max(0.2, stage.duration)
-            )
-            .tint(Color.sand)
-
+          let layout = verticalSize == .compact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
+          layout {
+            if verticalSize != .compact { replaySlider(stage) }
             HStack(spacing: 14) {
               Button {
                 if controller.replayTime >= stage.duration - 0.05 {
                   controller.seekReplay(to: 0)
                 }
+                controller.audio.stop()
                 controller.replayPlaying.toggle()
               } label: {
                 Image(systemName: controller.replayPlaying ? "pause.fill" : "play.fill")
@@ -878,11 +907,13 @@ struct MotoScreen: View {
               }
               .buttonStyle(.plain)
 
-              Text(String(format: "%.1f s / %.1f s", controller.replayTime, stage.duration))
+              .accessibilityLabel(controller.replayPlaying ? tr("暂停", "Pause") : tr("播放", "Play"))
+              Text(String(format: "%.1f / %.1f", controller.replayTime, stage.duration))
                 .font(.caption.monospacedDigit()).foregroundStyle(.white)
 
-              Spacer()
+              if verticalSize == .compact { replaySlider(stage) } else { Spacer() }
 
+              soundMenu
               Menu {
                 ForEach(MotoCamera.allCases, id: \.self) { option in
                   Button {
@@ -915,7 +946,7 @@ struct MotoScreen: View {
               .buttonStyle(.plain)
             }
           }
-          .padding(.horizontal, 14).padding(.vertical, 10)
+          .padding(.horizontal, 12).padding(.vertical, 5)
           .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
           .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.16)))
         }
@@ -932,7 +963,7 @@ struct MotoScreen: View {
         .ignoresSafeArea()
 
       // Top HUD + Minimap
-      VStack(spacing: 8) {
+      ZStack(alignment: .top) {
         topHUD
         if let cue = controller.bendCue, controller.phase == .racing {
           Text(cue.text)
@@ -944,9 +975,10 @@ struct MotoScreen: View {
               in: Capsule()
             )
             .overlay(Capsule().stroke(cue.danger ? Color.white.opacity(0.6) : .white.opacity(0.2)))
+            .padding(.top, verticalSize == .compact ? 0 : 118)
         }
-        Spacer()
       }
+      .frame(maxHeight: .infinity, alignment: .top)
       .padding(.horizontal, 12).padding(.top, 8)
 
       // Center countdown
@@ -980,6 +1012,21 @@ struct MotoScreen: View {
         finishOverlay
       }
     }
+  }
+
+  private var soundMenu: some View {
+    Menu {
+      Toggle(tr("声音", "Sound"), isOn: Binding(get: { library.sound }, set: { library.sound = $0 }))
+      Divider()
+      Toggle(tr("音效", "Effects"), isOn: $effects)
+      Toggle(tr("背景音乐", "Music"), isOn: $music)
+    } label: {
+      Image(systemName: library.sound && (effects || music) ? "speaker.wave.2.fill" : "speaker.slash.fill")
+        .font(.subheadline.bold()).foregroundStyle(.white)
+        .frame(width: 36, height: 36)
+        .background(.black.opacity(0.55), in: Circle())
+    }
+    .accessibilityLabel(tr("声音设置", "Audio settings"))
   }
 
   private var topHUD: some View {
@@ -1019,17 +1066,7 @@ struct MotoScreen: View {
             )
           }
 
-          Button {
-            library.sound.toggle()
-            controller.audio.enabled = library.sound
-          } label: {
-            Image(systemName: library.sound ? "speaker.wave.2.fill" : "speaker.slash")
-              .font(.caption.bold())
-              .foregroundStyle(.white)
-              .frame(width: 32, height: 32)
-              .background(.black.opacity(0.55), in: Circle())
-          }
-          .buttonStyle(.plain)
+          soundMenu
         }
 
         // Speed + HP + N2O card

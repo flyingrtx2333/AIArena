@@ -1,11 +1,12 @@
 import SwiftUI
 
 @MainActor final class ArenaOrientation: NSObject, UIApplicationDelegate {
-  // Restrict only the iPhone window returning from a tank match.
+  static let motorcycle = NSHashTable<UIWindow>.weakObjects()
   static let returning = NSHashTable<UIWindow>.weakObjects()
 
   func application(_ application: UIApplication,
     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    if let window, Self.motorcycle.contains(window) { return .landscape }
     if let window, Self.returning.contains(window) { return .portrait }
     return .allButUpsideDown
   }

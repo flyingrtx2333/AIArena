@@ -172,6 +172,7 @@ final class MotoSceneController {
   private var weather: MotoWeather?
   private let headlamp = SCNNode()
   private var lastCamera: (MotoBikeState, MotoTrackGeometry, Float)?
+  private var replay = false
   var mode = MotoCamera.chase
   var viewport = CGSize(width: 800, height: 600) {
     didSet {
@@ -293,6 +294,7 @@ final class MotoSceneController {
   }
 
   func loadReplay(stage: MotoReplayStage) {
+    replay = true
     load(course: stage.course, track: stage.geometry, count: stage.seats.count)
     syncReplay(stage: stage, time: 0, focusIndex: 0)
   }
@@ -392,7 +394,7 @@ final class MotoSceneController {
       cameraNode.simdPosition = track.worldPosition(
         s: s - distance, laneX: boom, yOffset: 1.73 + 1.42 * lift)
       aim = track.worldPosition(
-        s: s + 9, laneX: x * 0.82, yOffset: (narrow ? 0.56 : 0.93) - (narrow ? 2.42 : 1.28) * lift)
+        s: s + 9, laneX: x * 0.82, yOffset: (narrow ? 0.56 : replay ? -0.47 : 0.93) - (narrow ? 2.42 : 1.28) * lift)
       fov += max(0, hero.v - 42) * 0.155
     case .pack:
       cameraNode.simdPosition = track.worldPosition(s: s - 9, laneX: x * 0.53, yOffset: 5.16)
