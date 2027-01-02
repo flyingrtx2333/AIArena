@@ -132,6 +132,72 @@ struct MotoDuelFrame {
   let gridX: [Double]
 }
 
+struct MotoReplaySample {
+  let s: Double
+  let x: Double
+  let v: Double
+  let hp: Double
+  let nitro: Double
+  let flags: Int
+  let kick: Int
+  let vx: Double
+}
+
+struct MotoReplayStage {
+  let matchID: Int
+  let stage: Int
+  let totalStages: Int
+  let course: MotoCourse
+  let seats: [String]
+  let names: [String]
+  let dt: Double
+  let samples: [[MotoReplaySample]]  // [tick][seatIndex]
+  let geometry: MotoTrackGeometry
+
+  var duration: Double {
+    max(dt, Double(max(0, samples.count - 1)) * dt)
+  }
+
+  func bikeState(seatIndex: Int, at time: Double) -> MotoBikeState {
+    let seat = seatIndex < seats.count ? seats[seatIndex] : "A"
+    guard !samples.isEmpty else {
+      return MotoBikeState(seat: seat, aiIndex: seatIndex, s: 0, x: 0)
+    }
+    let u = MotoTrafficMath.clamp(time / dt, 0, Double(samples.count - 1))
+    let i = Int(floor(u))
+    let j = min(samples.count - 1, i + 1)
+    let f = u - Double(i)
+    guard seatIndex < samples[i].count, seatIndex < samples[j].count else {
+      return MotoBikeState(seat: seat, aiIndex: seatIndex, s: 0, x: 0)
+    }
+    let a = samples[i][seatIndex]
+    let b = samples[j][seatIndex]
+    var bike = MotoBikeState(
+      seat: seat,
+      aiIndex: seatIndex,
+      s: a.s + (b.s - a.s) * f,
+      x: a.x + (b.x - a.x) * f
+    )
+    bike.v = a.v + (b.v - a.v) * f
+    bike.vx = a.vx + (b.vx - a.vx) * f
+    bike.hp = a.hp + (b.hp - a.hp) * f
+    bike.nitro = a.nitro + (b.nitro - a.nitro) * f
+    bike.lean = MotoTrafficMath.clamp(bike.vx * 0.16, -0.95, 0.95)
+    bike.down = (a.flags & 16) != 0 ? 1.0 : 0.0
+    bike.guardUntil = (a.flags & 4) != 0 ? time + 0.1 : 0
+    bike.kickSide = a.kick
+    bike.kickUntil = a.kick != 0 ? time + 0.1 : 0
+    return bike
+  }
+
+  func flags(seatIndex: Int, at time: Double) -> Int {
+    guard !samples.isEmpty else { return 0 }
+    let idx = min(samples.count - 1, max(0, Int(floor(time / dt))))
+    guard seatIndex < samples[idx].count else { return 0 }
+    return samples[idx][seatIndex].flags
+  }
+}
+
 enum MotoAPI {
   @MainActor
   static func listOpponents(account: PlayerAccount) async throws -> [MotoOpponent] {
@@ -209,8 +275,53 @@ enum MotoAPI {
     return comps.url!
   }
 
-  static func parseFrame(_ frame: Field, fallbackWorld: MotoWorld) throws -> MotoDuelFrame {
-    let c = frame["course"]
+  static func loadReplayStage(
+    matchID: Int,
+    stage: Int,
+    players: [String]
+  ) async throws -> MotoReplayStage {
+    let raw = try await MatchService.shared.read(
+      .moto, "frame?id=\(matchID)&turn=\(stage)", cacheKey: "moto-\(matchID)-\(stage)")
+    let state = raw["state"].exists ? raw["state"] : raw
+    guard state["course"].exists, !state["samples"].rows.isEmpty else {
+      throw MemberError(tr("未能加载该场回放数据", "Unable to load replay data"))
+    }
+    let course = parseCourse(state["course"], fallbackWorld: .coast)
+    let seats = state["seats"].strings
+    let dt = state["dt"].double > 0 ? state["dt"].double : 0.2
+    let totalStages = max(stage, state["max_turns"].int)
+    let samples: [[MotoReplaySample]] = state["samples"].rows.map { tickRow in
+      tickRow.rows.map { bikeRow in
+        let v = bikeRow.rows
+        return MotoReplaySample(
+          s: v.count > 0 ? v[0].double : 0,
+          x: v.count > 1 ? v[1].double : 0,
+          v: v.count > 2 ? v[2].double : 0,
+          hp: v.count > 3 ? v[3].double : 100,
+          nitro: v.count > 4 ? v[4].double : 0,
+          flags: v.count > 5 ? v[5].int : 0,
+          kick: v.count > 6 ? v[6].int : 0,
+          vx: v.count > 7 ? v[7].double : 0
+        )
+      }
+    }
+    let names = seats.enumerated().map { idx, seat in
+      idx < players.count && !players[idx].isEmpty ? Hub.label(players[idx]) : seat
+    }
+    return MotoReplayStage(
+      matchID: matchID,
+      stage: stage,
+      totalStages: totalStages,
+      course: course,
+      seats: seats,
+      names: names,
+      dt: dt,
+      samples: samples,
+      geometry: MotoTrackGeometry(course: course)
+    )
+  }
+
+  static func parseCourse(_ c: Field, fallbackWorld: MotoWorld) -> MotoCourse {
     let world = MotoWorld(rawValue: c["world"].text) ?? fallbackWorld
     let length = max(400, c["length"].double)
     let timeLimit = c["timeLimit"].double > 0 ? c["timeLimit"].double : 120
@@ -255,6 +366,20 @@ enum MotoAPI {
         veer: row["veer"].double
       )
     }
+    return MotoCourse(
+      world: world,
+      length: length,
+      timeLimit: timeLimit,
+      weather: weather,
+      phase: phase,
+      bends: bends,
+      hills: hills,
+      traffic: traffic
+    )
+  }
+
+  static func parseFrame(_ frame: Field, fallbackWorld: MotoWorld) throws -> MotoDuelFrame {
+    let course = parseCourse(frame["course"], fallbackWorld: fallbackWorld)
 
     let seats = frame["seats"].strings
     let dt = frame["dt"].double > 0 ? frame["dt"].double : 0.2
@@ -287,16 +412,7 @@ enum MotoAPI {
     }
 
     return MotoDuelFrame(
-      course: MotoCourse(
-        world: world,
-        length: length,
-        timeLimit: timeLimit,
-        weather: weather,
-        phase: phase,
-        bends: bends,
-        hills: hills,
-        traffic: traffic
-      ),
+      course: course,
       seats: seats,
       dt: dt,
       ais: ais,

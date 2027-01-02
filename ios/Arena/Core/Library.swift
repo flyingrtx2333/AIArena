@@ -460,7 +460,7 @@ import SwiftUI
     }
     let start = replay.map(resume) ?? 0
     var destination = StageRoute(
-      game: game, replay: replay, practice: practice || game == .moto,
+      game: game, replay: replay, practice: practice,
       demo: replay == nil && !isLive(game),
       start: start, followLive: replay.map { historyState($0) == "live" } ?? false)
     destination.book = book

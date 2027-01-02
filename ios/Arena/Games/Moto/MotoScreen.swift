@@ -13,6 +13,12 @@ final class MotoRaceController {
   var listError: String?
 
   var simulation: MotoSimulation?
+  var replayStage: MotoReplayStage?
+  var replayPlaying = true
+  var replayTime: Double = 0
+  var replaySpeed: Double = 1.0
+  var replayFocusIndex: Int = 0
+  var replayError: String?
   var raceError: String?
   var savedReplayID: Int?
   var savingReplay = false
@@ -49,7 +55,7 @@ final class MotoRaceController {
   let audio = MotoAudio()
 
   enum Phase {
-    case picker, loading, racing, finished
+    case picker, loading, racing, finished, replayLoading, replay
   }
 
   private var lastCountdownTick = 4
@@ -147,9 +153,80 @@ final class MotoRaceController {
     await startRace(account: account, soundEnabled: soundEnabled)
   }
 
+  func loadReplay(replay: Replay, stageNumber: Int? = nil, library: Library) async {
+    stopHardware()
+    phase = .replayLoading
+    replayError = nil
+    let targetStage = max(1, stageNumber ?? (replay.turns > 0 ? 1 : 1))
+    do {
+      let stage = try await MotoAPI.loadReplayStage(
+        matchID: replay.id, stage: targetStage, players: replay.players)
+      replayStage = stage
+      replayTime = 0
+      replayFocusIndex = 0
+      replayPlaying = true
+      sceneController.loadReplay(stage: stage)
+      updateReplayHUD(stage: stage, time: 0)
+      library.save(replay, turn: stage.stage)
+      phase = .replay
+    } catch {
+      replayError = error.localizedDescription
+    }
+  }
+
+  func stepReplay(dt: Double) {
+    guard phase == .replay, let stage = replayStage else { return }
+    if replayPlaying {
+      replayTime = min(stage.duration, replayTime + dt * replaySpeed)
+      if replayTime >= stage.duration {
+        replayPlaying = false
+      }
+    }
+    sceneController.syncReplay(stage: stage, time: replayTime, focusIndex: replayFocusIndex)
+    updateReplayHUD(stage: stage, time: replayTime)
+  }
+
+  func seekReplay(to time: Double) {
+    guard let stage = replayStage else { return }
+    replayTime = MotoTrafficMath.clamp(time, 0, stage.duration)
+    sceneController.syncReplay(stage: stage, time: replayTime, focusIndex: replayFocusIndex)
+    updateReplayHUD(stage: stage, time: replayTime)
+  }
+
+  func selectReplayRider(_ index: Int) {
+    guard let stage = replayStage else { return }
+    replayFocusIndex = min(max(0, index), max(0, stage.seats.count - 1))
+    sceneController.syncReplay(stage: stage, time: replayTime, focusIndex: replayFocusIndex)
+    updateReplayHUD(stage: stage, time: replayTime)
+  }
+
+  private func updateReplayHUD(stage: MotoReplayStage, time: Double) {
+    let focus = min(max(0, replayFocusIndex), max(0, stage.seats.count - 1))
+    let bike = stage.bikeState(seatIndex: focus, at: time)
+    speedKmh = Int((bike.v * 3.6).rounded())
+    remainingMeters = max(0, Int(ceil(stage.course.length - bike.s)))
+    hp = max(0, Int(bike.hp.rounded()))
+    nitro = max(0, min(100, Int(bike.nitro.rounded())))
+    raceTime = time
+    totalRiders = stage.seats.count
+    var allS: [Double] = []
+    var ahead = 0
+    for i in 0..<stage.seats.count {
+      let sVal = stage.bikeState(seatIndex: i, at: time).s
+      if i != focus {
+        allS.append(sVal)
+        if sVal > bike.s { ahead += 1 }
+      }
+    }
+    place = ahead + 1
+    playerS = bike.s
+    aiS = allS
+  }
+
   func backToPicker() {
     stopHardware()
     simulation = nil
+    replayStage = nil
     phase = .picker
   }
 
@@ -327,6 +404,10 @@ struct MotoScreen: View {
         loadingView
       case .racing, .finished:
         raceView
+      case .replayLoading:
+        replayLoadingView
+      case .replay:
+        replayView
       }
     }
     .preferredColorScheme(.dark)
@@ -334,7 +415,11 @@ struct MotoScreen: View {
     .onAppear {
       controller.configure(route: route)
       controller.audio.enabled = library.sound
-      Task { await controller.loadOpponents(account: library.account) }
+      if !route.practice, let replay = route.replay {
+        Task { await controller.loadReplay(replay: replay, library: library) }
+      } else {
+        Task { await controller.loadOpponents(account: library.account) }
+      }
     }
     .onDisappear {
       controller.stopHardware()
@@ -342,6 +427,7 @@ struct MotoScreen: View {
     .onChange(of: scenePhase) { _, next in
       if next != .active {
         controller.stopHardware()
+        controller.replayPlaying = false
       } else if controller.phase == .racing && controller.gyroEnabled && controller.gyro.isAvailable {
         controller.gyro.start()
       }
@@ -354,6 +440,15 @@ struct MotoScreen: View {
       ) { dt in
         controller.stepFrame(
           dt: dt, orientation: currentOrientation, account: library.account)
+      }
+    }
+    .task(id: controller.phase == .replay && controller.replayPlaying) {
+      guard controller.phase == .replay && controller.replayPlaying else { return }
+      await GameFrameClock.run(
+        while: { controller.phase == .replay && controller.replayPlaying },
+        reduced: { reducedMotion }
+      ) { dt in
+        controller.stepReplay(dt: dt)
       }
     }
   }
@@ -596,6 +691,211 @@ struct MotoScreen: View {
         .font(.headline).foregroundStyle(.white)
       Text("\(controller.world.title) · \(controller.selectedOpponents.count) AI")
         .font(.subheadline).foregroundStyle(Color.dim)
+    }
+  }
+
+  // MARK: - Replay Loading & 3D Playback View
+
+  private var replayLoadingView: some View {
+    VStack(spacing: 16) {
+      HStack {
+        Button { dismiss() } label: {
+          Image(systemName: "chevron.down")
+            .font(.headline).foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+        }
+        Spacer()
+      }
+      .padding(.horizontal, 8)
+      Spacer()
+      if let err = controller.replayError {
+        Text(err).font(.subheadline).foregroundStyle(.orange).multilineTextAlignment(.center)
+          .padding(.horizontal, 24)
+        if let replay = route.replay {
+          Button(tr("重试加载", "Retry")) {
+            Task { await controller.loadReplay(replay: replay, library: library) }
+          }
+          .buttonStyle(.borderedProminent).tint(.sand).foregroundStyle(.black)
+        }
+      } else {
+        ProgressView().controlSize(.large).tint(Color.sand)
+        Text(tr("正在加载 3D 回放…", "Loading 3D replay…"))
+          .font(.headline).foregroundStyle(.white)
+        if let replay = route.replay {
+          Text("#\(replay.id)").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
+        }
+      }
+      Spacer()
+    }
+  }
+
+  private var replayView: some View {
+    ZStack {
+      MotoSceneView(controller: controller.sceneController)
+        .ignoresSafeArea()
+
+      VStack(spacing: 8) {
+        // Top bar
+        HStack(alignment: .top, spacing: 10) {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+              Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                  .font(.subheadline.bold()).foregroundStyle(.white)
+                  .frame(width: 34, height: 34)
+                  .background(.black.opacity(0.58), in: Circle())
+              }
+              .accessibilityLabel(tr("返回大厅", "Close"))
+
+              if let stage = controller.replayStage {
+                Text("#\(stage.matchID) · \(stage.course.world.title)")
+                  .font(.caption.bold()).foregroundStyle(.white)
+                  .padding(.horizontal, 10).frame(height: 32)
+                  .background(.black.opacity(0.58), in: Capsule())
+
+                if stage.totalStages > 1, let replay = route.replay {
+                  Menu {
+                    ForEach(1...stage.totalStages, id: \.self) { idx in
+                      Button {
+                        Task { await controller.loadReplay(replay: replay, stageNumber: idx, library: library) }
+                      } label: {
+                        if idx == stage.stage {
+                          Label(tr("第 \(idx) 赛段", "Stage \(idx)"), systemImage: "checkmark")
+                        } else {
+                          Text(tr("第 \(idx) 赛段", "Stage \(idx)"))
+                        }
+                      }
+                    }
+                  } label: {
+                    HStack(spacing: 4) {
+                      Text(tr("赛段 \(stage.stage)/\(stage.totalStages)", "S\(stage.stage)/\(stage.totalStages)"))
+                      Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .font(.caption.bold()).foregroundStyle(Color.sand)
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .background(.black.opacity(0.58), in: Capsule())
+                  }
+                }
+              }
+
+              Button {
+                controller.backToPicker()
+                Task { await controller.loadOpponents(account: library.account) }
+              } label: {
+                Label(tr("亲自上场", "Play"), systemImage: "gamecontroller.fill")
+                  .font(.caption.bold()).foregroundStyle(.black)
+                  .padding(.horizontal, 10).frame(height: 32)
+                  .background(Color.ice, in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+
+            // Telemetry badge for followed rider
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("P\(controller.place)/\(controller.totalRiders)")
+                  .font(.caption.bold().monospacedDigit()).foregroundStyle(Color.sand)
+                Text("\(controller.speedKmh)")
+                  .font(.system(size: 26, weight: .black, design: .rounded).monospacedDigit())
+                  .foregroundStyle(.white)
+                Text("km/h · \(controller.remainingMeters) m")
+                  .font(.caption2.monospacedDigit()).foregroundStyle(Color.dim)
+              }
+              HStack(spacing: 8) {
+                meterBar(label: "HP", value: Double(controller.hp) / 100.0, color: controller.hp > 35 ? .green : .red)
+                meterBar(label: "N₂O", value: Double(controller.nitro) / 100.0, color: Color.ice)
+              }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14)))
+          }
+
+          Spacer()
+
+          if let stage = controller.replayStage {
+            MotoMinimapView(geometry: stage.geometry, playerS: controller.playerS, aiS: controller.aiS)
+          }
+        }
+
+        // Rider camera switcher pills
+        if let stage = controller.replayStage, stage.seats.count > 1 {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+              ForEach(stage.seats.indices, id: \.self) { idx in
+                let active = controller.replayFocusIndex == idx
+                let dotColor = Color(MotoPalette.bikeColors[idx % MotoPalette.bikeColors.count])
+                Button {
+                  controller.selectReplayRider(idx)
+                } label: {
+                  HStack(spacing: 5) {
+                    Circle().fill(dotColor).frame(width: 8, height: 8)
+                    Text(stage.names[idx]).font(.caption.weight(active ? .bold : .medium))
+                      .lineLimit(1)
+                  }
+                  .foregroundStyle(active ? .black : .white)
+                  .padding(.horizontal, 10).frame(height: 30)
+                  .background(active ? Color.sand : .black.opacity(0.58), in: Capsule())
+                  .overlay(Capsule().stroke(active ? Color.sand : .white.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
+        }
+
+        Spacer()
+
+        // Bottom playback scrubber bar
+        if let stage = controller.replayStage {
+          VStack(spacing: 8) {
+            Slider(
+              value: Binding(
+                get: { controller.replayTime },
+                set: { controller.seekReplay(to: $0) }
+              ),
+              in: 0...max(0.2, stage.duration)
+            )
+            .tint(Color.sand)
+
+            HStack(spacing: 14) {
+              Button {
+                if controller.replayTime >= stage.duration - 0.05 {
+                  controller.seekReplay(to: 0)
+                }
+                controller.replayPlaying.toggle()
+              } label: {
+                Image(systemName: controller.replayPlaying ? "pause.fill" : "play.fill")
+                  .font(.title3).foregroundStyle(.black)
+                  .frame(width: 40, height: 40)
+                  .background(Color.sand, in: Circle())
+              }
+              .buttonStyle(.plain)
+
+              Text(String(format: "%.1f s / %.1f s", controller.replayTime, stage.duration))
+                .font(.caption.monospacedDigit()).foregroundStyle(.white)
+
+              Spacer()
+
+              Button {
+                let speeds = [0.5, 1.0, 1.5, 2.0]
+                let cur = speeds.firstIndex(of: controller.replaySpeed) ?? 1
+                controller.replaySpeed = speeds[(cur + 1) % speeds.count]
+              } label: {
+                Text(String(format: "%.1g×", controller.replaySpeed))
+                  .font(.caption.bold().monospacedDigit()).foregroundStyle(.white)
+                  .padding(.horizontal, 12).frame(height: 32)
+                  .background(.white.opacity(0.14), in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          .padding(.horizontal, 14).padding(.vertical, 10)
+          .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+          .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.16)))
+        }
+      }
+      .padding(.horizontal, 12).padding(.vertical, 10)
     }
   }
 

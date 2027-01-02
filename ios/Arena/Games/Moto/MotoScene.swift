@@ -565,6 +565,138 @@ final class MotoSceneController {
     sync(simulation: simulation, controls: MotoControls())
   }
 
+  func loadReplay(stage: MotoReplayStage) {
+    for child in rootNode.childNodes { child.removeFromParentNode() }
+    bikeVisuals.removeAll()
+    carNodes.removeAll()
+    smoothedCamPos = nil
+    smoothedLookAt = nil
+    shakeTime = 0
+
+    let course = stage.course
+    let track = stage.geometry
+    self.course = course
+    self.track = track
+
+    let world = course.world
+    let sky = MotoPalette.makeSkyTexture(world: world)
+    scene.background.contents = sky
+    scene.lightingEnvironment.contents = sky
+    scene.lightingEnvironment.intensity = world.isNight ? 0.55 : 1.35
+
+    sunNode.light?.intensity = world.isNight ? 520 : 1450
+    sunNode.light?.color = switch world {
+    case .city: UIColor(red: 0.65, green: 0.78, blue: 1.0, alpha: 1)
+    case .dunes: UIColor(red: 1.0, green: 0.86, blue: 0.64, alpha: 1)
+    case .pass: UIColor(red: 0.74, green: 0.82, blue: 0.94, alpha: 1)
+    default: UIColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
+    }
+
+    scene.fogColor = world.fogColor
+    scene.fogStartDistance = 150
+    scene.fogEndDistance = 460
+    scene.fogDensityExponent = 1.35
+
+    buildGroundPlane(world: world)
+    buildRoadAndRails(track: track, world: world)
+    buildStartFinishGantries(track: track)
+    buildRoadsideScenery(track: track, world: world)
+
+    for i in 0..<stage.seats.count {
+      let color = MotoPalette.bikeColors[i % MotoPalette.bikeColors.count]
+      let visual = MotoBikeVisual(color: color)
+      rootNode.addChildNode(visual.root)
+      bikeVisuals.append(visual)
+    }
+
+    for i in 0..<36 {
+      let node = makeCarNode(color: MotoPalette.carColors[i % MotoPalette.carColors.count], truck: i % 5 == 0)
+      node.isHidden = true
+      rootNode.addChildNode(node)
+      carNodes.append(node)
+    }
+
+    syncReplay(stage: stage, time: 0, focusIndex: 0)
+  }
+
+  func syncReplay(stage: MotoReplayStage, time: Double, focusIndex: Int) {
+    guard let track, let course else { return }
+    let focus = min(max(0, focusIndex), max(0, stage.seats.count - 1))
+    var focusBike = MotoBikeState(seat: "A", aiIndex: 0, s: 0, x: 0)
+    var focusBoosting = false
+
+    for i in 0..<min(stage.seats.count, bikeVisuals.count) {
+      let bike = stage.bikeState(seatIndex: i, at: time)
+      let flags = stage.flags(seatIndex: i, at: time)
+      let braking = (flags & 8) != 0
+      let boosting = (flags & 2) != 0
+      bikeVisuals[i].update(bike: bike, track: track, time: time, braking: braking, boosting: boosting)
+      if i == focus {
+        focusBike = bike
+        focusBoosting = boosting
+      }
+    }
+
+    var poolIdx = 0
+    let focusS = focusBike.s
+    for car in course.traffic {
+      let z = MotoTrafficMath.carDistance(car, at: time)
+      if z < focusS - 28 || z > focusS + 260 { continue }
+      guard poolIdx < carNodes.count else { break }
+      let cx = MotoTrafficMath.carLane(car, at: time)
+      let pt = track.sample(at: z)
+      let pos = pt.pos + pt.right * Float(cx)
+      let node = carNodes[poolIdx]
+      node.isHidden = false
+      node.position = SCNVector3(pos.x, pos.y, pos.z)
+      let flip: Float = car.v < 0 ? Float.pi : 0
+      node.eulerAngles = SCNVector3(pt.pitch * (car.v < 0 ? -1 : 1), -pt.heading + flip, 0)
+      poolIdx += 1
+    }
+    while poolIdx < carNodes.count {
+      carNodes[poolIdx].isHidden = true
+      poolIdx += 1
+    }
+
+    let pt = track.sample(at: focusBike.s)
+    let aheadPt = track.sample(at: min(track.length, focusBike.s + 24))
+    let bikeWorld = pt.pos + pt.right * Float(focusBike.x)
+
+    let sunFocus = pt.pos + pt.forward * 14
+    sunNode.position = SCNVector3(sunFocus.x + 24, sunFocus.y + 44, sunFocus.z + 24)
+    sunNode.look(at: SCNVector3(sunFocus.x, sunFocus.y, sunFocus.z))
+
+    let targetCam =
+      bikeWorld
+      - pt.forward * 7.2
+      + SIMD3<Float>(0, 2.95, 0)
+      - pt.right * Float(focusBike.lean * 0.4)
+    let targetLook =
+      aheadPt.pos
+      + aheadPt.right * Float(focusBike.x * 0.5)
+      + SIMD3<Float>(0, 1.35, 0)
+
+    let camPos: SIMD3<Float>
+    let lookAt: SIMD3<Float>
+    if let prevCam = smoothedCamPos, let prevLook = smoothedLookAt {
+      camPos = simd_mix(prevCam, targetCam, SIMD3<Float>(repeating: 0.22))
+      lookAt = simd_mix(prevLook, targetLook, SIMD3<Float>(repeating: 0.26))
+    } else {
+      camPos = targetCam
+      lookAt = targetLook
+    }
+    smoothedCamPos = camPos
+    smoothedLookAt = lookAt
+    cameraNode.position = SCNVector3(camPos.x, camPos.y, camPos.z)
+    cameraNode.look(at: SCNVector3(lookAt.x, lookAt.y, lookAt.z))
+
+    let speedNorm = max(0, min(1, focusBike.v / 76.0))
+    let desiredFov = 58.0 + speedNorm * 15.0 + (focusBoosting ? 4.0 : 0)
+    if let cam = cameraNode.camera {
+      cam.fieldOfView += (desiredFov - cam.fieldOfView) * 0.12
+    }
+  }
+
   func sync(simulation: MotoSimulation, controls: MotoControls) {
     guard let track, let course else { return }
     let t = simulation.time
