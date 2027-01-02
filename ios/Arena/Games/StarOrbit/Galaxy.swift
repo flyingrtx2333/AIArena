@@ -26,10 +26,10 @@ struct GalaxyView: View {
             Button(
               [gameText("星图"), gameText("排行"), gameText("外交"), gameText("战报"), gameText("对局")][i]
             ) { tab = i }.font(.subheadline.bold())
-              .foregroundStyle(tab == i ? Color.sand : .white).frame(width: 58, height: 38)
-              .background(tab == i ? Color.sand.opacity(0.1) : .clear)
+              .foregroundStyle(tab == i ? Color.white : Color.dim).frame(maxWidth: .infinity, minHeight: 44)
+              .contentShape(Rectangle())
               .overlay(alignment: .bottom) {
-                if tab == i { Rectangle().fill(Color.sand).frame(height: 2) }
+                if tab == i { Capsule().fill(Color.ice).frame(width: 25, height: 3) }
               }
               .accessibilityIdentifier("orbit-tab-\(i)")
           }

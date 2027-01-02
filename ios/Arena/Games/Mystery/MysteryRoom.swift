@@ -134,6 +134,7 @@ struct MysteryHeader: View {
               }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
           }
+          .background(Color.ink.ignoresSafeArea())
           .privacySensitive()
           .navigationTitle(tr("我的剧本", "My role")).navigationBarTitleDisplayMode(.inline)
           .toolbar { Button(tr("收起", "Close")) { showingMine = false } }
@@ -152,9 +153,9 @@ private struct MysteryNote: View {
   let bodyText: String
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      Text(title).font(.subheadline.bold()).foregroundStyle(Color.sand)
-      Text(bodyText).font(.subheadline).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-    }
+      Text(title).font(.footnote.bold()).foregroundStyle(Color.ice)
+      Text(bodyText).font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(16).arenaSurface()
   }
 }
 

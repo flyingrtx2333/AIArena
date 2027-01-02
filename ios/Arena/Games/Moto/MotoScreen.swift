@@ -630,7 +630,7 @@ struct MotoScreen: View {
       HStack(spacing: 12) {
         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
           .font(.title3)
-          .foregroundStyle(selected ? Color.sand : Color.dim)
+          .foregroundStyle(selected ? Color.ice : Color.dim)
 
         if let brand, let img = UIImage(named: "mark-\(brand).png") {
           Image(uiImage: img).resizable().scaledToFit()
@@ -655,16 +655,16 @@ struct MotoScreen: View {
 
         Text(String(format: "%.2f", opp.average))
           .font(.subheadline.bold().monospacedDigit())
-          .foregroundStyle(Color.sand)
+          .foregroundStyle(Color.ice)
       }
       .padding(.horizontal, 14).padding(.vertical, 11)
       .background(
-        selected ? Color.sand.opacity(0.10) : Color.panel,
+        selected ? Color.ice.opacity(0.10) : Color.panel,
         in: RoundedRectangle(cornerRadius: 14)
       )
       .overlay(
         RoundedRectangle(cornerRadius: 14)
-          .stroke(selected ? Color.sand : .white.opacity(0.12), lineWidth: selected ? 1.5 : 0.8)
+          .stroke(selected ? Color.ice : .white.opacity(0.12), lineWidth: selected ? 1.5 : 0.8)
       )
       .contentShape(Rectangle())
     }
@@ -686,13 +686,8 @@ struct MotoScreen: View {
           copiedInvite ? tr("已复制邀请链接", "Link copied") : tr("复制邀请链接", "Copy invite"),
           systemImage: copiedInvite ? "checkmark" : "link"
         )
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .background(Color.panel, in: RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.18)))
       }
-      .buttonStyle(.plain)
+      .buttonStyle(ArenaAction(primary: false))
 
       Button {
         Task {
@@ -700,19 +695,11 @@ struct MotoScreen: View {
         }
       } label: {
         Text(tr("开始对战", "Start race"))
-          .font(.headline.bold())
-          .foregroundStyle(.black)
-          .frame(maxWidth: .infinity, minHeight: 48)
-          .background(
-            controller.selectedOpponents.isEmpty ? Color.gray.opacity(0.4) : Color.sand,
-            in: RoundedRectangle(cornerRadius: 13)
-          )
       }
-      .buttonStyle(.plain)
+      .buttonStyle(ArenaAction())
       .disabled(controller.selectedOpponents.isEmpty)
     }
-    .padding(.horizontal, 16).padding(.vertical, 6)
-    .background(.ultraThinMaterial)
+    .arenaDock()
   }
 
   // MARK: - Loading View
@@ -803,7 +790,7 @@ struct MotoScreen: View {
                 Image(systemName: "chevron.left")
                   .font(.subheadline.bold()).foregroundStyle(.white)
                   .frame(width: 34, height: 34)
-                  .background(.black.opacity(0.58), in: Circle())
+                  .background(.black.opacity(0.58), in: Circle()).arenaTarget()
               }
               .accessibilityLabel(tr("返回大厅", "Close"))
 
@@ -902,8 +889,8 @@ struct MotoScreen: View {
               } label: {
                 Image(systemName: controller.replayPlaying ? "pause.fill" : "play.fill")
                   .font(.title3).foregroundStyle(.black)
-                  .frame(width: 40, height: 40)
-                  .background(Color.sand, in: Circle())
+                  .frame(width: 44, height: 44)
+                  .background(Color.ice, in: Circle())
               }
               .buttonStyle(.plain)
 
@@ -928,7 +915,7 @@ struct MotoScreen: View {
                 }
               } label: {
                 Image(systemName: "video.fill").frame(width: 36, height: 36)
-                  .background(.white.opacity(0.14), in: Circle())
+                  .background(.white.opacity(0.14), in: Circle()).arenaTarget()
               }
               .foregroundStyle(.white)
               .accessibilityLabel(controller.camera.title)
@@ -941,13 +928,13 @@ struct MotoScreen: View {
                 Text(String(format: "%g×", controller.replaySpeed))
                   .font(.caption.bold().monospacedDigit()).foregroundStyle(.white)
                   .padding(.horizontal, 12).frame(height: 32)
-                  .background(.white.opacity(0.14), in: Capsule())
+                  .background(.white.opacity(0.14), in: Capsule()).arenaTarget()
               }
               .buttonStyle(.plain)
             }
           }
           .padding(.horizontal, 12).padding(.vertical, 5)
-          .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+          .background(Color.ink.opacity(0.86), in: RoundedRectangle(cornerRadius: 22))
           .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.16)))
         }
       }
@@ -1024,7 +1011,7 @@ struct MotoScreen: View {
       Image(systemName: library.sound && (effects || music) ? "speaker.wave.2.fill" : "speaker.slash.fill")
         .font(.subheadline.bold()).foregroundStyle(.white)
         .frame(width: 36, height: 36)
-        .background(.black.opacity(0.55), in: Circle())
+        .background(.black.opacity(0.55), in: Circle()).arenaTarget()
     }
     .accessibilityLabel(tr("声音设置", "Audio settings"))
   }
@@ -1041,7 +1028,7 @@ struct MotoScreen: View {
               .font(.subheadline.bold())
               .foregroundStyle(.white)
               .frame(width: 34, height: 34)
-              .background(.black.opacity(0.55), in: Circle())
+              .background(.black.opacity(0.55), in: Circle()).arenaTarget()
           }
           .accessibilityLabel(tr("退出比赛", "Exit race"))
 
@@ -1105,7 +1092,7 @@ struct MotoScreen: View {
 
   private func meterBar(label: String, value: Double, color: Color) -> some View {
     HStack(spacing: 4) {
-      Text(label).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+      Text(label).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
       GeometryReader { geo in
         ZStack(alignment: .leading) {
           Capsule().fill(.white.opacity(0.18))
@@ -1129,7 +1116,7 @@ struct MotoScreen: View {
           controller.controls.kickLeft = pressed
           if pressed { controller.controls.tapKickLeft = true }
         }
-        .frame(width: 72, height: 42)
+        .frame(width: 72, height: 46)
 
         MotoHoldButton(
           label: tr("格挡", "Guard"),
@@ -1140,7 +1127,7 @@ struct MotoScreen: View {
           controller.controls.guardHold = pressed
           if pressed { controller.controls.tapGuard = true }
         }
-        .frame(width: 72, height: 42)
+        .frame(width: 72, height: 46)
 
         MotoHoldButton(
           label: tr("右踢", "Kick R"),
@@ -1151,7 +1138,7 @@ struct MotoScreen: View {
           controller.controls.kickRight = pressed
           if pressed { controller.controls.tapKickRight = true }
         }
-        .frame(width: 72, height: 42)
+        .frame(width: 72, height: 46)
 
         Spacer()
       }

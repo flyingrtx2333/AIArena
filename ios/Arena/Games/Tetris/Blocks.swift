@@ -43,7 +43,7 @@ struct BlocksView: View {
       let rows = seats.count > 2 && !wide ? 2 : 1
       let cols = max(1, (seats.count + rows - 1) / rows)
       let stride = max(15, (g.size.width - 14) / CGFloat(cols))
-      let bar: CGFloat = wide ? 29 : 37
+      let bar: CGFloat = 44
       let slot = max(12, (g.size.height - bar) / CGFloat(rows))
       let wings = wide && seats.count == 2 && g.size.width >= 620
       let portraits = seats.count <= 2 && !wings && slot > 315
@@ -146,15 +146,15 @@ struct BlocksView: View {
         Button {
           present(.rules)
         } label: {
-          Image(systemName: "questionmark.circle").frame(width: 32, height: 30)
+          Image(systemName: "questionmark.circle").arenaTarget()
         }.accessibilityLabel(tr("对战规则", "Rules")).accessibilityIdentifier("blocks-rules")
         Button {
           present(.actions)
         } label: {
-          Image(systemName: "sidebar.right").frame(width: 32, height: 30)
+          Image(systemName: "sidebar.right").arenaTarget()
         }.accessibilityLabel(tr("AI 思考", "AI decisions")).accessibilityIdentifier("blocks-actions")
-      }.font(.system(size: 15))
-    }.font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.65).padding(.horizontal, 12)
+      }.font(.body).foregroundStyle(Color.dim)
+    }.font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85).padding(.horizontal, 12).background(Color.ink)
   }
 
   private func player(_ seat: String, _ index: Int, _ mood: DuelPortrait.Mood, _ line: String)

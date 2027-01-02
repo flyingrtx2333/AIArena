@@ -124,18 +124,18 @@ struct MysteryPractice: View {
             MysteryBooks(current: book.rawValue, canChoose: true) { key in
               if let value = MysteryBook(rawValue: key) { book = value }
             }
-            Text(book.opening).font(.body).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
+            Text(book.opening).foregroundStyle(Color.dim).font(.body).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
               .padding(.vertical, 8)
             Button {
               if library.mysterySession != nil { reset = true }
               else { start() }
             } label: {
               Text(tr("开始试玩", "Start practice")).font(.headline).frame(maxWidth: .infinity, minHeight: 36)
-            }.buttonStyle(.borderedProminent).tint(Color.sand).foregroundStyle(.black)
+            }.buttonStyle(ArenaAction())
               .accessibilityIdentifier("solo-new")
           }
         }.padding(16).frame(maxWidth: 580).frame(maxWidth: .infinity).disabled(busy)
-      }.scrollDismissesKeyboard(.interactively)
+      }.scrollDismissesKeyboard(.interactively).background(Color.ink.ignoresSafeArea())
         .overlay { if busy { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
         .navigationTitle(tr("剧本杀 · 单人试玩", "Mystery · Practice")).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("关闭", "Close")) { dismiss() } } }

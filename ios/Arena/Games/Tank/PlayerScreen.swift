@@ -41,7 +41,7 @@ struct PlayerScreen: View {
   @State private var followAfterFocus = false
   @State private var hitVisible = false
   private let ink = Color(rgb: 0x171c32)
-  private let blue = Color(rgb: 0x1548ff)
+  private let blue = Color(rgb: 0x1456ca)
 
   var body: some View {
     GeometryReader { geo in
@@ -238,7 +238,7 @@ struct PlayerScreen: View {
       Button {
         sharing = RoundShare(match: match, turn: player.turn)
       } label: {
-        Image(systemName: "square.and.arrow.up").frame(width: 35, height: 42)
+        Image(systemName: "square.and.arrow.up").arenaTarget()
       }.accessibilityIdentifier("share").accessibilityLabel(tr("分享当前回合", "Share round"))
       StageButton("rectangle.landscape.rotate", tr("旋转屏幕", "Rotate")) { rotation += 1 }
         .accessibilityIdentifier("rotate-tank")
@@ -374,8 +374,7 @@ struct PlayerScreen: View {
           systemName: player.playing && !player.single
             ? "pause.fill" : player.atEnd ? "arrow.counterclockwise" : "play.fill"
         )
-        .foregroundStyle(.white).frame(width: 40, height: 40).background(
-          blue.gradient, in: RoundedRectangle(cornerRadius: 10))
+        .foregroundStyle(.white).frame(width: 44, height: 44).background(blue, in: Circle())
       }.accessibilityIdentifier("play").accessibilityLabel(
         player.playing && !player.single ? tr("暂停", "Pause") : tr("播放", "Play"))
       StageButton("forward.frame.fill", tr("下一回合", "Next")) {
@@ -403,7 +402,7 @@ struct PlayerScreen: View {
         RoundedRectangle(cornerRadius: 9).stroke(blue.opacity(0.32)).frame(height: 34)
           .allowsHitTesting(false))
     }.font(.system(size: 14, weight: .semibold)).padding(.horizontal, 6).frame(maxHeight: .infinity)
-      .background(.white.opacity(0.52))
+      .background(.regularMaterial)
   }
   private func mode(_ icon: String, _ title: String, _ on: Bool, _ action: @escaping () -> Void)
     -> some View
@@ -411,8 +410,8 @@ struct PlayerScreen: View {
     Button(action: action) {
       VStack(spacing: 4) {
         Image(systemName: icon)
-        Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.65)
-      }.frame(width: 36, height: 44).foregroundStyle(on ? blue : ink.opacity(0.62))
+        Text(title).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.9)
+      }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).foregroundStyle(on ? blue : ink.opacity(0.62))
     }.accessibilityLabel(title).accessibilityValue(on ? tr("开", "On") : tr("关", "Off"))
   }
   @ViewBuilder private var highlights: some View {
