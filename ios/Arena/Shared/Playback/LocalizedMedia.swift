@@ -57,9 +57,13 @@ struct FilmCaption: Decodable {
 extension Highlight {
   private static let translations = (try? ArenaAPI.resource("highlights-en", as: [String: String].self)) ?? [:]
   var gameKind: Game? { Game(rawValue: String(id.prefix { $0 != "-" })) }
+  var coverScene: String {
+    if id.hasPrefix("moto-") { return "cover-moto" }
+    return gameKind.map { "stage-" + $0.id } ?? "hall"
+  }
   var localizedTitle: String { tr(title, Self.translations[title] ?? title) }
   var seriesTitle: String {
-    let series = gameKind?.title ?? game
+    let series = gameKind?.title ?? Self.translations[game] ?? game
     let number = ["第一期": 1, "第二期": 2, "第三期": 3, "第四期": 4][episode]
     return tr(game + " · " + episode, series + (number.map { " · Ep. \($0)" } ?? ""))
   }
