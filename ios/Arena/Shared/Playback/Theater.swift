@@ -9,7 +9,6 @@ extension Color {
   }
   static let sand = Color(rgb: 0xffd58e)
   static let lagoon = Color(rgb: 0x43edda)
-  static let oceanInk = Color(rgb: 0x123553)
 }
 
 struct StageButton: View {
@@ -42,14 +41,13 @@ struct Theater: View {
     s.game == .junqi && vertical == .compact && route.movie == nil && s.ready
   }
   private enum Panel {
-    case history, army, actor
+    case history, army
     case member(String)
   }
   @State private var panel: Panel?
   @State private var resume = false
   @State private var mixing = false
   @State private var usage = false
-  @State private var actor = "deepseek"
   @State private var blockFocus = ""
   @State private var confirmFlagExit = false
 
@@ -72,7 +70,7 @@ struct Theater: View {
   }
   var body: some View {
     VStack(spacing: 0) {
-      if route.movie != nil || (!s.ready && !(s.practice && s.game == .bubble)) {
+      if route.movie != nil || !s.ready {
         HStack {
           Button { dismiss() } label: {
             HStack(spacing: 6) {
@@ -89,8 +87,6 @@ struct Theater: View {
       }
       if let film = route.movie {
         HighlightPlayer(film: film)
-      } else if s.practice && s.game == .bubble {
-        SplashPractice(s: s, actor: actor, choosing: panel != nil) { show(.actor) }
       } else if s.ready && s.archive?.authorized != false {
         stage
       } else {
@@ -202,16 +198,6 @@ struct Theater: View {
         close: closePanel, select: s.switchArmy)
     case .member(let seat):
       CouncilDetail(scene: CouncilScene(s), seat: seat, close: closePanel)
-    case .actor:
-      ArenaChoices(
-        title: tr("选择角色", "Choose character"),
-        items: [
-          "deepseek", "grok", "gpt", "gemini", "kimi", "claude", "qwen", "glm", "hy4", "doubao",
-          "mimo",
-          "solar", "muse", "inkling",
-        ],
-        selection: actor, label: Hub.label, portrait: { $0 }, close: closePanel
-      ) { actor = $0 }
     case nil:
       let restart: (() -> Void)? = s.practice ? { s.restart() } : nil
       RecoveryDialog(
@@ -222,27 +208,23 @@ struct Theater: View {
   }
 
   @ViewBuilder var stage: some View {
-    let tint: Color = s.game == .bubble ? .lagoon : s.game == .tetris ? .white : .sand
+    let tint: Color = s.game == .tetris ? .white : .sand
     VStack(spacing: 0) {
       if s.game != .junqi {
         HStack(spacing: 2) {
           StageButton("chevron.left", blockFocus.isEmpty ? tr("返回大厅", "Close") : tr("返回全局", "All boards"), back)
             .accessibilityIdentifier("stage-close")
-          if s.game == .tycoon {
-            Artwork(name: "riviera").frame(maxWidth: 110, maxHeight: 38)
-          } else {
-            if s.game == .tetris { GameIcon(game: s.game) }
-            VStack(alignment: .leading, spacing: 0) {
-              Text(s.game.title).font(.headline).lineLimit(1).minimumScaleFactor(0.68)
-              if let m = s.match, s.game == .mafia || s.game == .tetris {
-                Text("#\(m.id)").mono(11).foregroundStyle(Color.dim).lineLimit(1)
-                  .accessibilityIdentifier("stage-match-id")
-              }
+          if s.game == .tetris { GameIcon(game: s.game) }
+          VStack(alignment: .leading, spacing: 0) {
+            Text(s.game.title).font(.headline).lineLimit(1).minimumScaleFactor(0.68)
+            if let m = s.match, s.game == .mafia || s.game == .tetris {
+              Text("#\(m.id)").mono(11).foregroundStyle(Color.dim).lineLimit(1)
+                .accessibilityIdentifier("stage-match-id")
             }
           }
           if let m = s.match, s.game != .mafia && s.game != .tetris {
             Text("#\(m.id)").mono(11)
-              .foregroundStyle(s.game == .tycoon ? Color.oceanInk : Color.dim).lineLimit(1)
+              .foregroundStyle(Color.dim).lineLimit(1)
           }
           Spacer(minLength: 0)
           if s.live { Text("LIVE").mono(11).foregroundStyle(.green) }
@@ -271,7 +253,7 @@ struct Theater: View {
               track ? "video.fill" : "video.slash",
               track ? tr("切换全景", "Wide view") : tr("开启自动运镜", "Auto camera")
             ) { track.toggle() }
-            .foregroundStyle(track ? (s.game == .tycoon ? Color.oceanInk : Color.sand) : .dim)
+            .foregroundStyle(track ? Color.sand : .dim)
             .accessibilityIdentifier("stage-camera")
           }
           let failed = s.game == .mafia ? s.councilAudio.unavailable : s.audio.unavailable
@@ -287,7 +269,7 @@ struct Theater: View {
               s.mute()
             }
           }.foregroundStyle(
-            failed ? Color.orange : library.sound ? (s.game == .tycoon ? .oceanInk : .ice) : .dim
+            failed ? Color.orange : library.sound ? .ice : .dim
           )
           .accessibilityIdentifier("stage-sound")
           .accessibilityValue(
@@ -322,8 +304,8 @@ struct Theater: View {
             }.accessibilityIdentifier("stage-history")
           }
         }.frame(height: 44).padding(.horizontal, 8)
-          .foregroundStyle(s.game == .tycoon ? Color.oceanInk : .white)
-          .background(s.game == .tycoon ? Color(rgb: 0xfff9ef) : .clear, ignoresSafeAreaEdges: [])
+          .foregroundStyle(.white)
+          .background(.clear, ignoresSafeAreaEdges: [])
         Divider()
       }
       switch s.game {
@@ -356,8 +338,6 @@ struct Theater: View {
             number: s.match?.id, turn: s.canonicalPosition, practice: s.practice) : nil
         )
       case .starorbit: GalaxyView(s: s)
-      case .bubble: SplashReplay(s: s)
-      case .tycoon: BayView(s: s)
       case .tetris: BlocksView(s: s, focus: $blockFocus)
       case .mystery: MysteryReplay(s: s)
       case .tank, .moto: EmptyView()
@@ -371,8 +351,6 @@ struct Theater: View {
     switch s.game {
     case .junqi: Color(rgb: 0x15275b)
     case .mafia: Color(rgb: 0x0e101a)
-    case .bubble: Color(rgb: 0x082034)
-    case .tycoon: Color(rgb: 0xfffbf1)
     default: Color(rgb: 0x040509)
     }
   }
@@ -444,7 +422,7 @@ struct Scrubber: View {
         speed
       }
     }.padding(.horizontal, 12).padding(.bottom, 4).foregroundStyle(.white)
-      .background(s.game == .tycoon ? Color.oceanInk : .black.opacity(0.25))
+      .background(.black.opacity(0.25))
   }
 }
 

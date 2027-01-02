@@ -12,7 +12,7 @@ const file = id => path.join(output, 'stage-' + id + '.mp4')
 // Game.rawValue order is not used for atlas indexing. See LobbyArtwork.swift.
 const periods = {
   mafia: 2 / .18, junqi: 8.8, tank: 8.56, tetris: 5.2, starorbit: 13.4,
-  bubble: 3, tycoon: 8 / 1.1, mystery: 6,
+  mystery: 6,
 }
 const games = Object.keys(periods)
 const args = process.argv.slice(2)
@@ -50,9 +50,6 @@ function periodic(source, name, id) {
   if (name === '/hub-stars.js') {
     replace('12 + (i % 3) * 1.4', String(periods.starorbit))
     replace('t * 0.21', 't * ' + frequency(1))
-  }
-  if (name === '/games/tycoon/showcase.js') {
-    for (const [f, n] of [[1.5, 2], [2, 2], [3, 3]]) replace('t * ' + f, 't * ' + frequency(n))
   }
   return source
 }
@@ -123,12 +120,7 @@ async function bake(browser, id) {
         }
       }
     } else {
-      const module = await import('/games/' + id + (id === 'bubble' ? '/stage.js' : '/showcase.js'))
-      if (id === 'bubble' || id === 'tycoon') {
-        const cast = await import('/games/bubble/characters.js')
-        const load = id === 'bubble' ? cast.loadActor : (await import('/games/tycoon/pawns.js')).animateActor
-        await Promise.all(Object.values(cast.defaults).map(actor => load(actor)))
-      }
+      const module = await import('/games/' + id + '/showcase.js')
       draw = (module.showcase || module[id])(ctx, w, h, null, () => {})
     }
     window.render = t => {

@@ -3,7 +3,7 @@ import os
 
 // Each entry has an iPhone presentation. Never navigate to a server-supplied URL.
 enum Game: String, Codable, CaseIterable, Identifiable {
-  case mafia, junqi, tank, moto, starorbit, bubble, tycoon, tetris, mystery
+  case mafia, junqi, tank, moto, starorbit, tetris, mystery
   var id: String { rawValue }
   // Only the native renderers and supported deep link formats live here.
   var entry: Hub.Entry? { Hub.current.withLock { $0[id] } }

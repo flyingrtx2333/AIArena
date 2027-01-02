@@ -75,8 +75,15 @@ struct RoomPanel: View {
       guard owner == account.ref else { throw CancellationError() }
       let response = try await account.post("rooms", payload)
       guard owner == account.ref else { throw CancellationError() }
+      try Self.validateGame(response)
       return response
     }
+  }
+
+  // A code or invitation can bypass the filtered directory. Some acknowledgements omit the game.
+  private static func validateGame(_ response: Field) throws {
+    let id = response["game"].text
+    if !id.isEmpty && Game(rawValue: id) == nil { throw ArenaError.invalid }
   }
 
   private func mayChoose(_ key: String) -> Bool {
@@ -138,6 +145,7 @@ struct RoomPanel: View {
         index = Field()
         showJoin = false
       } else if result["seats"].exists {
+        try Self.validateGame(result)
         if room["prompt"]["ticket"].text != result["prompt"]["ticket"].text
           || result["id"].text != id
         {
@@ -175,6 +183,7 @@ struct RoomPanel: View {
       result = try await account.post("rooms", ["action": "read", "id": result["id"].text])
     }
     guard owner == account.ref, showJoin else { throw CancellationError() }
+    try Self.validateGame(result)
     return result
   }
 
@@ -1104,9 +1113,7 @@ struct RoomPanel: View {
     if !state["result"].text.isEmpty && key != "mystery" {
       Text(gameText(state["result"].text)).font(.headline).bold()
     }
-    if key == "tycoon" {
-      BayRoom(room: room, busy: busy) { act($0, "") }.id(session)
-    } else if key == "mystery" {
+    if key == "mystery" {
       MysteryHeader(game: mystery).id(session)
     }
 
@@ -1121,7 +1128,7 @@ struct RoomPanel: View {
     } else if prompt.exists && key == "mystery" {
       MysteryActions(game: mystery, prompt: prompt, busy: busy, act: act)
         .id(session + "-" + prompt["ticket"].text)
-    } else if prompt.exists && key != "tycoon" {
+    } else if prompt.exists {
       Text(gameText(prompt["title"].text)).font(.headline)
       if !prompt["hint"].text.isEmpty {
         Text(gameText(prompt["hint"].text)).foregroundStyle(Color.dim)

@@ -58,11 +58,8 @@ import Observation
   // A public view can project a private node onto an earlier visible one.
   // Keep the full timeline position until the viewer actually moves.
   private var projectedCouncilPosition: Int?
-  var seed = Int.random(in: 1...999999)
   var setup = false
   var legal = Field()
-  var choices = Field()
-  var moves = ""
   func effect(_ name: String, cell: Int? = nil) {
     guard game == .junqi, library.sound else { return }
     flagsStage.play(name, on: audio, cell: cell)
@@ -344,7 +341,6 @@ import Observation
       }
       if practice {
         if game == .junqi { try await flags(token.isEmpty ? "new" : "resume") }
-        if game == .tycoon { try await trade(moves) }
         return
       }
       if route.followLive || (match == nil && !route.demo) {
@@ -605,9 +601,7 @@ import Observation
   func restart() {
     stop()
     token = ""
-    moves = ""
     round.single = false
-    seed = Int.random(in: 1...999999)
     frame = Field()
     position = 0
     begin()
@@ -686,45 +680,6 @@ import Observation
       }
       frame = start
       try await playFlags(Array(flagsStage.round.dropFirst()))
-    }
-  }
-  func choose(_ choice: String) { run { [self] in try await trade(moves + choice) } }
-  private func trade(_ history: String) async throws {
-    let result = try await MatchService.shared.read(game, "practice?seed=\(seed)&moves=\(history)")
-    try Task.checkCancellation()
-    guard result["frames"].rows.last?["state"]["board"].exists == true else {
-      throw ArenaError.invalid
-    }
-    choices = Field()
-    let moving = history.count > moves.count
-    moves = history
-    try await animate(result["frames"].rows, moving: moving)
-    choices = result["choices"]
-  }
-  private func animate(_ frames: [Field], moving: Bool) async throws {
-    for next in moving ? frames[...] : frames.suffix(1) {
-      try Task.checkCancellation()
-      let previous = state
-      frame = next
-      position = state["turn"].int
-      let adjacent = previous["turn"].exists && position == previous["turn"].int + 1
-      round.load(game, previous: previous, frame: next, animate: moving && adjacent)
-      try await finishPracticeRound()
-    }
-  }
-
-  // Keep the same event order as replay while returning control promptly in practice.
-  func finishPracticeRound() async throws {
-    var last = ProcessInfo.processInfo.systemUptime
-    while !round.complete {
-      try await Task.sleep(for: .milliseconds(16))
-      let now = ProcessInfo.processInfo.systemUptime
-      defer { last = now }
-      if suspended { continue }
-      let rate = reducedMotion ? 6.0 : game == .tycoon ? 2.8 : 2.5
-      for cue in round.advance(min(0.08, now - last) * speed * rate) where library.sound {
-        audio.play(cue)
-      }
     }
   }
 }

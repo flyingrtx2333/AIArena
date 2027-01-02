@@ -63,22 +63,6 @@ struct RoundCue: Equatable {
       if types.contains("ko") {
         sounds.append(.init(types.contains("garbage_in") ? 0.82 : 0.56, "blocks-ko"))
       }
-    case .bubble:
-      duration = types.contains("burst") || types.contains("ko") ? 1.45 : 0.88
-      for (clip, t) in [
-        "plant": 0.08, "burst": 0.48, "pickup": 0.58, "guard": 0.64, "ko": 0.74, "tide": 0.34,
-      ] where types.contains(clip) {
-        sounds.append(.init(t, "splash-" + clip))
-      }
-    case .tycoon:
-      let e = events.first ?? Field()
-      duration = 2.5 + 0.09 * Double(min(9, max(0, e["steps"].int)))
-      if e.exists {
-        sounds = [
-          .init(0.01, "bay-roll"),
-          .init(0.7, e["fee"].int > 0 ? "bay-fee" : e["cost"].int > 0 ? "bay-buy" : "bay-pass"),
-        ]
-      }
     case .starorbit:
       let kinds = Set(events.map { $0["kind"].text })
       duration = kinds.contains("battle") ? 3.9 : 2.55
@@ -105,8 +89,7 @@ struct RoundCue: Equatable {
       sounds.append(
         .init(
           game == .tetris ? 1 : 0.89,
-          game == .tycoon
-            ? "bay-end" : game == .tetris ? "blocks-finish" : game == .mystery ? "gavel" : "win"))
+          game == .tetris ? "blocks-finish" : game == .mystery ? "gavel" : "win"))
     }
     cues = sounds.sorted { $0.time < $1.time }
     progress = animate ? 0 : 1

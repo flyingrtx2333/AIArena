@@ -182,63 +182,6 @@
     "sizes": []
   },
   {
-    "id": "bubble",
-    "status": "soon",
-    "title": "泡岛突围",
-    "en_title": "SPLASH BLITZ",
-    "mobile": {
-      "order": 5,
-      "search": "泡岛突围 Splash Blitz",
-      "genres": [
-        "action",
-        "casual"
-      ],
-      "counts": [
-        2,
-        4
-      ],
-      "defaultCount": 4,
-      "local": "always",
-      "info": "水泡爆破 · 2 / 4 人",
-      "infoEN": "Bubble battle · 2 / 4 players",
-      "unit": "回合",
-      "unitEN": "rounds",
-      "practice": "play"
-    },
-    "player": false,
-    "sync": true,
-    "roomHistory": false,
-    "sizes": []
-  },
-  {
-    "id": "tycoon",
-    "status": "soon",
-    "title": "海湾大富翁",
-    "en_title": "TYCOON BAY",
-    "mobile": {
-      "order": 6,
-      "search": "海湾大富翁 Tycoon Bay",
-      "genres": [
-        "casual"
-      ],
-      "counts": [
-        2,
-        4
-      ],
-      "defaultCount": 4,
-      "local": "always",
-      "info": "海岛经营 · 2–4 人",
-      "infoEN": "Island trading · 2–4 players",
-      "unit": "回合",
-      "unitEN": "rounds",
-      "practice": "play"
-    },
-    "player": false,
-    "sync": true,
-    "roomHistory": false,
-    "sizes": []
-  },
-  {
     "id": "junqi",
     "status": "live",
     "title": "四国军棋",

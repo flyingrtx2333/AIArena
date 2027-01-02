@@ -4,7 +4,7 @@ const fs = require("node:fs")
 const path = require("node:path")
 const root = path.resolve(__dirname, "../../public")
 const output = path.resolve(__dirname, "../Arena/Resources")
-const entries = ["mafia","junqi","tank","starorbit","bubble","tycoon","tetris"]
+const entries = ["mafia","junqi","tank","starorbit","tetris"]
 
 async function generate(browser) {
   const page = await browser.newPage({

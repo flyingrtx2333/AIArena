@@ -70,7 +70,7 @@ struct LobbyArtwork: View {
   // Two-column atlas from render_lobby_motion.cjs, independent of the
   // server's catalog order and of which titles the current user can open.
   static let tiles: [Game] = [
-    .mafia, .junqi, .tank, .tetris, .starorbit, .bubble, .tycoon, .mystery,
+    .mafia, .junqi, .tank, .tetris, .starorbit, .mystery,
   ]
 
   var body: some View {

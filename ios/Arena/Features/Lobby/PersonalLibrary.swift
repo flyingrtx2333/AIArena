@@ -127,7 +127,7 @@ struct PersonalLibrary: View {
   private var emptyArtwork: some View {
     ZStack {
       ForEach(-1...1, id: \.self) { i in
-        let game: Game = i == 0 ? (savedOnly ? .mafia : .tetris) : (i < 0 ? .tank : .bubble)
+        let game: Game = i == 0 ? (savedOnly ? .mafia : .tetris) : (i < 0 ? .tank : .junqi)
         Artwork(name: "stage-" + game.id).scaledToFill()
           .frame(width: 102, height: 68).clipped()
           .background(Color.black).clipShape(RoundedRectangle(cornerRadius: 10))

@@ -166,30 +166,6 @@
       ]
     },
     {
-      "game": "bubble",
-      "id": 3,
-      "created": 1798275378,
-      "turns": 60,
-      "players": [
-        "gpt-6-luna",
-        "gpt-6-luna",
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash-lite"
-      ]
-    },
-    {
-      "game": "bubble",
-      "id": 2,
-      "created": 1798274201,
-      "turns": 60,
-      "players": [
-        "gpt-6-luna",
-        "gpt-6-luna",
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash-lite"
-      ]
-    },
-    {
       "game": "tetris",
       "id": 21,
       "created": 1798273247,

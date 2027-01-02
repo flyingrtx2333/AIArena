@@ -72,7 +72,7 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.buttons["choose-tetris"].waitForExistence(timeout: 5))
     try pair("Directory", cards: ["mafia", "junqi", "tank", "tetris"])
     app.buttons["choose-tank"].swipeUp()
-    try pair("More", cards: ["starorbit", "bubble", "tycoon", "mystery"])
+    try pair("More", cards: ["starorbit", "mystery"])
     app.buttons["choose-tetris"].tap()
     XCTAssertTrue(app.buttons["game-tetris"].wait(for: \.isSelected, toEqual: true, timeout: 5))
     try pair("Tetris")
@@ -355,8 +355,9 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.buttons["practice-junqi"].waitForExistence(timeout: 5))
     capture("FlagsHome")
     app.buttons["all-games"].tap()
-    XCTAssertTrue(app.buttons["choose-bubble"].waitForExistence(timeout: 6))
-    XCTAssertFalse(app.buttons["choose-bubble"].isEnabled)
+    XCTAssertTrue(app.buttons["choose-mystery"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["choose-bubble"].exists)
+    XCTAssertFalse(app.buttons["choose-tycoon"].exists)
     XCTAssertFalse(app.buttons["choose-sanguo"].exists)
     XCTAssertFalse(app.buttons["choose-tiandao"].exists)
     for game in ["mafia", "junqi", "tank", "tetris"] {
@@ -364,7 +365,7 @@ final class ArcadeTests: XCTestCase {
       XCTAssertTrue(card.exists && card.isEnabled, game)
     }
     capture("Directory")
-    XCTAssertLessThan(app.buttons["choose-tetris"].frame.minY, app.buttons["choose-bubble"].frame.minY)
+    XCTAssertLessThan(app.buttons["choose-tetris"].frame.minY, app.buttons["choose-mystery"].frame.minY)
     app.buttons["choose-tetris"].tap()
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["featured"].label.contains("俄罗斯方块"))
@@ -412,20 +413,6 @@ final class ArcadeTests: XCTestCase {
       ).firstMatch
       XCTAssertTrue(active.waitForExistence(timeout: 18))
       capture(game + "-" + button)
-    } else if button == "practice-bubble" {
-      let drop = app.buttons["splash-drop"]
-      XCTAssertTrue(drop.waitForExistence(timeout: 8))
-      app.buttons["splash-actor"].tap()
-      XCTAssertTrue(app.buttons["Kimi"].waitForExistence(timeout: 5))
-      capture("ActorChoice")
-      app.buttons["Kimi"].tap()
-      XCTAssertTrue(drop.waitForExistence(timeout: 5))
-      capture(game + "-" + button)
-      drop.tap()
-      XCTAssertTrue(app.staticTexts["splash-round"].label.contains("1 / 80"))
-      app.buttons["splash-R"].tap()
-      XCTAssertTrue(app.staticTexts["splash-round"].label.contains("2 / 80"))
-      capture("SplashPlaying")
     } else if button == "practice-junqi" {
       let start = app.buttons["flags-start"]
       XCTAssertTrue(start.waitForExistence(timeout: 22))
@@ -469,17 +456,6 @@ final class ArcadeTests: XCTestCase {
       XCTAssertTrue(review.waitForExistence(timeout: 26))
       XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: 8))
       XCTAssertEqual(app.staticTexts["flags-action"].label, last)
-    } else if game == "tycoon" {
-      let roll = app.buttons["bay-roll"]
-      XCTAssertTrue(roll.waitForExistence(timeout: 22))
-      capture(game + "-" + button)
-      roll.tap()
-      let choice = app.buttons["bay-choice-A"]
-      XCTAssertTrue(choice.waitForExistence(timeout: 4))
-      capture("BayChoices")
-      choice.tap()
-      XCTAssertTrue(app.staticTexts["第 2 / 20 轮"].waitForExistence(timeout: 19))
-      capture("BayTurn")
     } else {
       let play = app.buttons["stage-play"]
       XCTAssertTrue(play.waitForExistence(timeout: 24))
@@ -763,10 +739,7 @@ final class ArcadeTests: XCTestCase {
   }
 
   @MainActor func testFilm() { exercise("mafia", "film-tank-01-03") }
-  @MainActor func testBubble() { exercise("bubble", "practice-bubble") }
-  @MainActor func testIsland() { exercise("bubble") }
   @MainActor func testOrbit() { exercise("starorbit") }
-  @MainActor func testTycoon() { exercise("tycoon", "practice-tycoon") }
   @MainActor func testBlocks() { exercise("tetris") }
 
   @MainActor func testHistoryDialog() {
@@ -1069,21 +1042,8 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["暂无观看记录"].waitForExistence(timeout: 8))
   }
 
-  @MainActor func testMiMoPracticeAndCouncil() throws {
-    let app = openApp("bubble")
-    let play = app.buttons["practice-bubble"]
-    XCTAssertTrue(play.waitForExistence(timeout: 15))
-    play.tap()
-    let actors = app.buttons["splash-actor"]
-    XCTAssertTrue(actors.waitForExistence(timeout: 10))
-    actors.tap()
-    let mimo = app.buttons["MiMo"]
-    XCTAssertTrue(mimo.waitForExistence(timeout: 8))
-    if !mimo.isHittable { app.swipeUp() }
-    mimo.tap()
-    XCTAssertTrue(app.staticTexts["你 · MiMo"].firstMatch.waitForExistence(timeout: 6))
-    capture("MiMoPractice")
-    app.buttons["stage-close"].tap()
+  @MainActor func testMiMoCouncil() throws {
+    let app = openApp("mafia")
     app.open(try XCTUnwrap(URL(string:
       "https://arena.flyingrtx.com/games/mafia?match=22&replay&node=1&paused=1")))
     let seat = app.buttons.matching(

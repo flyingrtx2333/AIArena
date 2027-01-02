@@ -54,7 +54,7 @@ final class MemberRoomAccessTests: XCTestCase {
   }
 
   func testStationOnlyGamesDoNotOfferPlayerInvites() {
-    for game in [Game.tycoon, .mystery] {
+    for game in [Game.mystery] {
       let rules = RoomGovernance(room: room(game))
       XCTAssertFalse(rules.canInviteByCode)
       XCTAssertNil(rules.action(for: "D"))
@@ -66,7 +66,7 @@ final class MemberRoomAccessTests: XCTestCase {
   }
 
   func testRemovalBindsCurrentRoomPlayerAndRevision() throws {
-    for game in [Game.junqi, .mafia, .tycoon] {
+    for game in [Game.junqi, .mafia] {
       let live = room(game)
       let target = try XCTUnwrap(RoomRemoval(room: live, seat: "B"))
       for invalid in ["A", "C", "D", "Z"] { XCTAssertNil(RoomRemoval(room: live, seat: invalid)) }

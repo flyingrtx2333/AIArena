@@ -231,14 +231,6 @@ struct HistoryEntry: Identifiable {
           metrics = tr(
             "余子 \(p["count"].int)   夺旗 \(p["flags"].int)",
             "Pieces \(p["count"].int)   Flags \(p["flags"].int)")
-        case .bubble:
-          metrics = tr(
-            "击倒 \(p["kills"].int)   破箱 \(p["crates"].int)",
-            "KOs \(p["kills"].int)   Crates \(p["crates"].int)")
-        case .tycoon:
-          metrics = tr(
-            "地产 \(p["plots"].int)   租金 \(p["income"].int)",
-            "Plots \(p["plots"].int)   Rent \(p["income"].int)")
         case .mystery:
           let culprit = winners.count == 1 ? winners.contains(seat) : !winners.contains(seat)
           let role = culprit ? tr("真凶", "Culprit") : tr("调查者", "Investigator")

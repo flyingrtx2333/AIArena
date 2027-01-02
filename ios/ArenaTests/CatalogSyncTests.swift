@@ -7,6 +7,7 @@ final class CatalogSyncTests: XCTestCase {
     let json = """
     {"catalog":[{"id":"mafia","status":"soon","player":false},
       {"id":"unknown","status":"live"},
+      {"id":"bubble","status":"live"},{"id":"tycoon","status":"live"},
       {"id":"tank","status":"live","title":"测试","en_title":"Test","player":true,
        "mobile":{"order":0,"info":"简介","infoEN":"Info","search":"keyword","genres":["strategy"],
          "practice":"play","unit":"步","unitEN":"steps"}},

@@ -11,7 +11,7 @@ OUTPUT = Path(__file__).resolve().parents[1] / "Arena/Resources/mobile-catalog.j
 def snapshot():
     keys = ("id", "status", "title", "en_title", "mobile", "player", "sync", "roomHistory", "sizes")
     return [{key: card[key] for key in keys}
-            for card in game_catalog(PLAYER_CATALOG) if "mobile" in card]
+            for card in game_catalog(PLAYER_CATALOG) if "mobile" in card and card["id"] not in {"bubble", "tycoon"}]
 
 
 if __name__ == "__main__":

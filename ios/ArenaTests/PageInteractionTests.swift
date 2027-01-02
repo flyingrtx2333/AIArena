@@ -31,27 +31,6 @@ final class PageInteractionTests: XCTestCase {
     XCTAssertEqual(game("A", finished: true).solution["culprit"].text, "B")
   }
 
-  func testBayMapIncludesBothRingsAndAllBridgeLandings() {
-    let points = BayMap.points
-    XCTAssertEqual(points.count, 44)
-    XCTAssertTrue(points.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
-    for (start, end) in [(4, 30), (18, 38), (34, 11), (42, 25)] {
-      let event = Field(["seat": "A", "pos": end, "path": [start, end]] as [String: Any])
-      let movement = BayJourney(event: event, previous: Field(), size: points.count, time: 1)
-      XCTAssertEqual(movement.path, [start, end])
-      XCTAssertEqual(movement.position { points[$0] }.x, points[end].x, accuracy: 0.00001)
-      XCTAssertEqual(movement.position { points[$0] }.y, points[end].y, accuracy: 0.00001)
-    }
-  }
-
-  func testRoutesGroupByPathWithoutDroppingActions() {
-    let routes = ["A": ["path": [4, 5]], "B": ["path": [4, 5]], "E": ["path": [4, 30]]]
-    let prompt = Field(["routes": routes, "choices": ["A": "路过", "B": "购买", "E": "过桥"]] as [String: Any])
-    let groups = BayRoute.groups(prompt)
-    XCTAssertEqual(groups.map { $0.actions }, [["A", "B"], ["E"]])
-    XCTAssertEqual(groups.last?.path, [4, 30])
-  }
-
   func testRoomCodeRequiresExactlySixAsciiDigits() {
     XCTAssertTrue(RoomCodeRequest.valid("001234"))
     for invalid in ["", "12345", "1234567", "12a3456", "123 456", "１２３４５６"] {
@@ -82,7 +61,7 @@ final class PageInteractionTests: XCTestCase {
   }
 
   func testNoReplayActionsOnlyOfferSupportedModes() {
-    XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .practice }, [.junqi, .moto, .bubble, .tycoon])
+    XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .practice }, [.junqi, .moto])
     XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .demo }, [.mystery])
     XCTAssertEqual(Game.allCases.filter { LobbyFallback($0) == .history }, [.mafia, .tank, .starorbit, .tetris])
   }

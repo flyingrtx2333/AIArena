@@ -37,13 +37,12 @@ final class CatalogTests: XCTestCase {
       let portrait = try XCTUnwrap(Cast.portrait(model, pose))
       XCTAssertEqual(portrait.size, CGSize(width: 402, height: 619))
       XCTAssertTrue(portrait === Cast.portrait("mimo", pose))
-      XCTAssertTrue(portrait === Chibi.image(model, pose))
     }
   }
 
   @MainActor func testLocalLobbyMotion() async throws {
     XCTAssertTrue(Set(LobbyArtwork.tiles).isSubset(of: Set(Game.allCases)))
-    XCTAssertEqual(LobbyArtwork.tiles.count, 8)
+    XCTAssertEqual(LobbyArtwork.tiles.count, 6)
     for key in Game.allCases.map(\.id) + ["directory"] {
       let url = try XCTUnwrap(Bundle.main.url(forResource: "stage-" + key, withExtension: "mp4"))
       let clip = AVURLAsset(url: url)
@@ -59,14 +58,20 @@ final class CatalogTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fps, 59, key)
         XCTAssertGreaterThanOrEqual(size.width, 1200, key)
       }
-      if key == "directory" { XCTAssertEqual(size, CGSize(width: 832, height: 832)) }
+      if key == "directory" { XCTAssertEqual(size, CGSize(width: 832, height: 624)) }
     }
   }
 
   @MainActor func testPublicCatalogAndArtwork() throws {
-    XCTAssertEqual(Game.allCases.count, 9)
+    XCTAssertEqual(Game.allCases.count, 7)
+    for id in ["bubble", "tycoon"] {
+      XCTAssertNil(Game(rawValue: id))
+      XCTAssertNil(Game.from(Hub.origin.appendingPathComponent("games/" + id)))
+      XCTAssertNil(Bundle.main.url(forResource: "stage-" + id, withExtension: "mp4"))
+      XCTAssertNil(UIImage(named: "icon-" + id + ".png"))
+    }
     XCTAssertEqual(Game.mafia.title, tr("狼人杀", "Werewolf"))
-    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .moto, .bubble, .tycoon, .mystery])
+    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .moto, .mystery])
     for g in Game.allCases {
       XCTAssertEqual(Game.from(g.url()), g)
       XCTAssertNotNil(UIImage(named: "stage-" + g.id + ".webp"))
@@ -90,7 +95,7 @@ final class CatalogTests: XCTestCase {
     XCTAssertEqual(row.ended, 1700000300)
     XCTAssertTrue(row.estimated == true)
     XCTAssertTrue(ReplayGenre.deduction.contains(.mafia))
-    XCTAssertTrue(ReplayGenre.casual.contains(.bubble))
+    XCTAssertTrue(ReplayGenre.casual.contains(.tetris))
     XCTAssertFalse(ReplayGenre.strategy.contains(.mafia))
   }
 
@@ -118,7 +123,7 @@ final class CatalogTests: XCTestCase {
     b.launch(.junqi, practice: true)
     XCTAssertEqual(b.stage?.practice, true)
     b.stage = nil
-    b.launch(.tycoon)
+    b.launch(.starorbit)
     XCTAssertNil(b.stage)
     XCTAssertEqual(b.message, tr("敬请期待", "Coming soon"))
     b.clearHistory()

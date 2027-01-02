@@ -40,23 +40,12 @@ final class RoundTests: XCTestCase {
       NSPredicate(format: "identifier == 'stage-position' AND label BEGINSWITH %@", "\(turn+1) /")
     ).firstMatch
     XCTAssertTrue(next.waitForExistence(timeout: 25))
-    if game == "bubble" || game == "tetris" { picture(name + "Early") }
+    if game == "tetris" { picture(name + "Early") }
     picture(name, wait)
     XCTAssertTrue(play.wait(for: \.label, toEqual: "播放", timeout: 10))
     XCTAssertTrue(next.exists)
     XCTAssertFalse(app.webViews.firstMatch.exists)
-    if game == "tycoon" {
-      camera.tap()
-      XCTAssertTrue(camera.wait(for: \.label, toEqual: "开启自动运镜", timeout: 4))
-      camera.tap()
-      sound.tap()
-      XCTAssertEqual(sound.value as? String, "关")
-      sound.tap()
-      XCTAssertEqual(sound.value as? String, "开")
-    }
   }
-  @MainActor func testBubble() throws { try step("bubble", 3, 4, "BubbleBurst", 0.42) }
-  @MainActor func testBay() throws { try step("tycoon", 2, 0, "BayRoute", 1.16) }
   @MainActor func testGalaxy() throws { try step("starorbit", 6, 4, "FleetBattle", 1.54) }
   @MainActor func testTiles() throws { try step("tetris", 26, 119, "BlocksClear", 0.32) }
   @MainActor func testFlags() throws { try step("junqi", 2, 7, "FlagClash", 0.69) }
