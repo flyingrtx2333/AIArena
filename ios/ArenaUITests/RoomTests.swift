@@ -181,6 +181,15 @@ import XCTest
     checkSwapWarning(app, ready: "room-deploy", prefix: "room-cell-", screenshot: "RoomSwapAlert")
   }
 
+  func testPracticeArmyNamesMatchPortraits() {
+    let app = openRoom("-offlineFlagPractice")
+    for (seat, name) in [("A", "你"), ("B", "南星"), ("C", "月岚"), ("D", "知夏")] {
+      let army = app.buttons["flags-army-" + seat]
+      XCTAssertTrue(army.waitForExistence(timeout: 10))
+      XCTAssertTrue(army.label.contains(" · " + name + " · "), army.label)
+    }
+  }
+
   func testPracticeSwapWarning() {
     let app = openRoom("-offlineFlagPractice")
     checkSwapWarning(app, ready: "flags-start", prefix: "station-", screenshot: "PracticeSwapAlert")
@@ -389,6 +398,17 @@ import XCTest
     XCTAssertTrue(app.buttons["stage-play"].isHittable)
     XCTAssertTrue(app.buttons["flags-zoom"].isHittable)
     capture("MyArmyWide", delay: 0.55)
+  }
+
+  func testArmyThinkingUsesCharacterName() {
+    let app = openRoom()
+    let source = app.buttons["room-source-4"]
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    let thinking = app.staticTexts["青山正在思考"]
+    XCTAssertFalse(thinking.exists)
+    source.tap()
+    app.buttons["room-destination-90"].tap()
+    XCTAssertTrue(thinking.waitForExistence(timeout: 5))
   }
 
   func testLaggedArmyRoundAndReview() {

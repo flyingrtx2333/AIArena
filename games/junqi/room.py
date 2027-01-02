@@ -137,7 +137,7 @@ def pause_reason(state, seat, failure):
     return positions[seat] + "未能完成决策，已暂停。恢复后由原模型重试"
 
 
-def reactions(state, answers, models, current):
+def reactions(state, answers, models, current, *, names=None):
     """Use the committed ply when available. A sealed final move needs a preview."""
     if answers is None:
         settled = state
@@ -157,7 +157,7 @@ def reactions(state, answers, models, current):
         settled, _ = g.step(state, {seat: move})
         line = answer.get("reaction", {}) if isinstance(answer, dict) else {}
     lineup = {s: models.get(s, "玩家") for s in g.SEATS}
-    scene, calls = social.after_move(settled, lineup, current, line)
+    scene, calls = social.after_move(settled, lineup, current, line, names=names)
     return (lineup, scene), calls
 
 

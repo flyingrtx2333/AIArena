@@ -2,6 +2,43 @@
 
 import re
 
+from aiarena.models.model_names import CAST, PUBLIC_CAST
+
+# Only newly generated dialogue passes through these checks. Human messages
+# and historical quotes share public_quip but must never be recast.
+_META = re.compile(
+    r"人工智能|机器人|模型|算法|引擎|系统提示|提示词|后台程序|(?<![a-z])(?:AI|LLM|API)(?![a-z])|JunqiZero|"
+    r"^(?:[A-D]|玩家|我|队友|对手|旁白)[:：]|"
+    r"(?:表情|强度|语气|台词|发言|回复|动作|角色|座位|speech|expression|delivery|tool|to)[:：]|"
+    r"号位|席位|[A-D]座|座位号|(?:我|你)方[A-D]|"
+    r"(?:军长|电脑)(?:在|正|正在)?(?:替我|帮我|代我|行棋中|思考|决策)|(?:由|靠)军长走棋",
+    re.I,
+)
+_CHARACTER = re.compile("(?:" + "|".join(map(re.escape, PUBLIC_CAST.values())) + r")\d*")
+_BRAND = re.compile(CAST["brand"], re.I)
+_ALIASES = set(CAST["families"]).union(*CAST["variants"].values())
+
+
+def breaks_character(text, names):
+    compact = re.sub(r"\s+", "", text)
+    if _META.search(compact):
+        return True
+    if not names:
+        return False
+    allowed = set(names.values())
+    if not any(_CHARACTER.fullmatch(name) for name in allowed):
+        return False
+    # Leave genuine participants in mixed lineups alone. Reject other
+    # identities instead of guessing whom the speaker meant.
+    for name in sorted(allowed, key=len, reverse=True):
+        compact = re.sub(re.escape(name) + r"(?!\d)", " ", compact)
+    return bool(
+        _CHARACTER.search(compact)
+        or _BRAND.search(compact)
+        or any(alias in compact for alias in _ALIASES)
+    )
+
+
 # Army slang is allowed only as a question about a surviving opponent.
 QUESTION = re.compile(
     r"(?:(?:啊|哎|等等|等会儿|不是)[，？…！ ]*)?"
@@ -30,11 +67,15 @@ def _wording(text):
     return text.rstrip(" ，。！？…～~,.!?") or text
 
 
-def public_quip(line, speak, log, *, guesses=(), earlier=()):
+def public_quip(line, speak, log, *, guesses=(), earlier=(), names=None):
     if "|" in line or "｜" in line:
         return ""
     line = line.strip(' “”"「」')
-    if re.search(r"\d", line):
+    # A numeric suffix is valid only as part of an exact roster name.
+    checked = line
+    if names:
+        checked = _CHARACTER.sub(lambda m: "人" if m[0] in names.values() else m[0], line)
+    if re.search(r"\d", checked):
         if not QUESTION.fullmatch(line) or not set(re.findall(r"\d+", line)) <= set(
             guesses
         ):

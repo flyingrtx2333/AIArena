@@ -12,7 +12,7 @@ from aiarena.models import connections
 from aiarena.models.model_names import route_key
 from games.junqi import ai, facts, orders, persona, player, recall, room_usage, table
 from games.junqi import engine as g
-from games.junqi.banter import public_quip, speech_text
+from games.junqi.banter import breaks_character, public_quip, speech_text
 from games.junqi.dialogue import dialogue, spoken
 from games.junqi.persona import owner
 
@@ -162,7 +162,7 @@ def _mentions(history):
     return moves
 
 
-def listeners(state, models, line, eligible, *, history=None):
+def listeners(state, models, line, eligible, *, history=None, names=None):
     """Choose at most two live AI seats, leaving a broadcast public."""
     sender = line["seat"]
     seats = [
@@ -174,7 +174,7 @@ def listeners(state, models, line, eligible, *, history=None):
         return [target] if target in seats else []
     if not seats:
         return []
-    speak = dialogue(models)
+    speak = dialogue(models, names=names)
     text = speak(line["quip"]).casefold()
     # A longer nickname (e.g. 小GPT) must not also invite GPT.
     names = {speak(s).casefold(): s for s in g.SEATS if "|" in models.get(s, "")}
@@ -615,10 +615,13 @@ def public_face(cmd, state, seat):
     return line
 
 
-def public_speech(cmd, speak, state, seat, guesses, prior):
+def public_speech(cmd, speak, state, seat, guesses, prior, *, names=None):
     """Clean only newly generated lines, never player text or archived quotes."""
-    text = speech_text(spoken(orders.clean(cmd.get("speech"), 48), speak))
-    text = public_quip(text, str, state["log"], guesses=guesses, earlier=prior)
+    raw = orders.clean(cmd.get("speech"), 48)
+    if breaks_character(raw, names):
+        return ""
+    text = speech_text(spoken(raw, speak))
+    text = public_quip(text, str, state["log"], guesses=guesses, earlier=prior, names=names)
     if not text:
         return ""
     compact = re.sub(r"\W+", "", text)
@@ -663,7 +666,7 @@ def action_question(state, models):
     return None
 
 
-def after_move(state, models, current, line, *, receipts=None):
+def after_move(state, models, current, line, *, receipts=None, names=None):
     actor = state["log"][0]["seat"]
     opening = action_question(state, models)
     defer = None
@@ -671,17 +674,17 @@ def after_move(state, models, current, line, *, receipts=None):
         opening = dict(line, seat=actor, turn=state["turn"])
         if recall.action_request(opening, state["active"]):
             defer = state["active"]
-    return perform(state, models, current, opening=opening, defer=defer, receipts=receipts)
+    return perform(state, models, current, opening=opening, defer=defer, receipts=receipts, names=names)
 
 
-def perform(state, models, current=lambda: True, *, opening=None, defer=None, receipts=None):
+def perform(state, models, current=lambda: True, *, opening=None, defer=None, receipts=None, names=None):
     # Only human questions invite a reply. An AI's line is context for people
     # already reacting to the board, never a reason for another round of calls.
     direct = bool(opening and models.get(opening["seat"]) == "玩家" and not state["result"])
     recent = _recent_chat(state)
     reactions, key_event = candidates(state, models, recent_chat=recent)
     history = table.timeline(state) if direct or reactions else []
-    addressed = listeners(state, models, opening, models, history=history) if direct else []
+    addressed = listeners(state, models, opening, models, history=history, names=names) if direct else []
     reserved = {defer, opening["seat"] if opening else None}
     # One direct reply and one independent board reaction share the wave.
     seats = [s for s in addressed if s not in reserved]
@@ -690,8 +693,8 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None, re
         if others:
             seats = seats[:1] + others if seats else others
     seats = seats[:2]
-    speak = dialogue(models)
-    names = {s: speak(s) for s in g.SEATS}
+    speak = dialogue(models, names=names)
+    names = names or {s: speak(s) for s in g.SEATS}
     lines, costs, updates = [], receipts if receipts is not None else [], {}
     now = state["log"][0]
     # Silent combats also form memories. No extra model call or private board.
@@ -734,7 +737,7 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None, re
                     s: n for s, n in names.items() if s != seat and s in participants
                     and (state["players"][s]["alive"] or s in now["out"])
                 }
-            agent = player.snapshot(state, seat, models, history=history)
+            agent = player.snapshot(state, seat, models, history=history, names=names)
             cmd, cost = room_usage.reaction(
                 request, seat, models[seat], data, addresses, direct=direct, agent=agent
             )
@@ -756,7 +759,7 @@ def perform(state, models, current=lambda: True, *, opening=None, defer=None, re
         )
         updates[seat] = memory
         prior = [r["quip"] for r in (*history, *heard) if r.get("quip")]
-        text = public_speech(cmd, speak, state, seat, guesses, prior)
+        text = public_speech(cmd, speak, state, seat, guesses, prior, names=names)
         if text and not (
             not state["result"]
             and state["players"][seat]["alive"]

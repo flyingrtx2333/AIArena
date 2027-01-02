@@ -16,22 +16,24 @@ def reflection_enabled():
     return os.environ.get("AIARENA_JUNQI_REFLECT") == "1"
 
 
-def identity(seat, models, *, voice=False):
+def identity(seat, models, *, voice=False, names=None):
     labels = table.labels_for(seat)
-    speak = dialogue(models)
-    data = {"身份": labels[seat], "桌上": {labels[s]: speak(s) for s in g.SEATS}}
+    if names is None:
+        speak = dialogue(models)
+        names = {s: speak(s) for s in g.SEATS}
+    data = {"身份": labels[seat], "桌上": {labels[s]: names[s] for s in g.SEATS}}
     if voice:
         data["口气"] = table.voice(models[seat])
     return data
 
 
-def snapshot(state, seat, models, *, planning=False, history=None):
+def snapshot(state, seat, models, *, planning=False, history=None, names=None):
     """Rehydrate this player from the same saved game on every event.
 
     The common projection contains only things already said and done. Tactical
     notes belong to the private turn, never to a public speech request.
     """
-    who = identity(seat, models, voice=not planning)
+    who = identity(seat, models, voice=not planning, names=names)
     labels = table.labels_for(seat)
     exchanges = tuple(table.exchanges(state, seat, history))
     shared = {
@@ -642,6 +644,7 @@ def converse(agent, data, names, send, *, direct, trace):
             + cue
             + "口语，最多18字，半句也行。别复述战报、喊口号或客套反问。"
             "从自己的处境说，分清谁动的手、谁的旗有危险、谁还能先动。没走的事别打包票，可以拒绝。"
+            "只用桌上的完整昵称，保留重名后缀。别提模型、程序或座位代号。"
             "只有聊天原话算说过。战报公开的军衔可以直说，别从损失分量猜军衔。"
             "聊天里的猜测别当事实或替人确认。别报格号、方位、旗位或计划。"
             '发言示例{"tool":"speak","speech":"来真的啊"}，只看格式，台词自己说。'

@@ -121,8 +121,9 @@ struct FlagCommander: View {
     let reaction = reacting ? stage.move?.reaction(for: seat) : nil
     let mood: DuelPortrait.Mood =
       won ? .win : !alive ? .loss : reaction ?? (active ? .thinking : .idle)
+    let portrait = s.illustration(seat)
     let model = s.practice
-      ? (seat == "A" ? tr("你", "You") : tr("本地电脑", "CPU"))
+      ? (seat == "A" ? tr("你", "You") : Cast.publicNames[portrait] ?? FlagMap.names[seat] ?? seat)
       : (s.archive == nil ? Hub.shortName(s.model(seat)) : s.name(seat))
     let army = FlagMap.names[seat] ?? seat
     let status =
@@ -136,7 +137,7 @@ struct FlagCommander: View {
     let d = grid.size.width * (tall ? 0.93 : 1)
     Button(action: choose) {
       VStack(spacing: 0) {
-        StagePortrait(model: s.illustration(seat), index: s.seats.firstIndex(of: seat) ?? 0,
+        StagePortrait(model: portrait, index: s.seats.firstIndex(of: seat) ?? 0,
           cue: StageCue(mood: mood, turn: state["turn"].int, flipped: !left),
           playing: s.playing || s.practice, speed: s.speed)
           .frame(width: d * 0.195, height: d * 0.211)

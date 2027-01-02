@@ -475,13 +475,15 @@ struct FlagRoomCommander: View {
       .scaleEffect(isThinking && glow ? 1.04 : 1.0, anchor: .bottom)
       .overlay(alignment: compact && badge.isEmpty ? .bottom : .top) {
         if isThinking, bubble == nil {
-          Text(tr("军长行棋中", "General moving"))
+          Text(tr("\(displayName)正在思考", "\(displayName) is thinking"))
             .font(.system(size: 10, weight: .bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .foregroundStyle(Color(rgb: 0x3b2608))
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Color.sand, in: Capsule())
-            .fixedSize()
-            .scaleEffect(compact ? min(1, d / 300) : 1, anchor: .bottom)
+            .frame(width: d * 0.28)
+            .fixedSize(horizontal: false, vertical: true)
             .offset(y: compact ? 0 : -d * (tall ? 0.046 : 0.018))
         } else if isMyTurn && bubble == nil {
           MyTurnPulseBadge(compact: true)

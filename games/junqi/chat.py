@@ -10,7 +10,7 @@ from aiarena.models import prompt_guard
 from aiarena.rooms.state import _desk, _hash, _models
 from games.junqi import engine as g
 from games.junqi import marks, player, social, table
-from games.junqi.dialogue import dialogue
+from games.junqi.dialogue import dialogue, room_names
 from games.junqi.recall import action_request, key
 
 MERGE_SECONDS = 1.5
@@ -73,12 +73,14 @@ def send(room, seat, body):
         if face not in expressions.NAMES or face == "neutral":
             raise ValueError("请选择表情")
         line.update(expression=face, intensity=1)
+    desk = _desk(room)
+    names = room_names(room, desk)
     words = prompt_guard.without_joined_emoji(text)
     if text:
         moderation.check(text)
         # Check the normalized wording too, so a joined emoji cannot hide a coordinate or instruction.
         checked = social.public_quip(
-            words, str, (), guesses=("39", "40")
+            words, str, (), guesses=("39", "40"), names=names
         ) if words else ""
         if (words and not checked) or prompt_guard.suspicious(text):
             raise ValueError("请换一句公开聊天，别带坐标或特殊符号")
@@ -114,13 +116,13 @@ def send(room, seat, body):
     limits[seat] = now
     if not words or limits.get("calls", 0) >= MAX_CALLS:
         return
-    desk, allowed = _desk(room), _models(room)
+    allowed = _models(room)
     models = {s: desk.get(s, "玩家") for s in g.SEATS}
     eligible = [
         s for s, model in desk.items()
         if model in allowed and now - limits.get("ai" + s, 0) >= COOLDOWN
     ]
-    seats = social.listeners(st, models, line, eligible)
+    seats = social.listeners(st, models, line, eligible, names=names)
     jobs = [(s, models[s]) for s in seats[: MAX_CALLS - limits.get("calls", 0)]]
     if jobs:
         for s, _ in jobs:
@@ -135,13 +137,13 @@ def send(room, seat, body):
             room["_after_commit"] = partial(_replies, jobs, message_id, now)
 
 
-def _answer(st, models, target, question):
-    speak = dialogue(models)
-    names = {s: speak(s) for s in g.SEATS}
+def _answer(st, models, target, question, *, names=None):
+    speak = dialogue(models, names=names)
+    names = names or {s: speak(s) for s in g.SEATS}
     sender = question["seat"]
     recent = table.timeline(st)
     data = social.direct_context(st, target, models, names, question, recent)
-    agent = player.snapshot(st, target, models, history=recent)
+    agent = player.snapshot(st, target, models, history=recent, names=names)
     cmd, cost = social.request(models[target], data, {}, direct=True, agent=agent)
     line = social.public_face(cmd, st, target)
     if line:
@@ -153,6 +155,7 @@ def _answer(st, models, target, question):
         target,
         ("39", "40"),
         [r["quip"] for r in recent if r.get("quip")][-12:],
+        names=names,
     )
     if text or line:
         line.update(seat=target, to=sender, quote=key(question), quip=text)
@@ -203,7 +206,7 @@ def _reply(target, model, message_id, when, service, room):
         from games.junqi import room_usage
 
         with room_usage.scope(service, live, target, "回复", st["turn"]):
-            line, cost = _answer(st, models, target, question)
+            line, cost = _answer(st, models, target, question, names=room_names(live, desk))
             if service.meter:
                 service.meter("junqi", model, cost)
         if line:

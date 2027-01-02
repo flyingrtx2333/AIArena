@@ -30,6 +30,7 @@ from games.junqi import (
     thinking,
 )
 from games.junqi import room as junqi
+from games.junqi.dialogue import room_names
 
 wave_fields = ("deployments",)
 match_fields = (*wave_fields, "junqi_reaction", "junqi_listen", "junqi_swaps")
@@ -434,7 +435,9 @@ def _perform(service, room, state, answers, current):
     turn = state["turn"] if answers is None else state["turn"] + 1
     with room_usage.scope(service, room, None, "互动", turn):
         with metering.capture(service, room) as record:
-            performance, calls = junqi.reactions(state, answers, active, current)
+            performance, calls = junqi.reactions(
+                state, answers, active, current, names=room_names(room, models)
+            )
             if record:
                 for s, entry in calls:
                     record(models[s], entry)

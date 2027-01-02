@@ -60,7 +60,7 @@ export function createBubbles(root) {
     const since = reset ? state.turn : live ? turn : Math.max(turn, state.turn - 1)
     for (const [seat, row] of latest) {
       // In a live public game a reply may finish several plies after
-      // the event. Keep its real turn when displaying it and when seeking.
+      // the event. Only the chat history shows the original turn.
       const late = !live && messages && !reset && state.turn - turn <= 1 && state.turn - row.turn <= 6
       if ((!late && row.turn < since) || active.get(seat)?.until === Infinity) continue
       if (!row.quip) {
@@ -68,8 +68,7 @@ export function createBubbles(root) {
         continue
       }
       const age = reset && live && row.sentAt ? Math.max(0, Date.now() - row.sentAt) : 0
-      const text = late && row.turn < since ? '#' + row.turn + ' ' + row.quip : row.quip
-      active.set(seat, { text, until: now + duration(row.quip) - age })
+      active.set(seat, { text: row.quip, until: now + duration(row.quip) - age })
     }
     match = gameId
     turn = state.turn

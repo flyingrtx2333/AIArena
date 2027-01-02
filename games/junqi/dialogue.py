@@ -3,7 +3,7 @@
 import re
 
 from aiarena.cast import expressions
-from aiarena.models.model_names import speaker_text
+from aiarena.models.model_names import roster, seat_text, speaker_text
 from games.junqi import engine as g
 
 # Match the local characters in junqi/performance.js.
@@ -50,12 +50,20 @@ def _number(match):
     return str(ord(match[0]) - ord("A") + 1)
 
 
-def dialogue(models):
+def room_names(room, desk):
+    """Reserve human nicknames just like the nameplates, without sending them to a model."""
+    reserved = [member.get("name", "") for member in room["members"].values()]
+    bots = roster(desk, reserved=reserved)
+    humans = roster({s: "玩家" for s in g.SEATS if s not in desk}, reserved=bots.values())
+    return {**bots, **humans}
+
+
+def dialogue(models, *, names=None):
     actors = {
         seat: key if (key := models.get(seat)) and key != "local" else default
         for seat, default in _LOCAL.items()
     }
-    speak = speaker_text(actors)
+    speak = seat_text(names) if names else speaker_text(actors)
 
     def render(text, *, streaming=False):
         if not text:
