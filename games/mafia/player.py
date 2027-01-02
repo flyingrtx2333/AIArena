@@ -378,6 +378,14 @@ def build_messages(view, seat, phase, extra, *, spec=None):
         board.append(sources)
     if phase == "day_speech" and "seer" in view["lineup"]["specials"]:
         board.append("查验结果只有预言家知道，被验的人并不知情。")
+    if (
+        phase in ("day_speech", "day_vote")
+        and not view.get("election")
+        and "seer" in view["lineup"]["specials"]
+        and me["team"] == "good"
+        and me["role"] != "seer"
+    ):
+        board.append("狼人天生知道谁不是狼，悍跳狼给好人发金水拉票很常见；仅凭有人报你为好人与你身份吻合，不能证明对方是真预言家。")
     if phase == "day_speech" and view["day"] == 1 and view["double_save"] and not view.get("pending_dawn"):
         board.append("首夜自救要花掉解药和毒药，救别人只花解药。平安夜不能确定毒还在。")
     if phase in ("day_speech", "day_vote") and view["day"] > 1 and len(view["seats"]) == 6:
@@ -420,6 +428,8 @@ def build_messages(view, seat, phase, extra, *, spec=None):
             if "seer" in view["lineup"]["specials"]:
                 silver += "金水是预言家验出的好人。"
             private.append(silver)
+        if phase in ("day_speech", "day_vote") and view.get("witch_saved") == seat and "seer" in view["lineup"]["specials"]:
+            private.append("你首夜被狼人刀过并自救。狼队知道你是好人，若有人悍跳预言家给你发金水，很可能是狼队借刀口拉票，别因此轻信对方。")
         if phase == "night" and (sight := e.witch_sight(view, seat, extra.get("wolf_target"))):
             private.append(model_names.seat_text(names)(sight["text"]))
     if private:

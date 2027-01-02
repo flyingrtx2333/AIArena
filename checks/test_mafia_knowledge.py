@@ -187,6 +187,26 @@ class TableContext(unittest.TestCase):
         self.assertNotIn(reminder, request(st, witch, "day_vote"))
         self.assertNotIn("这是银水", request(dict(st, witch_saved=witch), witch, "day_speech"))
 
+    def test_gold_water_caution_targets_non_seer_good_and_self_saved_witch(self):
+        st = table(6)
+        witch = seats(st, "witch")[0]
+        villager = seats(st, "villager")[0]
+        seer = seats(st, "seer")[0]
+        wolf = seats(st, "wolf")[0]
+        st.update(phase="day_speech", witch_saved=witch, remaining_speakers=[witch, villager, seer, wolf])
+        public_cue = "悍跳狼给好人发金水拉票很常见"
+        self_save_cue = "你首夜被狼人刀过并自救"
+        for phase in ("day_speech", "day_vote"):
+            self.assertIn(public_cue, request(st, villager, phase))
+            self.assertIn(public_cue, request(st, witch, phase))
+            self.assertNotIn(public_cue, request(st, seer, phase))
+            self.assertNotIn(public_cue, request(st, wolf, phase))
+            witch_prompt = request(st, witch, phase)
+            self.assertIn(self_save_cue, witch_prompt.split("【当前局势】")[0])
+            self.assertNotIn(self_save_cue, request(st, villager, phase))
+            self.assertNotIn(self_save_cue, request(dict(st, witch_saved=villager), witch, phase))
+        self.assertNotIn(public_cue, request(dict(st, election=[villager, wolf]), villager, "day_speech"))
+
     def test_four_alive_is_a_possibility_not_a_role_count(self):
         st = table(6)
         st.update(phase="day_speech", remaining_speakers=["C", "D"])
