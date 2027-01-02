@@ -202,6 +202,178 @@ struct ProfileDraft {
   }
 }
 
+private enum ProfileStyle {
+  static let background = Color(rgb: 0x0c0d10)
+  static let surface = Color(rgb: 0x191a1f)
+  static let secondary = Color(rgb: 0xb0b3be)
+}
+
+private struct ProfileSection<Content: View>: View {
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    VStack(spacing: 0) { content }
+      .padding(.horizontal, 16)
+      .background(ProfileStyle.surface, in: RoundedRectangle(cornerRadius: 18))
+      .buttonStyle(.plain)
+  }
+}
+
+private struct ProfileRow: View {
+  let icon: String
+  let title: String
+  var value = ""
+  var accessory: String? = "chevron.right"
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: icon).font(.body).foregroundStyle(ProfileStyle.secondary)
+        .frame(width: 22).accessibilityHidden(true)
+      let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        : AnyLayout(HStackLayout(spacing: 10))
+      layout {
+        Text(title).foregroundStyle(.primary)
+        if !value.isEmpty {
+          if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+          Text(value).font(.subheadline).foregroundStyle(ProfileStyle.secondary)
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      if let accessory {
+        Image(systemName: accessory).font(.footnote.weight(.semibold))
+          .foregroundStyle(.tertiary).accessibilityHidden(true)
+      }
+    }
+    .padding(.vertical, 12).frame(minHeight: 54).contentShape(Rectangle())
+  }
+}
+
+private struct ProfileEditor: View {
+  let account: PlayerAccount
+  let save: ([String: String]) async throws -> Void
+  @State private var draft = ProfileDraft()
+  @State private var saving = false
+  @State private var error = ""
+  @Environment(\.dismiss) private var dismiss
+  @FocusState private var typing: Bool
+
+  private let avatars = [
+    "deepseek", "qwen", "kimi", "zhipu", "gemini", "doubao", "openai", "claude",
+    "minimax", "grok", "hunyuan", "nvidia", "baichuan", "cohere", "mistral", "meta", "stepfun", "mimo", "solar", "inkling",
+    "yi",
+  ]
+  private var current: String { account.profile["avatar"].text }
+
+  private func submit() {
+    guard draft.canSave, !saving else { return }
+    typing = false
+    saving = true
+    error = ""
+    Task {
+      defer { saving = false }
+      do {
+        try await save(draft.payload)
+        dismiss()
+      } catch is CancellationError {
+        dismiss()
+      } catch {
+        self.error = error.localizedDescription
+      }
+    }
+  }
+
+  private func avatar(_ item: String) -> some View {
+    let selected = item == draft.avatar
+    let custom = item == current && PlayerFace.photoURL(item) != nil
+    return Button {
+      typing = false
+      draft.avatar = item
+    } label: {
+      PlayerFace(avatar: item, size: 51).padding(4)
+        .overlay { if selected { Circle().strokeBorder(Color.ice, lineWidth: 2) } }
+        .overlay(alignment: .bottomTrailing) {
+          if selected {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 19, weight: .semibold))
+              .symbolRenderingMode(.palette).foregroundStyle(.black, Color.ice)
+              .background(ProfileStyle.background, in: Circle())
+          }
+        }
+    }.buttonStyle(.plain)
+      .accessibilityLabel(custom ? tr("自定义头像", "Custom photo") : item == "mimo" ? tr("小米 MiMo", "Xiaomi MiMo") : item)
+      .accessibilityIdentifier("profile-avatar-" + (custom ? "custom" : item))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 24) {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+              Text(tr("昵称", "Nickname"))
+              Spacer()
+              Text("\(draft.trimmed.unicodeScalars.count)/12").monospacedDigit()
+            }.font(.subheadline).foregroundStyle(ProfileStyle.secondary)
+            HStack(spacing: 12) {
+              if draft.avatar == "restore" {
+                Image(systemName: "photo.badge.arrow.down").font(.title2).frame(width: 48, height: 48)
+              } else {
+                PlayerFace(avatar: draft.avatar, size: 48).accessibilityHidden(true)
+              }
+              TextField(tr("昵称", "Nickname"), text: $draft.name)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($typing).submitLabel(.done).onSubmit { typing = false }
+                .frame(minHeight: 48)
+            }.padding(12).background(ProfileStyle.surface, in: RoundedRectangle(cornerRadius: 16))
+            if let issue = draft.nameError {
+              Text(issue).font(.footnote).foregroundStyle(.orange)
+            }
+          }
+          VStack(alignment: .leading, spacing: 12) {
+            Text(tr("头像", "Avatar")).font(.subheadline).foregroundStyle(ProfileStyle.secondary)
+            let items = PlayerFace.photoURL(current) == nil ? avatars : [current] + avatars
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 59), spacing: 10)], spacing: 14) {
+              ForEach(items, id: \.self) { item in avatar(item) }
+            }
+            if account.isOwner && account.profile["canRestoreAvatar"].flag {
+              Button { draft.avatar = draft.avatar == "restore" ? current : "restore" } label: {
+                Label(tr("恢复自定义头像", "Restore custom photo"),
+                      systemImage: draft.avatar == "restore" ? "checkmark.circle.fill" : "arrow.uturn.backward.circle")
+                  .frame(minHeight: 44)
+              }.accessibilityAddTraits(draft.avatar == "restore" ? .isSelected : [])
+            }
+          }
+        }.frame(maxWidth: 520).padding(20)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .background(ProfileStyle.background.ignoresSafeArea())
+      .safeAreaInset(edge: .bottom) {
+        if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.orange).padding() }
+      }
+      .navigationTitle(tr("编辑资料", "Edit profile")).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(tr("取消", "Cancel")) { dismiss() }.disabled(saving)
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          if saving { ProgressView() }
+          else {
+            Button(tr("保存", "Save"), action: submit)
+              .accessibilityIdentifier("profile-save").disabled(!draft.canSave)
+          }
+        }
+      }
+      .disabled(saving)
+      .onChange(of: [draft.name, draft.avatar]) { error = "" }
+      .onChange(of: [account.profile["name"].text, current], initial: true) {
+        draft.merge(account.profile, ref: account.ref)
+      }
+      .onChange(of: account.ref) { dismiss() }
+    }
+    .interactiveDismissDisabled(saving)
+  }
+}
+
 struct MemberPanel: View {
   let library: Library
   @Environment(\.dismiss) private var dismiss
@@ -224,7 +396,8 @@ struct MemberPanel: View {
   @State private var savedPasswordFor = ""
   @State private var beforeDeletion = false
   @State private var verification: LoginDraft
-  @State private var edits = ProfileDraft()
+  @State private var editingProfile = false
+  @State private var linkingApple = false
   @State private var error = ""
   @State private var info = ""
   @State private var flow = Field()
@@ -238,11 +411,6 @@ struct MemberPanel: View {
     _verification = State(initialValue: LoginDraft(cooldowns: library.account.emailCooldown))
   }
 
-  private let avatars = [
-    "deepseek", "qwen", "kimi", "zhipu", "gemini", "doubao", "openai", "claude",
-    "minimax", "grok", "hunyuan", "nvidia", "baichuan", "cohere", "mistral", "meta", "stepfun", "mimo", "solar", "inkling",
-    "yi",
-  ]
   private func work(apple: Bool = false, _ operation: @escaping () async throws -> Void) {
     guard !busy else { return }
     error = ""
@@ -277,10 +445,9 @@ struct MemberPanel: View {
     authorizedAt = Date()
     if action == "link" { password = "" }
   }
-  private func refresh(afterSave: Bool = false) async throws {
+  private func refresh() async throws {
     let previous = account.ref
     try await account.refresh(library)
-    edits.merge(account.profile, ref: account.ref, reset: afterSave)
     if previous != account.ref || !account.signedIn { password = "" }
     purpose = ""
     flow = Field()
@@ -535,125 +702,173 @@ struct MemberPanel: View {
       .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
   }
 
-  private var profile: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack(spacing: 14) {
-        if edits.avatar == "restore" {
-          Image(systemName: "photo.badge.arrow.down").font(.title).foregroundStyle(Color.ice)
-            .frame(width: 64, height: 64).background(Color.ice.opacity(0.15), in: Circle())
-        } else {
-          PlayerFace(avatar: edits.avatar, size: 64)
-        }
-        VStack(alignment: .leading, spacing: 6) {
-          Text(account.profile["name"].text).font(.title3.bold())
-          if account.isOwner {
-            Label(tr("站主", "Site owner") + " · " + account.profile["username"].text, systemImage: "crown.fill")
-              .font(.subheadline).foregroundStyle(Color.ice)
-          } else if !account.profile["email"].text.isEmpty {
-            Text(account.profile["email"].text).font(.subheadline).foregroundStyle(Color.dim)
-          }
-        }
+  private var editButton: some View {
+    Button {
+      info = ""
+      error = ""
+      editingProfile = true
+    } label: {
+      Text(tr("编辑资料", "Edit profile")).font(.subheadline.weight(.medium))
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.white.opacity(0.085), in: Capsule())
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).fixedSize(horizontal: true, vertical: false)
+    .accessibilityIdentifier("profile-edit")
+  }
+
+  private var identity: some View {
+    let owner = account.isOwner
+    let detail = owner ? tr("站主", "Site owner") + " · " + account.profile["username"].text : account.profile["email"].text
+    let details = VStack(alignment: .leading, spacing: 4) {
+      Text(account.profile["name"].text).font(.title2.bold())
+      if !detail.isEmpty {
+        Text(detail).font(.subheadline).foregroundStyle(ProfileStyle.secondary).textSelection(.enabled)
       }
-      if account.isOwner {
-        NavigationLink { CreditReport(account: account) } label: {
-          Label(tr("经营看板", "Business dashboard"), systemImage: "chart.bar")
-        }.accessibilityIdentifier("credit-report")
-        NavigationLink { CreditAdmin(account: account) } label: {
-          Label(tr("积分与 Pro 试用管理", "Credits and Pro trials"), systemImage: "person.2")
-        }
-        NavigationLink { RoomSafetyList(account: account, reports: true) } label: {
-          Label(tr("玩家举报", "Player reports"), systemImage: "flag")
-        }
-      } else {
-        CreditWallet(account: account)
+      if !info.isEmpty {
+        Label(info, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(Color.ice)
       }
-      NavigationLink { RoomSafetyList(account: account, reports: false) } label: {
-        Label(tr("已屏蔽玩家", "Blocked players"), systemImage: "person.crop.circle.badge.minus")
+    }
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+      : AnyLayout(HStackLayout(spacing: 14))
+    return layout {
+      PlayerFace(avatar: account.profile["avatar"].text, size: 64, initials: account.profile["name"].text)
+        .accessibilityHidden(true)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          details.fixedSize(horizontal: true, vertical: false)
+          Spacer(minLength: 0)
+          editButton
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          details
+          editButton
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .sheet(isPresented: $editingProfile) {
+      ProfileEditor(account: account) { payload in
+        let member = account.ref
+        let path = account.isOwner ? "member/owner-profile" : "member/profile"
+        _ = try await account.post(path, payload)
+        guard account.ref == member else { throw CancellationError() }
+        try await refresh()
+        if account.ref == member { info = tr("资料已保存", "Changes saved") }
       }
-      VStack(spacing: 14) {
-        TextField(tr("昵称", "Nickname"), text: $edits.name).textInputAutocapitalization(.never)
-          .autocorrectionDisabled().padding(12).background(
-            Color.black, in: RoundedRectangle(cornerRadius: 10))
-        let current = account.profile["avatar"].text
-        let custom = PlayerFace.photoURL(current) == nil ? [] : [current]
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack {
-            ForEach(custom + avatars, id: \.self) { item in
-              Button {
-                edits.avatar = item
-              } label: {
-                PlayerFace(avatar: item, size: 48).padding(3)
-                  .overlay(Circle().stroke(edits.avatar == item ? Color.ice : .clear, lineWidth: 2))
-              }.accessibilityLabel(custom.contains(item) ? tr("自定义头像", "Custom photo")
-                : item == "mimo" ? tr("小米 MiMo", "Xiaomi MiMo") : item)
-                .accessibilityIdentifier("profile-avatar-" + (custom.contains(item) ? "custom" : item))
-                .accessibilityAddTraits(edits.avatar == item ? .isSelected : [])
-            }
-          }
+    }
+  }
+
+  private var separator: some View {
+    Divider().padding(.leading, 34)
+  }
+
+  private var ownerTools: some View {
+    ProfileSection {
+      NavigationLink { CreditReport(account: account) } label: {
+        ProfileRow(icon: "chart.bar", title: tr("经营看板", "Business dashboard"))
+      }.accessibilityIdentifier("credit-report")
+      separator
+      NavigationLink { CreditAdmin(account: account) } label: {
+        ProfileRow(icon: "person.2", title: tr("积分与 Pro 试用管理", "Credits and Pro trials"))
+      }
+      separator
+      NavigationLink { RoomSafetyList(account: account, reports: true) } label: {
+        ProfileRow(icon: "flag", title: tr("玩家举报", "Player reports"))
+      }
+    }
+  }
+
+  @ViewBuilder private var cloudRows: some View {
+    if account.needsFirstPassword {
+      Button { openPasswordSetup(beforeDeletion: false) } label: {
+        ProfileRow(icon: "key", title: tr("设置登录密码", "Set password"))
+      }.accessibilityIdentifier("password-setup")
+      separator
+    }
+    if account.apple {
+      ProfileRow(icon: "apple.logo", title: tr("Apple 账户", "Apple Account"),
+                 value: tr("已绑定", "Linked"), accessory: nil)
+        .accessibilityElement(children: .combine)
+      separator
+    } else if !account.needsFirstPassword {
+      Button {
+        linkingApple.toggle()
+        if !linkingApple {
+          password = ""
+          flow = Field()
+          purpose = ""
+          error = ""
         }
-        if account.isOwner && account.profile["canRestoreAvatar"].flag {
-          Button {
-            edits.avatar = edits.avatar == "restore" ? current : "restore"
-          } label: {
-            Label(tr("恢复自定义头像", "Restore custom photo"),
-                  systemImage: edits.avatar == "restore" ? "checkmark.circle.fill" : "arrow.uturn.backward.circle")
-          }.accessibilityAddTraits(edits.avatar == "restore" ? .isSelected : [])
-        }
-        Button(tr("保存资料", "Save changes")) {
-          work {
-            guard edits.canSave else { return }
-            let path = account.isOwner ? "member/owner-profile" : "member/profile"
-            _ = try await account.post(path, edits.payload)
-            try await refresh(afterSave: true)
-            info = tr("资料已保存", "Changes saved")
-          }
-        }.disabled(!edits.canSave)
-      }.padding().plate(16)
-        .onChange(of: [edits.name, edits.avatar]) {
-          if edits.changed { info = ""; error = "" }
-        }
-      if account.usesCloud {
-        if account.needsFirstPassword {
-          Button { openPasswordSetup(beforeDeletion: false) } label: {
-            Label(tr("设置登录密码", "Set password"), systemImage: "key")
-              .frame(maxWidth: .infinity, minHeight: 44)
-          }.accessibilityIdentifier("password-setup")
-        }
-        if account.apple {
-          Label(tr("已绑定 Apple 账户", "Apple linked"), systemImage: "apple.logo").foregroundStyle(
-            Color.dim)
-        } else if !account.needsFirstPassword {
+      } label: {
+        ProfileRow(icon: "apple.logo", title: tr("绑定 Apple 账户", "Link Apple Account"),
+                   accessory: linkingApple ? "chevron.up" : "chevron.down")
+      }.accessibilityIdentifier("profile-apple")
+      if linkingApple {
+        VStack(spacing: 12) {
           if !flow["ticket"].exists {
-            SecureField(tr("当前账号密码", "Current password"), text: $password).padding().plate(14)
+            SecureField(tr("当前账号密码", "Current password"), text: $password)
+              .textContentType(.password).padding(14)
+              .background(ProfileStyle.background, in: RoundedRectangle(cornerRadius: 12))
           }
           appleButton("link")
-        }
-        VStack(spacing: 14) {
-          Button {
-            work { try await refresh() }
-          } label: {
-            Label(tr("立即同步", "Sync now"), systemImage: "arrow.triangle.2.circlepath")
-          }
-          if !account.status.isEmpty { Text(account.status).foregroundStyle(.orange).font(.footnote) }
-        }.padding().plate(16)
+        }.padding(.bottom, 16)
       }
-      Button(tr("退出登录", "Sign out")) {
-        work {
-          await library.sync()
-          _ = try await account.post("logout")
-          try account.forget(library)
-          dismiss()
+      separator
+    }
+    Button {
+      work {
+        try await refresh()
+        if account.status.isEmpty { info = tr("已同步", "Synced") }
+      }
+    } label: {
+      ProfileRow(icon: "arrow.triangle.2.circlepath", title: tr("云端同步", "Cloud sync"),
+                 value: account.syncing ? tr("同步中", "Syncing") : tr("立即同步", "Sync now"), accessory: nil)
+    }.disabled(account.syncing).accessibilityIdentifier("profile-sync")
+    if !account.status.isEmpty {
+      Text(account.status).font(.footnote).foregroundStyle(.orange)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
+    }
+    separator
+  }
+
+  private var profile: some View {
+    VStack(alignment: .leading, spacing: 22) {
+      identity
+      if account.isOwner { ownerTools }
+      else { CreditWallet(account: account).id(account.ref) }
+
+      ProfileSection {
+        if account.usesCloud { cloudRows }
+        NavigationLink { RoomSafetyList(account: account, reports: false) } label: {
+          ProfileRow(icon: "person.crop.circle.badge.minus", title: tr("已屏蔽玩家", "Blocked players"))
         }
-      }.frame(maxWidth: .infinity).padding().plate(14)
-      if account.usesCloud {
-        Button(tr("注销账号", "Delete account"), role: .destructive) {
-          if account.needsFirstPassword && !account.apple { openPasswordSetup(beforeDeletion: true) }
-          else { confirm = true }
-        }
-          .frame(maxWidth: .infinity).confirmationDialog(
-            tr(
-              "注销后将永久删除网页和 App 的账号、收藏及进度。",
-              "Permanently delete this account, bookmarks and progress on all devices?"),
+      }
+
+      VStack(spacing: 8) {
+        Button {
+          work {
+            await library.sync()
+            _ = try await account.post("logout")
+            try account.forget(library)
+            dismiss()
+          }
+        } label: {
+          Text(tr("退出登录", "Sign out")).font(.body.weight(.medium))
+            .padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 50)
+            .background(ProfileStyle.surface, in: RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(.plain)
+        if account.usesCloud {
+          Button(role: .destructive) {
+            if account.needsFirstPassword && !account.apple { openPasswordSetup(beforeDeletion: true) }
+            else { confirm = true }
+          } label: {
+            Text(tr("注销账号", "Delete account")).font(.subheadline)
+              .frame(minHeight: 44).padding(.horizontal, 12).contentShape(Rectangle())
+          }
+          .accessibilityIdentifier("profile-delete")
+          .confirmationDialog(
+            tr("注销后将永久删除网页和 App 的账号、收藏及进度。",
+               "Permanently delete this account, bookmarks and progress on all devices?"),
             isPresented: $confirm, titleVisibility: .visible
           ) {
             Button(tr("继续注销", "Continue deletion"), role: .destructive) {
@@ -663,14 +878,13 @@ struct MemberPanel: View {
               if account.apple { work { try await prepare("delete") } }
             }
           }
+        }
       }
     }
   }
 
   private var validation: String? {
-    guard account.loaded, !deleting else { return nil }
-    if account.signedIn { return edits.nameError }
-    guard !draft.email.isEmpty, useCode || draft.email.contains("@"), !draft.validEmail else { return nil }
+    guard showingLogin, !draft.email.isEmpty, useCode || draft.email.contains("@"), !draft.validEmail else { return nil }
     return tr("请输入有效的邮箱地址", "Enter a valid email address")
   }
 
@@ -711,7 +925,6 @@ struct MemberPanel: View {
         } else {
           profile
         }
-        if !showingLogin && !info.isEmpty { Text(info).foregroundStyle(Color.ice) }
       }
       .frame(maxWidth: 560)
       .padding(.horizontal, showingLogin ? 0 : 20)
@@ -719,16 +932,14 @@ struct MemberPanel: View {
       .padding(.bottom, compactLogin ? 6 : 20).disabled(busy)
     }.scrollDismissesKeyboard(.interactively)
       .scrollClipDisabled(showingLogin)
-      .background { if showingLogin { LoginArtwork.backdrop.ignoresSafeArea() } }
+      .background {
+        if showingLogin { LoginArtwork.backdrop.ignoresSafeArea() }
+        else if account.signedIn { ProfileStyle.background.ignoresSafeArea() }
+      }
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
       .safeAreaInset(edge: .bottom) {
         if !showingLogin && !error.isEmpty {
           Text(error).font(.callout).foregroundStyle(.orange).padding().plate(12).padding()
-        } else if !showingLogin, let validation {
-          Label(validation, systemImage: "exclamationmark.circle")
-            .font(.footnote).foregroundStyle(.orange)
-            .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: .infinity)
-            .background(.regularMaterial)
         }
       }
       .overlay { if busy { ProgressView().padding().plate() } }
@@ -754,8 +965,10 @@ struct MemberPanel: View {
           savedPasswordFor = account.ref
         }
       }
-      .onChange(of: [account.ref, account.profile["name"].text, account.profile["avatar"].text], initial: true) {
-        edits.merge(account.profile, ref: account.ref)
+      .onChange(of: account.ref) {
+        editingProfile = false
+        linkingApple = false
+        info = ""
       }
       // Keep the expiry clock running even while the keyboard hides the button.
       .task(id: authorizedAt) {

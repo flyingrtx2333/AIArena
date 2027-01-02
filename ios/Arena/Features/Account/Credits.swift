@@ -152,6 +152,8 @@ struct RoomCreditLine: View {
 }
 
 struct CreditWallet: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let account: PlayerAccount
   @State private var wallet = Field()
   @State private var entries: [Field] = []
@@ -174,64 +176,184 @@ struct CreditWallet: View {
     } catch { self.error = error.localizedDescription }
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Label(tr("我的积分", "Credits"), systemImage: "circle.hexagongrid.fill")
-        if wallet["pro"].flag { Text("Pro").foregroundStyle(Color.sand) }
-        Spacer()
-        if wallet.exists { Text(ArenaCredits.number(wallet["balance"].double)).font(.title2.bold()).foregroundStyle(Color.sand) }
-        if busy { ProgressView() }
-        else {
-          Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
-            .accessibilityLabel(tr("刷新", "Refresh"))
-        }
+  private var summary: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 8) {
+        Text(tr("可用积分", "Available credits"))
+          .font(.subheadline.weight(.medium)).foregroundStyle(Color.dim)
+        if wallet["pro"].flag { Text("Pro").font(.footnote.bold()).foregroundStyle(Color.sand) }
+        Spacer(minLength: 4)
+        Group {
+          if busy { ProgressView().controlSize(.small) }
+          else {
+            Button { Task { await load() } } label: {
+              Image(systemName: "arrow.clockwise").font(.body)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(Color.dim)
+            .accessibilityLabel(tr("刷新积分", "Refresh credits"))
+          }
+        }.frame(width: 44, height: 44).padding(.trailing, -12)
       }
-      if !error.isEmpty { Text(error).foregroundStyle(.orange) }
       if wallet.exists {
-        let gift = ArenaCredits.number(wallet["gift"].double), trial = ArenaCredits.number(wallet["trial"].double)
-        Text(tr("免费 \(gift)   ·   Pro 试用 \(trial)", "Free \(gift)   ·   Pro trial \(trial)"))
-          .font(.subheadline).foregroundStyle(Color.dim)
+        Text(ArenaCredits.number(wallet["balance"].double))
+          .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+          .lineLimit(1).minimumScaleFactor(0.65)
+          .contentTransition(.numericText())
+          .padding(.top, -10)
+        let gift = ArenaCredits.number(wallet["gift"].double)
+        let trial = ArenaCredits.number(wallet["trial"].double)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+          : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+          breakdown(tr("免费", "Free"), gift, .ice)
+          breakdown(tr("Pro 试用", "Pro trial"), trial, Color(rgb: 0xb5a4ff))
+        }
         if let held = ArenaCredits.held(wallet) {
-          Label(held, systemImage: "lock.fill").font(.subheadline.monospacedDigit())
+          Label(held, systemImage: "lock.fill").font(.subheadline)
             .foregroundStyle(Color.sand).accessibilityIdentifier("wallet-held")
         }
         if wallet["pro"].flag {
-          Text(tr("试用至 ", "Trial ends ") + Date(timeIntervalSince1970: wallet["until"].double).formatted(date: .numeric, time: .shortened))
-            .font(.caption)
-        }
-        if wallet["reward"].double > 0 {
-          let label = wallet["welcome"].flag ? tr("领取新人积分", "Claim welcome credits") : tr("领取每周补充", "Claim weekly refill")
-          Button { Task { await load("claim") } } label: {
-            Text(label + " +\(ArenaCredits.number(wallet["reward"].double))").frame(maxWidth: .infinity, minHeight: 34)
-          }.buttonStyle(.borderedProminent).accessibilityIdentifier("wallet-claim")
-        }
-        let weekly = wallet["weekly"].exists ? wallet["weekly"].int : 150
-        Text(weekly > 0
-          ? tr("赠分仅限基础模型，每周一可补至 \(weekly) 分", "Free credits cover basic models. Refill to \(weekly) on Mondays.")
-          : tr("赠分仅限基础模型，每周补分已暂停", "Free credits cover basic models. Weekly refills are paused."))
-          .font(.caption).foregroundStyle(Color.dim)
-        DisclosureGroup(tr("积分明细", "Activity"), isExpanded: $expanded) {
-          ForEach(entries, id: \.sequence) { row in
-            let delta = row["amount"].double
-            HStack {
-              VStack(alignment: .leading) {
-                Text(ArenaCredits.entry(row))
-                Text(Date(timeIntervalSince1970: row["stamp"].double), format: .dateTime.month().day().hour().minute())
-                  .font(.caption).foregroundStyle(Color.dim)
-              }
-              Spacer()
-              Text(delta == 0 ? "—" : (delta > 0 ? "+" : "") + ArenaCredits.number(delta))
-                .foregroundStyle(delta > 0 ? Color.mint : Color.white)
-            }.font(.subheadline).padding(.vertical, 5)
-          }
-          if entries.isEmpty { Text(tr("暂无记录", "No activity")).foregroundStyle(Color.dim) }
-          if more {
-            Button(tr("更早记录", "Older activity")) { Task { await load(before: entries.last?.sequence ?? 0) } }
-          }
+          Text(tr("试用至 ", "Trial ends ") + Date(timeIntervalSince1970: wallet["until"].double)
+            .formatted(date: .numeric, time: .shortened))
+            .font(.footnote).foregroundStyle(Color.dim)
         }
       }
-    }.monospacedDigit().padding(14).plate(14).disabled(busy).task(id: account.ref) { await load() }
+      if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.orange) }
+    }
+  }
+
+  private func breakdown(_ name: String, _ value: String, _ tint: Color) -> some View {
+    HStack(spacing: 6) {
+      Circle().fill(tint).frame(width: 6, height: 6)
+      Text(name).foregroundStyle(Color.dim)
+      Text(value).fontWeight(.medium)
+    }.font(.subheadline).accessibilityElement(children: .combine)
+  }
+
+  private var offer: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if wallet["reward"].double > 0 {
+        let label = wallet["welcome"].flag ? tr("领取新人积分", "Claim welcome credits") : tr("领取每周补充", "Claim weekly refill")
+        let amount = "+" + ArenaCredits.number(wallet["reward"].double)
+        Button { Task { await load("claim") } } label: {
+          HStack(spacing: 9) {
+            Image(systemName: "gift").accessibilityHidden(true)
+            ViewThatFits(in: .horizontal) {
+              Text(label).fixedSize(horizontal: true, vertical: false)
+              Text(wallet["welcome"].flag ? tr("领取新人奖励", "Claim bonus") : tr("每周补充", "Refill"))
+            }
+            Spacer(minLength: 0)
+            Text(amount).fontWeight(.bold).layoutPriority(1)
+          }
+          .font(.callout.weight(.semibold))
+          .foregroundStyle(Color(rgb: 0x071a22))
+          .padding(.horizontal, 15).padding(.vertical, 11).frame(minHeight: 46)
+          .background(Color(rgb: 0x94e5f7), in: RoundedRectangle(cornerRadius: 13))
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("wallet-claim")
+        .accessibilityLabel(label + " " + amount)
+      }
+      let weekly = wallet["weekly"].exists ? wallet["weekly"].int : 150
+      Text(weekly > 0
+        ? tr("赠分仅限基础模型，每周一可补至 \(weekly) 分", "Free credits cover basic models. Refill to \(weekly) on Mondays.")
+        : tr("赠分仅限基础模型，每周补分已暂停", "Free credits cover basic models. Weekly refills are paused."))
+        .font(.footnote).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var activity: some View {
+    VStack(spacing: 0) {
+      Divider()
+      Button {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+      } label: {
+        HStack(spacing: 10) {
+          Image(systemName: "clock.arrow.circlepath").foregroundStyle(Color.dim)
+          Text(tr("积分明细", "Activity"))
+          Spacer()
+          Image(systemName: expanded ? "chevron.up" : "chevron.down")
+            .font(.footnote.weight(.semibold)).foregroundStyle(Color.dim)
+        }.font(.callout).padding(.vertical, 10).frame(minHeight: 50).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).accessibilityIdentifier("wallet-activity")
+      .accessibilityValue(expanded ? tr("已展开", "Expanded") : tr("已收起", "Collapsed"))
+      if expanded {
+        ForEach(entries, id: \.sequence) { row in
+          let delta = row["amount"].double
+          HStack {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(ArenaCredits.entry(row))
+              Text(Date(timeIntervalSince1970: row["stamp"].double), format: .dateTime.month().day().hour().minute())
+                .font(.caption).foregroundStyle(Color.dim)
+            }
+            Spacer()
+            Text(delta == 0 ? "—" : (delta > 0 ? "+" : "") + ArenaCredits.number(delta))
+              .foregroundStyle(delta > 0 ? Color.mint : Color.primary)
+          }.font(.subheadline).padding(.vertical, 9).accessibilityElement(children: .combine)
+        }
+        if entries.isEmpty { Text(tr("暂无记录", "No activity")).foregroundStyle(Color.dim).padding(.bottom, 12) }
+        if more {
+          Button { Task { await load(before: entries.last?.sequence ?? 0) } } label: {
+            Text(tr("更早记录", "Older activity")).font(.subheadline).frame(minHeight: 44)
+          }.accessibilityIdentifier("wallet-more")
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      summary
+      if wallet.exists {
+        offer
+        activity
+      }
+    }
+    .monospacedDigit().padding(.horizontal, 18).padding(.top, 7)
+    .padding(.bottom, !wallet.exists || expanded ? 12 : 0)
+    .background {
+      GeometryReader { size in
+        if typeSize <= .large && size.size.width >= 336 {
+          CreditArtwork().frame(width: 158, height: 122)
+            .padding(.trailing, 28).frame(maxWidth: .infinity, alignment: .trailing)
+        }
+      }
+    }
+    .background(LinearGradient(colors: [Color(rgb: 0x1b252f), Color(rgb: 0x18191e)],
+                               startPoint: .topTrailing, endPoint: .bottom))
+    .clipShape(RoundedRectangle(cornerRadius: 20))
+    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.07)))
+    .disabled(busy).task(id: account.ref) { await load() }
+  }
+}
+
+// A stack of fine elliptical contours echoes the four-point star in the app mark.
+private struct CreditArtwork: View {
+  var body: some View {
+    Canvas { context, size in
+      context.translateBy(x: size.width * 0.57, y: size.height * 0.46)
+      context.rotate(by: .degrees(-22))
+      let ink = GraphicsContext.Shading.linearGradient(
+        Gradient(colors: [Color.ice.opacity(0.12), Color.ice.opacity(0.46), Color.indigo.opacity(0.28)]),
+        startPoint: CGPoint(x: -55, y: -16), endPoint: CGPoint(x: 55, y: 15))
+      for index in 0..<9 {
+        let offset = CGFloat(index) * 3.6
+        var arc = Path()
+        arc.addRelativeArc(center: CGPoint(x: 0, y: offset), radius: 51, startAngle: .zero,
+                           delta: .degrees(index == 0 ? 360 : 180), transform: CGAffineTransform(scaleX: 1, y: 0.61))
+        context.stroke(arc, with: ink, lineWidth: 0.85)
+      }
+      context.stroke(Path(ellipseIn: CGRect(x: -43, y: -25, width: 86, height: 50)), with: ink, lineWidth: 0.85)
+      context.scaleBy(x: 1, y: 0.65)
+      var star = Path()
+      star.move(to: CGPoint(x: 0, y: -29))
+      for point in [CGPoint(x: 27, y: 0), CGPoint(x: 0, y: 29), CGPoint(x: -27, y: 0), CGPoint(x: 0, y: -29)] {
+        star.addQuadCurve(to: point, control: .zero)
+      }
+      context.fill(star, with: ink)
+    }
+    .allowsHitTesting(false).accessibilityHidden(true)
   }
 }
 
