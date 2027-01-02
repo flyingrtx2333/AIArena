@@ -1,5 +1,5 @@
 import { character, characters, localCast, publicCast } from './model-names.js'
-import { actorURL, prepareActors, renderActors, drawActor, needsFallback } from '/shared/actors/renderer.js'
+import { actorURL, prepareActors, renderActors, drawActor, needsFallback, actorReady } from '/shared/actors/renderer.js'
 
 // Portrait sheets in reading order: idle, thinking, cheering, attacking, hit, defeated.
 // Boundaries between columns on the 1254px sheets vary with hair and gestures.
@@ -113,9 +113,11 @@ export function preparePortraits(cast, now, width, invalidate) {
     const { name } = actor
     actor.fallback = name === 'unassigned' || reducedMotion || needsFallback(name)
     if (!useStudio) actor.studioRect = null
-    if (actor.fallback && !portraits[name].image) {
+    const needStill = actor.fallback || (portraits[name]?.still && !actorReady(name))
+    if (needStill && !portraits[name].image) {
       const image = new Image()
       image.onload = invalidate
+      image.onerror = () => { if (portraits[name].image === image) portraits[name].image = null }
       image.src = portraits[name].still || '/shared/actors/poses/' + name + '.webp'
       portraits[name].image = image
     }
@@ -187,7 +189,7 @@ export function drawPortrait(ctx, actor, cx, top, width, h, glow = true) {
     ctx.drawImage(surface, ...actor.studioRect, cx - width / 2, top, width, h)
     return true
   }
-  return actor.fallback
-    ? fallback(ctx, actor, width, h, top, cx)
-    : drawActor(ctx, actor, cx - width / 2, top, width, h)
+  if (actor.fallback) return fallback(ctx, actor, width, h, top, cx)
+  return drawActor(ctx, actor, cx - width / 2, top, width, h) ||
+    (portraits[actor.name]?.still ? fallback(ctx, actor, width, h, top, cx) : false)
 }

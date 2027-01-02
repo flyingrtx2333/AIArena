@@ -252,7 +252,9 @@ export function createActorRenderer() {
     function upload(image, premultiply = false) {
       const texture = gl.createTexture()
       const target = gl.TEXTURE_2D
+      gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(target, texture)
+      while (gl.getError() !== gl.NO_ERROR) {}
       if (premultiply) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
       try {
         gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
@@ -260,6 +262,11 @@ export function createActorRenderer() {
         if (premultiply) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
       }
       if (rig) gl.generateMipmap(target)
+      const err = gl.getError()
+      if (err !== gl.NO_ERROR) {
+        gl.deleteTexture(texture)
+        throw new Error('WebGL texture upload failed: ' + err)
+      }
       gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, rig ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
       gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -358,6 +365,10 @@ export function createActorRenderer() {
 
   function needsFallback(name) {
     return unavailable || lost || textures.get(name)?.failed
+  }
+
+  function actorReady(name) {
+    return !unavailable && !lost && !!textures.get(name)?.texture
   }
 
   // Give close-ups their own viewport without making every other seat render
@@ -468,7 +479,7 @@ export function createActorRenderer() {
     return true
   }
 
-  return { prepareActors, renderActors, needsFallback, drawActor }
+  return { prepareActors, renderActors, needsFallback, actorReady, drawActor }
 }
 
-export const { prepareActors, renderActors, needsFallback, drawActor } = createActorRenderer()
+export const { prepareActors, renderActors, needsFallback, actorReady, drawActor } = createActorRenderer()
