@@ -1,5 +1,6 @@
 """Cold-start HTTP responses. No access to partially constructed game stores."""
 
+from aiarena.http.lobby import game_catalog
 from aiarena.lobby import pages
 from aiarena.registry import CATALOG, PLAYER_CATALOG
 
@@ -16,7 +17,7 @@ def serve(request, role, url):
     if path == "/api/hub/summary":
         # Never publish partial rankings, identities or room records. In
         # particular, don't turn an incomplete snapshot into an idle report.
-        catalog = PLAYER_CATALOG if spectator else CATALOG
+        catalog = game_catalog(PLAYER_CATALOG if spectator else CATALOG)
         live = {g["id"]: {"running": False, "busy": True, "starting": True}
                 for g in catalog if g["status"] == "live"}
         data = dict(starting=True, catalog=catalog, spectator=spectator, recent=[], leaderboard=[],

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiarena.application import Application
+from aiarena.http.lobby import game_catalog
 from aiarena.main import ArenaServer
 from aiarena.registry import CATALOG, PLAYER_CATALOG
 from games.starorbit import recovery
@@ -62,7 +63,7 @@ class Boot(unittest.TestCase):
                     data = json.loads(body)
                     self.assertEqual(status, 200)
                     self.assertTrue(data['starting'])
-                    self.assertEqual([g['id'] for g in data['catalog']], [g['id'] for g in catalog])
+                    self.assertEqual(data['catalog'], game_catalog(catalog))
                     self.assertEqual(data['models'], {})
                     self.assertIsNone(data['account'])
                     self.assertEqual(headers['Cache-Control'], 'no-store')
