@@ -73,9 +73,7 @@ struct LobbyArtwork: View {
     Color.black.aspectRatio(540 / 268, contentMode: .fit)
       .overlay { Artwork(name: "stage-" + game.id) }
       .overlay {
-        if game == .moto && !directory {
-          MotoLobbyShowcaseView(active: player != nil)
-        } else if let player {
+        if let player {
           if !directory {
             PreviewLayer(player: player, tile: nil)
           } else if let tile = Self.tiles.firstIndex(of: game) {
