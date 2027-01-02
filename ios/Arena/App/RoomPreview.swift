@@ -62,9 +62,30 @@
     }
   }
 
+  private struct ArmyArchivePreview: RoomPlaybackSource {
+    let ref = "offline"
+    let isOwner = false
+    let frames: [Field]
+    func roomFrame(_ replay: RoomReplay, turn: Int, member: String) async throws -> Field {
+      try await Task.sleep(for: .milliseconds(120))
+      guard member == ref, frames.indices.contains(turn), replay.accepts(frames[turn], at: turn)
+      else { throw ArenaError.invalid }
+      return frames[turn].adding(["chat": Field([
+        ["id": "archive-message", "turn": 2, "seat": "A", "quip": "守住中路，等我过来。"] as [String: Any]
+      ])])
+    }
+    func playbackUsage(_ body: [String: Any]) async throws -> Field {
+      guard body["replay"] as? Int == -2 else { throw ArenaError.invalid }
+      return Field(["calls": [String]()])
+    }
+  }
+
   struct RoomPreview: View {
+    @State private var library = Library()
     @State private var inRoom = true
-    @State private var turn = CommandLine.arguments.contains("-deployArmy") ? 0 : 2
+    @State private var turn = CommandLine.arguments.contains("-finishedArmy") ? 89
+      : CommandLine.arguments.contains("-deployArmy") ? 0 : 2
+    @State private var sound = true
     @State private var guesses: [String] = []
     @State private var messages: [[String: Any]] = (1...40).map { i in
       [
@@ -75,13 +96,16 @@
     private static let frames = Field.load("junqi-2")["frames"].rows
     var body: some View {
       let frame = Self.frames[turn]["state"]
+      let finished = !frame["result"].text.isEmpty
       let state: [String: Any] = [
+        "result": frame["result"].text, "winner": frame["winner"].text,
         "turn": turn, "max_turns": 200, "phase": turn == 0 ? "deploy" : "play", "active": frame["active"].text,
         "board": frame["board"].strings.map { FlagVision.piece($0, frame["players"], "A") },
         "markHints": [String: Any](),
         "marks": guesses.isEmpty ? [:] : ["90": ["ranks": guesses]],
         "players": ["A", "B", "C", "D"].reduce(into: [String: Any]()) { players, key in
-          players[key] = ["alive": true, "count": frame["players"][key]["count"].int]
+          let p = frame["players"][key]
+          players[key] = ["alive": p["alive"].flag, "count": p["count"].int, "score": p["score"].int] as [String: Any]
         },
         "log": frame["log"].rows.map { row -> [String: Any] in
           [
@@ -91,13 +115,15 @@
         }, "chat": messages,
       ]
       var sample: [String: Any] = [
-        "phase": "playing", "me": "A", "state": state, "owner": true, "canChat": true,
-        "stamp": "\(turn)-\(messages.count)-\(guesses)", "markGame": "test", "surrender": "team",
+        "game": "junqi", "phase": finished ? "finished" : "playing", "me": "A", "state": state,
+        "owner": true, "canChat": !finished, "match": "preview", "closeVersion": "1",
+        "usageCredit": ["balance": 93.3, "spent": 6.7],
+        "stamp": "\(turn)-\(messages.count)-\(guesses)", "markGame": "test", "surrender": finished ? "" : "team",
         "seats": [
-          "A": ["human": true, "avatar": "kimi", "name": "南风"],
-          "B": ["model": "deepseek", "name": "DeepSeek"],
-          "C": ["model": "glm", "name": "智谱"],
-          "D": ["model": "gemini", "name": "Gemini"],
+          "A": ["human": true, "host": true, "avatar": "xiaoyu", "name": "南风"],
+          "B": ["avatar": "qingshan", "name": "青山"],
+          "C": ["avatar": "tangli", "name": "棠梨"],
+          "D": ["avatar": "wutong", "name": "梧桐"],
         ],
       ]
       if turn == 0 {
@@ -106,17 +132,45 @@
         sample["prompt"] = [
           "ticket": "first", "legal": ["4": ["90": true]], "choices": ["4-90": "走棋"],
         ]
+      } else if turn == 6 {
+        sample["prompt"] = [
+          "ticket": "second", "legal": ["90": ["96": true]], "choices": ["90-96": "走棋"],
+        ]
       }
       return NavigationStack {
-        Text("房间大厅").accessibilityIdentifier("fixture-hall")
-          .navigationDestination(isPresented: $inRoom) {
+        if CommandLine.arguments.contains("-publicArmy"),
+          let match = Hub.initial.recent.first(where: { $0.game == "junqi" && $0.id == 2 }) {
+          Theater(route: StageRoute(game: .junqi, replay: match, start: 2, paused: true), library: library)
+        } else if CommandLine.arguments.contains("-archiveArmy"),
+          let seats = sample["seats"],
+          let replay = RoomReplay(.junqi, row: Field([
+            "id": -2, "created": 1, "roomSeats": seats, "start": 2, "latest": 7,
+          ] as [String: Any])) {
+          ScrollView {
+            ParticipantMatches(library: library, account: ArmyArchivePreview(frames: Self.frames), rows: [replay])
+          }
+        } else {
+          table(sample)
+        }
+      }
+      .preferredColorScheme(.dark)
+    }
+
+    private func table(_ sample: [String: Any]) -> some View {
+      Text("房间大厅").accessibilityIdentifier("fixture-hall")
+        .navigationDestination(isPresented: $inRoom) {
+          RoomCommunity(room: Field(sample), busy: false, error: "", siteOwner: false,
+                        request: { _ in Field() }, send: { _, _ in }) {
             ArmyRoom(
               room: Field(sample), busy: false, error: "", disconnected: false,
               onAction: { action, body in
                 if action == "mark", body["piece"] as? String == "D90", body["markGame"] as? String == "test" {
                   guesses = body["ranks"] as? [String] ?? []
                 }
-              }, onAct: { _, _ in turn = 3; guesses = [] }, onLeaveView: { inRoom = false },
+              }, onAct: { _, _ in
+                turn = turn == 2 && CommandLine.arguments.contains("-laggedArmy") ? 6 : turn + 1
+                guesses = []
+              }, onLeaveView: { inRoom = false },
               onCloseRoom: {}, onRefresh: {},
               onChat: { payload in
                 var row: [String: Any] = [
@@ -128,12 +182,11 @@
                   row["square"] = 90
                 }
                 messages.append(row)
-              }
+              }, sound: sound, toggleSound: { sound.toggle() }
             )
-            .toolbar(.hidden, for: .navigationBar)
           }
-      }
-      .preferredColorScheme(.dark)
+          .toolbar(.hidden, for: .navigationBar)
+        }
     }
   }
 

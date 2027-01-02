@@ -13,7 +13,8 @@ struct FlagEffects: View {
     let state = stage.state
     Canvas { c, size in
       guard visible else { return }
-      FlagArt.transform(&c, size.width)
+      let grid = FlagGrid(size)
+      grid.transform(&c)
       if phase == .march || phase == .deploy {
         banner(
           &c, gameText(phase == .deploy ? "排兵布阵" : "开战"),
@@ -22,30 +23,32 @@ struct FlagEffects: View {
       }
       guard let m = move else { return }
       if t < m.hit {
-        if !reduce { flight(&c, m, t) }
+        if !reduce { flight(&c, m, t, grid) }
         return
       }
       let dt = t - m.hit
       if !reduce {
         if dt < 1.24 && !m.withdrawn.isEmpty {
-          let center = orientation.point(m.route.end)
+          let center = grid.project(orientation.point(m.route.end))
           for (i, unit) in m.withdrawn {
-            let p = orientation.point(i)
+            let p = grid.project(orientation.point(i))
             let delay = min(0.53, hypot(p.x - center.x, p.y - center.y) / 2850)
             let progress = min(1, max(0, (dt - delay) / 0.56))
             var tile = c
             tile.opacity = 1 - progress * progress
             tile.translateBy(x: p.x, y: p.y - 67 * progress)
             tile.scaleBy(x: 1 - progress * 0.48, y: 1 - progress)
+            let vertical = grid.isWing(orientation.point(i))
+            tile.scaleBy(x: vertical ? grid.wing : grid.file, y: grid.row * (vertical ? 0.54 : 1))
             tile.draw(
-              FlagArt.chip(unit, camp: FlagMap.camps.contains(i), base: FlagMap.bases.contains(i)),
+              FlagArt.chip(unit, camp: FlagMap.camps.contains(i), base: FlagMap.bases.contains(i), vertical: vertical),
               at: .zero)
           }
         }
-        if dt < 1.16 { impact(&c, m, dt) }
+        if dt < 1.16 { impact(&c, m, dt, grid) }
         if m.takesFlag && dt < 1.28 {
           var flag = c
-          let p = orientation.point(m.route.end)
+          let p = grid.project(orientation.point(m.route.end))
           let direction: CGFloat = p.x > 640 ? -1 : 1
           flag.opacity = min(1, min(dt * 4, (1.28 - dt) * 4))
           flag.translateBy(x: p.x + direction * 45, y: p.y + 30)
@@ -69,10 +72,10 @@ struct FlagEffects: View {
           flag.fill(pole, with: .color(.sand))
         }
         if dt > 0.36 {
-          for army in m.event["reveal"].strings {
+          for army in m.reveals {
             if let i = state["board"].strings.firstIndex(of: army + "旗") {
               let r = (dt - 0.36).truncatingRemainder(dividingBy: 0.65) / 0.65
-              let p = orientation.point(i)
+              let p = grid.project(orientation.point(i))
               c.stroke(
                 FlagArt.circle(p, 48 + r * 77), with: .color(Color.sand.opacity(1 - r)),
                 lineWidth: 12)
@@ -81,11 +84,12 @@ struct FlagEffects: View {
           }
         }
       }
-      if m.combat && dt < 1.26 {
+      let badgeTime = min(m.hold, 1.26)
+      if m.combat && dt < badgeTime {
         let label = m.takesFlag ? FlagText.outcome("夺旗") : m.impact.label
-        let p = orientation.point(m.route.end)
+        let p = grid.project(orientation.point(m.route.end))
         let center = CGPoint(x: min(673, max(-673, p.x)), y: p.y < -570 ? p.y + 171 : p.y - 171)
-        badge(&c, label, center, dt, m.impact)
+        badge(&c, label, center, dt, m.impact, badgeTime)
       }
       if t >= m.resultTime {
         let result = state["result"].text
@@ -128,10 +132,10 @@ struct FlagEffects: View {
   }
 
   private func badge(
-    _ c: inout GraphicsContext, _ title: String, _ p: CGPoint, _ t: Double, _ kind: FlagImpact
+    _ c: inout GraphicsContext, _ title: String, _ p: CGPoint, _ t: Double, _ kind: FlagImpact, _ lifetime: Double
   ) {
     var l = c
-    l.opacity = min(1, min(t * 17, (1.26 - t) * 4.5))
+    l.opacity = min(1, min(t * 17, (lifetime - t) * 4.5))
     let z = reduce ? 1 : 1 + 0.32 * pow(max(0, 1 - t * 4), 2)
     l.translateBy(x: p.x, y: p.y - (reduce ? 0 : t * 30))
     l.scaleBy(x: z, y: z)
@@ -149,14 +153,14 @@ struct FlagEffects: View {
     l.draw(Text(title).font(.system(size: 70, weight: .black)).foregroundColor(.white), at: .zero)
   }
 
-  private func flight(_ c: inout GraphicsContext, _ m: FlagMove, _ t: Double) {
+  private func flight(_ c: inout GraphicsContext, _ m: FlagMove, _ t: Double, _ grid: FlagGrid) {
     let u = max(0, (t - m.lead) / m.travel)
     let k = u * u * (3 - 2 * u)
-    let point = orientation.project(m.route.point(k))
+    let point = grid.routePoint(m.route.point(k), orientation)
     let lift = sin(.pi * t / m.hit)
-    let p = CGPoint(x: point.x * 100, y: point.y * 100 - 21 * lift)
+    let p = CGPoint(x: point.x, y: point.y - 21 * lift)
     let ink = Color(rgb: ArmyPaint(m.seat).base)
-    let dest = orientation.point(m.route.end)
+    let dest = grid.project(orientation.point(m.route.end))
     let aim = FlagArt.circle(dest, 66 + 8 * cos(t * 14))
     c.stroke(aim, with: .color(.white), lineWidth: 12)
     c.stroke(
@@ -164,22 +168,22 @@ struct FlagEffects: View {
       style: StrokeStyle(lineWidth: 8, dash: [28, 13], dashPhase: t * 160))
     for i in (1...14).reversed() {
       let f = Double(i) / 15
-      let q = orientation.project(m.route.point(max(0, k - f * min(0.65, 2.6 / m.route.length))))
-      let tail = FlagArt.circle(CGPoint(x: q.x * 100, y: q.y * 100), 32 * (1 - f))
+      let q = grid.routePoint(m.route.point(max(0, k - f * min(0.65, 2.6 / m.route.length))), orientation)
+      let tail = FlagArt.circle(q, 32 * (1 - f))
       c.fill(tail, with: .color(ink.opacity(0.67 * (1 - f))))
     }
-    let shadow = FlagArt.box(CGPoint(x: p.x, y: point.y * 100 + 11), 98, 76, 14)
+    let shadow = FlagArt.box(CGPoint(x: p.x, y: point.y + 11), 98, 76, 14)
     c.fill(shadow, with: .color(.black.opacity(0.23)))
     var l = c
     l.translateBy(x: p.x, y: p.y)
-    l.scaleBy(x: 1.12 + lift * 0.21, y: 1.12 + lift * 0.21)
+    l.scaleBy(x: grid.file * (1.12 + lift * 0.21), y: grid.row * (1.12 + lift * 0.21))
     l.stroke(FlagArt.box(.zero, 97, 82, 15), with: .color(Color(rgb: 0xffbf29)), lineWidth: 11)
     l.draw(FlagArt.chip(m.attacker), at: .zero)
   }
 
-  private func impact(_ c: inout GraphicsContext, _ m: FlagMove, _ t: Double) {
+  private func impact(_ c: inout GraphicsContext, _ m: FlagMove, _ t: Double, _ grid: FlagGrid) {
     let kind = m.impact
-    let p = orientation.point(m.route.end)
+    let p = grid.project(orientation.point(m.route.end))
     let fire = kind == .blast || kind == .mine
     let safe = kind == .defuse || kind == .shelter
     let tint = Color(
@@ -188,7 +192,7 @@ struct FlagEffects: View {
         : safe ? 0x00bd97 : kind == .rebuff ? 0x2a8cfb : m.combat ? 0xffaa21 : ArmyPaint(m.seat).ink
     )
     let scale: Double = fire ? 266 : m.combat ? 168 : 103
-    let u = min(1, t / (fire ? 1.02 : m.combat ? 0.81 : 0.53))
+    let u = min(1, t / min(m.hold, fire ? 1.02 : m.combat ? 0.81 : 0.53))
     let reach = 1 - pow(1 - u, 3)
     var l = c
     l.translateBy(x: p.x, y: p.y)

@@ -4,11 +4,18 @@ import Observation
 @MainActor @Observable final class Spectator {
   let route: StageRoute
   let library: Library
+  let archive: FlagArchive?
+  var first: Int { archive?.replay.first ?? 0 }
+  private var previousChat = Field()
+  var flagChat: Field { archive != nil && !flagsStage.landed ? previousChat : frame["chat"] }
   let game: Game
   var match: Replay?
   var frame = Field()
   var state: Field { frame["state"].exists ? frame["state"] : frame }
-  var seats: [String] { game == .starorbit ? state["nations"].keys : state["seats"].strings }
+  var seats: [String] {
+    if let archive { return archive.replay.seats.keys }
+    return game == .starorbit ? state["nations"].keys : state["seats"].strings
+  }
   var position = 0
   var last = 0
   var playing = false {
@@ -56,9 +63,9 @@ import Observation
   var legal = Field()
   var choices = Field()
   var moves = ""
-  func effect(_ name: String) {
+  func effect(_ name: String, cell: Int? = nil) {
     guard game == .junqi, library.sound else { return }
-    flagsStage.play(name, on: audio)
+    flagsStage.play(name, on: audio, cell: cell)
   }
   func mute() {
     library.sound.toggle()
@@ -69,7 +76,8 @@ import Observation
     }
   }
   private func advanceFlags(_ delta: Double) {
-    for cue in flagsStage.advance(min(0.09, delta) * speed) { effect(cue) }
+    let localSeat = practice && !flagsStage.reviewing ? "A" : nil
+    for cue in flagsStage.advance(min(0.09, delta) * speed, pickedBy: localSeat) { effect(cue) }
   }
   func runFlagClock() async {
     var polling = 0.0
@@ -176,6 +184,7 @@ import Observation
   private var token = ""
   private var demo: [Field] = []
   private var job: Task<Void, Never>?
+  @ObservationIgnored private let flagBuffer = FlagFrameBuffer()
   @ObservationIgnored private var upcoming: (turn: Int, task: Task<Void, Never>)?
   var node: CouncilNode {
     nodes.indices.contains(position)
@@ -232,12 +241,33 @@ import Observation
   }
   let accentName = ["deepseek", "grok", "gpt", "gemini"]
   func model(_ seat: String) -> String {
+    if let archive { return archive.replay.seats[seat]["model"].text }
     if match == nil && game == .mystery { return seat }
     let list = match?.players ?? accentName
     if let i = seats.firstIndex(of: seat), list.indices.contains(i) { return list[i] }
     return seat
   }
+  // The board redraws throughout a move. Recast only on a lineup change.
+  @ObservationIgnored private var illustratedPlayers: [String] = []
+  @ObservationIgnored private var portraits: [String] = []
+
+  func illustration(_ seat: String) -> String {
+    if let archive { return archive.faces.portraits[seat] ?? "unassigned" }
+    let players = match?.players ?? accentName
+    guard let index = seats.firstIndex(of: seat), players.indices.contains(index)
+    else { return Cast.artwork(model(seat)) }
+    if illustratedPlayers != players {
+      illustratedPlayers = players
+      portraits = Cast.artwork(for: players)
+    }
+    return portraits[index]
+  }
+
   func name(_ seat: String) -> String {
+    if let archive {
+      let name = Cast.roomName(archive.replay.seats[seat])
+      return name.isEmpty ? FlagMap.names[seat] ?? seat : name
+    }
     if game == .mafia, !frame["names"][seat].text.isEmpty { return frame["names"][seat].text }
     let raw = model(seat)
     if Hub.isMiMo(Hub.shortName(raw)) { return "MiMo" }
@@ -250,12 +280,13 @@ import Observation
     ]
     return labels.first { raw.lowercased().hasPrefix($0.key) }?.value ?? Hub.label(raw)
   }
-  init(_ route: StageRoute, _ library: Library, frames: [Field] = []) {
+  init(_ route: StageRoute, _ library: Library, frames: [Field] = [], archive: FlagArchive? = nil) {
+    self.archive = archive
     demo = frames
     self.route = route
     self.library = library
     game = route.game ?? .tank
-    match = route.replay
+    match = archive == nil ? route.replay : nil
     if game == .mafia { reveal = route.perspective != .publicCouncil }
     if game == .junqi {
       if route.practice { flagsStage.watch(as: "A") }
@@ -296,6 +327,7 @@ import Observation
     job?.cancel()
     upcoming?.task.cancel()
     upcoming = nil
+    flagBuffer.cancel()
     councilAudio.stop()
     audio.stop()
     silence()
@@ -304,6 +336,12 @@ import Observation
   }
   func begin() {
     run { [self] in
+      if let archive {
+        guard archive.authorized else { throw ArenaError.invalid }
+        last = archive.replay.last
+        try await display(ready ? position : first)
+        return
+      }
       if practice {
         if game == .junqi { try await flags(token.isEmpty ? "new" : "resume") }
         if game == .tycoon { try await trade(moves) }
@@ -375,23 +413,47 @@ import Observation
     }
   }
   private func fetch(_ turn: Int) async throws -> Field {
+    // A private recording must never fall through to a demo or public service.
+    if let archive {
+      guard archive.authorized else { throw ArenaError.invalid }
+      if let prepared = try await flagBuffer.take(turn) {
+        guard archive.authorized else { throw ArenaError.invalid }
+        return prepared
+      }
+      return try await archive.read(turn)
+    }
     if demo.indices.contains(turn) { return demo[turn] }
     guard let match else { throw ArenaError.missing }
-    if let upcoming, upcoming.turn == turn {
-      await upcoming.task.value
-      try Task.checkCancellation()
+    let f: Field
+    if game == .junqi, let prepared = try await flagBuffer.take(turn) {
+      f = prepared
+    } else {
+      if let upcoming, upcoming.turn == turn {
+        await upcoming.task.value
+        try Task.checkCancellation()
+      }
+      f = try await MatchService.shared.read(
+        game, "frame?id=\(match.id)&turn=\(turn)", cacheKey: "\(match.key)-\(turn)")
     }
-    let f = try await MatchService.shared.read(
-      game, "frame?id=\(match.id)&turn=\(turn)", cacheKey: "\(match.key)-\(turn)")
     guard f["state"]["turn"].exists, f["state"]["turn"].int == turn else {
       throw ArenaError.invalid
     }
     return f
   }
-  // Only warm one public frame. It stays in the normal replay cache and
-  // does not move the visible journal or the saved position.
+  // Speculative public reads do not advance the journal or saved position.
   private func prepareNextTurn(after turn: Int) {
+    if let archive {
+      flagBuffer.warm(after: turn, through: last, read: archive.read)
+      return
+    }
     guard demo.isEmpty, let match, turn + 1 <= match.turns, upcoming?.turn != turn + 1 else {
+      return
+    }
+    if game == .junqi {
+      flagBuffer.warm(after: turn, through: match.turns) { next in
+        try await MatchService.shared.read(.junqi,
+          "frame?id=\(match.id)&turn=\(next)", cacheKey: "\(match.key)-\(next)")
+      }
       return
     }
     upcoming?.task.cancel()
@@ -449,7 +511,7 @@ import Observation
     }
   }
   private func display(_ index: Int, projected: Int? = nil, save: Bool = true) async throws {
-    let i = min(last, max(0, index))
+    let i = min(last, max(first, index))
     let t = nodes.indices.contains(i) ? nodes[i].turn - (nodes[i].line == nil ? 0 : 1) : i
     let newFrame = try await fetch(t)
     try Task.checkCancellation()
@@ -466,7 +528,7 @@ import Observation
     if game == .junqi {
       guard newFrame["state"]["board"].strings.count == 129 else { throw ArenaError.invalid }
       let previous: Field
-      if i == 0 {
+      if i == first {
         previous = Field()
       } else if ready && position == i - 1 {
         previous = state
@@ -474,13 +536,17 @@ import Observation
         previous = try await fetch(i - 1)["state"]
       }
       try Task.checkCancellation()
-      if i > 0 && !flagsStage.opening["turn"].exists && !live {
+      if first == 0 && i > 0 && !flagsStage.opening["turn"].exists && !live {
         if i == 1 {
           flagsStage.setOpening(previous)
         } else if let opening = try? await fetch(0) {
           flagsStage.setOpening(opening["state"])
         }
         try Task.checkCancellation()
+      }
+      if let archive {
+        guard archive.authorized else { throw ArenaError.invalid }
+        previousChat = frame["chat"]
       }
       flagsStage.load(
         previous, newFrame["state"], animate: playing && (!live || ready), tour: !ready && !live)
@@ -502,7 +568,7 @@ import Observation
     frame = newFrame
     position = i
     projectedCouncilPosition = projected
-    if save, let match { library.save(match, turn: canonicalPosition) }
+    if save, archive == nil, let match { library.save(match, turn: canonicalPosition) }
 
   }
   func seek(_ index: Int, play: Bool = false) {
@@ -514,6 +580,7 @@ import Observation
     if game == .junqi {
       flagsStage.single = false
       if !play || index != position + 1 { silence() }
+      if index != position + 1 { flagBuffer.cancel() }
     }
     playing = play
     run { [self] in try await display(index) }

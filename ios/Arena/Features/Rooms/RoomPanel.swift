@@ -286,7 +286,9 @@ struct RoomPanel: View {
         }
           .id([account.ref, id, seat, room["match"].text].joined(separator: "/"))
           .safeAreaInset(edge: .top, spacing: 0) {
-            LiveRoomCredits(meter: room["usageCredit"]) { send("claimCredits") }
+            if room["game"].text != "junqi" {
+              LiveRoomCredits(meter: room["usageCredit"]) { send("claimCredits") }
+            }
           }
           .toolbar(.hidden, for: .navigationBar, .tabBar)
           .confirmationDialog(
@@ -416,7 +418,7 @@ struct RoomPanel: View {
         }
 
         if account.signedIn {
-          RoomHistoryButton(account: account, game: .mafia)
+          RoomHistoryButton(library: library, game: .mafia)
         }
 
         if account.signedIn && !sortedRooms.isEmpty {
@@ -757,7 +759,7 @@ struct RoomPanel: View {
           _ = try await account.post("rooms", body)
           await load("read", poll: true)
         },
-        sound: library.sound, toggleSound: { library.sound.toggle() }
+        siteOwner: account.isOwner, sound: library.sound, toggleSound: { library.sound.toggle() }
       )
       .id(id + seat + room["match"].text)
     } else if room["game"].text == "mafia" {

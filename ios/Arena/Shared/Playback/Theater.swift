@@ -48,6 +48,7 @@ struct Theater: View {
   @State private var panel: Panel?
   @State private var resume = false
   @State private var mixing = false
+  @State private var usage = false
   @State private var actor = "deepseek"
   @State private var blockFocus = ""
   @State private var confirmFlagExit = false
@@ -62,6 +63,12 @@ struct Theater: View {
     self.route = route
     self.library = library
     _s = State(initialValue: Spectator(route, library))
+  }
+  init(archive: FlagArchive, library: Library) {
+    let route = StageRoute(game: .junqi, start: archive.replay.first, paused: true)
+    self.route = route
+    self.library = library
+    _s = State(initialValue: Spectator(route, library, archive: archive))
   }
   var body: some View {
     VStack(spacing: 0) {
@@ -84,7 +91,7 @@ struct Theater: View {
         HighlightPlayer(film: film)
       } else if s.practice && s.game == .bubble {
         SplashPractice(s: s, actor: actor, choosing: panel != nil) { show(.actor) }
-      } else if s.ready {
+      } else if s.ready && s.archive?.authorized != false {
         stage
       } else {
         Spacer()
@@ -93,7 +100,10 @@ struct Theater: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(.black).preferredColorScheme(.dark)
+    .background {
+      if s.game == .junqi && route.movie == nil && !s.ready { FlagBackdrop() }
+      else { Color.black.ignoresSafeArea() }
+    }.preferredColorScheme(.dark)
     .arenaSwipeBack(enabled: route.movie != nil || !s.ready || s.game != .mafia) { back() }
     .arenaDialog(presented: panel != nil || s.error) { dialog }
     .alert(tr("退出本局军棋？", "Leave this game?"), isPresented: $confirmFlagExit) {
@@ -108,6 +118,22 @@ struct Theater: View {
       s.autoCamera = track
       s.reducedMotion = reduce
       if route.movie == nil { s.begin() }
+    }
+    .onChange(of: s.archive?.authorized, initial: true) { _, allowed in
+      if allowed == false {
+        usage = false
+        s.stop()
+        dismiss()
+      }
+    }
+    .sheet(isPresented: $usage, onDismiss: closePanel) {
+      if let archive = s.archive, archive.authorized,
+        let source = RoomUsageSource(game: .junqi, replay: archive.replay.number) {
+        NavigationStack {
+          RoomUsage(source: source, siteOwner: archive.account.isOwner, request: archive.usage)
+            .toolbar { Button(tr("完成", "Done")) { usage = false } }
+        }.preferredColorScheme(.dark)
+      }
     }
     .onChange(of: track) { _, value in s.autoCamera = value }
     .onChange(of: reduce) { _, value in s.reducedMotion = value }
@@ -308,7 +334,8 @@ struct Theater: View {
           perspective: { show(.army) },
           speed: speedButton,
           onClose: back,
-          onHistory: { show(.history) },
+          onHistory: s.archive == nil ? { show(.history) } : nil,
+          onUsage: s.archive == nil ? nil : { pauseForPanel(); usage = true },
           onBookmark: s.match.map { m in { library.toggle(m) } },
           bookmarked: s.match.map { library.bookmarks.contains($0.key) } ?? false,
           soundEnabled: library.sound,
@@ -322,11 +349,11 @@ struct Theater: View {
           },
           cameraOn: track,
           onToggleCamera: s.practice ? nil : { track.toggle() },
-          onPractice: s.practice ? nil : { library.launch(.junqi, practice: true) },
-          matchNumber: s.match?.id,
+          onPractice: s.practice || s.archive != nil ? nil : { library.launch(.junqi, practice: true) },
+          matchNumber: s.archive.map { -$0.replay.number } ?? s.match?.id,
           isDemo: route.demo,
-          shareURL: s.game.url(
-            number: s.match?.id, turn: s.canonicalPosition, practice: s.practice)
+          shareURL: s.archive == nil ? s.game.url(
+            number: s.match?.id, turn: s.canonicalPosition, practice: s.practice) : nil
         )
       case .starorbit: GalaxyView(s: s)
       case .bubble: SplashReplay(s: s)
@@ -357,11 +384,11 @@ struct Scrubber: View {
   let speed: ReplaySpeedButton
   @State private var preview: Double?
   var body: some View {
-    let position = min(s.last, preview.map { Int($0) } ?? s.position)
+    let position = min(s.last, max(s.first, preview.map { Int($0) } ?? s.position))
     VStack(spacing: 0) {
       Slider(
         value: Binding(get: { Double(position) }, set: { preview = $0.rounded() }),
-        in: 0...Double(max(s.last, 1)), step: 1
+        in: Double(s.first)...max(Double(s.last), Double(s.first) + 1), step: 1
       ) { editing in
         if editing {
           s.playing = false
@@ -370,6 +397,7 @@ struct Scrubber: View {
           s.seek(Int(p))
         }
       }.controlSize(.mini).frame(height: 26).accessibilityLabel(tr("播放进度", "Progress"))
+        .disabled(s.first == s.last)
         .accessibilityIdentifier("stage-slider")
       HStack(spacing: 1) {
         VStack(alignment: .leading, spacing: 2) {
@@ -381,17 +409,18 @@ struct Scrubber: View {
             .accessibilityIdentifier("stage-position")
         }.frame(minWidth: 62, alignment: .leading)
         Spacer(minLength: 0)
-        StageButton("backward.end", tr("开局", "Beginning")) { s.seek(0) }.accessibilityIdentifier(
+        StageButton("backward.end", tr("开局", "Beginning")) { s.seek(s.first) }.accessibilityIdentifier(
           "stage-start")
         StageButton("chevron.left", tr("上一步", "Previous")) { s.seek(s.position - 1) }.disabled(
-          s.position == 0)
+          s.position == s.first)
+          .accessibilityIdentifier("stage-previous")
         Button {
           if s.playing {
             s.playing = false
           } else if s.position == s.last && !s.live && (s.game != .mafia || s.director.complete)
             && (s.game != .junqi || s.flagsStage.complete) && (!s.roundGame || s.round.complete)
           {
-            s.seek(0, play: true)
+            s.seek(s.first, play: true)
           } else {
             if s.game == .junqi && s.position == 0 && s.flagsStage.complete && !s.live {
               s.flagsStage.skipTour()

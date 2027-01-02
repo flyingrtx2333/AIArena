@@ -191,7 +191,9 @@ import XCTest
     let flag = app.buttons[prefix + "28"]
     let otherBase = app.buttons[prefix + "26"]
     XCTAssertTrue(flag.label.contains("军旗"))
+    XCTAssertTrue(flag.isHittable && app.buttons[ready].isHittable)
     flag.tap()
+    capture(prefix == "room-cell-" ? "RoomDeploy" : "PracticeDeploy")
     app.buttons[prefix + "0"].tap()
     let alert = app.alerts["无法交换棋子"]
     XCTAssertTrue(alert.waitForExistence(timeout: 6))
@@ -234,7 +236,7 @@ import XCTest
     send.tap()
     let sent = app.descendants(matching: .any)["room-message-t41"]
     XCTAssertTrue(sent.waitForExistence(timeout: 5))
-    XCTAssertTrue(sent.label.contains("DeepSeek") && sent.label.contains("Hi"), sent.label)
+    XCTAssertTrue(sent.label.contains("青山") && sent.label.contains("Hi"), sent.label)
     if app.buttons["room-keyboard-hide"].exists { app.buttons["room-keyboard-hide"].tap() }
     app.buttons["room-emojis"].tap()
     app.buttons["room-expression-laugh"].tap()
@@ -283,10 +285,146 @@ import XCTest
     XCTAssertTrue(sent.label.contains("◇") && !sent.label.contains("司令"), sent.label)
   }
 
+  func testDeploymentZoomAndRankSelection() {
+    let app = openRoom(extra: ["-deployArmy"])
+    let flag = app.buttons["room-cell-28"]
+    let rank = app.buttons["flag-rank-旗"]
+    XCTAssertTrue(flag.waitForExistence(timeout: 10))
+    XCTAssertTrue(rank.isHittable)
+    let original = flag.frame
+    let zoom = app.buttons["room-zoom"]
+    zoom.tap()
+    XCTAssertTrue(flag.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    XCTAssertGreaterThan(flag.frame.width, original.width * 1.65)
+    XCTAssertTrue(app.buttons["room-cell-0"].isHittable)
+    rank.tap()
+    XCTAssertTrue(rank.isSelected)
+    capture("ArmyZoom")
+    flag.tap()
+    XCTAssertFalse(rank.isSelected)
+    zoom.tap()
+    XCTAssertTrue(flag.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    XCTAssertEqual(flag.frame.width, original.width, accuracy: 1)
+  }
+
+  func testArmyRematchNextToResult() {
+    let app = openRoom(extra: ["-finishedArmy"])
+    let button = app.buttons["room-again"]
+    XCTAssertTrue(button.waitForExistence(timeout: 10))
+    let title = app.staticTexts["room-army-action"]
+    XCTAssertEqual(title.label, "南北联军胜")
+    XCTAssertEqual(title.frame.midY, button.frame.midY, accuracy: 3)
+    XCTAssertTrue(button.isHittable)
+    capture("ArmyResult")
+    button.tap()
+    XCTAssertTrue(app.buttons["确认再战"].waitForExistence(timeout: 4))
+  }
+
+  private func openArmyReplay(mine: Bool) -> XCUIApplication {
+    let app = openRoom(extra: [mine ? "-archiveArmy" : "-publicArmy"])
+    if mine {
+      let entry = app.buttons["room-replay-junqi:-2"]
+      XCTAssertTrue(entry.waitForExistence(timeout: 10))
+      entry.tap()
+    }
+    XCTAssertTrue(app.buttons["stage-play"].waitForExistence(timeout: 10))
+    for key in ["stage-speed", "stage-camera", "stage-sound", "flags-view", "flags-zoom", "flags-army-A"] {
+      XCTAssertTrue(app.buttons[key].isHittable, key)
+    }
+    XCTAssertEqual(app.buttons["stage-history"].exists, !mine)
+    XCTAssertEqual(app.buttons["stage-bookmark"].exists, !mine)
+    XCTAssertEqual(app.buttons["replay-usage"].exists, mine)
+    return app
+  }
+
+  func testPublicArmyTheaterControls() {
+    let app = openArmyReplay(mine: false)
+    XCTAssertEqual(app.staticTexts["stage-position"].label, "2 / 89")
+    capture("PublicArmy")
+    app.buttons["stage-start"].tap()
+    XCTAssertTrue(app.staticTexts["stage-position"].wait(for: \.label, toEqual: "0 / 89", timeout: 4))
+  }
+
+  func testArmyArchivePlaysThroughAndSeeks() {
+    let app = openArmyReplay(mine: true)
+    let position = app.staticTexts["stage-position"]
+    XCTAssertEqual(position.label, "2 / 7")
+    XCTAssertEqual(app.staticTexts["flags-action"].label, "东军 → 北军 · 失利")
+    XCTAssertTrue(app.buttons["flags-army-A"].label.contains("南风"))
+    XCTAssertFalse(app.buttons["stage-previous"].isEnabled)
+    capture("MyArmy")
+    app.buttons["stage-play"].tap()
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "4 / 7", timeout: 7))
+    capture("MyArmyPlaying", delay: 0.05)
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "7 / 7", timeout: 9))
+    app.buttons["stage-previous"].tap()
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "6 / 7", timeout: 4))
+    app.buttons["stage-next"].tap()
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "7 / 7", timeout: 4))
+    app.buttons["stage-start"].tap()
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "2 / 7", timeout: 4))
+    app.buttons["stage-close"].tap()
+    XCTAssertTrue(app.buttons["room-replay-junqi:-2"].waitForExistence(timeout: 5))
+  }
+
+  func testArmyArchiveChatPerspectiveAndUsage() {
+    let app = openArmyReplay(mine: true)
+    app.buttons["flags-tab-3"].tap()
+    let message = app.descendants(matching: .any)["room-message-archive-message"]
+    XCTAssertTrue(message.waitForExistence(timeout: 4))
+    capture("MyArmyChat")
+    app.buttons["flags-view"].tap()
+    app.buttons["南军视角"].tap()
+    XCTAssertEqual(app.buttons["flags-view"].label, "南军视角")
+    XCTAssertFalse(message.exists)
+    XCTAssertFalse(app.buttons["flags-tab-3"].exists)
+    app.buttons["replay-usage"].tap()
+    XCTAssertTrue(app.staticTexts["暂无 AI 调用记录"].waitForExistence(timeout: 5))
+    app.buttons["完成"].tap()
+    app.buttons["stage-speed"].tap()
+    app.buttons["stage-rate-2.0"].tap()
+    XCTAssertEqual(app.buttons["stage-speed"].label, "2×")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    XCTAssertTrue(app.buttons["stage-play"].isHittable)
+    XCTAssertTrue(app.buttons["flags-zoom"].isHittable)
+    capture("MyArmyWide", delay: 0.55)
+  }
+
+  func testLaggedArmyRoundAndReview() {
+    let app = openRoom(extra: ["-laggedArmy"])
+    let source = app.buttons["room-source-4"]
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    source.tap()
+    app.buttons["room-destination-90"].tap()
+    let next = app.buttons["room-source-90"]
+    let action = app.staticTexts["room-army-action"]
+    XCTAssertFalse(next.exists)
+    XCTAssertTrue(action.wait(for: \.label, toEqual: "西军行军中", timeout: 5))
+    capture("ArmyCatchUp", delay: 0.07)
+    let review = app.buttons["room-army-review"]
+    XCTAssertTrue(review.waitForExistence(timeout: 10))
+    XCTAssertTrue(next.isHittable)
+    XCTAssertEqual(action.label, "轮到你行军")
+    capture("ArmyReady")
+    review.tap()
+    let live = app.buttons["room-army-live"]
+    XCTAssertTrue(live.waitForExistence(timeout: 2))
+    XCTAssertFalse(next.exists)
+    capture("ArmyReview", delay: 0.05)
+    live.tap()
+    XCTAssertTrue(next.waitForExistence(timeout: 2))
+    next.tap()
+    app.buttons["room-destination-96"].tap()
+    XCTAssertTrue(action.wait(for: \.label, toEqual: "西军行军", timeout: 5))
+  }
+
   func testRoomBattle() {
     let app = openRoom()
     let source = app.buttons["room-source-4"]
     XCTAssertTrue(source.waitForExistence(timeout: 10))
+    XCTAssertGreaterThan(source.frame.width, app.windows.firstMatch.frame.width * 0.065)
+    XCTAssertTrue(source.isHittable)
     source.tap()
     capture("ArmySelection")
     app.buttons["room-destination-90"].tap()

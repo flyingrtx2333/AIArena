@@ -1,5 +1,16 @@
 import SwiftUI
 
+@MainActor protocol RoomPlaybackSource {
+  var ref: String { get }
+  var isOwner: Bool { get }
+  func roomFrame(_ replay: RoomReplay, turn: Int, member: String) async throws -> Field
+  func playbackUsage(_ body: [String: Any]) async throws -> Field
+}
+
+extension PlayerAccount: RoomPlaybackSource {
+  func playbackUsage(_ body: [String: Any]) async throws -> Field { try await post("rooms", body) }
+}
+
 // Participant archives never enter the public replay cache, bookmarks or share links.
 struct RoomReplay: Identifiable {
   static let games: [Game] = [.mafia, .junqi]
@@ -121,15 +132,23 @@ struct HistoryScope: View {
 }
 
 struct ParticipantMatches: View {
-  let account: PlayerAccount
+  let library: Library
+  let account: any RoomPlaybackSource
   let rows: [RoomReplay]
   @State private var selected: RoomReplay?
+  @State private var archive: FlagArchive?
 
   var body: some View {
     let member = account.ref
     LazyVStack(spacing: 0) {
       ForEach(rows) { row in
-        Button { selected = row } label: {
+        Button {
+          if row.game == .junqi {
+            archive = FlagArchive(account: account, member: member, replay: row)
+          } else {
+            selected = row
+          }
+        } label: {
           VStack(alignment: .leading, spacing: 6) {
             HStack {
               Text(row.game.title).font(.headline)
@@ -150,9 +169,10 @@ struct ParticipantMatches: View {
         Divider()
       }
     }
+    .fullScreenCover(item: $archive) { Theater(archive: $0, library: library) }
     .sheet(item: $selected) { replay in
       NavigationStack {
-        RoomPlayback(account: account, member: member, replay: replay)
+        CouncilRoomPlayback(account: account, member: member, replay: replay)
           .toolbar { ToolbarItem(placement: .cancellationAction) {
             Button(tr("完成", "Done")) { selected = nil }
           } }
@@ -162,7 +182,8 @@ struct ParticipantMatches: View {
 }
 
 struct RoomHistoryButton: View {
-  let account: PlayerAccount
+  let library: Library
+  private var account: PlayerAccount { library.account }
   let game: Game
   @State private var showing = false
 
@@ -175,7 +196,7 @@ struct RoomHistoryButton: View {
       }.font(.subheadline.bold()).frame(minHeight: 40).foregroundStyle(Color.ice).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier("room-history")
       .sheet(isPresented: $showing) {
-        RoomHistory(account: account, member: account.ref, game: game)
+        RoomHistory(library: library, member: account.ref, game: game)
           .id(account.ref)
       }
       .onChange(of: account.ref) { showing = false }
@@ -183,7 +204,9 @@ struct RoomHistoryButton: View {
 }
 
 struct RoomHistory: View {
-  let account: PlayerAccount
+  let library: Library
+  private var account: PlayerAccount { library.account }
+  @State private var archive: FlagArchive?
   let member: String
   @State var game: Game
   @Environment(\.dismiss) private var dismiss
@@ -224,20 +247,26 @@ struct RoomHistory: View {
             Text(tr("还没有已结束的房间对局", "No finished room matches")).foregroundStyle(.secondary)
           } else if account.ref == member {
             ForEach(rows) { replay in
-              NavigationLink {
-                RoomPlayback(account: account, member: member, replay: replay)
-              } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                  HStack {
-                    Text("#\(-replay.number)").font(.headline)
-                    Spacer()
-                    Text(replay.created, format: .dateTime.year().month().day().hour().minute())
-                      .font(.footnote).foregroundStyle(.secondary)
-                  }
-                  Text(replay.seats.keys.map { Cast.roomName(replay.seats[$0]) }.joined(separator: " · "))
-                    .font(.subheadline).lineLimit(3)
-                  Text("\(replay.last) " + replay.game.unit).font(.caption).foregroundStyle(Color.sand)
-                }.padding(.vertical, 5)
+              let label = VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                  Text("#\(-replay.number)").font(.headline)
+                  Spacer()
+                  Text(replay.created, format: .dateTime.year().month().day().hour().minute())
+                    .font(.footnote).foregroundStyle(.secondary)
+                }
+                Text(replay.seats.keys.map { Cast.roomName(replay.seats[$0]) }.joined(separator: " · "))
+                  .font(.subheadline).lineLimit(3)
+                Text("\(replay.last) " + replay.game.unit).font(.caption).foregroundStyle(Color.sand)
+              }.padding(.vertical, 5)
+              Group {
+                if replay.game == .junqi {
+                  Button { archive = FlagArchive(account: account, member: member, replay: replay) } label: { label }
+                    .buttonStyle(.plain)
+                } else {
+                  NavigationLink {
+                    CouncilRoomPlayback(account: account, member: member, replay: replay)
+                  } label: { label }
+                }
               }.accessibilityIdentifier("room-replay-" + replay.id)
             }
           }
@@ -247,6 +276,7 @@ struct RoomHistory: View {
       .toolbar { Button(tr("完成", "Done")) { dismiss() } }
       .task(id: game) { await load() }
     }
+    .fullScreenCover(item: $archive) { Theater(archive: $0, library: library) }
     .onChange(of: account.ref) { dismiss() }
     .preferredColorScheme(.dark)
   }

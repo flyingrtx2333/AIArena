@@ -20,6 +20,7 @@ struct Field {
     else { return nil }
     return String(decoding: data, as: UTF8.self)
   }
+  static func array(_ fields: [Field]) -> Field { Field(fields.compactMap(\.value)) }
   func adding(_ fields: [String: Field]) -> Self {
     var object = value as? [String: Any] ?? [:]
     for (key, field) in fields { object[key] = field.value }

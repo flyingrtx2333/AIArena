@@ -153,17 +153,19 @@ struct FlagMove {
   let defender: String
   let withdrawn: [Int: String]
   let travel: Double
-  var seat: String { event["seat"].text }
+  let seat: String
+  let takesFlag: Bool
+  let reveals: [String]
+  let hold: Double
   var combat: Bool { !defender.isEmpty }
-  var takesFlag: Bool { event["outcome"].text == "夺旗" }
   var lead: Double { 0.16 }
   var hit: Double { lead + travel }
-  var resultTime: Double { hit + (combat ? 1.30 : 0.63) }
+  var resultTime: Double { hit + hold }
   var highlight: String {
     let out = event["out"]
     return
       (out.keys.map { FlagText.loss($0, out[$0].text) }
-      + event["reveal"].strings.map { FlagText.loss($0, "亮旗") }).joined(separator: " · ")
+      + reveals.map { FlagText.loss($0, "亮旗") }).joined(separator: " · ")
   }
 
   init?(before: Field, after: Field, viewer: String) {
@@ -181,6 +183,15 @@ struct FlagMove {
     // Elimination can remove an entire army away from the impact point.
     // Keep the same visibility rules as the last position for its exit.
     let out = Set(e["out"].keys)
+    seat = e["seat"].text
+    takesFlag = e["outcome"].text == "夺旗"
+    reveals = e["reveal"].strings
+    // Leave time for the last visual and audio cue, without an idle tail.
+    if !reveals.isEmpty || !out.isEmpty || takesFlag { hold = 1.30 }
+    else if defender.isEmpty { hold = 0.20 }
+    else if attacker.hasSuffix("炸弹") || defender.hasSuffix("炸弹")
+      || defender.hasSuffix("地雷") { hold = 1.05 }
+    else { hold = 0.90 }
     var pieces: [Int: String] = [:]
     if !out.isEmpty {
       for (i, piece) in board.enumerated()
@@ -230,6 +241,11 @@ enum FlagPhase { case deploy, mines, force, march, play }
   var single = false
   var round: [Field] = []
   var reviewing = false
+  private(set) var reviewingRoom = false
+  private var pending = [Field]()
+  private var recent = [Field]()
+  private(set) var historyGap = false
+  var canReviewRoom: Bool { complete && recent.count > 1 && !reviewingRoom }
   var state: Field { landed ? after : before }
 
   func setOpening(_ frame: Field) {
@@ -255,34 +271,85 @@ enum FlagPhase { case deploy, mines, force, march, play }
         move.resultTime + (!next["result"].text.isEmpty ? 2.45 : move.highlight.isEmpty ? 0 : 0.9)
     } else {
       duration = phase == .deploy ? 1.34 : phase == .march ? 1.18 : 0
+      if animate && next["log"][0]["outcome"].text == "投降" { duration = 0.65 }
     }
     elapsed = animate ? 0 : duration
     complete = elapsed >= duration
     landed = complete || move == nil
   }
 
-  // A room poll may contain chat alone, a single move, or a jump after reconnect.
-  // Only adjacent, confirmed positions can produce a flight.
+  // 'after' is the current animation's endpoint. Always append relative to
+  // the newest confirmed board, even if more polls arrive before impact.
   func receive(_ snapshot: Field, seat: String, animate: Bool) {
-    let prior = after
+    let prior = pending.last ?? after
+    let start = prior["turn"].int
+    let end = snapshot["turn"].int
     let sameSeat = viewer == seat && FlagMap.names[seat] != nil
-    if sameSeat && prior["turn"].exists && prior["turn"].int == snapshot["turn"].int
-      && prior["phase"].text == snapshot["phase"].text {
-      after = snapshot
+    let sameGame = sameSeat && prior["turn"].exists && snapshot["turn"].exists
+    if sameGame && end < start && snapshot["phase"].text != "deploy" { return }
+    if sameGame && start == end && prior["phase"].text == snapshot["phase"].text {
+      if pending.isEmpty { after = snapshot } else { pending[pending.count - 1] = snapshot }
+      if !recent.isEmpty { recent[recent.count - 1] = snapshot }
       return
     }
     viewer = seat
-    load(sameSeat ? prior : Field(), snapshot, animate: animate && sameSeat && snapshot["turn"].int > 0)
+    let continuing = sameGame && animate && end > start && prior["phase"].text != "deploy"
+    if continuing {
+      let steps: [Field]?
+      if end == start + 1 {
+        steps = [snapshot]
+      } else {
+        steps = FlagRoomSteps.between(prior, snapshot, seat: seat)
+      }
+      if let steps {
+        historyGap = false
+        recent = Array((recent + steps).suffix(5))
+        pending.append(contentsOf: steps)
+        if complete { nextRoomMove() }
+        return
+      }
+    }
+    // Never guess a missing position. A seat change or a new table clears
+    // history, and an incomplete public log resynchronizes to the real board.
+    historyGap = continuing
+    reviewingRoom = false
+    pending.removeAll()
+    recent = snapshot["turn"].exists ? [snapshot] : []
+    load(Field(), snapshot, animate: false)
   }
 
-  func play(_ cue: String, on audio: ReplayAudio, orientation: FlagOrientation = .init()) {
-    var pan: Float = 0
-    if let route = move?.route {
-      let cell = ["slide", "rail"].contains(cue) ? route.start : route.end
-      pan = Float(orientation.project(FlagMap.points[cell]).x / 14)
+  private func nextRoomMove() {
+    while complete && !pending.isEmpty {
+      let next = pending.removeFirst()
+      load(after, next, animate: true)
     }
-    audio.play(
-      .init(0, cue, pan), volume: ["slide", "rail", "shelter"].contains(cue) ? 0.24 : 0.45)
+    if complete { reviewingRoom = false }
+  }
+
+  func reviewRoomMoves() {
+    guard canReviewRoom else { return }
+    reviewingRoom = true
+    // A round can be shorter than four moves after an army is eliminated.
+    let first = recent.indices.dropFirst().last { recent[$0]["log"][0]["seat"].text == viewer } ?? 1
+    pending = Array(recent[first...])
+    load(Field(), recent[first - 1], animate: false)
+    nextRoomMove()
+  }
+
+  func returnToRoom() {
+    guard reviewingRoom, let live = recent.last else { return }
+    reviewingRoom = false
+    pending.removeAll()
+    load(Field(), live, animate: false)
+  }
+
+  func play(_ cue: String, on audio: ReplayAudio, orientation: FlagOrientation = .init(),
+            cell: Int? = nil) {
+    let travelling = cue == "slide" || cue == "rail"
+    let source = cell ?? (travelling || cue == "pick" ? move?.route.start : move?.route.end)
+    let pan = source.map { Float(orientation.project(FlagMap.points[$0]).x / 14) } ?? 0
+    let volume: Float = cue == "pick" ? 0.78 : travelling || cue == "shelter" ? 0.24 : 0.45
+    audio.play(.init(0, cue, pan), volume: volume, reuse: true)
   }
 
   func skipTour() {
@@ -299,7 +366,7 @@ enum FlagPhase { case deploy, mines, force, march, play }
     complete = true
   }
 
-  func advance(_ seconds: Double) -> [String] {
+  func advance(_ seconds: Double, pickedBy localSeat: String? = nil) -> [String] {
     guard !complete, seconds > 0 else { return [] }
     let old = elapsed
     elapsed = min(duration, elapsed + seconds)
@@ -308,15 +375,17 @@ enum FlagPhase { case deploy, mines, force, march, play }
     if phase == .deploy && old == 0 { cues.append("deploy") }
     if phase == .march && old == 0 { cues.append("march") }
     if let move {
+      // The player already heard the lift on selection, before the server replied.
+      if old == 0 && move.seat != localSeat { cues.append("pick") }
       if crosses(move.lead) { cues.append(move.route.cells.count > 2 ? "rail" : "slide") }
       if !landed && elapsed >= move.hit {
         landed = true
         cues.append(move.impact.rawValue)
       }
-      if crosses(move.hit + 0.30) && !move.event["reveal"].strings.isEmpty {
+      if crosses(move.hit + 0.30) && !move.reveals.isEmpty {
         cues.append("warning")
       }
-      if crosses(move.hit + 0.68) && (move.takesFlag || !move.event["reveal"].strings.isEmpty) {
+      if crosses(move.hit + 0.68) && (move.takesFlag || !move.reveals.isEmpty) {
         cues.append("flag")
       }
       if crosses(move.resultTime) && !after["result"].text.isEmpty {
@@ -338,6 +407,7 @@ enum FlagPhase { case deploy, mines, force, march, play }
       case .march, .play:
         phase = .play
         complete = true
+        nextRoomMove()
       }
     }
     return cues

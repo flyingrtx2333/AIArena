@@ -11,7 +11,6 @@ struct ArmyHistory: View {
   let composing: FocusState<Bool>.Binding
   let onChat: (([String: Any]) async throws -> Void)?
   @Binding var piece: String?
-  var replay = false
 
   private enum Picker { case people, expressions }
   @State private var picker: Picker?
@@ -113,7 +112,6 @@ struct ArmyHistory: View {
         composer
       }
     }
-    .onAppear { if replay { chat = false } }
     .onChange(of: recipients) { _, options in
       if !recipient.isEmpty && !options.contains(recipient) {
         recipient = ""
@@ -412,17 +410,15 @@ struct ArmyHistory: View {
   private var moves: some View {
     let logRows = state["log"].rows
     return LazyVStack(alignment: .leading, spacing: 5) {
-      if !replay {
-        HStack(spacing: 12) {
-          Label(gameText("可行军"), systemImage: "smallcircle.filled.circle.fill")
-            .foregroundStyle(Color.lagoon)
-          Label(gameText("可进攻"), systemImage: "scope")
-            .foregroundStyle(.orange)
-          Spacer()
-        }
-        .font(.caption2)
-        .padding(.vertical, 2)
+      HStack(spacing: 12) {
+        Label(gameText("可行军"), systemImage: "smallcircle.filled.circle.fill")
+          .foregroundStyle(Color.lagoon)
+        Label(gameText("可进攻"), systemImage: "scope")
+          .foregroundStyle(.orange)
+        Spacer()
       }
+      .font(.caption2)
+      .padding(.vertical, 2)
 
       if logRows.isEmpty {
         Text(gameText("暂无行军记录"))

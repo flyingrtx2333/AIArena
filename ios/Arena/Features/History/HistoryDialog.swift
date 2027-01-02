@@ -221,7 +221,7 @@ struct HistoryDialog: View {
       return row.matches(term)
     }
     if !mine.isEmpty {
-      ParticipantMatches(account: library.account, rows: mine).id(library.account.ref).padding(.horizontal, 15)
+      ParticipantMatches(library: library, account: library.account, rows: mine).id(library.account.ref).padding(.horizontal, 15)
     }
     let visible = onlyMine ? [] : HistoryEntry.visible(
       rows, current: current?.key, finished: tab == .all ? nil : tab == .done,

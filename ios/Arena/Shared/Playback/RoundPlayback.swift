@@ -128,6 +128,7 @@ struct RoundCue: Equatable {
 
 @MainActor @Observable final class ReplayAudio {
   @ObservationIgnored private var players = [AVAudioPlayer]()
+  @ObservationIgnored private var reusable = [String: AVAudioPlayer]()
   @ObservationIgnored private var track: AVAudioPlayer?
   @ObservationIgnored private var settings:
     (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
@@ -157,9 +158,19 @@ struct RoundCue: Equatable {
       return nil
     }
   }
-  func play(_ cue: RoundCue, volume: Float = 0.7) {
+  func play(_ cue: RoundCue, volume: Float = 0.7, reuse: Bool = false) {
     players.removeAll { !$0.isPlaying }
-    guard let clip = player(cue.clip) else { return }
+    guard !unavailable else { return }
+    let clip: AVAudioPlayer
+    if reuse, let ready = reusable[cue.clip], !ready.isPlaying {
+      clip = ready
+      clip.currentTime = 0
+    } else {
+      guard let fresh = player(cue.clip) else { return }
+      clip = fresh
+      // Keep one per effect. Overlapping sounds still get independent voices.
+      if reuse && reusable[cue.clip] == nil { reusable[cue.clip] = fresh }
+    }
     clip.volume = volume
     clip.pan = cue.pan
     if clip.play() { players.append(clip) } else { unavailable = true }
@@ -184,6 +195,7 @@ struct RoundCue: Equatable {
   }
   func stop() {
     pause()
+    reusable.removeAll()
     track = nil
     music = ""
     unavailable = false

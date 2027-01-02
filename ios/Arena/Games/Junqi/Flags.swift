@@ -62,7 +62,8 @@ struct FlagsView: View {
   let perspective: () -> Void
   let speed: ReplaySpeedButton
   var onClose: () -> Void = {}
-  var onHistory: () -> Void = {}
+  var onHistory: (() -> Void)?
+  var onUsage: (() -> Void)?
   var onBookmark: (() -> Void)?
   var bookmarked = false
   var soundEnabled = true
@@ -81,6 +82,7 @@ struct FlagsView: View {
   @State private var hint = ""
   @State private var placementIssue: FlagPlacementIssue?
   @State private var tab = 0
+  @FocusState private var chatFocus: Bool
   @State private var focused = ""
   @State private var force = false
   @State private var enlarged = false
@@ -90,13 +92,21 @@ struct FlagsView: View {
   @AppStorage("junqi-formation") private var saved = ""
 
   private var stage: FlagDirector { s.flagsStage }
+  // The first saved position can already be midgame. Its last public event
+  // gives us the route and outcome, but no pre-move ranks for an animation.
+  private var recordedEvent: Field {
+    guard s.archive != nil, stage.move == nil, !isPlan, state["turn"].int > 0 else { return Field() }
+    let event = state["log"][0]
+    return event["turn"].int == state["turn"].int ? event : Field()
+  }
   private var tour: Bool { [.mines, .force, .deploy].contains(stage.phase) }
   private var showForce: Bool { stage.phase == .force || (stage.phase != .mines && force) }
   private var isPlan: Bool { !s.practice && (tab == 1 || [.mines, .force].contains(stage.phase)) }
   private var state: Field { isPlan ? stage.opening : stage.state }
   private var board: [String] {
     let players = state["players"]
-    var b = state["board"].strings.map { FlagVision.piece($0, players, stage.viewer) }
+    let viewer = stage.viewer
+    var b = state["board"].strings.map { FlagVision.piece($0, players, viewer) }
     if s.setup && b.count == 129 {
       for (slot, r) in zip(FlagMap.slots, pieces) { b[slot] = "A" + r }
     }
@@ -145,7 +155,7 @@ struct FlagsView: View {
         if selected != i { s.effect("place") }
       } else {
         selection = i
-        s.effect("pick")
+        s.effect("pick", cell: i)
         hint = FlagText.selection(pieces[index])
       }
     } else if let source = selection, destinations.contains(i) {
@@ -157,7 +167,7 @@ struct FlagsView: View {
       selection = s.legal[String(i)].exists && i != selection ? i : nil
       hint = selection == nil ? "" : FlagVision.rank(board[i])
         + tr(" · \(destinations.count) 个可选落点", " · Legal moves: \(destinations.count)")
-      if selection != nil { s.effect("pick") }
+      if let selection { s.effect("pick", cell: selection) }
     }
   }
   private func configure() {
@@ -194,7 +204,7 @@ struct FlagsView: View {
         hint = FlagText.selection(pieces[idx])
       }
     }
-    s.effect("pick")
+    s.effect("pick", cell: selection)
   }
   private var selectedRank: String? {
     guard s.setup, let cell = selection, let idx = FlagMap.slots.firstIndex(of: cell),
@@ -206,7 +216,7 @@ struct FlagsView: View {
     VStack(spacing: 0) {
       FlagHeaderBar(
         title: "四国军棋",
-        backLabel: tr("返回大厅", "Close"),
+        backLabel: s.archive == nil ? tr("返回大厅", "Close") : tr("返回", "Back"),
         backID: "stage-close",
         onBack: onClose
       ) {
@@ -261,7 +271,15 @@ struct FlagsView: View {
           .accessibilityLabel(tr("收藏", "Bookmark"))
           .accessibilityIdentifier("stage-bookmark")
         }
-        if !s.practice {
+        if let onUsage {
+          Button(action: onUsage) {
+            FlagHeaderPill { Image(systemName: "chart.bar") }
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(tr("AI 用量", "AI usage"))
+          .accessibilityIdentifier("replay-usage")
+        }
+        if !s.practice, let onHistory {
           Button(action: onHistory) {
             FlagHeaderPill { Image(systemName: "clock.arrow.circlepath") }
           }
@@ -285,13 +303,13 @@ struct FlagsView: View {
 
       GeometryReader { g in
         let wide = vertical == .compact
-        let d =
-          wide
-          ? min(g.size.height, g.size.width * 0.56)
-          : min(g.size.width - 8, 500, max(240, g.size.height - (s.practice ? 245 : 190)))
+        let grid = FlagGrid(
+          width: wide ? g.size.width * 0.56 : min(g.size.width - 8, 550),
+          height: wide ? g.size.height : max(240, g.size.height - (s.practice ? 202 : 190)),
+          portrait: s.practice && !wide)
         if wide {
           HStack(spacing: 0) {
-            field(d)
+            field(grid)
             VStack(spacing: 0) {
               details
               if !s.practice { Scrubber(s: s, tint: .sand, speed: speed) }
@@ -299,7 +317,7 @@ struct FlagsView: View {
           }
         } else {
           VStack(spacing: 0) {
-            field(d).padding(.top, 2)
+            field(grid).padding(.top, 2)
             details
           }
         }
@@ -320,7 +338,10 @@ struct FlagsView: View {
       }
     }
     .onAppear { configure() }
-    .onChange(of: stage.viewer) { _, _ in clear() }
+    .onChange(of: stage.viewer) { _, _ in
+      clear()
+      if tab == 3 { tab = 0 }
+    }
     .onChange(of: s.setup) { _, _ in configure() }
     .onChange(of: s.position) { _, _ in
       clear()
@@ -342,40 +363,45 @@ struct FlagsView: View {
     } : nil
     guard chat != nil || move.combat else { return nil }
     let seat = chat?["seat"].text ?? move.seat
-    return FlagReaction(seat: seat, line: gameText(chat?["quip"].text ?? ""),
+    let line = chat?["quip"].text ?? ""
+    let human = s.archive?.replay.seats[seat]["human"].flag == true
+    return FlagReaction(seat: seat, line: human ? line : gameText(line),
       mood: move.reaction(for: seat) ?? .speaking)
   }
 
-  private func field(_ d: CGFloat) -> some View {
-    let size = enlarged ? d * 1.75 : d
+  private func field(_ viewport: FlagGrid) -> some View {
+    let grid = viewport.enlarged(enlarged ? 1.75 : 1)
+    let size = grid.size.width
     let current = board
+    let path = trace.exists ? trace : recordedEvent
     let destinations = destinations
+    let legal = s.practice && !s.busy ? s.legal : Field()
+    let notes = s.practice ? state["marks"] : Field()
     let plans = plans
     let active = focused.isEmpty ? Array(plans.values) : plans[focused].map { [$0] } ?? []
     let marks = Set(active.flatMap(\.marks))
-    let k = FlagArt.scale(size) * 100
     return ScrollView([.horizontal, .vertical], showsIndicators: false) {
       ZStack {
         FlagSurface().allowsHitTesting(false)
         FlagPieces(
           stage: stage, board: current, selection: selection, targets: destinations, marks: marks,
           isPlan: isPlan, force: showForce,
-          traced: FlagRoute(trace["path"].numbers), traceSeat: trace["seat"].text,
-          notes: s.practice ? state["marks"] : Field()
+          traced: FlagRoute(path["path"].numbers), traceSeat: path["seat"].text,
+          notes: notes
         )
         .allowsHitTesting(false)
         ForEach(current.indices, id: \.self) { i in
-          let p = FlagMap.points[i]
+          let cell = grid.cell(i)
           let target = destinations.contains(i)
-          let source = !s.busy && s.legal[String(i)].exists
+          let source = legal[String(i)].exists
           Button {
             pick(i)
           } label: {
-            Color.clear.frame(width: k, height: k).contentShape(Rectangle())
+            Color.clear.frame(width: cell.width, height: cell.height).contentShape(Rectangle())
           }
-          .position(x: size / 2 + p.x * k, y: size * 0.493 + p.y * k)
+          .position(x: cell.midX, y: cell.midY)
           .accessibilityLabel(cellLabel(i, current[i], target)
-            + (s.practice ? FlagNote.label(state["marks"][String(i)]["ranks"].strings) : ""))
+            + (notes.exists ? FlagNote.label(notes[String(i)]["ranks"].strings) : ""))
           .accessibilityIdentifier(
             target ? "destination-\(i)" : source ? "source-\(i)" : "station-\(i)")
         }
@@ -399,19 +425,21 @@ struct FlagsView: View {
         } else {
           FlagEffects(stage: stage)
         }
-      }.frame(width: size, height: size)
+      }.frame(width: size, height: grid.size.height)
         .modifier(FlagLens(stage: stage, enabled: !isPlan && !enlarged && !s.practice && s.directed))
         .overlay {
-          ForEach(s.seats, id: \.self) { seat in
+          ForEach(enlarged && s.practice ? [] : s.seats, id: \.self) { seat in
             FlagCommander(
-              s: s, seat: seat, size: size,
+              s: s, seat: seat, grid: grid,
               plan: isPlan ? (plans[seat]?.title.components(separatedBy: " · ").last ?? gameText("暗棋")) : nil
             ) { watch(seat) }
             .allowsHitTesting(!s.practice)
           }
         }
     }
-    .scrollDisabled(!enlarged).frame(width: d, height: d).defaultScrollAnchor(.center)
+    .scrollDisabled(!enlarged).frame(width: viewport.size.width, height: viewport.size.height)
+    .defaultScrollAnchor(s.practice ? .bottom : .center)
+    .id(enlarged)
   }
 
   private func layer(_ officers: Bool, _ size: CGFloat) -> some View {
@@ -461,7 +489,7 @@ struct FlagsView: View {
         HStack(spacing: 5) {
           let response = reaction
           if let response {
-            StagePortrait(model: s.model(response.seat), index: s.seats.firstIndex(of: response.seat) ?? 0,
+            StagePortrait(model: s.illustration(response.seat), index: s.seats.firstIndex(of: response.seat) ?? 0,
               cue: StageCue(mood: response.mood, line: response.line, turn: s.position),
               playing: s.playing, speed: s.speed)
               .frame(width: 44, height: 60)
@@ -510,34 +538,27 @@ struct FlagsView: View {
           }
           .accessibilityIdentifier("flags-zoom")
         }.padding(.horizontal, 13)
-        ScrollView { reports }
+        if let archive = s.archive, tab == 3, stage.viewer.isEmpty, !isPlan {
+          reportTabs
+          ArmyHistory(state: state.adding(["chat": s.flagChat]), seats: archive.replay.seats,
+            seat: "", faces: archive.faces, short: true, canChat: false, markGame: "",
+            composing: $chatFocus, onChat: nil, piece: .constant(nil)).padding(.horizontal, 13)
+        } else {
+          ScrollView { reports }
+        }
       }.padding(.vertical, 6).background(Color(rgb: 0x101f52).opacity(0.53))
     )
   }
   private var practiceDetails: some View {
-    let activeSeat = s.setup ? "A" : (state["active"].text.isEmpty ? "A" : state["active"].text)
-    let progressText = s.setup
-      ? tr("南军布阵 · 25 枚待命", "South deployment · 25 pieces")
-      : stage.reviewing
-        ? tr("本轮回看", "Review")
-        : tr(
-          "第 \(stage.state["turn"].int) / \(state["max_turns"].int) 步",
-          "Move \(stage.state["turn"].int) / \(state["max_turns"].int)")
+    let progressText = stage.reviewing
+      ? tr("本轮回看", "Review")
+      : tr(
+        "第 \(stage.state["turn"].int) / \(state["max_turns"].int) 步",
+        "Move \(stage.state["turn"].int) / \(state["max_turns"].int)")
     return VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .top, spacing: 6) {
         if s.setup {
-          FlagSpotlight(
-            seat: activeSeat,
-            badge: gameText("南军") + " · " + tr("我", "Me"),
-            headline: title,
-            progress: progressText,
-            detail: subtitle,
-            portraitModel: s.model(activeSeat),
-            headlineID: "flags-action",
-            detailID: "flags-detail",
-            compact: true,
-            isMyTurn: false
-          )
+          FlagDeploymentTitle(title: title, hint: subtitle)
         } else {
           VStack(alignment: .leading, spacing: 3) {
             HStack {
@@ -575,7 +596,12 @@ struct FlagsView: View {
       return move.caption
     }
     if s.practice && state["active"].text == "A" { return gameText("轮到你行军") }
-    return FlagText.turn(state["active"].text, opening: true)
+    let event = recordedEvent
+    if let army = FlagMap.names[event["seat"].text] {
+      let enemy = FlagMap.names[event["enemy"].text].map { " → " + $0 } ?? ""
+      return army + enemy + " · " + FlagText.outcome(event["outcome"].text)
+    }
+    return FlagText.turn(state["active"].text, opening: state["turn"].int == 0)
   }
   private var subtitle: String {
     if !hint.isEmpty { return hint }
@@ -597,6 +623,12 @@ struct FlagsView: View {
         separator: "   ·   ")
     }
     if s.practice { return gameText("点选棋子，查看行军路线") }
+    if s.archive != nil && state["turn"].int > 0 {
+      let path = recordedEvent["path"].numbers
+      let status = state["result"].text.isEmpty ? next : FlagText.result(state["result"].text)
+      guard let from = path.first, let to = path.last else { return status }
+      return FlagVision.location(from) + " → " + FlagVision.location(to) + "   ·   " + status
+    }
     let view = stage.viewer.isEmpty ? gameText("全局明棋") : (FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
     return tr("开局阵型   ·   ", "Opening · ") + view
   }
@@ -726,11 +758,13 @@ struct FlagsView: View {
     .contentShape(Rectangle())
   }
 
-  private var reports: some View {
+  private var reportTabs: some View {
     let picked = isPlan ? 1 : tab
+    let tabs = [tr("战况", "Reports"), tr("布阵解读", "Formation"), gameText("行军记录")]
+      + (s.archive != nil && stage.viewer.isEmpty ? [tr("聊天", "Chat")] : [])
     return VStack(spacing: 0) {
-      HStack(spacing: 16) {
-        ForEach(0..<3, id: \.self) { i in
+      HStack(spacing: s.archive == nil ? 16 : 12) {
+        ForEach(tabs.indices, id: \.self) { i in
           Button {
             clear()
             if i == 1 {
@@ -743,7 +777,7 @@ struct FlagsView: View {
             }
             tab = i
           } label: {
-            Text([tr("战况", "Reports"), tr("布阵解读", "Formation"), gameText("行军记录")][i]).font(
+            Text(tabs[i]).font(
               .system(size: 14, weight: .bold)
             ).frame(
               height: 34
@@ -753,6 +787,7 @@ struct FlagsView: View {
               if picked == i { Rectangle().fill(Color.sand).frame(height: 2.5) }
             }
           }.disabled(i == 1 && !stage.opening["turn"].exists)
+            .accessibilityIdentifier("flags-tab-\(i)")
         }
         Spacer(minLength: 0)
         Text(
@@ -762,19 +797,31 @@ struct FlagsView: View {
         .font(.caption2).foregroundStyle(Color(rgb: 0xc9dcff))
       }.lineLimit(1).minimumScaleFactor(0.78).padding(.horizontal, 14)
       Divider()
+    }
+  }
+
+  private var reports: some View {
+    let picked = isPlan ? 1 : tab
+    return VStack(spacing: 0) {
+      reportTabs
       if picked == 2 {
         records
       } else {
         if stage.viewer.isEmpty && !s.practice && !isPlan {
-          let rows = s.frame["chat"].rows.filter {
+          let rows = s.flagChat.rows.filter {
             $0["turn"].int == state["turn"].int && !$0["quip"].text.isEmpty
           }
           ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
             let seat = row["seat"].text
             HStack {
-              ParticipantFace(model: s.model(seat), size: 28)
+              if let archive = s.archive {
+                archive.faces.face(seat, size: 28)
+              } else {
+                ParticipantFace(model: s.model(seat), size: 28, illustration: s.illustration(seat))
+              }
               Text(s.name(seat)).foregroundStyle(Color.seat(seat))
-              ArenaOriginalText(gameText(row["quip"].text))
+              ArenaOriginalText(s.archive?.replay.seats[seat]["human"].flag == true
+                ? row["quip"].text : gameText(row["quip"].text))
               Spacer()
             }.font(.caption.bold()).padding(.horizontal, 10)
           }
@@ -811,11 +858,15 @@ struct FlagsView: View {
     let tint = Color(rgb: ArmyPaint(seat).tint)
     return VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 5) {
-        Portrait(model: model).frame(width: 29, height: 40).offset(y: 6).frame(
-          width: 26, height: 26
-        )
-        .background(tint.opacity(0.23)).clipShape(Circle()).overlay(Circle().stroke(tint))
-        Text(Hub.shortName(model)).font(.system(size: 12, weight: .bold)).lineLimit(2)
+        if let archive = s.archive {
+          archive.faces.face(seat, size: 26)
+        } else {
+          Portrait(model: s.illustration(seat)).frame(width: 29, height: 40).offset(y: 6).frame(
+            width: 26, height: 26
+          )
+          .background(tint.opacity(0.23)).clipShape(Circle()).overlay(Circle().stroke(tint))
+        }
+        Text(s.archive == nil ? Hub.shortName(model) : s.name(seat)).font(.system(size: 12, weight: .bold)).lineLimit(2)
           .minimumScaleFactor(0.82)
         Spacer(minLength: 0)
         Text(FlagMap.names[seat] ?? "").font(.system(size: 11, weight: .bold)).foregroundStyle(tint)
@@ -885,7 +936,7 @@ struct FlagsView: View {
             }
             Image(systemName: "chevron.right").font(.caption2)
           }.lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 15).frame(height: 39).contentShape(Rectangle())
-        }.accessibilityIdentifier("flags-log-\(turn)").disabled(s.busy)
+        }.accessibilityIdentifier("flags-log-\(turn)").disabled(s.busy || turn < s.first)
         Divider()
       }
     }.font(.system(size: 13))

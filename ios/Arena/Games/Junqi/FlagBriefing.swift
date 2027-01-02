@@ -100,7 +100,7 @@ struct FlagPlan {
 struct FlagCommander: View {
   let s: Spectator
   let seat: String
-  let size: CGFloat
+  let grid: FlagGrid
   let plan: String?
   let choose: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduce
@@ -121,7 +121,9 @@ struct FlagCommander: View {
     let reaction = reacting ? stage.move?.reaction(for: seat) : nil
     let mood: DuelPortrait.Mood =
       won ? .win : !alive ? .loss : reaction ?? (active ? .thinking : .idle)
-    let model = s.practice ? (seat == "A" ? tr("你", "You") : tr("本地电脑", "CPU")) : Hub.shortName(s.model(seat))
+    let model = s.practice
+      ? (seat == "A" ? tr("你", "You") : tr("本地电脑", "CPU"))
+      : (s.archive == nil ? Hub.shortName(s.model(seat)) : s.name(seat))
     let army = FlagMap.names[seat] ?? seat
     let status =
       !alive
@@ -130,10 +132,11 @@ struct FlagCommander: View {
         : player["flags"].int > 0 ? tr("夺旗 ×", "Flags ×") + String(player["flags"].int) : ""
     let info = plan ?? tr("余子 \(player["count"].int)   战果 \(player["score"].int)",
       "\(player["count"].int) left   \(player["score"].int) pts")
-    let d = size
+    let tall = grid.file > 1
+    let d = grid.size.width * (tall ? 0.93 : 1)
     Button(action: choose) {
       VStack(spacing: 0) {
-        StagePortrait(model: s.model(seat), index: s.seats.firstIndex(of: seat) ?? 0,
+        StagePortrait(model: s.illustration(seat), index: s.seats.firstIndex(of: seat) ?? 0,
           cue: StageCue(mood: mood, turn: state["turn"].int, flipped: !left),
           playing: s.playing || s.practice, speed: s.speed)
           .frame(width: d * 0.195, height: d * 0.211)
@@ -153,22 +156,23 @@ struct FlagCommander: View {
                 .background(alive ? Color.sand : Color.black, in: Capsule())
             }
           }
-        Text(model).font(.system(size: d * 0.026, weight: .bold)).foregroundStyle(
+        Text(model).font(.system(size: d * (tall ? 0.029 : 0.026), weight: .bold)).foregroundStyle(
           active ? Color(rgb: 0x1f3462) : Color.white
         )
         .lineLimit(1).minimumScaleFactor(0.68).padding(.horizontal, d * 0.012)
-        .frame(minWidth: d * 0.16, maxWidth: d * 0.267, minHeight: d * 0.043)
+        .frame(minWidth: d * 0.16, maxWidth: d * (tall ? 0.24 : 0.267), minHeight: d * (tall ? 0.049 : 0.043))
         .background(active ? Color.sand : Color(rgb: 0x162a63), in: Capsule())
         .overlay(Capsule().stroke(picked ? .white : tint, lineWidth: picked ? 2 : 1))
-        Text(info).font(.system(size: d * 0.022, weight: .medium)).lineLimit(1).minimumScaleFactor(
-          0.74
-        ).padding(.top, 2)
+        Text(info).font(.system(size: d * (tall ? 0.025 : 0.022), weight: .medium))
+          .foregroundStyle(Color(rgb: 0xd9e8ff))
+          .lineLimit(1).minimumScaleFactor(0.74).padding(.top, 2)
       }
-      .frame(width: d * 0.292)
+      .frame(width: d * (tall ? 0.26 : 0.292))
       .overlay(alignment: seat == "B" || seat == "A" ? .leading : .trailing) {
         Text(FlagText.pennant(army)).font(
           .system(size: d * 0.025, weight: .heavy)
         )
+        .foregroundStyle(.white)
         .multilineTextAlignment(.center).padding(.bottom, d * 0.01).frame(
           width: d * 0.04, height: d * 0.097
         )
@@ -183,7 +187,7 @@ struct FlagCommander: View {
       .contentShape(Rectangle())
     }.accessibilityLabel(army + " · " + model + " · " + info + " " + status)
       .accessibilityIdentifier("flags-army-" + seat)
-      .position(x: d * (left ? 0.17 : 0.83), y: d * (top ? 0.164 : 0.825))
+      .position(grid.corner(left: left, top: top))
   }
 
   struct Pennant: Shape {

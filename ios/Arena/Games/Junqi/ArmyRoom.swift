@@ -45,6 +45,7 @@ struct ArmyRoom: View {
   @State private var placementIssue: FlagPlacementIssue?
   @State private var zoom = false
   @State private var copied = false
+  @State private var showBusy = false
   @State private var showingRules = false
   @State private var renaming = false
   @State private var nickname = ""
@@ -56,11 +57,14 @@ struct ArmyRoom: View {
   @Environment(\.scenePhase) private var scene
   @Environment(\.accessibilityReduceMotion) private var reduce
   @FocusState private var composing: Bool
+  var siteOwner = false
   var sound = true
   var toggleSound: () -> Void = {}
 
   private var orientation: FlagOrientation { FlagOrientation(seat) }
-  private var moving: Bool { !stage.landed && !waiting }
+  private var moving: Bool {
+    !waiting && (!stage.landed || stage.reviewingRoom || state["turn"].int < room["state"]["turn"].int)
+  }
   private var playing: Bool { !waiting && !deploying }
   private var canSurrender: Bool { !room["surrender"].text.isEmpty }
 
@@ -103,14 +107,15 @@ struct ArmyRoom: View {
   private var seat: String { room["me"].text }
   private var host: Bool { room["owner"].flag }
   private var waiting: Bool { room["phase"].text == "lobby" }
-  private var state: Field { moving ? stage.before : room["state"] }
+  private var state: Field { stage.state.exists ? stage.state : room["state"] }
   private var prompt: Field { room["prompt"] }
   private var deploying: Bool { !waiting && prompt["choices"]["deploy"].exists }
   private var seats: Field { room["seats"] }
   private var sides: [String] { ["A", "B", "C", "D"] }
 
   private var board: [String] {
-    if waiting || state["board"].strings.count != 129 {
+    let cells = state["board"].strings
+    if waiting || cells.count != 129 {
       var cells = Array(repeating: "", count: 129)
       for (j, side) in sides.enumerated() {
         for slot in FlagMap.slots {
@@ -119,7 +124,8 @@ struct ArmyRoom: View {
       }
       return cells
     }
-    var result = state["board"].strings.map { FlagVision.piece($0, state["players"], seat) }
+    let players = state["players"], viewer = seat
+    var result = cells.map { FlagVision.piece($0, players, viewer) }
     if let draft, deploying, result.count == 129 {
       for (cell, rank) in zip(FlagMap.slots, draft.ranks) {
         result[draft.offset + cell] = seat + rank
@@ -155,7 +161,7 @@ struct ArmyRoom: View {
           selected = nil
         }
       } else {
-        selected = cell
+        pickUp(cell)
       }
     } else if !waiting, let first = selected, prompt["legal"][String(first)][String(cell)].exists,
       prompt["choices"]["\(first)-\(cell)"].exists
@@ -165,20 +171,25 @@ struct ArmyRoom: View {
     } else if playing, let piece = FlagNote(state, at: cell) {
       note = piece
     } else if !waiting {
-      selected = selected != cell && prompt["legal"][String(cell)].exists ? cell : nil
-      if selected != nil && sound { stage.play("pick", on: audio, orientation: orientation) }
+      if selected != cell && prompt["legal"][String(cell)].exists { pickUp(cell) }
+      else { selected = nil }
     }
   }
 
+  private func pickUp(_ cell: Int) {
+    selected = cell
+    if sound { stage.play("pick", on: audio, orientation: orientation, cell: cell) }
+  }
+
   private func pickRuleRank(_ rank: String) {
-    guard let draft, deploying else { return }
+    guard let draft, deploying, !busy, !room["paused"].flag else { return }
     let matches = draft.ranks.indices.filter { draft.ranks[$0] == rank }
       .map { draft.offset + FlagMap.slots[$0] }
     guard !matches.isEmpty else { return }
     if let current = selected, let pos = matches.firstIndex(of: current) {
-      selected = matches[(pos + 1) % matches.count]
+      pickUp(matches[(pos + 1) % matches.count])
     } else {
-      selected = matches[0]
+      pickUp(matches[0])
     }
   }
 
@@ -207,18 +218,23 @@ struct ArmyRoom: View {
       let short = screen.size.height < 190 || compactChat
       VStack(spacing: 0) {
         if !short { header }
+        if room["usageCredit"]["reward"].double > 0 || room["usageCredit"]["low"].flag {
+          LiveRoomCredits(meter: room["usageCredit"]) { onAction("claimCredits", [:]) }
+        }
         GeometryReader { geo in
           let wide = vertical == .compact
           let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-          let chatHeight: CGFloat = compactChat ? min(176, max(132, geo.size.height - 145)) : 222
+          let chatHeight: CGFloat = compactChat ? min(176, max(132, geo.size.height - 145))
+            : composing ? 222 : min(222, max(190, geo.size.height * 0.29))
           let panelHeight: CGFloat = waiting && room["credit"].exists
-            ? min(430, geo.size.height * 0.62) : (playing ? chatHeight : 246)
-          let d = wide
-            ? min(geo.size.height, geo.size.width * 0.51)
-            : min(geo.size.width - 6, 500, max(0, geo.size.height - panelHeight))
+            ? min(430, geo.size.height * 0.62) : playing ? chatHeight : waiting ? 246 : 198
+          let grid = FlagGrid(
+            width: wide ? geo.size.width * 0.51 : min(geo.size.width - 6, 550),
+            height: wide ? geo.size.height : geo.size.height - panelHeight,
+            portrait: !wide && !waiting && !composing)
           layout {
-            if d >= 145 {
-              boardView(d, faces: faces)
+            if grid.size.width >= 145 {
+              boardView(grid, faces: faces)
                 .simultaneousGesture(TapGesture().onEnded { composing = false })
             }
             if playing {
@@ -231,7 +247,7 @@ struct ArmyRoom: View {
                 if waiting {
                   lobbyPanel(faces: faces)
                 } else if let draft {
-                  deployPanel(draft: draft, faces: faces, compact: true)
+                  deployPanel(draft: draft)
                 }
               }
               .contentMargins(.horizontal, 14, for: .scrollContent)
@@ -249,8 +265,14 @@ struct ArmyRoom: View {
       else if zoom { zoom = false }
       else { onLeaveView() }
     }
+    .task(id: busy) {
+      showBusy = false
+      guard busy else { return }
+      do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+      if !Task.isCancelled { showBusy = true }
+    }
     .overlay {
-      if busy {
+      if busy && showBusy {
         ProgressView()
           .tint(.white)
           .padding(14)
@@ -353,11 +375,13 @@ struct ArmyRoom: View {
     }
     .onChange(of: room["stamp"].text, initial: true) { _, _ in
       let frame = room["state"]
-      stage.receive(frame, seat: seat, animate: scene == .active && !room["paused"].flag)
+      stage.receive(frame, seat: seat, animate: true)
     }
-    .task(id: "\(stage.after["turn"].int)-\(sound)-\(reduce)") {
+    .task(id: "\(stage.complete)-\(sound)-\(reduce)-\(scene == .active)") {
+      guard scene == .active else { return }
       await GameFrameClock.run(while: { !stage.complete }, reduced: { reduce }) { seconds in
-        let cues = stage.advance(min(0.08, seconds) * (reduce ? 3 : 1.35))
+        let cues = stage.advance(min(0.08, seconds) * (reduce ? 2 : 1.35),
+                                 pickedBy: stage.reviewingRoom ? nil : seat)
         if sound && scene == .active {
           for cue in cues { stage.play(cue, on: audio, orientation: orientation) }
         }
@@ -365,17 +389,17 @@ struct ArmyRoom: View {
     }
     .onChange(of: sound) { _, enabled in if !enabled { audio.stop() } }
     .onChange(of: scene) { _, next in
-      if next != .active {
-        audio.stop()
-        _ = stage.advance(stage.duration)
-      }
+      if next != .active { audio.stop() }
     }
     .onDisappear { audio.stop() }
     .preferredColorScheme(.dark)
   }
 
   private var header: some View {
-    FlagHeaderBar(backLabel: tr("房间大厅", "Rooms hall"), onBack: onLeaveView) {
+    let meter = room["usageCredit"]
+    let inline = meter.exists && !meter["low"].flag && meter["reward"].double <= 0
+    return FlagHeaderBar(backLabel: tr("房间大厅", "Rooms hall"),
+                         meter: inline ? meter : Field(), onBack: onLeaveView) {
       RoomPeopleButton()
       Button(action: toggleSound) {
         FlagHeaderPill { Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash") }
@@ -386,6 +410,7 @@ struct ArmyRoom: View {
         FlagHeaderPill { Image(systemName: zoom ? "minus.magnifyingglass" : "plus.magnifyingglass") }
       }
       .accessibilityLabel(tr("缩放棋盘", "Zoom board"))
+      .accessibilityIdentifier("room-zoom")
       Menu {
         Button(tr("规则", "Rules"), systemImage: "book.closed") { showingRules = true }
         if host && !waiting {
@@ -411,13 +436,19 @@ struct ArmyRoom: View {
     .buttonStyle(.plain)
   }
 
-  private func boardView(_ d: CGFloat, faces: RoomFaces) -> some View {
+  private func boardView(_ viewport: FlagGrid, faces: RoomFaces) -> some View {
     let current = board
-    let legal = moving ? Field() : prompt["legal"]
+    let locked = moving
+    let shown = state
+    let marks = shown["marks"]
+    let direction = orientation
+    let setup = deploying ? draft : nil
+    let mayMark = shown["markHints"].exists && !room["paused"].flag
+    let legal = locked ? Field() : prompt["legal"]
     let targets = selected.map { legal[String($0)].keys.compactMap(Int.init) } ?? []
-    let size = d * (zoom ? 1.8 : 1)
-    let k = FlagArt.scale(size) * 100
-    let activeSeat = waiting || !state["result"].text.isEmpty ? "" : state["active"].text
+    let grid = viewport.enlarged(zoom ? 1.8 : 1)
+    let activeSeat = waiting || !shown["result"].text.isEmpty ? "" :
+      locked ? stage.move?.seat ?? "" : shown["active"].text
     let winners = Set(state["winner"].text.split(separator: ",").map(String.init))
 
     return ScrollView([.horizontal, .vertical], showsIndicators: false) {
@@ -432,13 +463,13 @@ struct ArmyRoom: View {
             marks: [],
             isPlan: false,
             force: false,
-            traced: waiting || moving ? nil : FlagRoute(state["log"][0]["path"].numbers),
+            traced: waiting || !stage.landed ? nil : FlagRoute(shown["log"][0]["path"].numbers),
             traceSeat: waiting ? "" : state["log"][0]["seat"].text, orientation: orientation,
-            notes: state["marks"]
+            notes: marks
           )
           .allowsHitTesting(false)
         }
-        ForEach(sides, id: \.self) { side in
+        ForEach(zoom ? [] : sides, id: \.self) { side in
           let sideActive = !waiting && activeSeat == side
           let sideThinking = sideActive && isAIThinking
           let sideMyTurn = !moving && sideActive && prompt.exists && state["phase"].text != "deploy"
@@ -447,7 +478,7 @@ struct ArmyRoom: View {
             seatInfo: seats[side],
             playerState: state["players"][side],
             portrait: faces.portraits[side] ?? seats[side]["avatar"].text,
-            size: size,
+            size: grid.size.width, height: grid.size.height,
             isActive: sideActive,
             isWaiting: waiting,
             relation: relation(for: side),
@@ -462,33 +493,34 @@ struct ArmyRoom: View {
         if !waiting { FlagEffects(stage: stage, orientation: orientation) }
         if !waiting && current.count == 129 {
           ForEach(current.indices, id: \.self) { i in
-            let point = orientation.project(FlagMap.points[i])
+            let cell = grid.cell(i, direction)
             let target = targets.contains(i)
             let source = legal[String(i)].exists
-            let editable = current[i].hasSuffix("?") && state["markHints"].exists && !room["paused"].flag
+            let editable = current[i].hasSuffix("?") && mayMark
             Button {
               select(i)
             } label: {
-              Color.clear.frame(width: k, height: k).contentShape(Rectangle())
+              Color.clear.frame(width: cell.width, height: cell.height).contentShape(Rectangle())
             }
-            .position(x: size / 2 + point.x * k, y: size * 0.493 + point.y * k)
+            .position(x: cell.midX, y: cell.midY)
             .accessibilityLabel(
               "\(i + 1) " + FlagVision.name(current[i])
-                + FlagNote.label(state["marks"][String(i)]["ranks"].strings)
+                + FlagNote.label(marks[String(i)]["ranks"].strings)
                 + (target ? tr(" 可行军", " Destination") : "")
             )
             .accessibilityIdentifier(
               target ? "room-destination-\(i)" : source ? "room-source-\(i)" : "room-cell-\(i)"
             )
-            .disabled(busy || moving || (!editable && !target && !source && !(deploying && draft?.owns(i) == true)))
+            .disabled(busy || locked || (!editable && !target && !source && setup?.owns(i) != true))
           }
         }
       }
-      .frame(width: size, height: size)
+      .frame(width: grid.size.width, height: grid.size.height)
     }
     .scrollDisabled(!zoom)
-    .frame(width: d, height: d)
-    .defaultScrollAnchor(.center)
+    .frame(width: viewport.size.width, height: viewport.size.height)
+    .defaultScrollAnchor(.bottom)
+    .id(zoom)
   }
 
   private func lobbyPanel(faces: RoomFaces) -> some View {
@@ -726,25 +758,16 @@ struct ArmyRoom: View {
     .buttonStyle(.plain)
   }
 
-  private func deployPanel(draft: ArmyLayout, faces: RoomFaces, compact: Bool) -> some View {
+  private func deployPanel(draft: ArmyLayout) -> some View {
     let hintText: String = {
       if let i = selected, board.indices.contains(i) {
-        return FlagVision.name(board[i]) + tr(" · 选择交换位置", " · Choose a piece to swap")
+        return FlagText.selection(FlagVision.rank(board[i]))
       }
       return tr("点选两枚棋子交换位置", "Tap two pieces to swap")
     }()
 
     return VStack(alignment: .leading, spacing: 10) {
-      FlagSpotlight(
-        seat: seat,
-        badge: gameText(FlagMap.names[seat] ?? seat) + " · " + tr("我", "Me"),
-        headline: tr("秘密布阵", "Deployment"),
-        progress: tr("25 枚待命", "25 pieces ready"),
-        detail: hintText,
-        portraitModel: faces.portraits[seat] ?? seats[seat]["avatar"].text,
-        compact: compact,
-        isMyTurn: true
-      )
+      FlagDeploymentTitle(title: tr("秘密布阵", "Deployment"), hint: hintText)
 
       HStack(spacing: 10) {
         HStack(spacing: 0) {
@@ -810,14 +833,17 @@ struct ArmyRoom: View {
   }
 
   private func playPanel(faces: RoomFaces, short: Bool) -> some View {
-    let active = state["active"].text
+    let active = moving ? stage.move?.seat ?? state["active"].text : state["active"].text
     let army = gameText(FlagMap.names[active] ?? active)
     let headline: String = {
       if room["paused"].flag {
         return FlagText.pause(room["pause_reason"].text)
       }
       if !state["result"].text.isEmpty { return FlagText.result(state["result"].text) }
-      if moving { return tr("\(army)行军中", "\(army) moving") }
+      if moving {
+        if stage.landed, let move = stage.move { return army + " · " + move.verdict }
+        return tr("\(army)行军中", "\(army) moving")
+      }
       if state["phase"].text == "deploy" { return tr("等待布阵", "Waiting for deployment") }
       if let i = selected, board.indices.contains(i) {
         return FlagVision.name(board[i]) + tr(" · 选择落点", " · Choose destination")
@@ -828,13 +854,32 @@ struct ArmyRoom: View {
     return VStack(spacing: 0) {
       if !short {
         HStack(spacing: 7) {
-          if !active.isEmpty { faces.face(active, size: 28) }
+          let finished = room["phase"].text == "finished" && !moving
+          if finished {
+            Image(systemName: "trophy.fill").foregroundStyle(Color.sand)
+          } else if !active.isEmpty { faces.face(active, size: 28) }
           Text(headline)
             .font(.system(size: 16, weight: .bold))
-            .foregroundStyle(!moving && prompt.exists ? Color.sand : .white)
+            .foregroundStyle(finished || (!moving && prompt.exists) ? Color.sand : .white)
             .lineLimit(room["paused"].flag ? 2 : 1).minimumScaleFactor(0.75)
             .accessibilityIdentifier("room-army-action")
           Spacer(minLength: 0)
+          if stage.reviewingRoom {
+            Button(tr("回到当前", "Live")) { stage.returnToRoom() }
+              .font(.footnote.bold()).foregroundStyle(Color.ice)
+              .frame(minHeight: 40)
+              .accessibilityIdentifier("room-army-live")
+          } else if stage.canReviewRoom && !moving && prompt.exists && !busy && selected == nil {
+            Button {
+              composing = false
+              stage.reviewRoomMoves()
+            } label: {
+              Label(tr("回看上轮", "Replay"), systemImage: "gobackward")
+                .font(.footnote.bold()).foregroundStyle(Color.ice)
+                .lineLimit(1).frame(minHeight: 40)
+            }
+            .accessibilityIdentifier("room-army-review")
+          }
           if room["paused"].flag && host {
             Button(tr("恢复", "Resume")) { onAction("resume", [:]) }
               .font(.subheadline.bold()).foregroundStyle(Color.lagoon)
@@ -844,9 +889,17 @@ struct ArmyRoom: View {
               .font(.system(size: 12, weight: .medium).monospacedDigit())
               .foregroundStyle(Color(rgb: 0xc4d5f2))
               .contentTransition(.numericText())
+              .accessibilityIdentifier("room-army-progress")
+          }
+          if finished {
+            RoomRematchButton(room: room, busy: busy, siteOwner: siteOwner, send: onAction)
           }
         }
-        .frame(minHeight: 42)
+        .frame(minHeight: room["phase"].text == "finished" ? 48 : 42)
+        if stage.historyGap {
+          Text(tr("行军记录不完整，已同步到当前棋局", "Some moves are missing. Showing the current board."))
+            .font(.footnote).foregroundStyle(Color.sand)
+        }
       }
       ArmyHistory(
         state: state, seats: seats, seat: seat, faces: faces, short: short,

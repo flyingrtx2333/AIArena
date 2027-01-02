@@ -62,6 +62,7 @@ struct FlagHeaderBar<Trailing: View>: View {
   var title = "四国军棋"
   var backLabel = tr("返回", "Back")
   var backID: String?
+  var meter = Field()
   let onBack: () -> Void
   @ViewBuilder let trailing: () -> Trailing
 
@@ -79,15 +80,28 @@ struct FlagHeaderBar<Trailing: View>: View {
       .accessibilityLabel(backLabel)
       .modifier(OptionalID(id: backID))
 
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 6) {
-          Text(gameText(title)).fixedSize()
-          FlagSealBadge()
+      VStack(alignment: .leading, spacing: 1) {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 6) {
+            Text(gameText(title)).fixedSize()
+            FlagSealBadge()
+          }
+          Text(gameText(title)).lineLimit(1).minimumScaleFactor(0.72)
         }
-        Text(gameText(title)).lineLimit(1).minimumScaleFactor(0.72)
+        .font(.system(size: 18, weight: .heavy))
+        .foregroundStyle(.white)
+        if meter.exists {
+          HStack(spacing: 7) {
+            Text(tr("余额 ", "Balance ") + ArenaCredits.number(meter["balance"].double))
+              .foregroundStyle(Color.sand)
+            Text(tr("本局 ", "Used ") + ArenaCredits.amount(meter["spent"].double))
+              .foregroundStyle(Color(rgb: 0xc4d5f2))
+          }
+          .font(.system(size: 11, weight: .medium).monospacedDigit())
+          .lineLimit(1).minimumScaleFactor(0.75)
+          .accessibilityIdentifier("live-credits")
+        }
       }
-      .font(.system(size: 18, weight: .heavy))
-      .foregroundStyle(.white)
 
       Spacer(minLength: 4)
 
@@ -221,128 +235,23 @@ struct FlagGoldButton: View {
   }
 }
 
-struct FlagSpotlight: View {
-  let seat: String
-  let badge: String
-  let headline: String
-  let progress: String
-  var detail = ""
-  var portraitModel: String?
-  var headlineID: String?
-  var detailID: String?
-  var compact = false
-  var isMyTurn = false
-  var thinkingStarted: TimeInterval?
+struct FlagDeploymentTitle: View {
+  let title: String
+  let hint: String
 
   var body: some View {
-    let tint = Color(rgb: ArmyPaint(seat).tint)
-    VStack(alignment: .leading, spacing: 0) {
-      ZStack(alignment: .bottomTrailing) {
-        RadialGradient(
-          colors: [tint.opacity(0.52), tint.opacity(0.18), .clear],
-          center: UnitPoint(x: 0.8, y: 0.65),
-          startRadius: 6,
-          endRadius: compact ? 88 : 112
-        )
-        .allowsHitTesting(false)
-
-        if let model = portraitModel, !model.isEmpty {
-          Group {
-            if let url = PlayerFace.photoURL(model) {
-              AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                  image.resizable().scaledToFill()
-                } else {
-                  Image(systemName: "person.fill").foregroundStyle(Color.dim)
-                }
-              }
-              .frame(width: compact ? 70 : 82, height: compact ? 70 : 82)
-              .clipShape(Circle())
-              .overlay(Circle().stroke(tint.opacity(0.8), lineWidth: 2))
-              .padding(.trailing, 8)
-              .padding(.bottom, 8)
-            } else {
-              StagePortrait(model: model, index: 0,
-                cue: StageCue(mood: isMyTurn ? .thinking : .idle, flipped: seat == "A" || seat == "B"))
-                .frame(width: compact ? 84 : 104, height: compact ? 92 : 114)
-                .offset(x: 4, y: 6)
-                .mask(
-                  LinearGradient(
-                    stops: [
-                      .init(color: .black, location: 0.0),
-                      .init(color: .black, location: 0.78),
-                      .init(color: .clear, location: 1.0),
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                  )
-                )
-            }
-          }
-          .allowsHitTesting(false)
-        }
-
-        VStack(alignment: .leading, spacing: compact ? 4 : 6) {
-          HStack(spacing: 8) {
-            if !badge.isEmpty {
-              Text(badge)
-                .font(.system(size: compact ? 13 : 14, weight: .bold))
-                .foregroundStyle(tint.opacity(0.95))
-                .lineLimit(1)
-            }
-            if let started = thinkingStarted {
-              ThinkingPulseBadge(startedAt: started, compact: false)
-            } else if isMyTurn {
-              MyTurnPulseBadge(compact: false)
-            }
-          }
-          Text(headline)
-            .font(.system(size: compact ? 22 : 25, weight: .heavy))
-            .foregroundStyle(isMyTurn ? Color.sand : .white)
-            .lineLimit(1)
-            .minimumScaleFactor(0.72)
-            .modifier(OptionalID(id: headlineID))
-          if !progress.isEmpty {
-            Text(progress)
-              .font(.system(size: 12, weight: .medium).monospacedDigit())
-              .foregroundStyle(Color(rgb: 0xc4d5f2))
-              .lineLimit(1)
-              .minimumScaleFactor(0.76)
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.trailing, portraitModel == nil ? 0 : (compact ? 74 : 90))
-        .padding(.vertical, compact ? 10 : 12)
-        .shadow(color: Color(rgb: 0x05102f).opacity(0.55), radius: 5, y: 2)
-      }
-      .frame(minHeight: compact ? 84 : 98)
-      .clipped()
-      .overlay(alignment: .bottom) {
-        Rectangle()
-          .fill(
-            LinearGradient(
-              colors: [
-                Color(rgb: 0xaecfff).opacity(0.32),
-                tint,
-                Color(rgb: 0xedfcff),
-                .clear,
-              ],
-              startPoint: .leading, endPoint: .trailing
-            )
-          )
-          .frame(height: 1)
-      }
-
-      if !detail.isEmpty {
-        Text(detail)
-          .font(.system(size: 13, weight: .medium))
-          .foregroundStyle(Color(rgb: 0xe2ebff))
-          .lineLimit(2)
-          .minimumScaleFactor(0.8)
-          .padding(.top, 8)
-          .padding(.bottom, 4)
-          .modifier(OptionalID(id: detailID))
-      }
+    VStack(alignment: .leading, spacing: 4) {
+      Text(title)
+        .font(.system(size: 18, weight: .bold))
+        .foregroundStyle(Color.sand)
+        .accessibilityIdentifier("flags-action")
+      Text(hint)
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(Color(rgb: 0xd5e4fc))
+        .lineLimit(2).minimumScaleFactor(0.85)
+        .accessibilityIdentifier("flags-detail")
     }
+    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
   }
 }
 
@@ -357,45 +266,33 @@ struct FlagFormationRules: View {
   ]
 
   var body: some View {
-    VStack(spacing: 0) {
+    HStack(spacing: 0) {
       ForEach(rules, id: \.rank) { item in
         let active = selectedRank == item.rank
         Button {
           onPickRank(item.rank)
         } label: {
-          HStack(spacing: 10) {
-            Image(systemName: item.icon)
-              .font(.system(size: 16, weight: .semibold))
-              .foregroundStyle(active ? Color.sand : Color(rgb: 0xabd6ff))
-              .frame(width: 22)
-            Text(gameText(item.title))
-              .font(.system(size: 14, weight: .semibold))
-              .foregroundStyle(active ? Color.sand : .white)
-            Spacer(minLength: 8)
-            Text(gameText(item.note))
-              .font(.system(size: 13, weight: .medium))
-              .foregroundStyle(active ? Color.sand : Color(rgb: 0xc4d5f2))
-            Image(systemName: "scope")
-              .font(.system(size: 13, weight: .medium))
-              .foregroundStyle(active ? Color.sand : Color(rgb: 0xc4d5f2).opacity(0.65))
-          }
-          .padding(.horizontal, 4)
-          .frame(minHeight: 40)
-          .background {
-            if active {
-              LinearGradient(
-                colors: [.clear, Color(rgb: 0xbcdeff).opacity(0.14), .clear],
-                startPoint: .leading, endPoint: .trailing
-              )
+          VStack(spacing: 5) {
+            HStack(spacing: 5) {
+              Image(systemName: item.icon)
+              Text(gameText(item.title))
             }
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(active ? Color.sand : .white)
+            Text(gameText(item.note))
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(active ? Color.sand : Color(rgb: 0xbacfec))
           }
-          .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(rgb: 0xaacdff).opacity(0.22)).frame(height: 1)
-          }
+          .lineLimit(1).minimumScaleFactor(0.7)
+          .frame(maxWidth: .infinity, minHeight: 56)
+          .background(active ? Color.sand.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 10))
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(gameText(item.title) + " · " + gameText(item.note))
+        .accessibilityIdentifier("flag-rank-" + item.rank)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        if item.rank != rules.last?.rank { Divider().frame(height: 26) }
       }
     }
   }
@@ -472,6 +369,7 @@ struct FlagRoomCommander: View {
   let playerState: Field
   let portrait: String
   let size: CGFloat
+  var height: CGFloat?
   let isActive: Bool
   let isWaiting: Bool
   let relation: String
@@ -518,12 +416,14 @@ struct FlagRoomCommander: View {
       let score = playerState["score"].int
       return tr("余子 \(count)  战果 \(score)", "\(count) left  \(score) pts")
     }()
-    let d = size
+    let grid = FlagGrid(CGSize(width: size, height: height ?? size))
+    let tall = grid.file > 1
+    let d = tall ? size * 0.95 : size
     // With the keyboard up a two-line bubble can cover the entire face.
     // The chat and the portrait's speaking animation still receive the line.
     let compact = d < 300
     let bubble = compact ? nil : quip
-    let art = portrait.isEmpty ? "deepseek" : portrait
+    let art = portrait.isEmpty ? Cast.lineup[0] : portrait
 
     VStack(spacing: 0) {
       Group {
@@ -582,10 +482,10 @@ struct FlagRoomCommander: View {
             .background(Color.sand, in: Capsule())
             .fixedSize()
             .scaleEffect(compact ? min(1, d / 300) : 1, anchor: .bottom)
-            .offset(y: compact ? 0 : -d * 0.018)
+            .offset(y: compact ? 0 : -d * (tall ? 0.046 : 0.018))
         } else if isMyTurn && bubble == nil {
           MyTurnPulseBadge(compact: true)
-            .offset(y: compact ? 0 : -d * 0.018)
+            .offset(y: compact ? 0 : -d * (tall ? 0.046 : 0.018))
         }
       }
       .overlay(alignment: .bottom) {
@@ -603,23 +503,23 @@ struct FlagRoomCommander: View {
       }
 
       Text(displayName)
-        .font(.system(size: max(9, d * 0.025), weight: .bold))
+        .font(.system(size: max(9, d * (tall ? 0.029 : 0.025)), weight: .bold))
         .foregroundStyle(isActive ? Color(rgb: 0x1f3462) : .white)
         .lineLimit(1)
         .minimumScaleFactor(0.68)
         .padding(.horizontal, d * 0.012)
-        .frame(minWidth: d * 0.155, maxWidth: d * 0.26, minHeight: d * 0.042)
+        .frame(minWidth: d * 0.155, maxWidth: d * (tall ? 0.24 : 0.26), minHeight: d * (tall ? 0.049 : 0.042))
         .background(isActive ? Color.sand : Color(rgb: 0x162a63), in: Capsule())
         .overlay(Capsule().stroke(isActive ? .white : tint, lineWidth: isActive ? 1.5 : 1))
 
       Text(info)
-        .font(.system(size: max(8, d * 0.021), weight: .medium))
+        .font(.system(size: max(8, d * (tall ? 0.025 : 0.021)), weight: .medium))
         .foregroundStyle(Color(rgb: 0xd9e8ff))
         .lineLimit(1)
         .minimumScaleFactor(0.72)
         .padding(.top, 2)
     }
-    .frame(width: d * 0.285)
+    .frame(width: d * (tall ? 0.255 : 0.285))
     .overlay(alignment: position == "B" || position == "A" ? .leading : .trailing) {
       Text(FlagText.pennant(army))
         .font(.system(size: max(8, d * 0.023), weight: .heavy))
@@ -650,11 +550,11 @@ struct FlagRoomCommander: View {
           .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
           .id(quip)
           .transition(reduce ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
-          .offset(y: -d * 0.012)
+          .offset(y: -d * (tall ? 0.055 : 0.012))
       }
     }
     .animation(reduce || compact ? nil : .easeOut(duration: 0.22), value: bubble)
-    .position(x: d * (left ? 0.17 : 0.83), y: d * (top ? 0.164 : 0.825))
+    .position(grid.corner(left: left, top: top))
     .onChange(of: isThinking && !reduce, initial: true) { _, thinking in
       if thinking {
         withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {

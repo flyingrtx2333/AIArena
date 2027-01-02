@@ -27,6 +27,49 @@ struct RoomRematch {
   }
 }
 
+struct RoomRematchButton: View {
+  let room: Field
+  let busy: Bool
+  let siteOwner: Bool
+  let send: (String, [String: Any]) -> Void
+  @State private var confirm = false
+  @State private var version = ""
+
+  var body: some View {
+    let again = RoomRematch(room: room)
+    let count = "\(again.ready.count)/\(again.guests.count)"
+    let title = again.host && again.ready.count < again.guests.count
+      ? tr("等待准备", "Waiting") : again.accepted ? tr("取消准备", "Unready") : tr("再来一局", "Play again")
+    return HStack(spacing: 6) {
+      if !again.guests.isEmpty { Text(count).monospacedDigit().foregroundStyle(Color.dim) }
+      Button(title) {
+        guard let args = again.arguments else { return }
+        if again.host {
+          version = room["closeVersion"].text
+          confirm = true
+        } else { send("again", args) }
+      }.buttonStyle(.borderedProminent).tint(Color.sand)
+        .foregroundStyle(busy || again.arguments == nil ? Color.white : .black)
+        .disabled(busy || again.arguments == nil).accessibilityIdentifier("room-again")
+    }.font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+      .confirmationDialog(tr("按本局阵容再来一局？", "Play again with this lineup?"),
+                          isPresented: $confirm, titleVisibility: .visible) {
+        Button(tr("确认再战", "Confirm")) {
+          guard !busy, again.host, room["closeVersion"].text == version, let args = again.arguments else { return }
+          send("rematch", args)
+        }
+      } message: {
+        if room["seats"].keys.contains(where: { !room["seats"][$0]["human"].flag }) {
+          if siteOwner {
+            Text(tr("开局后可能产生模型费用。", "Starting may incur model charges."))
+          } else {
+            Text(tr("再来一局将按用量消耗赠送或试用积分。", "Another game uses free or trial credits."))
+          }
+        }
+      }
+  }
+}
+
 private struct RosterKey: EnvironmentKey {
   static let defaultValue: RosterAction? = nil
 }
@@ -107,8 +150,6 @@ struct RoomCommunity<Content: View>: View {
   @State private var generation = 0
   @State private var networkError = ""
   @State private var decisionError = ""
-  @State private var confirm = false
-  @State private var version = ""
   private var audience: [Field] { room["owner"].flag ? status["audience"].rows : [] }
   private var waiting: Int { audience.filter { !$0["approved"].flag }.count }
   private var replay: Bool { room["game"].text == "mafia" && room["replay_id"].int != 0 }
@@ -144,7 +185,7 @@ struct RoomCommunity<Content: View>: View {
       .environment(\.reviewAI, busy ? nil : { disclosure = privacy })
       .environment(\.rosterAction, RosterAction(waiting: waiting, needsConsent: privacy?.allowed == false) { members = true })
       .safeAreaInset(edge: .top, spacing: 0) {
-        if room["phase"].text == "finished" { afterMatch }
+        if room["phase"].text == "finished" && room["game"].text != "junqi" { afterMatch }
       }
       .sheet(item: Binding(
         get: { members ? nil : disclosure }, set: { disclosure = $0 }
@@ -172,10 +213,6 @@ struct RoomCommunity<Content: View>: View {
   }
 
   private var afterMatch: some View {
-    let again = RoomRematch(room: room)
-    let count = "\(again.ready.count)/\(again.guests.count)"
-    let title = again.host && again.ready.count < again.guests.count
-      ? tr("等待准备", "Waiting") : again.accepted ? tr("取消准备", "Unready") : tr("再来一局", "Play again")
     return HStack(spacing: 8) {
       if replay {
         Button { discuss = true } label: {
@@ -183,33 +220,9 @@ struct RoomCommunity<Content: View>: View {
         }.accessibilityIdentifier("room-discuss")
       }
       Spacer(minLength: 0)
-      if !again.guests.isEmpty { Text(count).monospacedDigit().foregroundStyle(Color.dim) }
-      Button(title) {
-        guard let args = again.arguments else { return }
-        if again.host {
-          version = room["closeVersion"].text
-          confirm = true
-        } else { send("again", args) }
-      }.buttonStyle(.borderedProminent).tint(Color.sand)
-        .foregroundStyle(busy || again.arguments == nil ? Color.white : .black)
-        .disabled(busy || again.arguments == nil).accessibilityIdentifier("room-again")
+      RoomRematchButton(room: room, busy: busy, siteOwner: siteOwner, send: send)
     }.font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
       .padding(.horizontal, 14).frame(minHeight: 46).background(.ultraThinMaterial)
-      .confirmationDialog(tr("按本局阵容再来一局？", "Play again with this lineup?"),
-                          isPresented: $confirm, titleVisibility: .visible) {
-        Button(tr("确认再战", "Confirm")) {
-          guard !busy, again.host, room["closeVersion"].text == version, let args = again.arguments else { return }
-          send("rematch", args)
-        }
-      } message: {
-        if room["seats"].keys.contains(where: { !room["seats"][$0]["human"].flag }) {
-          if siteOwner {
-            Text(tr("开局后可能产生模型费用。", "Starting may incur model charges."))
-          } else {
-            Text(tr("再来一局将按用量消耗赠送或试用积分。", "Another game uses free or trial credits."))
-          }
-        }
-      }
   }
 
   private var roster: some View {

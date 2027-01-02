@@ -942,7 +942,7 @@ struct Lobby: View {
       }.font(.callout)
     }
     if !mine.isEmpty {
-      ParticipantMatches(account: library.account, rows: mine).id(library.account.ref)
+      ParticipantMatches(library: library, account: library.account, rows: mine).id(library.account.ref)
     }
     if rows.isEmpty && mine.isEmpty && !library.loadingHistory && !participation.loading && !publicFailure && !privateFailure {
       if options.onlyMine && !hasFilters && query.isEmpty {

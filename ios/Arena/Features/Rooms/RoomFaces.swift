@@ -1,12 +1,8 @@
 import SwiftUI
 
 struct RoomFaces {
-  // Keep seat order aligned with public/shared/model-names.json and reserve
-  // player-selected faces before assigning local stand-ins.
-  static let local = [
-    "deepseek", "claude", "qwen", "hunyuan", "gemini", "openai",
-    "kimi", "zhipu", "doubao", "grok", "minimax", "nvidia",
-  ]
+  // Keep player-selected identities; only fill empty seats from the original cast.
+  static let local = Cast.lineup
   private let seats: Field
   private(set) var portraits = [String: String]()
 
@@ -23,15 +19,11 @@ struct RoomFaces {
         portraits[key] = brand
       }
     }
-    var taken = Set(portraits.values)
-    // A missing photo in an archive needs a stage portrait. Yi only has a logo.
-    let guests = ["baichuan", "stepfun", "cohere", "mistral", "meta"]
-    let pool = guests + Self.local
+    var taken = Set(portraits.values.map(Cast.artwork))
     for (i, key) in keys.enumerated() where portraits[key] == nil && !seats[key]["reserved"].flag {
-      let choices = seats[key]["human"].flag ? guests : Self.local
-      let preferred = choices.indices.contains(i) ? choices[i] : ""
-      if let art = !preferred.isEmpty && !taken.contains(preferred)
-        ? preferred : pool.first(where: { !taken.contains($0) })
+      let preferred = Self.local[i % Self.local.count]
+      if let art = !taken.contains(preferred)
+        ? preferred : Self.local.first(where: { !taken.contains($0) })
       {
         portraits[key] = art
         taken.insert(art)

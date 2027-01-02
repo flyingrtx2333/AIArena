@@ -11,6 +11,38 @@ enum Cast {
     (key, tr(name, key.capitalized))
   })
 
+  // Model IDs still drive labels, badges, playback and results. Only the
+  // artwork uses this casting. Never use it to rewrite a member's avatar.
+  static let lineup = [
+    "xiaoyu", "tangli", "xiaobai", "qingshan", "zhixia", "yuelan",
+    "shian", "wutong", "moli", "nanxing", "aliya", "mingchuan",
+  ]
+  private static let roles = [
+    "deepseek": "xiaoyu", "claude": "tangli", "qwen": "xiaobai", "hunyuan": "qingshan",
+    "gemini": "zhixia", "openai": "yuelan", "kimi": "shian", "zhipu": "wutong",
+    "doubao": "moli", "grok": "nanxing", "minimax": "aliya", "nvidia": "mingchuan",
+    "baichuan": "moli", "mimo": "tangli", "meta": "qingshan", "stepfun": "nanxing",
+    "mistral": "xiaoyu", "cohere": "shian", "solar": "mingchuan", "inkling": "xiaobai",
+  ]
+
+  static func artwork(_ model: String) -> String {
+    if originals[model] != nil || model == "unassigned" || model.hasPrefix("custom-") { return model }
+    return roles[model] ?? roles[brand(model) ?? ""] ?? lineup[0]
+  }
+
+  // A single table can have multiple models of the same family. Reserve
+  // explicit characters first and give each other seat a distinct portrait.
+  static func artwork(for players: [String]) -> [String] {
+    var taken = Set(players.filter { originals[$0] != nil })
+    return players.map { model in
+      let preferred = artwork(model)
+      guard originals[model] == nil, originals[preferred] != nil else { return preferred }
+      let actor = taken.contains(preferred) ? lineup.first { !taken.contains($0) } ?? preferred : preferred
+      taken.insert(actor)
+      return actor
+    }
+  }
+
   static func roomName(_ seat: Field) -> String {
     let name = seat["name"].text
     if seat["reserved"].flag { return tr("待加入", "Invited") }
