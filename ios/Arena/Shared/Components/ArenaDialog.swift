@@ -55,9 +55,9 @@ struct ArenaDialog<Content: View>: View {
           width: max(1, min(geo.size.width - 24, width)),
           height: max(1, min(geo.size.height - inset * 2, height)), alignment: .top
         )
-        .background(Color(rgb: 0x0c1018))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.slate.opacity(0.34)))
+        .background(Color.ink)
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Color.hairline))
         .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -73,7 +73,7 @@ struct ArenaDialog<Content: View>: View {
 }
 
 extension Color {
-  static let slate = Color(rgb: 0x9aaac1)
+  static let slate = Color(rgb: 0xaeb3c2)
   static let rule = Color.slate.opacity(0.16)
 }
 
@@ -161,7 +161,7 @@ struct ReplaySpeedButton: View {
         }
       }
       .padding(12).frame(width: 268).buttonStyle(.plain)
-      .presentationBackground(Color(rgb: 0x10192c))
+      .presentationBackground(Color.panel)
       .presentationCompactAdaptation(.popover)
     }
   }
@@ -174,7 +174,7 @@ struct RecoveryDialog: View {
   var restart: (() -> Void)? = nil
 
   var body: some View {
-    ArenaDialog(title: title, width: 364, height: 118, close: close) {
+    ArenaDialog(title: title, width: 364, height: 160, close: close) {
       HStack(spacing: 12) {
         if let restart {
           Button(tr("重新开局", "Restart"), action: restart)

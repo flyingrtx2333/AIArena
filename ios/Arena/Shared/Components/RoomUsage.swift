@@ -88,7 +88,7 @@ struct RoomUsage: View {
           }
         }
       }
-    }.navigationTitle(tr("AI 用量", "AI usage")).navigationBarTitleDisplayMode(.inline)
+    }.arenaForm().navigationTitle(tr("AI 用量", "AI usage")).navigationBarTitleDisplayMode(.inline)
       .task { if !receipt.exists { await load() } }
       .refreshable { await load() }
       .toolbar {
@@ -114,7 +114,7 @@ struct RoomUsage: View {
 
   private func call(_ row: Field) -> some View {
     VStack(alignment: .leading, spacing: 5) {
-      Text(row["seat"].text + " · " + row["model"].text).font(.subheadline.bold())
+      Label(row["seat"].text + " · " + row["model"].text, systemImage: "cpu").font(.headline)
       HStack {
         Text(gameText(row["phase"].text) + " · \(row["turn"].int)")
         Spacer()
@@ -126,7 +126,7 @@ struct RoomUsage: View {
         Text(Date(timeIntervalSince1970: row["created"].double), format: .dateTime.month().day().hour().minute().second())
           .foregroundStyle(.secondary)
       }
-    }.font(.footnote).padding(.vertical, 4)
+    }.font(.subheadline).padding(.vertical, 8)
   }
 }
 
@@ -151,7 +151,7 @@ private struct RoomCallDetail: View {
             ForEach(messages.indices, id: \.self) { i in
               let message = messages[i]
               VStack(alignment: .leading, spacing: 6) {
-                Text(message["role"].text).font(.caption.bold()).foregroundStyle(Color.sand)
+                Text(message["role"].text).font(.footnote.bold()).foregroundStyle(Color.ice)
                 Text(verbatim: message["content"].stringValue ?? message.formattedJSON ?? "")
               }
             }
@@ -171,6 +171,8 @@ private struct RoomCallDetail: View {
         }
       }
     }.font(.subheadline).textSelection(.enabled)
+      .arenaForm()
+      .navigationBarTitleDisplayMode(.inline)
       .navigationTitle(tr("调用详情", "Call details"))
       .task(id: attempt) {
         failure = ""

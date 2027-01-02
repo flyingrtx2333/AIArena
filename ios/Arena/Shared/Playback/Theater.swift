@@ -22,7 +22,7 @@ struct StageButton: View {
   }
   var body: some View {
     Button(action: action) {
-      Image(systemName: icon).frame(minWidth: 34, minHeight: 40).contentShape(Rectangle())
+      Image(systemName: icon).font(.body.weight(.medium)).arenaTarget()
     }
     .accessibilityLabel(label)
   }
@@ -208,10 +208,10 @@ struct Theater: View {
   }
 
   @ViewBuilder var stage: some View {
-    let tint: Color = s.game == .tetris ? .white : .sand
+    let tint: Color = .ice
     VStack(spacing: 0) {
       if s.game != .junqi {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
           StageButton("chevron.left", blockFocus.isEmpty ? tr("返回大厅", "Close") : tr("返回全局", "All boards"), back)
             .accessibilityIdentifier("stage-close")
           if s.game == .tetris { GameIcon(game: s.game) }
@@ -229,25 +229,14 @@ struct Theater: View {
           Spacer(minLength: 0)
           if s.live { Text("LIVE").mono(11).foregroundStyle(.green) }
           if route.demo && !s.practice {
-            Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand)
-          }
-          if !s.practice && s.game.practice {
-            StageButton("gamecontroller", tr("亲自上场", "Play")) {
-              library.launch(s.game, practice: true)
-            }
+            Text(tr("演示", "Demo")).font(.caption.bold())
+              .foregroundStyle(Color.sand)
           }
           if let m = s.match {
             StageButton(
               library.bookmarks.contains(m.key) ? "bookmark.fill" : "bookmark", tr("收藏", "Bookmark")
             ) { library.toggle(m) }.accessibilityIdentifier("stage-bookmark")
           }
-          ShareLink(
-            item: s.game.url(
-              number: s.match?.id, turn: s.canonicalPosition,
-              practice: s.practice)
-          ) {
-            Image(systemName: "square.and.arrow.up").frame(width: 34, height: 40)
-          }.accessibilityIdentifier("stage-share").accessibilityLabel(tr("分享当前回合", "Share round"))
           if s.game != .mafia {
             StageButton(
               track ? "video.fill" : "video.slash",
@@ -277,12 +266,6 @@ struct Theater: View {
               ? tr("声音不可用，轻点重试", "Audio unavailable, tap to retry")
               : library.sound ? tr("开", "On") : tr("关", "Off"))
           if s.game == .mafia {
-            StageButton("slider.horizontal.3", tr("混音", "Audio mix")) { mixing = true }
-              .accessibilityIdentifier("council-mix")
-              .sheet(isPresented: $mixing) {
-                CouncilMixer(audio: s.councilAudio, sound: library.sound, toggle: s.mute)
-                  .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
-              }
             StageButton(
               automaticCamera ? "video.fill" : "video.slash",
               automaticCamera ? gameText("切换全景") : gameText("开启自动运镜")
@@ -303,9 +286,29 @@ struct Theater: View {
               show(.history)
             }.accessibilityIdentifier("stage-history")
           }
-        }.frame(height: 44).padding(.horizontal, 8)
+          Menu {
+            if s.game == .mafia {
+              Button(tr("混音", "Audio mix"), systemImage: "slider.horizontal.3") { mixing = true }
+                .accessibilityIdentifier("council-mix")
+            }
+            if !s.practice && s.game.practice {
+              Button(tr("亲自上场", "Play"), systemImage: "gamecontroller") {
+                library.launch(s.game, practice: true)
+              }
+            }
+            ShareLink(item: s.game.url(number: s.match?.id, turn: s.canonicalPosition, practice: s.practice)) {
+              Label(tr("分享当前回合", "Share round"), systemImage: "square.and.arrow.up")
+            }.accessibilityIdentifier("stage-share")
+          } label: {
+            Image(systemName: "ellipsis").arenaTarget()
+          }.accessibilityLabel(tr("更多操作", "More actions")).accessibilityIdentifier("stage-more")
+          .sheet(isPresented: $mixing) {
+            CouncilMixer(audio: s.councilAudio, sound: library.sound, toggle: s.mute)
+              .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
+          }
+        }.frame(height: 48).padding(.horizontal, 6)
           .foregroundStyle(.white)
-          .background(.clear, ignoresSafeAreaEdges: [])
+          .background(Color.ink, ignoresSafeAreaEdges: [])
         Divider()
       }
       switch s.game {
@@ -383,7 +386,7 @@ struct Scrubber: View {
             s.game == .mafia
               ? tr("节点", "Node") : s.game == .junqi ? tr("步数", "Move") : tr("回合", "Round")
           ).font(.caption2)
-          Text("\(position) / \(s.last)").mono(11)
+          Text("\(position) / \(s.last)").font(.caption.monospacedDigit().weight(.semibold))
             .accessibilityIdentifier("stage-position")
         }.frame(minWidth: 62, alignment: .leading)
         Spacer(minLength: 0)
@@ -410,7 +413,7 @@ struct Scrubber: View {
           Image(systemName: s.playing ? "pause.fill" : "play.fill").font(.title3).foregroundStyle(
             .black
           )
-          .frame(width: 42, height: 42).background(tint.gradient, in: Circle())
+          .frame(width: 44, height: 44).background(Color.ice, in: Circle())
         }.accessibilityLabel(s.playing ? tr("暂停", "Pause") : tr("播放", "Play"))
           .accessibilityIdentifier("stage-play")
         StageButton("chevron.right", tr("下一步", "Next")) { s.stepForward() }.disabled(
@@ -421,8 +424,8 @@ struct Scrubber: View {
         Spacer(minLength: 0)
         speed
       }
-    }.padding(.horizontal, 12).padding(.bottom, 4).foregroundStyle(.white)
-      .background(.black.opacity(0.25))
+    }.padding(.horizontal, 12).padding(.bottom, 6).foregroundStyle(.white)
+      .tint(Color.ice).background(Color.ink.opacity(0.94))
   }
 }
 
