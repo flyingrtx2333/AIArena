@@ -8,6 +8,17 @@ STEP = .05
 RADII = {"melon": .165, "orange": .105, "drum": .36, "coil": .94}
 
 
+def truck_slot(track):
+    """One oncoming heavy per three stages, with a seeded position in the pack."""
+    # wildSeed advances by one per stage. Keep a two-stage gap even on longer tours.
+    if track["wildSeed"] % 3:
+        return None
+    # Exclude the long tail of traffic generated for the time limit.
+    candidates = [i for i, car in enumerate(track["traffic"])
+                  if i % 4 == 2 and car["v"] < 0 and .26*track["length"] <= car["s"] < 1.36*track["length"]]
+    return random.Random(f'{track["wildSeed"]}/trucks').choice(candidates) if candidates else None
+
+
 def pair(track, car, other, index):
     """Time the pass by road distance, so it pauses while queued behind a wreck."""
     n = index // 4
@@ -92,44 +103,54 @@ def react(track, riders, t, event):
                 continue
             delay = (s-b.s-car["half"])/(b.v-v)
             dx = b.x-x + b.vx*min(.34, max(0., delay))
-            if -.1 < delay <= (1.28 if fruit else 1.14) and abs(dx) < (2.65 if fruit else 3.55):
+            if -.1 < delay <= (1.28 if fruit else .75) and abs(dx) < (2.65 if fruit else 1.8):
                 threats.append((abs(dx)+.45*delay, b.seat, dx))
         if not threats:
             continue
         _, seat, dx = min(threats)
-        rng = random.Random(f'{track["wildSeed"]}/load/{i}')
         car["horn"] = seat
-        items = track.setdefault("loads", [])
-        if fruit:
-            car.update(spill=t, veer=-1 if dx >= 0 else 1)
-            car.setdefault("impulses", []).append([t, -3.6])
-            event("spill", seat, car=i, contact=t, s=s, x=x, cargo="fruit")
-            for j in range(12):
-                start = t+.15+.05*(j//2)
-                kind = "melon" if j % 3 == 0 else "orange"
-                rear = physics.traffic_at(car, start)[0]-3.96
-                offset = (j%4-1.5)*.45
-                items.append(roll(kind, start, rear, lane(car, start)+offset, 1.87,
-                                  v-rng.uniform(7, 16), rng.uniform(-6, 2), rng.uniform(.3, 2.6), j, i))
-            continue
-        # A distant brush can end with just the horn. The closer the
-        # projected pass, the more likely the load shifts off its chocks.
-        if abs(dx) > 1.95 and rng.random() < .36:
+        if not fruit:
             car.update(brake=t, warned=True)
             event("warning", seat, car=i, contact=t, cargo=car["cargo"])
             continue
-        car.update(tip=t, origin=x)
-        duration = abs(v)/10.8
-        car.setdefault("waits", []).append([t, v, t+duration, s+v*duration/2, 1e6])
-        event("tip", seat, car=i, contact=t, s=s, x=x, cargo=car["cargo"])
-        steel = car["cargo"] == "coil"
-        for j in range(2 if steel else 6):
-            start = t+.5+.05*(j if steel else j//2)
-            pos, speed = physics.traffic_at(car, start)
-            z = -.35+2.85*j if steel else -1.15+.88*j
-            items.append(roll(car["cargo"], start, pos+z, lane(car, start)+(.65 if steel else .8),
-                              2.12 if steel else 1.65, speed*.84, rng.uniform(4.6, 7.4),
-                              .75 if steel else rng.uniform(1, 3), j, i))
+        rng = random.Random(f'{track["wildSeed"]}/load/{i}')
+        items = track.setdefault("loads", [])
+        car.update(spill=t, veer=-1 if dx >= 0 else 1)
+        car.setdefault("impulses", []).append([t, -3.6])
+        event("spill", seat, car=i, contact=t, s=s, x=x, cargo="fruit")
+        for j in range(12):
+            start = t+.15+.05*(j//2)
+            kind = "melon" if j % 3 == 0 else "orange"
+            rear = physics.traffic_at(car, start)[0]-3.96
+            offset = (j%4-1.5)*.45
+            items.append(roll(kind, start, rear, lane(car, start)+offset, 1.87,
+                              v-rng.uniform(7, 16), rng.uniform(-6, 2), rng.uniform(.3, 2.6), j, i))
+
+
+def impact(track, i, seat, t, force, offset, event):
+    """Only a hard, substantial front impact during an overtake can shed the load."""
+    car = track["traffic"][i]
+    if "passing" not in car or "tip" in car or force < 50 or abs(offset) > 1.:
+        return False
+    s, v = physics.traffic_at(car, t)
+    x = lane(car, t)
+    if v > -12 or x < -2.45:
+        return False
+    car.update(tip=t, origin=x)
+    duration = abs(v)/10.8
+    car.setdefault("waits", []).append([t, v, t+duration, s+v*duration/2, 1e6])
+    event("tip", seat, car=i, contact=t, s=s, x=x, cargo=car["cargo"], cause="traffic")
+    steel = car["cargo"] == "coil"
+    rng = random.Random(f'{track["wildSeed"]}/load/{i}')
+    items = track.setdefault("loads", [])
+    for j in range(2 if steel else 6):
+        start = t+.5+.05*(j if steel else j//2)
+        pos, speed = physics.traffic_at(car, start)
+        z = -.35+2.85*j if steel else -1.15+.88*j
+        items.append(roll(car["cargo"], start, pos+z, lane(car, start)+(.65 if steel else .8),
+                          2.12 if steel else 1.65, speed*.84, rng.uniform(4.6, 7.4),
+                          .75 if steel else rng.uniform(1, 3), j, i))
+    return True
 
 
 def crossing(item, start, end, s, x, vs, vx, length, width, height, base=0., climb=0.):

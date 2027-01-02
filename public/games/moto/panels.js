@@ -235,7 +235,7 @@ export function bindModals(app) {
     ])
     if(!app?.match || series?.freight) rows.push([
       tr('货运路况','Cargo'),
-      tr('贴车会惊动司机。水果车可能掉货，对向重卡可能在超车时侧翻。水果会打滑，货桶会撞偏车身，钢卷压中人或车立即退出本站，得 0 分。','Close passes can spill fruit or tip an overtaking truck. Fruit causes skids, drums knock bikes sideways. A steel coil hitting you or your bike ends the stage with zero points.'),
+      tr('贴近水果车可能让水果掉落。对向重卡遇险会鸣笛减速，超车时遭正面重撞才会侧翻。水果会打滑，货桶会撞偏车身，钢卷压中人或车立即退出本站，得 0 分。','Close passes can spill fruit. Oncoming trucks brake and honk. Only a hard frontal collision during a pass can tip one over. Fruit causes skids, drums knock bikes sideways. A steel coil hitting you or your bike ends the stage with zero points.'),
     ])
     rows.push([
       tr('观战', 'Spectating'),

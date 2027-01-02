@@ -124,7 +124,7 @@ function passing(mix, frame, riders, seat, t, s, x, speed, facing, slow, last) {
     const rolling = unit(abs(velocity) / 18)
     // Track the horn continuously, including during a swerve, and restore
     // the correct phase when seeking into the middle of a warning.
-    const age = t - (car.tip ?? car.spill ?? car.brake)
+    const age = t - (car.brake ?? car.spill ?? car.tip)
     if (car.horn && age >= 0 && age < 0.85)
       mix.loop(
         'horn' + i,

@@ -722,6 +722,7 @@ test('a braking horn stays with the car, including a reversed camera and a seek 
   Object.assign(car, { horn: 'D', brake: 2, x: 5, swerve: -0.54 })
   draw(1.95)
   assert.ok(!loops.has('horn0'))
+  Object.assign(car, { tip: 2.9, origin: car.x }) // A later crash must neither erase nor restart the warning.
   draw(2.15)
   assert.ok(loops.get('horn0').pan > 0)
   draw(2.4, { front: true, seek: true })
@@ -965,11 +966,13 @@ test('steel commentary and highlights follow the crushed rider back to the right
   frame.samples = Array.from({ length: 51 }, (_, k) => [[k * 6], [k * 6 + 1]])
   const events = [
     { kind: 'tip', t: 1, contact: .8, car: 4, seat: 'B', cargo: 'drum' },
-    { kind: 'tip', t: 3, contact: 2.8, car: 7, seat: 'A', cargo: 'coil' },
+    { kind: 'tip', t: 3, contact: 2.8, car: 7, seat: 'A', cargo: 'coil', cause: 'traffic' },
     { kind: 'out', t: 4.2, contact: 4.12, item: 0, cause: 'coil', seat: 'B', part: 'both' },
   ]
   const line = wildCalls(frame, events, cast, 'B').find(e => e.key === 'coilB')
-  assert.match(line.text, /GPT.*豆包.*钢卷.*豆饼.*退赛/)
+  assert.match(line.text, /GPT撞翻.*豆包.*钢卷.*豆饼.*退赛/)
+  const tip = wildCalls(frame, events, cast, 'A').find(e => e.key === 'tipcoil')
+  assert.match(tip.text, /GPT.*迎面撞.*钢卷/)
   const director = direct(frame, events)
   const clip = director.clips.find(c => c.kind === 'flatten')
   assert.ok(Math.abs(clip.start - 2) < 1e-6)

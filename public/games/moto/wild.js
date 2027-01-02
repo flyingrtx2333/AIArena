@@ -121,7 +121,8 @@ export function wildCalls(frame, events, riders, focus) {
         t,
         14,
         'tip' + e.cargo,
-        `对面大运正在超车！${a}一靠近，司机猛打方向，${e.cargo === 'coil' ? '钢卷' : '货桶'}滚过来了！`,
+        (e.cause === 'traffic' ? `${a}跟超车的大运迎面撞上了！` : '对面大运侧翻了！') +
+          `后面的快躲，${e.cargo === 'coil' ? '钢卷' : '货桶'}滚过来了！`,
       )
     if (kind === 'scatter') {
       const load = { orange: '橙子', melon: '西瓜', drum: '货桶' }[e.cargo]
@@ -148,7 +149,8 @@ export function wildCalls(frame, events, riders, focus) {
       }[riders[seat].family]
       const truck = frame.course?.loads?.[e.item]?.car
       const source = truck == null ? null : events.find((h) => h.kind === 'tip' && h.car === truck)
-      const lead = source && source.seat !== seat ? `${name(source.seat)}惊翻的车，` : ''
+      const lead = source && source.seat !== seat
+        ? `${name(source.seat)}${source.cause === 'traffic' ? '撞翻' : '惊翻'}的车，` : ''
       const punchline = e.part === 'bike' ? '人躲开了，车没躲开！' : joke || '赛道上多了张贴纸！'
       add(t, 19, 'coil' + seat, `${lead}${a}${subject}${punchline}本站退赛！`)
     }

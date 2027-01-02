@@ -51,13 +51,14 @@ def prepare_traffic(track):
     track["reactions"] = True
     # Stagger a few pairs. Leave at least 67 metres before the next group.
     cars = []
+    truck = cargo.truck_slot(track) if track.get("freight") else None
     for i, car in enumerate(track.get("traffic", ())):
         if track.get("handling"):
             car["handling"] = 1
         cars.append(car)
         if i % 4 == 2 and car["v"] < 0:
             cars.append(dict(car, s=car["s"] + 32, paint=(car["paint"] + 3) % 8))
-            if track.get("freight"):
+            if i == truck:
                 cargo.pair(track, car, cars[-1], i)
     track["traffic"] = cars
 
@@ -791,6 +792,9 @@ def resolve(track, tick, moving, event, solver=None, wrecks=None, *, step=0, dur
                     b.hp -= round(2 + force * .8)
                     b.flags |= HIT
                 m.vx = lane_speed + side * min(5., 1.2 + .12 * force)
+                if bumper and position > b.s and cargo.impact(track, index, k, when, force, offset, event):
+                    if solver and track.get("impact"):
+                        solver.refresh(wrecks.values(), track["traffic"], when, now)
                 if track.get("impact") and car["v"] < 0 and not car.get("cargo") and force > .5:
                     recoil(car, when, offset, 0., (before_x - m.vx) * 285 / (1600 + 200 * car.get("model", 0)),
                            clamp(position - b.s, -2.3, 2.3))

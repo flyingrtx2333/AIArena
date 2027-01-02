@@ -1,6 +1,6 @@
 // End-to-end coverage with a disposable owner, isolated database and offline model transport.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { gunzipSync } from 'node:zlib'
 import { readFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -416,9 +416,22 @@ test('wild sprint renders new props and rewinds the same host line', async (t) =
   await seek(p, theft.end + .01)
   assert.equal(await p.innerText('#radio-line'), line)
 
+  assert.ok(state.course.traffic.some(c => c.cargo === 'fruit'))
+  assert.equal(state.course.traffic.some(c => c.passing != null), false)
+})
+
+test('wild sprint replays a real truck impact and rewinds a coil retirement', async (t) => {
+  const p = await game(t, base + '?match=1&replay&paused=1')
+  const [state, events] = JSON.parse(execFileSync(process.env.PYTHON || 'python3', ['-c',
+    'import json; from checks.test_moto_cargo import rollover_stage; print(json.dumps(rollover_stage()))',
+  ], { maxBuffer: 8 * 1024 * 1024 }))
+  await p.route('**/api/games/moto/frame?*', route => route.fulfill({ json: { state, events, turn: 1 } }))
+  await p.reload()
+  await p.waitForSelector('#order .rank')
+  assert.ok(events.some(e => e.kind === 'spill' && e.seat === 'D'))
   const out = events.find(e => e.kind === 'out' && e.cause === 'coil')
-  assert.ok(out && events.some(e => e.kind === 'spill'))
-  assert.ok(events.some(e => e.kind === 'tip' && e.car === state.course.loads[out.item].car))
+  const tip = events.find(e => e.kind === 'tip' && e.car === state.course.loads[out.item].car)
+  assert.ok(events.some(e => e.kind === 'traffic' && e.car === tip.car && e.contact === tip.contact))
   const row = state.scores.at(-1).find(r => r.seat === out.seat)
   assert.deepEqual([row.cause, row.time, row.points], ['coil', null, 0])
   await p.locator('.rank[title*=" ' + out.seat + ' ·"]').click()

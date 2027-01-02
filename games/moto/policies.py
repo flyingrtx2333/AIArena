@@ -98,7 +98,7 @@ oil/banana用非零kick往身后丢，机油可滑倒多人持续6秒，香蕉�
         if "loads" in view:
             task += """
 货车的cargo为fruit水果、coil钢卷或drum货桶。passing表示对向超车的重卡，overturned表示正在或已经侧翻。
-高速逼近可能惊动司机。g.loads列出附近已掉落的货物{kind,s,x,h,nextS,nextX,radius}，next为0.2秒后位置。
+贴近水果车可能掉货，重卡遇险会减速，超车时正面重撞才会侧翻。g.loads列出附近已掉落的货物{kind,s,x,h,nextS,nextX,radius}，next为0.2秒后位置。
 避开melon西瓜和orange橙子，它们会令你失控，drum货桶会横撞。coil压中人或车立即本站退赛，零分。"""
         task += """
 在同一份代码中另写两个短函数，赛后在沙盒执行，不影响计分。interview(r)返回一句中文赛后感言，
