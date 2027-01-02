@@ -41,27 +41,6 @@
   gap: 8px;
 }
 
-.back-hub {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
-  transition: all 0.16s ease;
-}
-
-.back-hub:hover {
-  color: var(--text);
-  border-color: var(--line-strong);
-  background: rgba(255, 255, 255, 0.08);
-}
-
 .game-brand {
   display: inline-flex;
   align-items: center;
@@ -70,14 +49,6 @@
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.04em;
-}
-
-.game-brand-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 12px var(--accent);
 }
 
 .game-brand small {
@@ -540,7 +511,6 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.mh-toolbar,
 .mh-tabs,
 .mh-search,
 .mh-top,
@@ -555,14 +525,6 @@
 .mh-rate {
   display: flex;
   align-items: center;
-}
-.mh-toolbar {
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 var(--pad);
-  min-height: 46px;
-  border-bottom: 1px solid var(--mh-rule);
-  flex: none;
 }
 #matches-body button,
 #matches-modal .mh-tabs button {
@@ -803,7 +765,7 @@
   justify-content: flex-end;
   gap: 4px;
 }
-#matches-body .mh-actions :is(.mh-replay, .mh-resume) {
+#matches-body .mh-actions .mh-replay {
   border: 1px solid #ffffff26;
   background: #ffffff08;
   color: var(--mh-ink);
@@ -813,7 +775,7 @@
   font-size: 11.5px;
   border-radius: 999px;
 }
-#matches-body .mh-actions :is(.mh-replay, .mh-resume):hover {
+#matches-body .mh-actions .mh-replay:hover {
   background: var(--mh-ink);
   color: var(--mh-base);
 }
@@ -1045,9 +1007,6 @@
 }
 .mh-short #matches-body {
   flex: auto;
-}
-#matches-body .mh-del {
-  color: #ff9595;
 }
 .mh-rank {
   display: grid;

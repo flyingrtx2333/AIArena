@@ -3,7 +3,7 @@ import { porcelainMask } from './mask.js'
 
 const { lerp, smoothstep } = T.MathUtils
 const v = (x,y,z) => new T.Vector3(x,y,z)
-const { sin, cos, PI, abs, sqrt, exp } = Math
+const { sin, cos, PI, abs, exp } = Math
 const tau = 2*PI
 
 // Twill and damask are generated in loom space so sleeves and lapels can share

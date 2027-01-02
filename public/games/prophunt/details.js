@@ -2,8 +2,8 @@ import * as T from '/three.module.min.js'
 import {V,pi,paint} from './masonry.js'
 
 export function details(scene,kit,mat,model,stock){
- const {at,add,box,line,rod,place,sheet}=kit
- const {iron,zinc,wood,cream,stone,limestone,brick,terra,paper,black,green}=mat
+ const {add,box,line,rod,sheet}=kit
+ const {iron,zinc,wood,cream,brick,terra}=mat
  let state=10791
  const rand=()=>((state=Math.imul(1664525,state)+1013904223>>>0)/4294967296)
  const pick=a=>a[Math.floor(rand()*a.length)]

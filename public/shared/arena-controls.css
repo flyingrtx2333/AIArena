@@ -458,60 +458,6 @@ select.ar-input {
   opacity: 0.88;
 }
 
-/* ---------- Model Picker Grid ---------- */
-.picker-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 8px;
-}
-
-.picker-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--bg-card);
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.14s ease;
-}
-
-.picker-item:hover {
-  border-color: var(--line-strong);
-  background: var(--bg-card-hover);
-}
-
-.picker-item.selected {
-  border-color: var(--accent);
-  background: rgba(var(--accent-rgb), 0.12);
-}
-
-.picker-item svg {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-}
-
-.picker-item-meta {
-  min-width: 0;
-}
-
-.picker-item-meta strong {
-  display: block;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.picker-item-meta span {
-  display: block;
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
 .model-logo,
 .ar-btn svg {
   width: 16px;

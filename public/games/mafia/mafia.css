@@ -279,12 +279,6 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 .modes [aria-pressed=true] { border-color:var(--gold); background:#e2b6690e; color:var(--gold); }
 .modes .self-save { display:inline-block; margin-left:10px; font-size:11px; font-weight:500; color:var(--gold); }
 .modes span,.assign small { display:block; font-size:12px; color:#b6bbcb; margin-top:5px; }
-.rule-choices { display:flex; gap:4px; padding:4px; margin-top:12px; border-radius:10px; background:#0b0d14; border:1px solid var(--line); }
-.rule-choices button { display:flex; flex:1; align-items:center; justify-content:center; gap:8px; padding:10px 3px; border-radius:6px; font-size:13px; color:#c7c9d3; }
-.rule-choices span { color:var(--muted); font-size:12px; }
-.rule-choices button:hover { background:#ffffff0a; }
-.rule-choices [aria-pressed=true] { background:#e2b6691a; color:var(--gold); box-shadow:inset 0 0 0 1px #d8ad6e66; }
-.rule-choices [aria-pressed=true] span { color:#e4ceaa; }
 .lineup { margin:21px 0 10px; font-size:14px; gap:16px; }
 .lineup b { margin-right:auto; }
 .lineup button,.seed button { color:var(--gold); font-size:13px; gap:4px; }
@@ -378,9 +372,6 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
   .setup .ar-modal-head,.setup .ar-modal-body,.setup .ar-modal-foot { padding:12px; }
   .ar-modal-card { max-height:94dvh; }
   .lineup { gap:12px; margin:12px 0; }
-  .rule-choices { margin-top:8px; }
-  .rule-choices button { flex-direction:column; padding:6px 0; gap:2px; }
-  .rule-choices span { font-size:11px; }
   .stage-head { padding:0 10px; }
   .modes,.assign { gap:6px; }
   .modes .self-save { display:block; margin:3px 0 0; }
@@ -709,12 +700,6 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 
 #council-table[data-action="whisper"] #action-caption { transform:translate(-50%,-54%) }
 #council-table[data-action="whisper"] #action-caption span { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:5; font-size:clamp(11px,2.1cqmin,17px) }
-
-.speech-rules { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; padding:9px 10px; border:1px solid var(--line); border-radius:10px; background:#0b0d14 }
-.speech-rules span { display:flex; flex-direction:column; gap:3px; min-width:0; font-size:13px }
-.speech-rules small { color:var(--muted); font-weight:400; font-size:12px }
-.speech-rules button, #room-interruption { white-space:nowrap; border-radius:6px; padding:6px 10px; color:var(--muted); border:1px solid var(--line); background:#ffffff08 }
-.speech-rules button[aria-checked=true], #room-interruption[aria-checked=true] { color:var(--gold); background:#e2b6691a; border-color:#d8ad6e66 }
 
 /* Keep the main report readable, and make the live roundtable easy to find. */
 #report { width:min(980px,96vw); }

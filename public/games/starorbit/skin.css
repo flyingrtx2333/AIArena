@@ -153,42 +153,6 @@ button svg {
 }
 .rt-phase { color: var(--c) }
 
-.rt-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font: 600 10px/1.2 var(--font);
-  color: var(--c);
-  width: 100%;
-  margin-bottom: 2px;
-}
-
-
-.rt-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font: 500 9.5px/1.2 var(--font);
-  letter-spacing: 0.01em;
-}
-
-.rt-state.is-live {
-  color: #7cb7d9;
-  background: rgba(124, 183, 217, 0.14);
-}
-
-.rt-state.is-done {
-  color: #4ade80;
-  background: rgba(34, 197, 94, 0.12);
-}
-
-.rt-state.is-err {
-  color: #f87171;
-  background: rgba(239, 68, 68, 0.14);
-}
-
 .rt-ico {
   width: 10px;
   height: 10px;
@@ -204,13 +168,6 @@ button svg {
   to {
     transform: rotate(360deg);
   }
-}
-
-.rt-sec {
-  margin-left: auto;
-  font: 10px/1.2 var(--num);
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
 }
 
 .rt-text {

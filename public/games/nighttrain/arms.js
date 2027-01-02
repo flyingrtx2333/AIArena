@@ -3,7 +3,7 @@ import { velvetMaterial } from './conductor.js'
 import { createGlove } from './glove.js'
 
 const v = (x,y,z) => new T.Vector3(x,y,z)
-const { sin, cos, PI, exp, sqrt } = Math
+const { sin, cos, PI, sqrt } = Math
 const up = v(0,1,0)
 const material = (color, roughness, metalness = 0) =>
   new T.MeshStandardMaterial({color, roughness, metalness})

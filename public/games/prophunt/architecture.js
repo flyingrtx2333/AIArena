@@ -2,8 +2,8 @@ import {solid,pi,paint} from './masonry.js'
 import {street} from './borgo.js'
 
 export function architecture(map,kit,m,props,extras,detail){
- const {at,add,box,line,rod,sheet,shape,arc,place}=kit
- const {wall,plaster,stone,limestone,brick,roof,iron,zinc,timber,wood,cream,glass,black,terra,shades,copper,grille,brass}=m
+ const {at,box,line,rod,sheet,shape,arc,place}=kit
+ const {wall,stone,limestone,brick,roof,iron,zinc,timber,wood,cream,glass,black,terra,shades,copper,brass}=m
  const {geranium,vine,sign,streetSign,tavern,coping}=detail
  function balcony(x,y,z,w,flowers){
   box(stone,x,y,z+.423,w,.157,.94,.019)

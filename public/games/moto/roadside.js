@@ -1,7 +1,7 @@
 import * as T from '/three.module.min.js'
 import { ease, crossings } from './story.js'
 
-const { abs, min, max, PI, sin, cos, sign, exp } = Math
+const { abs, min, max, PI, sin, cos, sign } = Math
 const { clamp, lerp } = T.MathUtils
 const vec = (...a) => new T.Vector3(...a)
 const up = vec(0, 1, 0)
