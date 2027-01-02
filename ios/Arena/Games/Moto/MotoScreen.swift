@@ -1,0 +1,972 @@
+import SwiftUI
+import UIKit
+
+@MainActor
+@Observable
+final class MotoRaceController {
+  var phase: Phase = .picker
+  var world: MotoWorld = .coast
+  var seedText: String = String(Int.random(in: 100000...999999))
+  var opponents: [MotoOpponent] = []
+  var selectedIDs: [String] = []
+  var loadingList = false
+  var listError: String?
+
+  var simulation: MotoSimulation?
+  var raceError: String?
+  var savedReplayID: Int?
+  var savingReplay = false
+
+  // Live HUD state (updated at display refresh)
+  var countdownValue: Int = 3
+  var speedKmh: Int = 0
+  var remainingMeters: Int = 0
+  var hp: Int = 100
+  var nitro: Int = 65
+  var place: Int = 1
+  var totalRiders: Int = 2
+  var raceTime: Double = 0
+  var distanceText: String = ""
+  var bendCue: MotoBendCue? = nil
+  var isDown = false
+  var kickCooldown: Double = 0
+  var canKickLeft = false
+  var canKickRight = false
+  var playerS: Double = 0
+  var aiS: [Double] = []
+  var finishTitle: String = ""
+  var finishTimeText: String = ""
+  var finishGapText: String = ""
+
+  // Input & hardware
+  var gyroEnabled = false
+  var touchLeft = false
+  var touchRight = false
+  var controls = MotoControls()
+
+  let sceneController = MotoSceneController()
+  let gyro = MotoGyroController()
+  let audio = MotoAudio()
+
+  enum Phase {
+    case picker, loading, racing, finished
+  }
+
+  private var lastCountdownTick = 4
+  private var currentOpponents: [MotoOpponent] = []
+  private var currentSeed: Int = 0
+
+  var selectedOpponents: [MotoOpponent] {
+    let set = Set(selectedIDs)
+    return opponents.filter { set.contains($0.id) }
+  }
+
+  var parsedSeed: Int {
+    if let v = Int(seedText.trimmingCharacters(in: .whitespaces)), (0..<2_147_483_648).contains(v) {
+      return v
+    }
+    return Int.random(in: 100000...999999)
+  }
+
+  func configure(route: StageRoute) {
+    if let raw = route.motoWorld, let preset = MotoWorld(rawValue: raw) {
+      world = preset
+    }
+    if let presetSeed = route.motoSeed {
+      seedText = String(presetSeed)
+    }
+    gyroEnabled = gyro.isAvailable
+  }
+
+  func loadOpponents(account: PlayerAccount) async {
+    loadingList = true
+    listError = nil
+    do {
+      let rows = try await MotoAPI.listOpponents(account: account)
+      opponents = rows
+      if selectedIDs.isEmpty, let first = rows.first {
+        selectedIDs = [first.id]
+      } else {
+        let valid = Set(rows.map(\.id))
+        selectedIDs = selectedIDs.filter { valid.contains($0) }
+        if selectedIDs.isEmpty, let first = rows.first {
+          selectedIDs = [first.id]
+        }
+      }
+    } catch {
+      listError = error.localizedDescription
+    }
+    loadingList = false
+  }
+
+  func toggleOpponent(_ opp: MotoOpponent) {
+    if let idx = selectedIDs.firstIndex(of: opp.id) {
+      selectedIDs.remove(at: idx)
+    } else if selectedIDs.count < 7 {
+      selectedIDs.append(opp.id)
+    }
+  }
+
+  func randomizeSeed() {
+    seedText = String(Int.random(in: 100000...999999))
+  }
+
+  func startRace(account: PlayerAccount, soundEnabled: Bool) async {
+    let picked = selectedOpponents
+    guard !picked.isEmpty else { return }
+    currentOpponents = picked
+    currentSeed = parsedSeed
+    seedText = String(currentSeed)
+    phase = .loading
+    raceError = nil
+    savedReplayID = nil
+    savingReplay = false
+    resetInputs()
+    audio.enabled = soundEnabled
+    audio.prepareHaptics()
+
+    do {
+      let frame = try await MotoAPI.startLocalRace(
+        opponents: picked, world: world, seed: currentSeed, account: account)
+      let sim = MotoSimulation(frame: frame)
+      simulation = sim
+      lastCountdownTick = 4
+      sceneController.load(simulation: sim)
+      updateHUD(from: sim)
+      if gyroEnabled && gyro.isAvailable {
+        gyro.start()
+      }
+      phase = .racing
+    } catch {
+      raceError = error.localizedDescription
+      phase = .picker
+    }
+  }
+
+  func rematch(account: PlayerAccount, soundEnabled: Bool) async {
+    await startRace(account: account, soundEnabled: soundEnabled)
+  }
+
+  func backToPicker() {
+    stopHardware()
+    simulation = nil
+    phase = .picker
+  }
+
+  func stopHardware() {
+    gyro.stop()
+    audio.stop()
+    resetInputs()
+  }
+
+  func toggleGyro() {
+    guard gyro.isAvailable else { return }
+    gyroEnabled.toggle()
+    if gyroEnabled && phase == .racing {
+      gyro.start()
+    } else {
+      gyro.stop()
+    }
+  }
+
+  func recalibrateGyro() {
+    if gyroEnabled && gyro.isAvailable {
+      gyro.recalibrate()
+      audio.triggerTick()
+    }
+  }
+
+  func stepFrame(dt: Double, orientation: UIInterfaceOrientation, account: PlayerAccount) {
+    guard phase == .racing, let sim = simulation else { return }
+
+    let touchSteer = (touchRight ? 1.0 : 0.0) - (touchLeft ? 1.0 : 0.0)
+    if gyroEnabled && gyro.isAvailable && touchSteer == 0 {
+      controls.steer = gyro.sample(orientation: orientation)
+    } else {
+      controls.steer = touchSteer
+    }
+
+    sim.lastCollisionImpulse = 0
+    sim.lastKickHit = false
+    sim.advance(dt: dt, controls: &controls)
+    sceneController.sync(simulation: sim, controls: controls)
+
+    if sim.countdown > 0 {
+      let c = Int(ceil(sim.countdown))
+      if c != lastCountdownTick {
+        lastCountdownTick = c
+        audio.triggerTick()
+      }
+    }
+    if sim.lastCollisionImpulse > 0.25 {
+      audio.triggerCollision(intensity: sim.lastCollisionImpulse)
+    } else if sim.lastKickHit {
+      audio.triggerKick()
+    }
+
+    let boosting = !controls.brake && controls.boost && sim.me.nitro >= 0.5 && sim.countdown <= 0
+    audio.update(speed: sim.me.v, boosting: boosting, active: sim.countdown <= 0 && sim.result == nil)
+
+    updateHUD(from: sim)
+
+    if let result = sim.result {
+      finishRace(sim: sim, result: result, account: account)
+    }
+  }
+
+  private func resetInputs() {
+    touchLeft = false
+    touchRight = false
+    controls = MotoControls()
+  }
+
+  private func updateHUD(from sim: MotoSimulation) {
+    countdownValue = sim.countdown > 0 ? Int(ceil(sim.countdown)) : 0
+    speedKmh = Int((sim.me.v * 3.6).rounded())
+    remainingMeters = max(0, Int(ceil(sim.frame.course.length - sim.me.s)))
+    hp = max(0, Int(sim.me.hp.rounded()))
+    nitro = max(0, min(100, Int(sim.me.nitro.rounded())))
+    place = sim.place
+    totalRiders = 1 + sim.ais.count
+    raceTime = sim.time
+    isDown = sim.me.down > 0
+    kickCooldown = sim.me.cooldown
+    canKickLeft = sim.canKickLeft
+    canKickRight = sim.canKickRight
+    bendCue = sim.bendCue()
+    playerS = sim.me.s
+    aiS = sim.ais.map(\.s)
+
+    let leaderS = sim.ais.map(\.s).max() ?? 0
+    let diff = sim.me.s - leaderS
+    if sim.ais.count == 1 {
+      distanceText = String(
+        format: "%@ %.1f m",
+        diff >= 0 ? tr("领先", "Ahead") : tr("落后", "Behind"),
+        abs(diff))
+    } else {
+      distanceText = String(
+        format: "P%d/%d · %@ %.1f m",
+        place, totalRiders,
+        diff >= 0 ? tr("领跑 +", "Lead +") : tr("距头名", "Gap"),
+        abs(diff))
+    }
+  }
+
+  private func finishRace(sim: MotoSimulation, result: [String: Double], account: PlayerAccount) {
+    gyro.stop()
+    audio.stop()
+    phase = .finished
+
+    let myTime = result["A"]
+    let bestAI = sim.ais.compactMap { result[$0.seat] }.min()
+    let total = 1 + sim.ais.count
+    let p = sim.place
+
+    if myTime == nil && bestAI == nil {
+      finishTitle = tr("全员超时", "Time limit")
+    } else if p == 1 && myTime != nil {
+      finishTitle = tr("你夺冠了！", "You win!")
+    } else if sim.ais.count == 1 {
+      finishTitle = tr("AI 获胜", "AI wins")
+    } else {
+      finishTitle = tr("完赛 · 第 \(p) / \(total) 名", "Finished · P\(p) / \(total)")
+    }
+
+    let shownTime = myTime ?? sim.finishTime
+    finishTimeText = String(format: "%.3f s", shownTime)
+    if let myTime, let bestAI {
+      let gap = abs(myTime - bestAI)
+      finishGapText =
+        (myTime <= bestAI ? tr("领先次席 ", "Ahead by ") : tr("落后冠军 ", "Behind by "))
+        + String(format: "%.3f s", gap)
+    } else {
+      finishGapText = distanceText
+    }
+
+    guard sim.recorded.count >= 2 else { return }
+    savingReplay = true
+    let samples = sim.recorded
+    let opponents = currentOpponents
+    let world = self.world
+    let seed = currentSeed
+    Task {
+      defer { self.savingReplay = false }
+      if let id = try? await MotoAPI.saveReplay(
+        seed: seed, world: world, opponents: opponents,
+        samples: samples, times: result, account: account
+      ) {
+        self.savedReplayID = id
+      }
+    }
+  }
+}
+
+struct MotoScreen: View {
+  let library: Library
+  let route: StageRoute
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.accessibilityReduceMotion) private var reducedMotion
+  @State private var controller = MotoRaceController()
+  @State private var copiedInvite = false
+
+  private var currentOrientation: UIInterfaceOrientation {
+    (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
+      .effectiveGeometry.interfaceOrientation ?? .portrait
+  }
+
+  var body: some View {
+    ZStack {
+      Color.ink.ignoresSafeArea()
+
+      switch controller.phase {
+      case .picker:
+        pickerView
+      case .loading:
+        loadingView
+      case .racing, .finished:
+        raceView
+      }
+    }
+    .preferredColorScheme(.dark)
+    .statusBarHidden(controller.phase == .racing)
+    .onAppear {
+      controller.configure(route: route)
+      controller.audio.enabled = library.sound
+      Task { await controller.loadOpponents(account: library.account) }
+    }
+    .onDisappear {
+      controller.stopHardware()
+    }
+    .onChange(of: scenePhase) { _, next in
+      if next != .active {
+        controller.stopHardware()
+      } else if controller.phase == .racing && controller.gyroEnabled && controller.gyro.isAvailable {
+        controller.gyro.start()
+      }
+    }
+    .task(id: controller.phase == .racing) {
+      guard controller.phase == .racing else { return }
+      await GameFrameClock.run(
+        while: { controller.phase == .racing },
+        reduced: { reducedMotion }
+      ) { dt in
+        controller.stepFrame(
+          dt: dt, orientation: currentOrientation, account: library.account)
+      }
+    }
+  }
+
+  // MARK: - Picker View
+
+  private var pickerView: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          // Route + Seed row
+          HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+              Text(tr("路线", "Route")).font(.caption).foregroundStyle(Color.dim)
+              Menu {
+                ForEach(MotoWorld.allCases) { w in
+                  Button {
+                    controller.world = w
+                  } label: {
+                    if controller.world == w {
+                      Label(w.title, systemImage: "checkmark")
+                    } else {
+                      Text(w.title)
+                    }
+                  }
+                }
+              } label: {
+                HStack {
+                  Text(controller.world.title).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white).lineLimit(1)
+                  Spacer()
+                  Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(Color.dim)
+                }
+                .padding(.horizontal, 12).frame(height: 44)
+                .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14)))
+              }
+            }
+            .frame(maxWidth: .infinity)
+
+            VStack(alignment: .leading, spacing: 6) {
+              Text(tr("种子", "Seed")).font(.caption).foregroundStyle(Color.dim)
+              HStack(spacing: 6) {
+                TextField("338507", text: $controller.seedText)
+                  .keyboardType(.numberPad)
+                  .font(.subheadline.monospacedDigit())
+                  .foregroundStyle(.white)
+                Button {
+                  controller.randomizeSeed()
+                } label: {
+                  Image(systemName: "dice").foregroundStyle(Color.ice)
+                    .frame(width: 28, height: 28)
+                }
+                .accessibilityLabel(tr("随机种子", "Random seed"))
+              }
+              .padding(.horizontal, 12).frame(height: 44)
+              .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+              .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14)))
+            }
+            .frame(width: 146)
+          }
+
+          if let err = controller.raceError {
+            Text(err)
+              .font(.footnote)
+              .foregroundStyle(.orange)
+              .padding(12)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+          }
+
+          // Opponents section header
+          HStack {
+            Text(
+              controller.selectedIDs.isEmpty
+                ? tr("选择对手", "Opponents")
+                : tr("选择对手 (\(controller.selectedIDs.count)/7)", "Opponents (\(controller.selectedIDs.count)/7)")
+            )
+            .font(.headline).foregroundStyle(.white)
+            Spacer()
+            Text(tr("最多 7 位 · 每站均分", "Up to 7 · Avg pts"))
+              .font(.caption).foregroundStyle(Color.dim)
+          }
+
+          if controller.loadingList && controller.opponents.isEmpty {
+            HStack {
+              Spacer()
+              ProgressView().tint(.white).padding(.vertical, 36)
+              Spacer()
+            }
+          } else if let err = controller.listError, controller.opponents.isEmpty {
+            VStack(spacing: 12) {
+              Text(err).font(.subheadline).foregroundStyle(.orange)
+              Button(tr("重试", "Retry")) {
+                Task { await controller.loadOpponents(account: library.account) }
+              }
+              .buttonStyle(.borderedProminent).tint(.ice)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 28)
+          } else if controller.opponents.isEmpty {
+            Text(tr("暂无可用对手，请先完成一场 AI 比赛。", "No opponents available yet."))
+              .font(.subheadline).foregroundStyle(Color.dim)
+              .frame(maxWidth: .infinity).padding(.vertical, 28)
+          } else {
+            LazyVStack(spacing: 10) {
+              ForEach(controller.opponents) { opp in
+                opponentRow(opp)
+              }
+            }
+          }
+        }
+        .padding(16)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+      }
+      .safeAreaInset(edge: .bottom) {
+        pickerFooter
+      }
+      .navigationTitle(tr("暴力摩托 · 真人 VS AI", "Road Rash · Player vs AI"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button {
+            dismiss()
+          } label: {
+            Image(systemName: "xmark")
+          }
+          .accessibilityLabel(tr("关闭", "Close"))
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          ShareLink(item: MotoAPI.inviteURL(world: controller.world, seed: controller.parsedSeed)) {
+            Image(systemName: "square.and.arrow.up")
+          }
+          .accessibilityLabel(tr("分享邀请链接", "Share invite"))
+        }
+      }
+    }
+  }
+
+  private func opponentRow(_ opp: MotoOpponent) -> some View {
+    let selected = controller.selectedIDs.contains(opp.id)
+    let brand = Cast.brand(opp.model)
+    return Button {
+      controller.toggleOpponent(opp)
+    } label: {
+      HStack(spacing: 12) {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+          .font(.title3)
+          .foregroundStyle(selected ? Color.sand : Color.dim)
+
+        if let brand, let img = UIImage(named: "mark-\(brand).png") {
+          Image(uiImage: img).resizable().scaledToFit()
+            .frame(width: 26, height: 26)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        } else {
+          Image(systemName: "cpu").foregroundStyle(Color.ice)
+            .frame(width: 26, height: 26)
+        }
+
+        VStack(alignment: .leading, spacing: 3) {
+          Text(opp.displayName)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+          Text(tr("赛事 #\(opp.source) · \(opp.wins)/\(opp.runs) 胜", "Race #\(opp.source) · \(opp.wins)/\(opp.runs) wins"))
+            .font(.caption)
+            .foregroundStyle(Color.dim)
+        }
+
+        Spacer(minLength: 6)
+
+        Text(String(format: "%.2f", opp.average))
+          .font(.subheadline.bold().monospacedDigit())
+          .foregroundStyle(Color.sand)
+      }
+      .padding(.horizontal, 14).padding(.vertical, 11)
+      .background(
+        selected ? Color.sand.opacity(0.10) : Color.panel,
+        in: RoundedRectangle(cornerRadius: 14)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 14)
+          .stroke(selected ? Color.sand : .white.opacity(0.12), lineWidth: selected ? 1.5 : 0.8)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var pickerFooter: some View {
+    HStack(spacing: 12) {
+      Button {
+        let url = MotoAPI.inviteURL(world: controller.world, seed: controller.parsedSeed)
+        UIPasteboard.general.string = url.absoluteString
+        copiedInvite = true
+        Task {
+          try? await Task.sleep(for: .seconds(2))
+          copiedInvite = false
+        }
+      } label: {
+        Label(
+          copiedInvite ? tr("已复制邀请链接", "Link copied") : tr("复制邀请链接", "Copy invite"),
+          systemImage: copiedInvite ? "checkmark" : "link"
+        )
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(Color.panel, in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.18)))
+      }
+      .buttonStyle(.plain)
+
+      Button {
+        Task {
+          await controller.startRace(account: library.account, soundEnabled: library.sound)
+        }
+      } label: {
+        Text(tr("开始对战", "Start race"))
+          .font(.headline.bold())
+          .foregroundStyle(.black)
+          .frame(maxWidth: .infinity, minHeight: 48)
+          .background(
+            controller.selectedOpponents.isEmpty ? Color.gray.opacity(0.4) : Color.sand,
+            in: RoundedRectangle(cornerRadius: 13)
+          )
+      }
+      .buttonStyle(.plain)
+      .disabled(controller.selectedOpponents.isEmpty)
+    }
+    .padding(.horizontal, 16).padding(.vertical, 12)
+    .background(.ultraThinMaterial)
+  }
+
+  // MARK: - Loading View
+
+  private var loadingView: some View {
+    VStack(spacing: 16) {
+      ProgressView().controlSize(.large).tint(Color.sand)
+      Text(tr("准备发车…", "Preparing grid…"))
+        .font(.headline).foregroundStyle(.white)
+      Text("\(controller.world.title) · \(controller.selectedOpponents.count) AI")
+        .font(.subheadline).foregroundStyle(Color.dim)
+    }
+  }
+
+  // MARK: - Race View
+
+  private var raceView: some View {
+    ZStack {
+      MotoSceneView(controller: controller.sceneController)
+        .ignoresSafeArea()
+
+      // Top HUD + Minimap
+      VStack(spacing: 8) {
+        topHUD
+        if let cue = controller.bendCue, controller.phase == .racing {
+          Text(cue.text)
+            .font(.caption.bold().monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(
+              cue.danger ? Color.red.opacity(0.86) : Color.black.opacity(0.62),
+              in: Capsule()
+            )
+            .overlay(Capsule().stroke(cue.danger ? Color.white.opacity(0.6) : .white.opacity(0.2)))
+        }
+        Spacer()
+      }
+      .padding(.horizontal, 12).padding(.top, 8)
+
+      // Center countdown
+      if controller.phase == .racing && controller.countdownValue > 0 {
+        Text("\(controller.countdownValue)")
+          .font(.system(size: 82, weight: .black, design: .rounded))
+          .foregroundStyle(Color.sand)
+          .shadow(color: .black.opacity(0.75), radius: 12)
+      }
+
+      // Recovering banner
+      if controller.phase == .racing && controller.isDown {
+        Text(tr("摔车恢复中", "Recovering"))
+          .font(.title3.bold())
+          .foregroundStyle(.white)
+          .padding(.horizontal, 18).padding(.vertical, 10)
+          .background(.red.opacity(0.82), in: Capsule())
+      }
+
+      // Touch Controls (racing only)
+      if controller.phase == .racing {
+        VStack {
+          Spacer()
+          controlsOverlay
+        }
+        .padding(.horizontal, 14).padding(.bottom, 14)
+      }
+
+      // Finish Overlay
+      if controller.phase == .finished {
+        finishOverlay
+      }
+    }
+  }
+
+  private var topHUD: some View {
+    HStack(alignment: .top, spacing: 10) {
+      // Left: exit + speed + telemetry
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 8) {
+          Button {
+            controller.backToPicker()
+          } label: {
+            Image(systemName: "chevron.left")
+              .font(.subheadline.bold())
+              .foregroundStyle(.white)
+              .frame(width: 34, height: 34)
+              .background(.black.opacity(0.55), in: Circle())
+          }
+          .accessibilityLabel(tr("退出比赛", "Exit race"))
+
+          if controller.gyro.isAvailable {
+            Button {
+              controller.toggleGyro()
+            } label: {
+              Label(
+                controller.gyroEnabled ? tr("陀螺仪：开", "Gyro: On") : tr("陀螺仪", "Gyro"),
+                systemImage: "gyroscope"
+              )
+              .font(.caption.bold())
+              .foregroundStyle(controller.gyroEnabled ? .black : .white)
+              .padding(.horizontal, 10).frame(height: 32)
+              .background(controller.gyroEnabled ? Color.ice : .black.opacity(0.55), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .simultaneousGesture(
+              LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+                controller.recalibrateGyro()
+              }
+            )
+          }
+
+          Button {
+            library.sound.toggle()
+            controller.audio.enabled = library.sound
+          } label: {
+            Image(systemName: library.sound ? "speaker.wave.2.fill" : "speaker.slash")
+              .font(.caption.bold())
+              .foregroundStyle(.white)
+              .frame(width: 32, height: 32)
+              .background(.black.opacity(0.55), in: Circle())
+          }
+          .buttonStyle(.plain)
+        }
+
+        // Speed + HP + N2O card
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(controller.speedKmh)")
+              .font(.system(size: 30, weight: .black, design: .rounded).monospacedDigit())
+              .foregroundStyle(.white)
+            Text("km/h")
+              .font(.caption.bold()).foregroundStyle(Color.dim)
+            Text("· \(controller.remainingMeters) m")
+              .font(.caption.bold().monospacedDigit()).foregroundStyle(Color.sand)
+          }
+
+          Text("\(String(format: "%.1f s", controller.raceTime)) · \(controller.distanceText)")
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.88))
+
+          HStack(spacing: 8) {
+            meterBar(label: "HP", value: Double(controller.hp) / 100.0, color: controller.hp > 35 ? .green : .red)
+            meterBar(label: "N₂O", value: Double(controller.nitro) / 100.0, color: Color.ice)
+          }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14)))
+      }
+
+      Spacer()
+
+      if let sim = controller.simulation {
+        MotoMinimapView(geometry: sim.geometry, playerS: controller.playerS, aiS: controller.aiS)
+      }
+    }
+  }
+
+  private func meterBar(label: String, value: Double, color: Color) -> some View {
+    HStack(spacing: 4) {
+      Text(label).font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+      GeometryReader { geo in
+        ZStack(alignment: .leading) {
+          Capsule().fill(.white.opacity(0.18))
+          Capsule().fill(color).frame(width: max(0, geo.size.width * min(1, max(0, value))))
+        }
+      }
+      .frame(width: 54, height: 6)
+    }
+  }
+
+  private var controlsOverlay: some View {
+    VStack(spacing: 10) {
+      // Combat action row (Kick L / Guard / Kick R)
+      HStack(spacing: 10) {
+        MotoHoldButton(
+          label: tr("左踢", "Kick L"),
+          active: controller.controls.kickLeft,
+          highlight: controller.canKickLeft,
+          accent: .orange
+        ) { pressed in
+          controller.controls.kickLeft = pressed
+          if pressed { controller.controls.tapKickLeft = true }
+        }
+        .frame(width: 72, height: 42)
+
+        MotoHoldButton(
+          label: tr("格挡", "Guard"),
+          active: controller.controls.guardHold,
+          highlight: false,
+          accent: .ice
+        ) { pressed in
+          controller.controls.guardHold = pressed
+          if pressed { controller.controls.tapGuard = true }
+        }
+        .frame(width: 72, height: 42)
+
+        MotoHoldButton(
+          label: tr("右踢", "Kick R"),
+          active: controller.controls.kickRight,
+          highlight: controller.canKickRight,
+          accent: .orange
+        ) { pressed in
+          controller.controls.kickRight = pressed
+          if pressed { controller.controls.tapKickRight = true }
+        }
+        .frame(width: 72, height: 42)
+
+        Spacer()
+      }
+
+      // Main driving pedals / steering
+      HStack(alignment: .bottom, spacing: 12) {
+        if !controller.gyroEnabled || !controller.gyro.isAvailable {
+          HStack(spacing: 10) {
+            MotoHoldButton(
+              label: "←",
+              active: controller.touchLeft,
+              highlight: false,
+              accent: .white
+            ) { controller.touchLeft = $0 }
+            .frame(width: 76, height: 68)
+
+            MotoHoldButton(
+              label: "→",
+              active: controller.touchRight,
+              highlight: false,
+              accent: .white
+            ) { controller.touchRight = $0 }
+            .frame(width: 76, height: 68)
+          }
+        } else {
+          MotoHoldButton(
+            label: tr("刹车", "Brake"),
+            active: controller.controls.brake,
+            highlight: false,
+            accent: .red
+          ) { controller.controls.brake = $0 }
+          .frame(width: 88, height: 68)
+        }
+
+        Spacer()
+
+        HStack(spacing: 10) {
+          if !controller.gyroEnabled || !controller.gyro.isAvailable {
+            MotoHoldButton(
+              label: tr("刹车", "Brake"),
+              active: controller.controls.brake,
+              highlight: false,
+              accent: .red
+            ) { controller.controls.brake = $0 }
+            .frame(width: 68, height: 68)
+          }
+
+          MotoHoldButton(
+            label: tr("氮气", "N₂O"),
+            active: controller.controls.boost,
+            highlight: controller.nitro >= 10,
+            accent: .ice
+          ) { controller.controls.boost = $0 }
+          .frame(width: 74, height: 68)
+
+          MotoHoldButton(
+            label: tr("油门", "Gas"),
+            active: controller.controls.throttle,
+            highlight: false,
+            accent: .sand
+          ) { controller.controls.throttle = $0 }
+          .frame(width: 92, height: 74)
+        }
+      }
+    }
+  }
+
+  private var finishOverlay: some View {
+    VStack(spacing: 14) {
+      Text(controller.finishTitle)
+        .font(.system(size: 30, weight: .black))
+        .foregroundStyle(Color.sand)
+
+      Text(controller.finishTimeText)
+        .font(.title2.bold().monospacedDigit())
+        .foregroundStyle(.white)
+
+      if !controller.finishGapText.isEmpty {
+        Text(controller.finishGapText)
+          .font(.subheadline.monospacedDigit())
+          .foregroundStyle(Color.dim)
+      }
+
+      if controller.savingReplay {
+        HStack(spacing: 6) {
+          ProgressView().controlSize(.small).tint(.white)
+          Text(tr("正在保存回放…", "Saving replay…")).font(.caption).foregroundStyle(Color.dim)
+        }
+      } else if let id = controller.savedReplayID {
+        Label(
+          tr("已自动保存至历史对局 #\(id)", "Saved to Match History #\(id)"),
+          systemImage: "checkmark.circle.fill"
+        )
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.green)
+      }
+
+      HStack(spacing: 12) {
+        Button {
+          controller.backToPicker()
+        } label: {
+          Text(tr("更换对手", "Opponents"))
+            .font(.subheadline.bold())
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+
+        Button {
+          Task {
+            await controller.rematch(account: library.account, soundEnabled: library.sound)
+          }
+        } label: {
+          Text(tr("再战一局", "Rematch"))
+            .font(.subheadline.bold())
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(Color.sand, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+      }
+      .padding(.top, 4)
+    }
+    .padding(22)
+    .frame(maxWidth: 340)
+    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+    .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.2)))
+    .shadow(color: .black.opacity(0.5), radius: 24)
+  }
+}
+
+private struct MotoHoldButton: View {
+  let label: String
+  let active: Bool
+  let highlight: Bool
+  let accent: Color
+  let onChange: (Bool) -> Void
+
+  @State private var isPressed = false
+
+  var body: some View {
+    Text(label)
+      .font(.subheadline.bold())
+      .foregroundStyle(active ? .black : .white)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(
+        active ? accent : (highlight ? accent.opacity(0.28) : Color.black.opacity(0.58)),
+        in: RoundedRectangle(cornerRadius: 14)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 14)
+          .stroke(active ? accent : (highlight ? accent : .white.opacity(0.24)), lineWidth: highlight ? 1.8 : 1)
+      )
+      .scaleEffect(active ? 0.96 : 1.0)
+      .animation(.easeOut(duration: 0.08), value: active)
+      .contentShape(Rectangle())
+      .gesture(
+        DragGesture(minimumDistance: 0)
+          .onChanged { _ in
+            if !isPressed {
+              isPressed = true
+              onChange(true)
+            }
+          }
+          .onEnded { _ in
+            if isPressed {
+              isPressed = false
+              onChange(false)
+            }
+          }
+      )
+      .onDisappear {
+        if isPressed {
+          isPressed = false
+          onChange(false)
+        }
+      }
+  }
+}

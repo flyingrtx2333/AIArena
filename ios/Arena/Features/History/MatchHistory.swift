@@ -88,7 +88,7 @@ enum ReplayGenre: String, CaseIterable {
     guard let game else { return false }
     switch self {
     case .strategy: return [.starorbit, .junqi].contains(game)
-    case .action: return [.tank, .bubble].contains(game)
+    case .action: return [.tank, .moto, .bubble].contains(game)
     case .casual: return [.tetris, .bubble, .tycoon].contains(game)
     case .deduction: return [.mafia, .mystery].contains(game)
     }

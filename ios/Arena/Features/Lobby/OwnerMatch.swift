@@ -18,6 +18,7 @@ struct OwnerMatch {
     switch game {
     case .mafia: [6, 8, 12]
     case .tank: [2, 4, 8]
+    case .moto: [2, 4, 8]
     case .bubble, .tycoon: [2, 4]
     case .tetris: [2, 3, 4]
     case .starorbit: Array(2...8)

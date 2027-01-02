@@ -274,43 +274,32 @@ struct GameStage: View {
   }
 }
 
+// Both localized lists use local art. New episodes cannot bring back the
+// website's model-character collages via remote or cached cover images.
 private struct FilmPoster: View {
   let item: Highlight
-  @State private var image: UIImage?
 
   var body: some View {
-    ZStack {
-      Color.panel
-      if ArenaLanguage.isEnglish, let game = item.gameKind {
-        if let cover = UIImage(named: "film-en-" + item.id + ".webp") {
-          Image(uiImage: cover).resizable().scaledToFill()
-        } else {
-          Artwork(name: "stage-" + game.id)
-        }
-      } else if let thumbnail = image ?? UIImage(named: item.cover + ".webp") {
-        Image(uiImage: thumbnail).resizable().scaledToFit()
-      } else {
-        Image(systemName: "play.rectangle").font(.title2).foregroundStyle(Color.dim)
+    let pair = item.coverActors
+    Color.panel.overlay {
+      GeometryReader { geo in
+        let w = geo.size.width, h = geo.size.height
+        ZStack {
+          Image(uiImage: UIImage(named: item.coverScene + ".webp") ?? UIImage())
+            .resizable().scaledToFill().frame(width: w, height: h)
+          LinearGradient(colors: [Color(rgb: 0x153460).opacity(0.9), .clear,
+                                  Color(rgb: 0x492346).opacity(0.9)],
+                         startPoint: .leading, endPoint: .trailing)
+          HStack(spacing: 0) {
+            Portrait(model: pair.left).frame(width: w * 0.42)
+            Spacer(minLength: 0)
+            Portrait(model: pair.right, flip: true).frame(width: w * 0.42)
+          }
+          .shadow(color: .black.opacity(0.55), radius: 4, y: 2)
+          .offset(y: h * 0.05)
+        }.frame(width: w, height: h)
       }
-    }
-    .accessibilityHidden(true)
-    .task(id: item.posterURL) {
-      image = nil
-      guard !(ArenaLanguage.isEnglish && item.gameKind != nil), let url = item.posterURL else { return }
-      var request = URLRequest(url: url)
-      request.setValue(Hub.origin.absoluteString + "/", forHTTPHeaderField: "Referer")
-      do {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard !Task.isCancelled, let http = response as? HTTPURLResponse,
-          http.statusCode == 200, http.url?.scheme == "https",
-          http.url?.host == Hub.origin.host, data.count <= 5_242_880,
-          let thumbnail = UIImage(data: data)
-        else { return }
-        image = thumbnail
-      } catch {
-        // Keep the bundled thumbnail or placeholder when offline.
-      }
-    }
+    }.clipped().accessibilityHidden(true)
   }
 }
 
@@ -347,8 +336,9 @@ struct MovieRow: View {
 struct ParticipantFace: View {
   let model: String
   var size: CGFloat = 30
+  var illustration: String?
   var body: some View {
-    PlayerFace(avatar: model, size: size)
+    PlayerFace(avatar: illustration ?? Cast.artwork(model), size: size)
       .overlay(alignment: .bottomTrailing) {
         if Cast.publicNames[model] == nil, Cast.brand(model) != nil {
           ModelMark(model: model).padding(2).background(Color.black, in: Circle())
@@ -393,6 +383,7 @@ private struct ReplayLineup: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
+    let illustrations = Cast.artwork(for: players)
     let count = typeSize.isAccessibilitySize || players.count == 1 ? 1 : 2
     let order = roster.seats.isEmpty ? Array(players.indices) : roster.order(singleColumn: count == 1)
     Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
@@ -400,14 +391,14 @@ private struct ReplayLineup: View {
         GridRow {
           ForEach(start..<min(start + count, order.count), id: \.self) { slot in
             let i = order[slot]
-            participant(i, id: roster.seats.indices.contains(i) ? roster.seats[i] : nil)
+            participant(i, id: roster.seats.indices.contains(i) ? roster.seats[i] : nil, art: illustrations[i])
           }
         }
       }
     }.padding(.vertical, 7)
   }
 
-  private func participant(_ i: Int, id: String?) -> some View {
+  private func participant(_ i: Int, id: String?, art: String) -> some View {
     let model = players[i]
     let seat = result?.players[i]
     return HStack(spacing: 6) {
@@ -417,13 +408,8 @@ private struct ReplayLineup: View {
           .foregroundStyle(side.map { Color.seat($0.paintKey) } ?? Color.dim)
           .accessibilityLabel([side?.title, id].compactMap { $0 }.joined(separator: " "))
       }
-      Group {
-        if model == "local", RoomFaces.local.indices.contains(i) {
-          PlayerFace(avatar: RoomFaces.local[i], size: 33).accessibilityHidden(true)
-        } else {
-          ParticipantFace(model: model, size: 33)
-        }
-      }.opacity(seat?.eliminated == true ? 0.55 : 1)
+      ParticipantFace(model: model, size: 33, illustration: art)
+        .opacity(seat?.eliminated == true ? 0.55 : 1)
       VStack(alignment: .leading, spacing: 3) {
         Text(Hub.label(model)).font(.caption.weight(.medium))
           .lineLimit(typeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.83)
@@ -1269,6 +1255,8 @@ struct Lobby: View {
     ) { route in
       if route.game == .mystery && route.practice {
         MysteryPractice(library: library, book: route.book).id(route.id)
+      } else if route.game == .moto {
+        MotoScreen(library: library, route: route).id(route.id)
       } else {
         Theater(route: route, library: library).id(route.id)
       }

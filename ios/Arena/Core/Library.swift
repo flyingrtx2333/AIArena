@@ -437,7 +437,10 @@ import SwiftUI
     }
     return rows.first
   }
-  func launch(_ game: Game, replay: Replay? = nil, practice: Bool = false, book: MysteryBook? = nil) {
+  func launch(
+    _ game: Game, replay: Replay? = nil, practice: Bool = false, book: MysteryBook? = nil,
+    motoWorld: String? = nil, motoSeed: Int? = nil
+  ) {
     guard canOpen(game) else { return }
     guard replay == nil || replay?.kind == game else {
       message = tr("该游戏暂未开放", "Game unavailable")
@@ -457,9 +460,12 @@ import SwiftUI
     }
     let start = replay.map(resume) ?? 0
     var destination = StageRoute(
-      game: game, replay: replay, practice: practice, demo: replay == nil && !isLive(game),
+      game: game, replay: replay, practice: practice || game == .moto,
+      demo: replay == nil && !isLive(game),
       start: start, followLive: replay.map { historyState($0) == "live" } ?? false)
     destination.book = book
+    destination.motoWorld = motoWorld
+    destination.motoSeed = motoSeed
     stage = destination
   }
   func open(_ m: Match, turn: Int? = nil, paused: Bool = false) {
@@ -502,7 +508,9 @@ import SwiftUI
         stage = nil
         screen = 0
         select(link.game)
-        if link.practice { launch(link.game, practice: true, book: link.book) }
+        if link.practice {
+          launch(link.game, practice: true, book: link.book, motoWorld: link.motoWorld, motoSeed: link.motoSeed)
+        }
       }
       return
     }

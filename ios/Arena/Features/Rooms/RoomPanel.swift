@@ -490,6 +490,7 @@ struct RoomPanel: View {
               ForEach(gameOptions.filter { $0.id != featured?.id }) { option in
                 gameCard(option, player: player)
               }
+              motoQuickCard
             }
           }
         }
@@ -634,6 +635,49 @@ struct RoomPanel: View {
       }
       Rectangle().fill(.white.opacity(0.14)).frame(height: 1)
     }
+  }
+
+  private var motoQuickCard: some View {
+    let accent = Color.sand
+    let shape = RoundedRectangle(cornerRadius: 18)
+    return Button {
+      library.launch(.moto, practice: true)
+    } label: {
+      HStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
+          Text(Game.moto.title).font(.title3.bold())
+            .foregroundStyle(.white).multilineTextAlignment(.leading)
+          Label(tr("1–8 人即开即玩", "1–8 riders · Instant"), systemImage: "flag.checkered")
+            .font(.subheadline.weight(.medium)).foregroundStyle(accent)
+        }
+        .fixedSize(horizontal: false, vertical: true).padding(.leading, 18).padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if !typeSize.isAccessibilitySize {
+          Color.clear.frame(maxWidth: .infinity)
+        }
+      }
+      .frame(minHeight: 120)
+      .background(alignment: .trailing) {
+        if !typeSize.isAccessibilitySize {
+          GeometryReader { proxy in
+            Artwork(name: "stage-moto")
+              .scaledToFill()
+              .frame(width: proxy.size.width * 0.62, height: proxy.size.height)
+              .clipped()
+              .background(.black)
+              .mask(LinearGradient(stops: [
+                .init(color: .clear, location: 0), .init(color: .black, location: 0.32),
+              ], startPoint: .leading, endPoint: .trailing))
+              .frame(maxWidth: .infinity, alignment: .trailing)
+          }
+        }
+      }
+      .background(LinearGradient(colors: [accent.opacity(0.14), .black], startPoint: .topLeading, endPoint: .trailing))
+      .clipShape(shape).overlay(shape.stroke(accent.opacity(0.28)))
+      .contentShape(shape)
+    }
+    .buttonStyle(.plain).accessibilityIdentifier("play-moto-duel")
+    .accessibilityHint(tr("直接开始真人 VS AI 竞速", "Start Player vs AI race"))
   }
 
   private func gameCard(_ option: RoomGameOption, player: AVPlayer?) -> some View {

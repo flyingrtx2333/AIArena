@@ -42,8 +42,8 @@ final class CatalogTests: XCTestCase {
   }
 
   @MainActor func testLocalLobbyMotion() async throws {
-    XCTAssertEqual(Set(LobbyArtwork.tiles), Set(Game.allCases))
-    XCTAssertEqual(LobbyArtwork.tiles.count, Game.allCases.count)
+    XCTAssertTrue(Set(LobbyArtwork.tiles).isSubset(of: Set(Game.allCases)))
+    XCTAssertEqual(LobbyArtwork.tiles.count, 8)
     for key in Game.allCases.map(\.id) + ["directory"] {
       let url = try XCTUnwrap(Bundle.main.url(forResource: "stage-" + key, withExtension: "mp4"))
       let clip = AVURLAsset(url: url)
@@ -64,9 +64,9 @@ final class CatalogTests: XCTestCase {
   }
 
   @MainActor func testPublicCatalogAndArtwork() throws {
-    XCTAssertEqual(Game.allCases.count, 8)
+    XCTAssertEqual(Game.allCases.count, 9)
     XCTAssertEqual(Game.mafia.title, tr("狼人杀", "Werewolf"))
-    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .mystery])
+    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .moto, .bubble, .tycoon, .mystery])
     for g in Game.allCases {
       XCTAssertEqual(Game.from(g.url()), g)
       XCTAssertNotNil(UIImage(named: "stage-" + g.id + ".webp"))
@@ -134,28 +134,24 @@ final class CatalogTests: XCTestCase {
        "chapters":[[0,"开始"]]}
       """
     let film = try JSONDecoder().decode(Highlight.self, from: Data(fresh.utf8))
-    XCTAssertNil(Bundle.main.url(forResource: film.cover, withExtension: "webp"))
+    XCTAssertEqual(film.coverScene, "hall")
+    let race = fresh.replacingOccurrences(of: "new-film-999", with: "moto-01")
+    let firstRace = try JSONDecoder().decode(Highlight.self, from: Data(race.utf8))
+    XCTAssertEqual(firstRace.coverScene, "cover-moto")
+    XCTAssertNotNil(Bundle.main.url(forResource: firstRace.coverScene, withExtension: "webp"))
+    XCTAssertNotNil(Cast.publicNames[film.coverActors.left])
+    XCTAssertNotNil(Cast.publicNames[film.coverActors.right])
+    XCTAssertNotEqual(film.coverActors.left, film.coverActors.right)
     XCTAssertTrue(film.supported)
     XCTAssertEqual(film.mediaURL(original: false)?.path, "/media/new-film-999.mp4")
     let mobile = fresh.replacingOccurrences(of: "\"duration\":90", with: "\"mobile\":true,\"duration\":90")
     let optimized = try JSONDecoder().decode(Highlight.self, from: Data(mobile.utf8))
     XCTAssertEqual(optimized.mediaURL(original: false)?.path, "/media/new-film-999.mobile.mp4")
     XCTAssertEqual(optimized.mediaURL(original: true), film.mediaURL(original: true))
-    XCTAssertEqual(
-      film.posterURL?.absoluteString,
-      "https://arena.flyingrtx.com/highlights/new-film-999.webp?v=1234567890abcdef1234")
-    let outside = fresh.replacingOccurrences(
-      of: "/highlights/new-film-999.webp",
-      with: "https://other.test/highlights/new-film-999.webp")
-    let remote = try JSONDecoder().decode(Highlight.self, from: Data(outside.utf8))
-    XCTAssertEqual(
-      remote.posterURL?.absoluteString,
-      "https://arena.flyingrtx.com/highlights/new-film-999.webp")
     let invalid = fresh.replacingOccurrences(of: "\"new-film-999\"", with: "\"../private\"")
     let bad = try JSONDecoder().decode(Highlight.self, from: Data(invalid.utf8))
     XCTAssertFalse(bad.supported)
     XCTAssertNil(bad.mediaURL(original: false))
-    XCTAssertNil(bad.posterURL)
   }
 
   func testPublicFilteringAndStandings() throws {
@@ -181,7 +177,7 @@ final class CatalogTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: name) }
     defaults.set("starorbit", forKey: "selectedGame")
     let library = Library(defaults: defaults)
-    XCTAssertEqual(library.availableGames, [.mafia, .junqi, .tank, .tetris])
+    XCTAssertEqual(library.availableGames, [.mafia, .junqi, .tank, .moto, .tetris])
     XCTAssertEqual(library.selection, .mafia)
     XCTAssertTrue(library.hub.directory.contains(.starorbit))
     for game in [Game.tank, .tetris] {

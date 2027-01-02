@@ -2,13 +2,14 @@ import Foundation
 
 // Each entry has an iPhone presentation. Never navigate to a server-supplied URL.
 enum Game: String, Codable, CaseIterable, Identifiable {
-  case mafia, junqi, tank, starorbit, bubble, tycoon, tetris, mystery
+  case mafia, junqi, tank, moto, starorbit, bubble, tycoon, tetris, mystery
   var id: String { rawValue }
   var title: String {
     switch self {
     case .mafia: tr("狼人杀", "Werewolf")
     case .junqi: tr("四国军棋", "Four Flags")
     case .tank: tr("钢铁防线", "Tank Arena")
+    case .moto: tr("暴力摩托", "Road Rash")
     case .starorbit: tr("星海博弈", "Star Orbit")
     case .bubble: tr("泡岛突围", "Splash Blitz")
     case .tycoon: tr("海湾大富翁", "Tycoon Bay")
@@ -21,6 +22,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .mafia: "狼人杀 狼人 Werewolf Mafia"
     case .junqi: "四国军棋 军棋 四暗军棋 Four Flags Junqi"
     case .tank: "坦克大战 钢铁防线 坦克 Tank Arena"
+    case .moto: "暴力摩托 摩托 公路竞速 Road Rash Moto"
     case .starorbit: "星海博弈 Star Orbit"
     case .bubble: "泡岛突围 Splash Blitz"
     case .tycoon: "海湾大富翁 Tycoon Bay"
@@ -33,6 +35,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .mafia: tr("狼人杀 · 6 / 8 / 12 人", "Werewolf · 6 / 8 / 12 players")
     case .junqi: tr("四暗对弈 · 4 人", "Alliances · 4 players")
     case .tank: tr("战术炮火 · 2 / 4 / 8 人", "Tactical battle · 2 / 4 / 8 players")
+    case .moto: tr("街头狂飙 · 1–8 人", "Highway race · 1–8 riders")
     case .starorbit: tr("银河战略 · 2–8 国", "4X · 2–8 empires")
     case .bubble: tr("水泡爆破 · 2 / 4 人", "Bubble battle · 2 / 4 players")
     case .tycoon: tr("海岛经营 · 2–4 人", "Island trading · 2–4 players")
@@ -41,10 +44,13 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     }
   }
   var unit: String {
-    self == .mafia ? tr("阶段", "phases") : self == .junqi ? tr("步", "moves") : tr("回合", "rounds")
+    self == .mafia ? tr("阶段", "phases")
+      : self == .junqi ? tr("步", "moves")
+      : self == .moto ? tr("赛段", "stages")
+      : tr("回合", "rounds")
   }
-  var isPlayerGame: Bool { self == .junqi || self == .mafia || self == .tank || self == .tetris }
-  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .mystery }
+  var isPlayerGame: Bool { self == .junqi || self == .mafia || self == .tank || self == .moto || self == .tetris }
+  var practice: Bool { self == .junqi || self == .moto || self == .bubble || self == .tycoon || self == .mystery }
   func apiPath(_ endpoint: String) -> String { "/api/games/\(id)/" + endpoint }
   var path: String { tr("", "/en") + "/games/" + id }
   func url(number: Int? = nil, turn: Int = 0, practice: Bool = false) -> URL {
@@ -66,7 +72,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
       }
       c.queryItems = parts
     } else if practice && self.practice {
-      c.query = self == .mystery ? "demo=1" : "play"
+      c.query = self == .mystery ? "demo=1" : self == .moto ? "duel=1" : "play"
     }
     return c.url!
   }
@@ -131,35 +137,19 @@ struct Highlight: Decodable, Identifiable {
   let chapters: [Chapter]?
   let duration: Int
   let mobile: Bool?
-  let publishedCover: String?
-  private enum CodingKeys: String, CodingKey {
-    case id, game, episode, title, chapters, duration, mobile
-    case publishedCover = "cover"
-  }
   func mediaURL(original: Bool) -> URL? {
     guard supported else { return nil }
     let suffix = mobile == true && !original ? ".mobile.mp4" : ".mp4"
     return Hub.origin.appendingPathComponent("media/" + id + suffix)
   }
-  var cover: String { "film-" + id }
   var supported: Bool {
     duration > 0 && id.range(of: #"^[a-z0-9-]{1,80}$"#, options: .regularExpression) != nil
   }
-  // A new release does not require a new app bundle. Only use the fixed,
-  // same-origin published-poster route and its validated cache-busting revision.
-  var posterURL: URL? {
-    guard supported else { return nil }
-    let path = "/highlights/" + id + ".webp"
-    var url = URLComponents(url: Hub.origin, resolvingAgainstBaseURL: false)!
-    url.path = path
-    if let cover = publishedCover, let source = URLComponents(string: cover),
-      source.scheme == nil, source.host == nil, source.path == path,
-      let revision = source.queryItems?.first(where: { $0.name == "v" })?.value,
-      revision.range(of: #"^[a-f0-9]{20}$"#, options: .regularExpression) != nil
-    {
-      url.queryItems = [URLQueryItem(name: "v", value: revision)]
-    }
-    return url.url
+  // Stable across launches, language changes, and catalog reordering.
+  var coverActors: (left: String, right: String) {
+    let pairs = [("tangli", "xiaobai"), ("nanxing", "yuelan"), ("mingchuan", "wutong"),
+                 ("xiaoyu", "shian"), ("qingshan", "aliya"), ("moli", "zhixia")]
+    return pairs[id.utf8.reduce(0) { ($0 * 31 + Int($1)) % pairs.count }]
   }
 }
 
@@ -255,6 +245,8 @@ enum ReplayPerspective: Equatable {
 struct StageRoute: Identifiable {
   let id = UUID()
   var book: MysteryBook?
+  var motoWorld: String?
+  var motoSeed: Int?
   let game: Game?
   let replay: Replay?
   let movie: Highlight?
@@ -302,6 +294,8 @@ func gameText(_ value: String) -> String {
 struct GameLink {
   let game: Game
   let book: MysteryBook?
+  let motoWorld: String?
+  let motoSeed: Int?
   let match: Int?
   let position: Int
   let practice, paused: Bool
@@ -314,13 +308,26 @@ struct GameLink {
     let key = g == .mafia ? "node" : "turn"
     for item in items {
       guard ["match", key, "paused", "replay", "play"].contains(item.name)
-          || g == .mystery && ["script", "practice", "demo"].contains(item.name),
+          || g == .mystery && ["script", "practice", "demo"].contains(item.name)
+          || g == .moto && ["duel", "world", "seed"].contains(item.name),
         params[item.name] == nil
       else { return nil }
       params[item.name] = item.value ?? ""
     }
     game = g
     book = params["script"].flatMap(MysteryBook.init(rawValue:))
+    if g == .moto && params["duel"] == "1" {
+      motoWorld = params["world"]
+      motoSeed = params["seed"].flatMap(Int.init).flatMap { (0..<2_147_483_648).contains($0) ? $0 : nil }
+      practice = true
+      match = nil
+      position = 0
+      paused = false
+      return
+    }
+    motoWorld = nil
+    motoSeed = nil
+    guard params["duel"] == nil, params["world"] == nil, params["seed"] == nil else { return nil }
     if g == .mystery && !params.isEmpty && params["match"] == nil {
       guard Set(params.keys).isSubset(of: ["script", "demo", "play", "practice"]),
         params["script"] == nil || book != nil, params.count - (book == nil ? 0 : 1) <= 1 else { return nil }

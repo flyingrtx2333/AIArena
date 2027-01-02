@@ -172,7 +172,7 @@ struct Theater: View {
         label: {
           $0.isEmpty ? gameText("全局明棋") : gameText(FlagMap.names[$0] ?? $0) + tr("视角", " view")
         },
-        portrait: { $0.isEmpty ? nil : s.model($0) },
+        portrait: { $0.isEmpty ? nil : s.illustration($0) },
         close: closePanel, select: s.switchArmy)
     case .member(let seat):
       CouncilDetail(scene: CouncilScene(s), seat: seat, close: closePanel)
@@ -333,7 +333,7 @@ struct Theater: View {
       case .tycoon: BayView(s: s)
       case .tetris: BlocksView(s: s, focus: $blockFocus)
       case .mystery: MysteryReplay(s: s)
-      case .tank: EmptyView()
+      case .tank, .moto: EmptyView()
       }
       if !s.practice && !wideFlags { Scrubber(s: s, tint: tint, speed: speedButton) }
     }
@@ -503,7 +503,7 @@ struct HighlightPlayer: View {
             } label: {
               HStack {
                 Text(String(format: "%02d:%02d", Int(ch.start) / 60, Int(ch.start) % 60)).mono()
-                Portrait(model: ch.title).frame(width: 30, height: 40)
+                Portrait(model: Cast.artwork(ch.title)).frame(width: 30, height: 40)
                 VStack(alignment: .leading) {
                   Text(Highlight.chapter(ch.title))
                   if let opponent = ch.opponent { Text(gameText(opponent)) }
