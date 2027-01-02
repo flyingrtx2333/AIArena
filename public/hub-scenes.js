@@ -80,7 +80,7 @@ export function createShowcase(canvas) {
       y += (targetY - y) * mix
     }
     if (!render) return
-    ctx.fillStyle = '#000001'
+    ctx.fillStyle = document.documentElement.dataset.theme === 'light' ? '#f6f7fb' : '#000001'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.save()
     render(reduced.matches ? 0 : time, x, y)
@@ -147,6 +147,10 @@ export function createShowcase(canvas) {
   }
   mask.onload = request
   document.addEventListener('visibilitychange', refresh)
+  window.addEventListener('arena-theme-change', () => {
+    outgoing = null
+    request()
+  })
   reduced.addEventListener('change', refresh)
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return

@@ -138,6 +138,9 @@ html[data-theme="light"] .hub-nav > a:hover,
 html[data-theme="light"] .hub-top button:hover {
   color: #0284c7;
 }
+html[data-theme="light"] #model-count-pill {
+  color: #334155;
+}
 html[data-theme="light"] .cover-pending {
   background: linear-gradient(105deg, #e2e8f0 30%, #f1f5f9 50%, #e2e8f0 70%) 0 0 / 250% 100%;
 }
@@ -252,11 +255,6 @@ html[data-theme="light"] #hub-dock .active {
 html[data-theme="light"] #hub-dock .dock-card:not(.active):hover {
   background: rgba(15, 23, 42, 0.05);
   color: #0f172a;
-}
-html[data-theme="light"] #visual {
-  background: #070a11;
-  margin: 6px var(--page-margin);
-  border-radius: 16px;
 }
 html[data-theme="light"] #hero-title {
   color: #0f172a;
