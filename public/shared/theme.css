@@ -94,6 +94,9 @@ html[data-theme="light"] body {
   background: var(--bg);
   color: var(--text);
 }
+html[data-theme="light"] svg[style*="color:#f4f4f5"] {
+  color: #18181b !important;
+}
 
 /* Skeletons */
 html[data-theme="light"] .ar-skeleton,
@@ -365,8 +368,17 @@ html[data-theme="light"] .refine .choices {
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
 }
+html[data-theme="light"] .refine .selected summary,
+html[data-theme="light"] .refine button[aria-current] {
+  color: #0284c7;
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.35);
+}
 html[data-theme="light"] .refine .dates label {
   color: #475569;
+}
+html[data-theme="light"] .refine .dates button {
+  color: #ffffff;
 }
 html[data-theme="light"] .history-scope {
   border-bottom-color: rgba(15, 23, 42, 0.12);
@@ -380,6 +392,12 @@ html[data-theme="light"] .mine-filter:hover {
   background: #f1f5f9;
   color: #0f172a;
 }
+html[data-theme="light"] .mine-filter[aria-current=true],
+html[data-theme="light"] .game small.mine {
+  color: #0284c7;
+  background: rgba(2, 132, 199, 0.12);
+  border-color: rgba(2, 132, 199, 0.45);
+}
 html[data-theme="light"] .filters a {
   color: #475569;
 }
@@ -390,6 +408,9 @@ html[data-theme="light"] .filters a[aria-current] {
 html[data-theme="light"] .lineup {
   color: #1e293b;
 }
+html[data-theme="light"] .competitor.unbranded::before {
+  border-color: #64748b;
+}
 html[data-theme="light"] .clock,
 html[data-theme="light"] .turns,
 html[data-theme="light"] .record > time,
@@ -399,19 +420,38 @@ html[data-theme="light"] .state {
 html[data-theme="light"] .clock time {
   color: #334155;
 }
+html[data-theme="light"] .record:hover {
+  background-color: rgba(15, 23, 42, 0.04);
+}
 html[data-theme="light"] .watch {
   border-color: rgba(15, 23, 42, 0.18);
   background: #ffffff;
   color: #0f172a;
 }
-html[data-theme="light"] .record:hover .watch {
+html[data-theme="light"] main .record:hover .watch {
   background: #0f172a;
   color: #ffffff;
   border-color: #0f172a;
 }
 html[data-theme="light"] .cup .game small,
-html[data-theme="light"] .series-label {
+html[data-theme="light"] .series-label,
+html[data-theme="light"] .result-title,
+html[data-theme="light"] .revealed .won small {
   color: #b45309;
+}
+html[data-theme="light"] .columns > .result-mode {
+  color: #b45309;
+  color-scheme: light;
+}
+html[data-theme="light"] .revealed .competitor small {
+  color: #64748b;
+}
+html[data-theme="light"] .search-pending .record > *::after,
+html[data-theme="light"] .search-pending .empty::before {
+  background: rgba(15, 23, 42, 0.1);
+}
+html[data-theme="light"] .search-pending .columns [role=status] {
+  background: linear-gradient(rgba(15, 23, 42, 0.12) 0 0) left center / 42px 10px no-repeat;
 }
 
 /* Rooms */
