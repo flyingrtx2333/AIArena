@@ -13,6 +13,8 @@ import SwiftUI
           JoinRoomPreview()
         } else if CommandLine.arguments.contains("-offlineRoomSpeech") {
           RoomSpeechPreview()
+        } else if CommandLine.arguments.contains("-offlineFlagPractice") {
+          FlagPracticePreview()
         } else if CommandLine.arguments.contains("-offlineArmyRoom") {
           RoomPreview()
         } else if CommandLine.arguments.contains("-offlineCouncilRoom") {

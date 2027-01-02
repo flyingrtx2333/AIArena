@@ -20,13 +20,8 @@ struct ArmyLayout {
   }
   var command: String { ranks.map { $0 == "地雷" ? "雷" : String($0.prefix(1)) }.joined() }
   func owns(_ cell: Int) -> Bool { FlagMap.slots.contains(cell - offset) }
-  mutating func swap(_ a: Int, _ b: Int) -> Bool {
-    guard let i = FlagMap.slots.firstIndex(of: a - offset),
-      let j = FlagMap.slots.firstIndex(of: b - offset),
-      FlagMap.valid(ranks[i], b - offset), FlagMap.valid(ranks[j], a - offset)
-    else { return false }
-    ranks.swapAt(i, j)
-    return true
+  mutating func swap(_ a: Int, _ b: Int) -> FlagPlacementIssue? {
+    FlagMap.swap(&ranks, from: a - offset, to: b - offset)
   }
 }
 
@@ -47,7 +42,7 @@ struct ArmyRoom: View {
   @State private var selected: Int?
   @State private var note: FlagNote?
   @State private var referencedPiece: String?
-  @State private var warning = ""
+  @State private var placementIssue: FlagPlacementIssue?
   @State private var zoom = false
   @State private var copied = false
   @State private var showingRules = false
@@ -147,18 +142,16 @@ struct ArmyRoom: View {
   private func select(_ cell: Int) {
     guard !moving, !busy, !room["paused"].flag else { return }
     composing = false
-    warning = ""
     if var layout = draft, deploying {
       guard layout.owns(cell) else { return }
       if let first = selected {
         if first == cell {
           selected = nil
-        } else if layout.swap(first, cell) {
+        } else if let issue = layout.swap(first, cell) {
+          placementIssue = issue
+        } else {
           draft = layout
           if sound { stage.play("place", on: audio, orientation: orientation) }
-          selected = nil
-        } else {
-          warning = tr("该棋子不能放在这里", "Invalid placement")
           selected = nil
         }
       } else {
@@ -182,7 +175,6 @@ struct ArmyRoom: View {
     let matches = draft.ranks.indices.filter { draft.ranks[$0] == rank }
       .map { draft.offset + FlagMap.slots[$0] }
     guard !matches.isEmpty else { return }
-    warning = ""
     if let current = selected, let pos = matches.firstIndex(of: current) {
       selected = matches[(pos + 1) % matches.count]
     } else {
@@ -343,6 +335,7 @@ struct ArmyRoom: View {
         onAction("reset", ["closeVersion": room["closeVersion"].text])
       }
     }
+    .flagPlacementAlert($placementIssue)
     .alert(tr("修改昵称", "Change nickname"), isPresented: $renaming) {
       TextField(tr("你的昵称", "Your nickname"), text: $nickname)
       Button(tr("保存", "Save")) {
@@ -356,7 +349,6 @@ struct ArmyRoom: View {
     .onChange(of: prompt["ticket"].text, initial: true) { _, _ in
       if room["paused"].flag && room["state"]["phase"].text == "deploy" { return }
       selected = nil
-      warning = ""
       draft = deploying ? draft ?? ArmyLayout(board: room["state"]["board"].strings, seat: seat) : nil
     }
     .onChange(of: room["stamp"].text, initial: true) { _, _ in
@@ -736,7 +728,6 @@ struct ArmyRoom: View {
 
   private func deployPanel(draft: ArmyLayout, faces: RoomFaces, compact: Bool) -> some View {
     let hintText: String = {
-      if !warning.isEmpty { return warning }
       if let i = selected, board.indices.contains(i) {
         return FlagVision.name(board[i]) + tr(" · 选择交换位置", " · Choose a piece to swap")
       }
@@ -764,14 +755,12 @@ struct ArmyRoom: View {
                 if set.count == 25 {
                   self.draft?.ranks = set
                   selected = nil
-                  warning = ""
                 }
               }
             }
             Button(tr("随机换阵", "Shuffle")) {
               self.draft?.ranks = FlagMap.layout(draft.ranks)
               selected = nil
-              warning = ""
             }
           } label: {
             VStack(spacing: 4) {
@@ -789,7 +778,6 @@ struct ArmyRoom: View {
           Button {
             self.draft?.ranks = FlagMap.layout(draft.ranks)
             selected = nil
-            warning = ""
           } label: {
             VStack(spacing: 4) {
               Image(systemName: "shuffle")

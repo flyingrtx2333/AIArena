@@ -47,9 +47,24 @@
     }
   }
 
+  struct FlagPracticePreview: View {
+    let spectator: Spectator
+    init() {
+      spectator = Spectator(StageRoute(game: .junqi, practice: true), Library())
+      let state = Field.load("junqi-2")["frames"][0]["state"]
+      spectator.frame = state
+      spectator.flagsStage.load(Field(), state, animate: false)
+      spectator.setup = true
+    }
+    var body: some View {
+      FlagsView(s: spectator, perspective: {},
+                speed: ReplaySpeedButton(rate: 1, pause: {}, close: {}, choose: { _ in }))
+    }
+  }
+
   struct RoomPreview: View {
     @State private var inRoom = true
-    @State private var turn = 2
+    @State private var turn = CommandLine.arguments.contains("-deployArmy") ? 0 : 2
     @State private var guesses: [String] = []
     @State private var messages: [[String: Any]] = (1...40).map { i in
       [
@@ -61,7 +76,7 @@
     var body: some View {
       let frame = Self.frames[turn]["state"]
       let state: [String: Any] = [
-        "turn": turn, "max_turns": 200, "phase": "play", "active": frame["active"].text,
+        "turn": turn, "max_turns": 200, "phase": turn == 0 ? "deploy" : "play", "active": frame["active"].text,
         "board": frame["board"].strings.map { FlagVision.piece($0, frame["players"], "A") },
         "markHints": [String: Any](),
         "marks": guesses.isEmpty ? [:] : ["90": ["ranks": guesses]],
@@ -85,7 +100,9 @@
           "D": ["model": "gemini", "name": "Gemini"],
         ],
       ]
-      if turn == 2 {
+      if turn == 0 {
+        sample["prompt"] = ["ticket": "setup", "choices": ["deploy": "布阵"]]
+      } else if turn == 2 {
         sample["prompt"] = [
           "ticket": "first", "legal": ["4": ["90": true]], "choices": ["4-90": "走棋"],
         ]

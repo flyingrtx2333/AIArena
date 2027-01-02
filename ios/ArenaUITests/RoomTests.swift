@@ -175,6 +175,33 @@ import XCTest
     XCTAssertTrue(practice.wait(for: \.isHittable, toEqual: true, timeout: 6))
   }
 
+  func testDeploymentWarningKeepsSelectedFlag() {
+    let app = openRoom(extra: ["-deployArmy"])
+    checkSwapWarning(app, ready: "room-deploy", prefix: "room-cell-", screenshot: "RoomSwapAlert")
+  }
+
+  func testPracticeSwapWarning() {
+    let app = openRoom("-offlineFlagPractice")
+    checkSwapWarning(app, ready: "flags-start", prefix: "station-", screenshot: "PracticeSwapAlert")
+  }
+
+  private func checkSwapWarning(_ app: XCUIApplication, ready: String, prefix: String, screenshot: String) {
+    XCTAssertTrue(app.buttons[ready].waitForExistence(timeout: 15))
+    let flag = app.buttons[prefix + "28"]
+    let otherBase = app.buttons[prefix + "26"]
+    XCTAssertTrue(flag.label.contains("军旗"))
+    flag.tap()
+    app.buttons[prefix + "0"].tap()
+    let alert = app.alerts["无法交换棋子"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 6))
+    XCTAssertTrue(alert.staticTexts["军旗只能放在大本营"].exists)
+    capture(screenshot)
+    alert.buttons["知道了"].tap()
+    XCTAssertTrue(flag.label.contains("军旗"))
+    otherBase.tap()
+    XCTAssertTrue(otherBase.label.contains("军旗"))
+  }
+
   func testChatWithoutScrolling() {
     let app = openRoom()
     let input = app.textFields["room-input"]

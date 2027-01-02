@@ -243,9 +243,13 @@ final class CatalogTests: XCTestCase {
       var layout = try XCTUnwrap(ArmyLayout(board: board, seat: seat))
       XCTAssertEqual(layout.command.count, 25)
       XCTAssertTrue(layout.command.hasSuffix("雷"))
-      XCTAssertFalse(layout.swap(offset + FlagMap.slots.last!, offset))
-      XCTAssertTrue(layout.swap(offset, offset + 1))
-      XCTAssertFalse(layout.swap(offset, (offset + 30) % 120))
+      let original = layout.ranks
+      XCTAssertEqual(layout.swap(offset + FlagMap.slots.last!, offset), .mine)
+      XCTAssertEqual(layout.swap(offset, offset + FlagMap.slots.last!), .mine)
+      XCTAssertEqual(layout.swap(offset, (offset + 30) % 120), .invalidSlot)
+      XCTAssertEqual(layout.ranks, original)
+      XCTAssertNil(layout.swap(offset + 29, offset + 20))
+      XCTAssertEqual(layout.ranks[FlagMap.slots.firstIndex(of: 20)!], "地雷")
       board[offset] = seat + "?"
       XCTAssertNil(ArmyLayout(board: board, seat: seat))
       XCTAssertEqual(FlagVision.piece("B司令", Field(), "A"), "B?")

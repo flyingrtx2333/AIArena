@@ -1,5 +1,27 @@
 import SwiftUI
 
+enum FlagPlacementIssue: String, Identifiable {
+  case flag, mine, bomb, invalidSlot
+  var id: String { rawValue }
+  var message: String {
+    switch self {
+    case .flag: tr("军旗只能放在大本营", "The flag must be in headquarters.")
+    case .mine: tr("地雷只能放在后两排", "Mines must be in the back two rows.")
+    case .bomb: tr("炸弹不能放在第一排", "Bombs cannot be in the front row.")
+    case .invalidSlot: tr("请选择两枚己方棋子", "Choose two of your own pieces.")
+    }
+  }
+}
+
+extension View {
+  func flagPlacementAlert(_ issue: Binding<FlagPlacementIssue?>) -> some View {
+    alert(item: issue) { problem in
+      Alert(title: Text(tr("无法交换棋子", "Cannot swap pieces")), message: Text(problem.message),
+            dismissButton: .default(Text(tr("知道了", "Got it"))))
+    }
+  }
+}
+
 enum FlagMap {
   static let map = Field.load("junqi-map")
   static let points = map["points"].rows.map { CGPoint(x: $0[0].double, y: $0[1].double) }
@@ -7,9 +29,22 @@ enum FlagMap {
   static let camps = Set(map["camps"].numbers)
   static let bases = Set(map["bases"].numbers)
   static let names = ["A": "南军", "B": "西军", "C": "北军", "D": "东军"].mapValues(gameText)
-  static func valid(_ r: String, _ i: Int) -> Bool {
-    slots.contains(i) && (r != "旗" || bases.contains(i)) && (r != "地雷" || i >= 20)
-      && (r != "炸弹" || i >= 5)
+  private static func issue(_ rank: String, at slot: Int) -> FlagPlacementIssue? {
+    if rank == "旗" && !bases.contains(slot) { return .flag }
+    if rank == "地雷" && slot < 20 { return .mine }
+    if rank == "炸弹" && slot < 5 { return .bomb }
+    return nil
+  }
+  static func valid(_ rank: String, _ slot: Int) -> Bool {
+    slots.contains(slot) && issue(rank, at: slot) == nil
+  }
+  // Slots are relative to the player's own side in both practice and rooms.
+  static func swap(_ ranks: inout [String], from: Int, to: Int) -> FlagPlacementIssue? {
+    guard ranks.count == slots.count, let a = slots.firstIndex(of: from),
+      let b = slots.firstIndex(of: to) else { return .invalidSlot }
+    if let problem = issue(ranks[a], at: to) ?? issue(ranks[b], at: from) { return problem }
+    ranks.swapAt(a, b)
+    return nil
   }
   static func layout(_ pieces: [String]) -> [String] {
     var result = pieces
@@ -44,6 +79,7 @@ struct FlagsView: View {
   @State private var selection: Int?
   @State private var note: FlagNote?
   @State private var hint = ""
+  @State private var placementIssue: FlagPlacementIssue?
   @State private var tab = 0
   @State private var focused = ""
   @State private var force = false
@@ -99,15 +135,14 @@ struct FlagsView: View {
         ? "" : FlagVision.name(board[i]) + (FlagMap.camps.contains(i) ? tr(" · 行营内，受保护", " · Protected in camp") : "")
     } else if s.setup {
       guard let index = FlagMap.slots.firstIndex(of: i), pieces.count == 25 else { return }
-      if let selected = selection, let j = FlagMap.slots.firstIndex(of: selected) {
-        if FlagMap.valid(pieces[index], selected), FlagMap.valid(pieces[j], i) {
-          pieces.swapAt(index, j)
-          hint = ""
-          s.effect("place")
-        } else {
-          hint = gameText("该棋子不能放在这里")
+      if let selected = selection {
+        if let issue = FlagMap.swap(&pieces, from: selected, to: i) {
+          placementIssue = issue
+          return
         }
         selection = nil
+        hint = ""
+        if selected != i { s.effect("place") }
       } else {
         selection = i
         s.effect("pick")
@@ -271,6 +306,7 @@ struct FlagsView: View {
       }
     }
     .background(FlagBackdrop())
+    .flagPlacementAlert($placementIssue)
     .alert(tr("重新布阵？", "Start over?"), isPresented: $confirmRestart) {
       Button(tr("继续游玩", "Keep playing"), role: .cancel) {}
       Button(tr("重新布阵", "Start over"), role: .destructive) { restart() }

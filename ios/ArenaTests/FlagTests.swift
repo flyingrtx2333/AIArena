@@ -3,6 +3,20 @@ import XCTest
 @testable import AIArena
 
 @MainActor final class FlagTests: XCTestCase {
+  func testDeploymentExplainsEitherDirectionWithoutChangingPieces() throws {
+    var ranks = Array(repeating: "工兵", count: FlagMap.slots.count)
+    ranks[try XCTUnwrap(FlagMap.slots.firstIndex(of: 26))] = "旗"
+    ranks[try XCTUnwrap(FlagMap.slots.firstIndex(of: 5))] = "炸弹"
+    let original = ranks
+    XCTAssertEqual(FlagMap.swap(&ranks, from: 26, to: 0), .flag)
+    XCTAssertEqual(FlagMap.swap(&ranks, from: 0, to: 26), .flag)
+    XCTAssertEqual(FlagMap.swap(&ranks, from: 0, to: 5), .bomb)
+    XCTAssertEqual(FlagMap.swap(&ranks, from: 5, to: 0), .bomb)
+    XCTAssertEqual(ranks, original)
+    XCTAssertNil(FlagMap.swap(&ranks, from: 26, to: 28))
+    XCTAssertEqual(ranks[try XCTUnwrap(FlagMap.slots.firstIndex(of: 28))], "旗")
+  }
+
   func testCameraLeavesAllFourCommanderCornersClear() {
     let arm = FlagArt.scale(1) * 250
     for point in FlagMap.points {

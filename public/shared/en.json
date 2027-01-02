@@ -2249,6 +2249,7 @@
   "中央": "Center",
   "公路": "Road",
   "再选一枚己方棋子交换": "Choose another piece to swap",
+  "无法交换棋子": "Cannot swap pieces",
   "军旗只能放在大本营": "The flag must be in headquarters.",
   "南军已出局，观战至终局": "South is out. Spectate the rest of the game.",
   "可行军": "Can move",

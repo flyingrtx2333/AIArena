@@ -600,7 +600,11 @@ async function cell(i, piece, annotate = false) {
   } else if (st.board[i].startsWith(me)) {
     if (setup && a !== null) {
       const error = valid(i, st.board[a]) || valid(a, st.board[i])
-      if (error) return notice(error)
+      if (error) {
+        return confirmAction({
+          title: '无法交换棋子', message: error, action: '知道了', notice: true, danger: false, symbol: 'warning',
+        })
+      }
       ;[st.board[a], st.board[i]] = [st.board[i], st.board[a]]
       if (isGuest()) rememberLayout(pieces())
       sound.cue('place')
