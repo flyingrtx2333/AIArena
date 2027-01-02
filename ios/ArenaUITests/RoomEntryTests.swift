@@ -36,6 +36,25 @@ import XCTest
     XCTAssertTrue(app.staticTexts["keep-123456"].waitForExistence(timeout: 4))
   }
 
+  func testGuestFeedbackForm() {
+    let app = start([])
+    let library = app.tabBars.buttons["我的"]
+    XCTAssertTrue(library.waitForExistence(timeout: 15))
+    library.tap()
+    app.buttons["library-feedback"].tap()
+    let send = app.buttons["feedback-submit"]
+    XCTAssertTrue(send.waitForExistence(timeout: 5))
+    XCTAssertFalse(send.isEnabled)
+    let note = app.descendants(matching: .any)["feedback-note"].firstMatch
+    note.tap()
+    note.typeText("   ")
+    XCTAssertFalse(send.isEnabled)
+    note.typeText("test")
+    XCTAssertTrue(send.isEnabled)
+    app.buttons["取消"].tap()
+    XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+  }
+
   func testHomeAndLibraryUseTheSameLobbyTab() {
     let app = start(["-selectedGame", "mafia"])
     let play = app.buttons["play-mafia"]

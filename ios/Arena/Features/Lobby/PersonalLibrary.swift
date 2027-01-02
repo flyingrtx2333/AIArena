@@ -8,6 +8,7 @@ struct PersonalLibrary: View {
   let clearHistory: () -> Void
   let browse: () -> Void
   @State private var savedOnly = true
+  @State private var feedback = false
   @Namespace private var selection
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -48,6 +49,16 @@ struct PersonalLibrary: View {
         Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
       }.frame(minHeight: 48).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier("rooms")
+    Button { feedback = true } label: {
+      HStack(spacing: 12) {
+        Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Color.ice)
+          .frame(width: 24, height: 36)
+        Text(tr("软件反馈", "App feedback")).font(.headline)
+        Spacer()
+        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
+      }.frame(minHeight: 48).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityIdentifier("library-feedback")
+      .sheet(isPresented: $feedback) { SoftwareFeedback(account: library.account) }
 
     VStack(spacing: 0) {
       HStack(spacing: 20) {

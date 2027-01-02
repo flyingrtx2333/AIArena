@@ -126,6 +126,11 @@ class RoomSafety(unittest.TestCase):
         self.send(self.a, "report", reason="spam", **self.target())
         item, = self.send(self.owner, "reports")["reports"]
         self.send(self.owner, "review_report", report=item["id"], decision="dismiss")
+        reviewed, = self.send(self.owner, "reports", history=True)["reports"]
+        self.assertEqual(reviewed["decision"], "dismiss")
+        self.assertEqual(reviewed["id"], item["id"])
+        with self.assertRaises(PermissionError):
+            self.send(self.b, "reports", history=True)
         safety.check_speech(self.api.db, self.api._load(self.rid), "B")
         with self.api.db:
             safety.clean(self.api.db, item["created"] + 31 * 86400)
@@ -133,6 +138,55 @@ class RoomSafety(unittest.TestCase):
         self.send(self.a, "report", reason="spam", **self.target())
         new, = self.send(self.owner, "reports")["reports"]
         self.assertGreater(new["id"], item["id"])
+
+    def test_feedback_private_inbox_and_retention(self):
+        details = dict(platform="ios", version="1.0 (38)", category="bug", note="  军棋\n回放卡住了  ")
+        for _ in range(2):
+            self.assertEqual(self.send(self.a, "submit_feedback", **details, name="假的"), {"submitted": True})
+        self.send(self.c, "submit_feedback", platform="web", category="suggestion", note="建议")
+        for who in (self.a, self.b, self.c):
+            for action in ("feedback_list", "resolve_feedback"):
+                with self.assertRaises(PermissionError):
+                    self.send(who, action, feedback=1, history=True)
+            self.assertNotIn("回放卡住了", str(self.send(who, "index")))
+        self.assertEqual(self.send(self.owner, "reports")["reports"], [])
+        entry, guest = self.send(self.owner, "feedback_list")["feedback"]
+        self.assertEqual(entry, dict(details, note=details["note"].strip(), id=1, name="秋天", created=entry["created"]))
+        self.assertEqual(guest["name"], "")
+        self.assertEqual(guest["platform"], "web")
+        self.assertEqual(self.send(self.owner, "resolve_feedback", feedback=1)["feedback"], [guest])
+        with self.assertRaises(ValueError):
+            self.send(self.owner, "resolve_feedback", feedback=1)
+        done, = self.send(self.owner, "feedback_list", history=True)["feedback"]
+        self.assertEqual(done["note"], entry["note"])
+        with self.api.db:
+            safety.clean(self.api.db, done["resolved"] + 31 * 86400)
+        self.assertFalse(self.send(self.owner, "feedback_list", history=True)["feedback"])
+        self.assertEqual(self.send(self.owner, "feedback_list")["feedback"], [guest])
+
+    def test_feedback_validation_and_limits(self):
+        fields = dict(platform="ios", category="other", note="文字")
+        for invalid in [dict(note=" \n"), dict(note="a"*1001), dict(note="a\x00"), dict(note=[]),
+                        dict(platform="other"), dict(category=[]), dict(version="x"*33)]:
+            with self.assertRaises(ValueError):
+                self.send(self.c, "submit_feedback", **(fields | invalid))
+        for i in range(8):
+            self.send(self.c, "submit_feedback", **(fields | dict(note=str(i))))
+        with self.assertRaisesRegex(ValueError, "频繁"):
+            self.send(self.c, "submit_feedback", **fields)
+        self.assertTrue(self.send(self.b, "submit_feedback", **fields)["submitted"])
+
+    def test_queue_paging(self):
+        for i in range(51):
+            self.send(client(f"192.0.2.{i}"), "submit_feedback", platform="web", category="other", note=str(i))
+        page = self.send(self.owner, "feedback_list", page=2)
+        self.assertEqual(page["total"], 51)
+        self.assertEqual([row["note"] for row in page["feedback"]], ["50"])
+        last = self.send(self.owner, "resolve_feedback", feedback=51, page=2)
+        self.assertEqual((last["page"], len(last["feedback"])), (1, 50))
+        for args in [dict(page=0), dict(history="true"), dict(page=True)]:
+            with self.assertRaises(ValueError):
+                self.send(self.owner, "reports", **args)
 
     def test_rate_limit_never_exposes_complaints_to_players(self):
         for i in range(8):

@@ -648,3 +648,8 @@
   #login .perf-controls button { padding:5px 6px; font-size:12px }
   .perf-policy b { font-size:13px }
 }
+.oc-queue { display:flex; align-items:center; gap:6px; margin-bottom:10px; }
+#login .oc-queue button { min-height:38px; padding:0 12px; border-radius:8px; color:var(--muted); }
+#login .oc-queue button[aria-pressed=true] { color:var(--link); background:#77dbff19; }
+.oc-queue small { margin-left:auto; color:var(--muted); }
+.oc-report > span { white-space:pre-wrap; line-height:1.6; }

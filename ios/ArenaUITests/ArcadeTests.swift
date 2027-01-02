@@ -280,6 +280,7 @@ final class ArcadeTests: XCTestCase {
       "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
       "-stars", "()", "-played", "()", "-fx", "YES",
     ]
+    app.launchEnvironment["ARENA_NOTICE_FIXTURE"] = #"{"items":[],"now":1}"#
     app.launch()
     let tab = app.tabBars.buttons["Library"]
     XCTAssertTrue(tab.waitForExistence(timeout: 15))

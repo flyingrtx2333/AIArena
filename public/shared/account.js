@@ -16,6 +16,7 @@ const titles = {
   home: '个人中心',
   credits: english ? 'Credits' : '我的积分',
   blocks: english ? 'Blocked players' : '已屏蔽玩家',
+  feedback: english ? 'App feedback' : '软件反馈',
   profile: '编辑资料',
   security: '登录与安全',
   password: '修改密码',
@@ -59,6 +60,7 @@ function memberHome(profile, hasRooms) {
     <section class="member-cloud" ${hasRooms ? 'hidden' : ''}><article aria-busy="true">${rows(3)}</article></section>
     <div class="member-footer">
       ${go('security', icon('shield') + titles.security)}
+      ${go('feedback')}
       <button type="button" id="logout">${icon('exit')}退出登录</button>
     </div>`
 }
@@ -260,12 +262,24 @@ export function account(summary, loadNavigation) {
     if (page === 'login')
       return `<form class="sign-in" novalidate>${emailField(currentMail, '邮箱或站主账号')}${verification()}
       <div class="sign-in-options"><span>首次登录自动注册</span>${go('password-login')}</div>
-      ${signInButton}</form>`
+      ${signInButton}</form><div class="guest-feedback">${go('feedback')}</div>`
     if (page === 'password-login')
       return `<form class="sign-in">${input('login-name', '邮箱或站主账号', 'required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com"', currentMail)}
       ${passField('login-password', '密码')}
       <div class="sign-in-options">${go('reset', '忘记密码？')}${go('login', '验证码登录')}</div>
-      ${signInButton}</form>`
+      ${signInButton}</form><div class="guest-feedback">${go('feedback')}</div>`
+    if (page === 'feedback')
+      return `<form class="app-feedback">
+        <label for="feedback-kind">${english ? 'Category' : '类型'}</label>
+        <select id="feedback-kind">
+          <option value="bug">${english ? 'Bug' : '功能异常'}</option>
+          <option value="suggestion">${english ? 'Suggestion' : '改进建议'}</option>
+          <option value="other">${english ? 'Other' : '其他'}</option>
+        </select>
+        <label for="feedback-note">${english ? 'Describe your issue or idea' : '描述遇到的问题或建议'}</label>
+        <textarea id="feedback-note" rows="6" maxlength="1000" required></textarea>
+        <small>${english ? 'Only the site owner can read this. Leave out passwords, codes and sensitive information.' : '仅站长可见。请勿填写密码、验证码或个人敏感信息。'}</small>
+        ${primary(english ? 'Send feedback' : '提交反馈')}</form>`
     if (page === 'reset' || page === 'email')
       return `<form>${emailField(page === 'email' ? '' : currentMail, page === 'email' ? '新邮箱' : '邮箱')}${verification()}
       ${page === 'email' ? current() : pair()}
@@ -368,6 +382,7 @@ export function account(summary, loadNavigation) {
         back = `<button type="button" data-page="${parent}" aria-label="返回">${icon('back')}</button>`
       }
     } else if (page === 'reset') back = go('password-login', '‹ 返回登录')
+    else if (page === 'feedback') back = go(summary.mailReady ? 'login' : 'password-login', english ? '‹ Back' : '‹ 返回登录')
     content.innerHTML = back + forms()
     if (page === 'blocks') {
       const list = $('member-blocks')
@@ -486,6 +501,19 @@ export function account(summary, loadNavigation) {
     }).then(() => form.querySelector('.avatar-crop canvas')?.focus({ preventScroll: true }))
   })
   async function submit(form) {
+    if (page === 'feedback') {
+      const note = val('feedback-note').trim()
+      if (!note) throw Error(english ? 'Enter your feedback.' : '请填写反馈内容')
+      const result = await api('rooms', {
+        action: 'submit_feedback', platform: 'web', category: val('feedback-kind'), note,
+      })
+      if (!result.submitted) throw Error(english ? 'Try again later.' : '提交失败，请重试')
+      if (form.isConnected) {
+        form.reset()
+        message(english ? 'Feedback sent' : '反馈已提交', true)
+      }
+      return
+    }
     if (page === 'owner' && form.id === 'owner-profile') {
       const saved = await api('member/owner-profile', {
         name: val('nickname').trim(),

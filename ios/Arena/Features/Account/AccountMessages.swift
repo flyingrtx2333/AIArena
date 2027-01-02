@@ -11,6 +11,8 @@ func memberMessage(_ message: String) -> String {
 }
 
 private let memberMessages = [
+  "反馈过于频繁，请稍后再试": "Too many submissions. Try again later.",
+  "请填写反馈内容，限 1000 字": "Check the text and use up to 1,000 characters.",
   "请输入有效的邮箱地址": "Enter a valid email address.",
   "验证码错误或已过期": "The code is incorrect or expired. Request a new one.",
   "验证码用途无效": "Request a new code for this action.",

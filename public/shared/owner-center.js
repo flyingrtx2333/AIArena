@@ -9,6 +9,7 @@ import { roomCode, roomPath } from './room-links.js'
 
 const pages = {
   notices: [english ? "iOS notices" : "公告管理", "M3 9h4l13-5v16L7 15H3zM7 9v6l2 6h4l-2-4"],
+  feedback: [english ? 'App feedback' : '软件反馈', 'M4 4h16v12H9l-5 4zM8 8h8M8 12h5'],
   reports: [english ? 'Player reports' : '玩家举报', 'M5 21V4m0 1c5-5 9 4 15-1v10c-6 5-10-4-15 1'],
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
@@ -30,7 +31,7 @@ const format = n => n.toLocaleString('zh-CN')
 const stat = (name, value) => `<div><small>${name}</small><strong>${format(value)}</strong></div>`
 const groups = [
   ['', ['home', 'performance']],
-  [english ? 'Operations' : '运营管理', ['users', 'reports', 'costs', 'usage']],
+  [english ? 'Operations' : '运营管理', ['users', 'reports', 'feedback', 'costs', 'usage']],
   [english ? 'AI models' : '模型管理', ['models', 'gameOptions', 'cast', 'slang']],
   [english ? 'Content' : '内容管理', ['notices', 'library', 'films', 'rooms']],
   [english ? 'System' : '系统设置', ['smtp', 'owner']],
@@ -38,30 +39,70 @@ const groups = [
 const tr = (zh, en) => english ? en : zh
 const actions = { grant: '赠送 Pro', cancelTrial: '取消试用', suspend: '停用', enable: '恢复', revoke: '退出所有会话' }
 
-async function reportQueue(panel, api) {
-  const { reportReasons } = await import('./room-social.js')
-  const paint = ({reports}) => {
-    panel.innerHTML = '<div role="alert" class="oc-red"></div>' + (reports.length ? reports.map(r => `
-      <article class="oc-report" data-report="${r.id}">
-        <div><strong translate="no">${esc(r.name)}</strong><span>${esc(reportReasons[r.reason] || r.reason)}</span>
-          <small>${esc(r.game)} · ${esc(r.seat)} · ${new Date(r.created * 1000).toLocaleString()}</small></div>
-        ${r.note ? `<span translate="no">${esc(r.note)}</span>` : ''}
-        <div><button data-verdict="dismiss">${tr('驳回','Dismiss')}</button>
-          <button class="oc-red" data-verdict="mute">${tr('禁言 24 小时','Mute for 24 hours')}</button></div>
-      </article>`).join('') : tr('暂无待处理举报','No pending reports'))
+async function reportQueue(panel, api, kind, view) {
+  const feedback = kind === 'feedback'
+  const reasons = feedback ? {
+    bug: tr('功能异常','Bug'), suggestion: tr('改进建议','Suggestion'), other: tr('其他','Other'),
+  } : (await import('./room-social.js')).reportReasons
+  const stamp = time => new Date(time * 1000).toLocaleString()
+  const decisions = {
+    dismiss: tr('驳回','Dismiss'), mute: tr('禁言 24 小时','Mute for 24 hours'), resolve: tr('已处理','Resolved'),
   }
-  paint(await api('rooms', {action:'reports'}))
+  function card(r) {
+    const reason = feedback ? r.category : r.reason
+    const context = feedback ? [r.platform === 'ios' ? 'iOS' : tr('网页','Web'), r.version] : [r.game, r.seat]
+    const actions = feedback
+      ? `<button data-verdict="resolve">${tr('标为已处理','Mark resolved')}</button>`
+      : `<button data-verdict="dismiss">${decisions.dismiss}</button>
+         <button class="oc-red" data-verdict="mute">${decisions.mute}</button>`
+    return `<article class="oc-report" data-report="${r.id}">
+      <div><strong translate="no">${esc(r.name || tr('游客','Guest'))}</strong>
+        <span>${esc(reasons[reason] || reason)}</span>
+        <small>#${r.id} · ${esc(context.filter(Boolean).join(' · '))} · ${stamp(r.created)}</small></div>
+      ${r.note ? `<span translate="no">${esc(r.note)}</span>` : ''}
+      <div>${r.resolved ? `<span>${decisions[r.decision || 'resolve']} · ${stamp(r.resolved)}</span>` : actions}</div>
+    </article>`
+  }
+  async function load({page = view.page || 1, history = !!view.history, update} = {}) {
+    const result = await api('rooms', {
+      action: feedback ? 'feedback_list' : 'reports', history, page, ...update,
+    })
+    const rows = result[kind]
+    const pages = Math.ceil(result.total / 50)
+    Object.assign(view, {history, page:result.page})
+    panel.innerHTML = `<div class="oc-queue">
+      <button data-history="false" aria-pressed="${!history}">${tr('待处理','Pending')}</button>
+      <button data-history="true" aria-pressed="${history}">${tr('已处理','Resolved')}</button>
+      <small>${tr(`共 ${result.total} 条`, `${result.total} total`)}</small></div>
+      <div role="alert" class="oc-red"></div>
+      ${rows.length ? rows.map(card).join('') : `<p class="oc-status">${tr('暂无记录','No entries')}</p>`}
+      ${pages > 1 ? `<div class="oc-pages">
+        <button data-turn="-1" ${view.page === 1 ? 'disabled' : ''}>${tr('上一页','Previous')}</button>
+        ${view.page} / ${pages}
+        <button data-turn="1" ${view.page === pages ? 'disabled' : ''}>${tr('下一页','Next')}</button></div>` : ''}`
+    if (!update) panel.scrollTop = 0
+  }
+  await load()
   panel.onclick = async event => {
-    const button = event.target.closest('[data-verdict]')
+    const button = event.target.closest('button')
     if (!button || panel.inert) return
-    const row = button.closest('[data-report]'), decision = button.dataset.verdict
-    if (!await confirmAction({title:button.textContent, message:row.querySelector('strong').textContent,
-      action:button.textContent, danger:decision === 'mute'}) || !row.isConnected) return
+    const {verdict, history, turn} = button.dataset
+    let args
+    if (verdict) {
+      const row = button.closest('[data-report]'), id = Number(row.dataset.report)
+      if (!await confirmAction({title:button.textContent, message:row.querySelector('strong').textContent,
+        action:button.textContent, danger:verdict === 'mute'}) || !row.isConnected) return
+      args = {update:feedback ? {action:'resolve_feedback', feedback:id}
+        : {action:'review_report', report:id, decision:verdict}}
+    } else if (history !== undefined) args = {history:history === 'true', page:1}
+    else if (turn) args = {page:view.page + Number(turn)}
+    else return
     panel.inert = true
-    try {
-      paint(await api('rooms', {action:'review_report', report:Number(row.dataset.report), decision}))
-    } catch (error) { panel.querySelector('[role=alert]').textContent = error.message }
-    finally { panel.inert = false }
+    try { await load(args) }
+    catch (error) {
+      panel.querySelector('[role=alert]').textContent = error.message
+      panel.scrollTop = 0
+    } finally { panel.inert = false }
   }
 }
 
@@ -322,7 +363,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     clear()
     const view = views[page] ??= {}
     const [title] = pages[page]
-    const refresh = ['home','rooms','users','reports','costs','films','notices','gameOptions'].includes(page)
+    const refresh = ['home','rooms','users','reports','feedback','costs','films','notices','gameOptions'].includes(page)
     content.innerHTML = `<aside class="oc-side">
       <div class="oc-identity">${face(summary.account.avatar)}
         <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
@@ -371,7 +412,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     const panel = content.querySelector('.oc-body')
     if (compact.matches) menu.focus({preventScroll:true})
     else selected.focus({preventScroll:true})
-    if (['home', 'usage', 'rooms', 'smtp', 'films'].includes(page)) {
+    if (['home', 'usage', 'rooms', 'smtp', 'films', 'reports', 'feedback'].includes(page)) {
       panel.setAttribute('aria-busy', 'true')
       if (page === 'home') panel.innerHTML = loading.overview(summary)
       else if (page === 'films') panel.innerHTML = `<div class="of-loading" aria-hidden="true">
@@ -435,8 +476,8 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     } else if (page === 'costs') {
       await loading.stylesheet('credit-report')
       if (panel.isConnected) await creditReport(panel, api, view, state)
-    } else if (page === 'reports') {
-      await reportQueue(panel, api)
+    } else if (page === 'reports' || page === 'feedback') {
+      await reportQueue(panel, api, page, view)
     } else if (page === 'users') {
       dispose = userManager(panel, api, face, loading, state, view)
     } else if (page === 'owner') {

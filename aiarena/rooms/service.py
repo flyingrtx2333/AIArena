@@ -354,6 +354,7 @@ class Rooms:
         self.visitors = room_social.Visitors()
         self.speakers = {}
         self.code_failures = {}
+        self._feedback_salt = secrets.token_hex(16)
         self.code_window = time.monotonic()
         self.db = sqlite3.connect(filename, check_same_thread=False)
         self.db.execute(
@@ -849,7 +850,16 @@ class Rooms:
         if action == "index" and not actor and body.get("game"):
             return {"owner": False, "joined": self.joined(request, body["game"])}, None
         with self.lock:
-            if action in ("reports", "review_report"):
+            if action == "submit_feedback":
+                if actor:
+                    sender = safety.account(actor)
+                else:
+                    # Group guest retries for throttling without storing the IP address.
+                    ip = request.headers.get("X-Real-IP") if request.server.access.edge_key else None
+                    sender = "g:" + _hash(self._feedback_salt + (ip or request.client_address[0]))
+                name = member["name"] if member else "站长" if actor else ""
+                return safety.submit_feedback(self.db, sender, name, body), None
+            if action in ("reports", "review_report", "feedback_list", "resolve_feedback"):
                 return safety.review(self.db, role, body), None
             if action in ("blocks", "unblock"):
                 return safety.manage_blocks(self.db, actor, body), None
