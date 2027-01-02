@@ -103,7 +103,9 @@ final class ArcadeTests: XCTestCase {
 
   @MainActor func testMemberAndRoomEntry() {
     let app = openApp("mafia")
-    app.buttons["rooms"].firstMatch.tap()
+    XCTAssertFalse(app.buttons["rooms"].exists)
+    XCTAssertFalse(app.tabBars.buttons["排行"].exists)
+    app.tabBars.buttons["大厅"].tap()
     XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["room-join"].isHittable)
     XCTAssertTrue(app.buttons["room-watch"].isHittable)
@@ -112,9 +114,11 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.textFields["邮箱或站主账号"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["AI游戏厅"].firstMatch.exists)
     capture("Login")
-    app.navigationBars.buttons.firstMatch.tap()
+    let back = app.buttons["room-login-back"]
+    XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    back.tap()
     XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 5))
-    app.buttons["完成"].firstMatch.tap()
+    XCTAssertTrue(app.tabBars.buttons["大厅"].isSelected)
     app.tabBars.buttons["我的"].tap()
     XCTAssertTrue(app.buttons["member-card"].waitForExistence(timeout: 5))
     capture("Profile")
@@ -332,7 +336,8 @@ final class ArcadeTests: XCTestCase {
     XCTAssertFalse(field.isHittable)
     capture("ReplaysScrolled")
 
-    app.tabBars.buttons["排行"].tap()
+    app.tabBars.buttons["竞技场"].tap()
+    app.buttons["总排行榜"].tap()
     let first = app.buttons["standing-1"]
     XCTAssertTrue(first.waitForExistence(timeout: 15))
     capture("Standings")

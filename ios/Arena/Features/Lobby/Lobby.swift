@@ -629,7 +629,7 @@ struct Lobby: View {
   @State private var filtersOpen = false
   @State private var ranking: Game?
   @State private var showingMember = false
-  @State private var showingRooms = false
+  @State private var showingStandings = false
   @State private var preferredRoom: Game?
   @State private var history: (game: Game, tab: HistoryDialog.Tab)?
   @State private var confirm = false
@@ -658,9 +658,6 @@ struct Lobby: View {
       }.background(Color.ink.ignoresSafeArea())
   }
 
-  private func title(_ text: String) -> some View {
-    Text(text).font(.system(size: 26, weight: .bold)).padding(.top, 10)
-  }
   private var header: some View {
     HStack(spacing: 0) {
       AppWordmark(size: 30)
@@ -686,7 +683,7 @@ struct Lobby: View {
       .accessibilityLabel(tr("搜索", "Search"))
       Button {
         ranking = nil
-        library.screen = 2
+        showingStandings = true
       } label: {
         Image(systemName: "trophy").frame(width: 44, height: 44).contentShape(Rectangle())
       }
@@ -704,7 +701,7 @@ struct Lobby: View {
   }
 
   private var previewEnabled: Bool {
-    library.screen == 0 && !dialogOpen && !showingMember && !showingRooms && !blockingNotice
+    library.screen == 0 && !dialogOpen && !showingMember && !showingStandings && !blockingNotice
       && library.route == nil && library.stage == nil
   }
 
@@ -714,7 +711,7 @@ struct Lobby: View {
   }
 
   private var awayFromHome: Bool {
-    library.screen != 0 || dialogOpen || showingMember || showingRooms
+    library.screen != 0 || dialogOpen || showingMember || showingStandings
       || library.route != nil || library.stage != nil || library.notices.center
   }
 
@@ -746,7 +743,7 @@ struct Lobby: View {
         let game = library.selection
         if game.isPlayerGame {
           ranking = game
-          library.screen = 2
+          showingStandings = true
         } else {
           history = (game, .ranks)
         }
@@ -754,9 +751,8 @@ struct Lobby: View {
         history = (library.selection, .all)
       } playInRoom: {
         preferredRoom = .mafia
-        showingRooms = true
+        library.screen = 2
       }
-      RoomEntry { showingRooms = true }
       Divider()
       let films = library.hub.films.filter(\.supported)
       if !films.isEmpty {
@@ -997,7 +993,6 @@ struct Lobby: View {
 
   private var standings: some View {
     page {
-      title(tr("战绩榜", "Standings"))
       GameDock(games: library.availableGames.filter(\.isPlayerGame), selected: ranking) { ranking = $0 }
       let rows = library.hub.rankings(ranking)
       if rows.isEmpty {
@@ -1015,6 +1010,7 @@ struct Lobby: View {
               let record = row.record(ranking)
               Button {
                 query = Hub.shortName(row.id)
+                showingStandings = false
                 filter = ranking
                 options = ReplayOptions()
                 showingHighlights = false
@@ -1038,7 +1034,7 @@ struct Lobby: View {
         PersonalLibrary(
           library: library, compact: viewport.size.height < 670,
           openMember: { showingMember = true },
-          openRooms: { showingRooms = true },
+          openRooms: { library.screen = 2 },
           clearHistory: {
             clearOwner = library.account.ref
             confirm = true
@@ -1061,15 +1057,27 @@ struct Lobby: View {
   var body: some View {
     @Bindable var notices = library.notices
     TabView(selection: $library.screen) {
-      home.tabItem { Label(tr("竞技场", "Arena"), systemImage: "gamecontroller.fill") }.tag(0)
-      replays.tabItem { Label(tr("回放", "Replays"), systemImage: "play.rectangle.fill") }.tag(1)
-      standings.tabItem { Label(tr("排行", "Ranks"), systemImage: "trophy.fill") }.tag(2)
-      personal.tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
+      home
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+          if notices.current == nil { notices.interrupt() }
+        })
+        .tabItem { Label(tr("竞技场", "Arena"), systemImage: "gamecontroller.fill") }.tag(0)
+      replays
+        .arenaSwipeBack {
+          if searching { searching = false }
+          else { library.screen = previousTabs.last ?? 0 }
+        }
+        .tabItem { Label(tr("回放", "Replays"), systemImage: "play.rectangle.fill") }.tag(1)
+      NavigationStack {
+        RoomPanel(library: library, preferredGame: preferredRoom) {
+          library.screen = previousTabs.last ?? 0
+        }
+      }.tabItem { Label(tr("大厅", "Lobby"), systemImage: "person.2.fill") }.tag(2)
+      personal
+        .arenaSwipeBack { library.screen = previousTabs.last ?? 0 }
+        .tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
     }
     .accessibilityHidden(blockingNotice)
-    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-      if notices.current == nil { notices.interrupt() }
-    })
     .overlay {
       if let item = notices.current {
         NoticePopup(item: item, expanded: $notices.expanded) { clicked in
@@ -1094,12 +1102,9 @@ struct Lobby: View {
         noticeAction(item)
       }
     }) { NoticeCenter(library: library).tint(.ice) }
-    .arenaSwipeBack(enabled: library.screen != 0) {
-      if searching { searching = false }
-      else { library.screen = previousTabs.last ?? 0 }
-    }
     .onChange(of: library.screen) { old, current in
       tankPresentation.unlock()
+      if old == 2 { preferredRoom = nil }
       // Revisiting an earlier tab unwinds the path instead of creating a loop.
       if current == 0 {
         previousTabs.removeAll()
@@ -1142,12 +1147,18 @@ struct Lobby: View {
           }
       }.presentationBackground(Color.ink).tint(.ice)
     }
-    .fullScreenCover(isPresented: $showingRooms, onDismiss: { preferredRoom = nil }) {
+    .sheet(isPresented: $showingStandings) {
       NavigationStack {
-        RoomPanel(library: library, preferredGame: preferredRoom)
-      }
-      .preferredColorScheme(.dark)
-      .tint(.ice)
+        standings
+          .navigationTitle(tr("战绩榜", "Standings"))
+          .navigationBarTitleDisplayMode(.inline)
+          .arenaSwipeBack { showingStandings = false }
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+              Button(tr("完成", "Done")) { showingStandings = false }
+            }
+          }
+      }.presentationBackground(Color.ink).tint(.ice)
     }
     .arenaDialog(presented: dialogOpen) {
       if let message = library.message {
@@ -1238,7 +1249,7 @@ struct Lobby: View {
         }
       }
     }
-    .onChange(of: library.route != nil || library.stage != nil || showingRooms || showingMember) { _, away in
+    .onChange(of: library.route != nil || library.stage != nil || showingStandings || showingMember) { _, away in
       if away { tankPresentation.unlock() }
     }
     .fullScreenCover(

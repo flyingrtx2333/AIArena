@@ -6,6 +6,7 @@ import XCTest
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = [mode].compactMap { $0 } + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+    app.launchEnvironment["ARENA_NOTICE_FIXTURE"] = #"{"items":[],"now":1}"#
     app.launch()
     return app
   }
@@ -144,8 +145,8 @@ import XCTest
     XCTAssertTrue(app.buttons["dialog-close"].waitForExistence(timeout: 5))
     swipe(app, from: 0.98, to: 0.45)
     XCTAssertTrue(all.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    app.tabBars.buttons["排行"].tap()
-    XCTAssertTrue(app.staticTexts["战绩榜"].waitForExistence(timeout: 5))
+    app.tabBars.buttons["大厅"].tap()
+    XCTAssertTrue(app.buttons["room-join"].waitForExistence(timeout: 5))
     app.tabBars.buttons["回放"].tap()
     let filters = app.buttons["filters"]
     XCTAssertTrue(filters.waitForExistence(timeout: 8))
@@ -153,20 +154,20 @@ import XCTest
     XCTAssertTrue(app.buttons["apply-filters"].waitForExistence(timeout: 5))
     swipe(app, from: 0.98, to: 0.51, y: 0.7)
     XCTAssertTrue(filters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    swipe(app, from: 0.02, to: 0.48)
-    XCTAssertTrue(app.staticTexts["战绩榜"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["apply-filters"].waitForNonExistence(timeout: 5))
+    swipe(app, from: 0.02, to: 0.48, y: 0.14)
+    XCTAssertTrue(app.buttons["room-join"].waitForExistence(timeout: 5))
     swipe(app, from: 0.98, to: 0.45)
     XCTAssertTrue(all.wait(for: \.isHittable, toEqual: true, timeout: 5))
   }
 
   func testHallAndTheaterSwipeBack() {
     let app = openRoom(nil, extra: ["-selectedGame", "junqi"])
-    let rooms = app.buttons["rooms"].firstMatch
+    let rooms = app.tabBars.buttons["大厅"]
     XCTAssertTrue(rooms.waitForExistence(timeout: 15))
     rooms.tap()
-    XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["room-join"].waitForExistence(timeout: 6))
     swipe(app, from: 0.98, to: 0.48)
-    XCTAssertTrue(rooms.wait(for: \.isHittable, toEqual: true, timeout: 6))
     let practice = app.buttons["practice-junqi"]
     XCTAssertTrue(practice.waitForExistence(timeout: 8))
     practice.tap()

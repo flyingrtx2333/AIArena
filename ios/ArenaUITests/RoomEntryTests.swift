@@ -6,6 +6,7 @@ import XCTest
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = args + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launchEnvironment["ARENA_NOTICE_FIXTURE"] = #"{"items":[],"now":1}"#
     app.launch()
     return app
   }
@@ -35,13 +36,36 @@ import XCTest
     XCTAssertTrue(app.staticTexts["keep-123456"].waitForExistence(timeout: 4))
   }
 
+  func testHomeAndLibraryUseTheSameLobbyTab() {
+    let app = start(["-selectedGame", "mafia"])
+    let play = app.buttons["play-mafia"]
+    XCTAssertTrue(play.waitForExistence(timeout: 15))
+    let lobby = app.tabBars.buttons["大厅"]
+    XCTAssertFalse(app.buttons["rooms"].exists)
+    capture("ArenaHome")
+    app.buttons["game-ranks"].tap()
+    let standings = app.navigationBars["战绩榜"]
+    XCTAssertTrue(standings.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["game-mafia"].firstMatch.isSelected)
+    standings.buttons["完成"].tap()
+    XCTAssertTrue(play.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    play.tap()
+    XCTAssertTrue(app.buttons["create-mafia"].waitForExistence(timeout: 6))
+    XCTAssertTrue(lobby.isSelected)
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["rooms"].tap()
+    XCTAssertTrue(app.buttons["room-join"].waitForExistence(timeout: 6))
+    XCTAssertTrue(lobby.isSelected)
+  }
+
   func testRoomPreviewsMoveAndJoinOpensSignIn() throws {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    app.launchEnvironment["ARENA_NOTICE_FIXTURE"] = #"{"items":[],"now":1}"#
     app.launch()
-    let rooms = app.buttons["rooms"].firstMatch
+    let rooms = app.tabBars.buttons["Lobby"]
     XCTAssertTrue(rooms.waitForExistence(timeout: 12))
     rooms.tap()
     let cards = ["mafia", "junqi"].map { app.buttons["create-" + $0] }
@@ -66,7 +90,7 @@ import XCTest
 
   func testGuestCanOpenWatchAndCorrectRoomCode() {
     let app = start([])
-    let rooms = app.buttons["rooms"].firstMatch
+    let rooms = app.tabBars.buttons["大厅"]
     XCTAssertTrue(rooms.waitForExistence(timeout: 12))
     rooms.tap()
     let watch = app.buttons["room-watch"]

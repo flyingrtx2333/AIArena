@@ -2,21 +2,6 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-struct RoomEntry: View {
-  let action: () -> Void
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: 12) {
-        Image(systemName: "person.2.fill").foregroundStyle(Color.ice)
-        Text(tr("真人房间", "Player rooms")).font(.headline)
-        Spacer()
-        Text(tr("创建 / 加入", "Create / Join")).font(.subheadline).foregroundStyle(Color.dim)
-        Image(systemName: "chevron.right").foregroundStyle(Color.dim)
-      }.padding(16).plate(16).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityIdentifier("rooms")
-  }
-}
-
 private struct RoomGameOption: Identifiable {
   let id: String
   let title: String
@@ -55,7 +40,7 @@ struct RoomSignIn {
 struct RoomPanel: View {
   let library: Library
   var preferredGame: Game? = nil
-  @Environment(\.dismiss) private var dismiss
+  let back: () -> Void
   @Environment(\.scenePhase) private var phase
   private var account: PlayerAccount { library.account }
 
@@ -70,7 +55,8 @@ struct RoomPanel: View {
   @State private var closingRoom = Field()
   @State private var removal: RoomRemoval?
   @State private var signIn = RoomSignIn()
-  private var login: Bool { signIn.presented }
+  @State private var signInVisible = false
+  private var login: Bool { signIn.presented || signInVisible }
   @State private var showJoin = false
   @State private var showWatch = false
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -263,7 +249,7 @@ struct RoomPanel: View {
   var body: some View {
     hallView
       .background(Color(rgb: 0x050507).ignoresSafeArea())
-      .arenaSwipeBack(enabled: id.isEmpty && !login) { dismiss() }
+      .arenaSwipeBack(enabled: id.isEmpty && !login, back)
       .navigationTitle(tr("房间大厅", "Rooms"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -273,12 +259,21 @@ struct RoomPanel: View {
               .accessibilityIdentifier("rooms-login")
           }
         }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(tr("完成", "Done")) { dismiss() }
-        }
       }
-      .navigationDestination(isPresented: $signIn.presented) {
-        MemberPanel(library: library).arenaSwipeBack { signIn.presented = false }
+      .sheet(isPresented: $signIn.presented, onDismiss: { signInVisible = false }) {
+        NavigationStack {
+          MemberPanel(library: library)
+            .arenaSwipeBack { signIn.presented = false }
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button { signIn.presented = false } label: {
+                  Image(systemName: "xmark")
+                }.accessibilityLabel(tr("关闭", "Close")).accessibilityIdentifier("room-login-back")
+              }
+            }
+        }
+        .onAppear { signInVisible = true }
+        .presentationBackground(Color.ink).tint(.ice)
       }
       .navigationDestination(
         isPresented: Binding(
@@ -293,7 +288,7 @@ struct RoomPanel: View {
           .safeAreaInset(edge: .top, spacing: 0) {
             LiveRoomCredits(meter: room["usageCredit"]) { send("claimCredits") }
           }
-          .toolbar(.hidden, for: .navigationBar)
+          .toolbar(.hidden, for: .navigationBar, .tabBar)
           .confirmationDialog(
             ArenaCredits.ending(room, fallback: closePrompt),
             isPresented: closeDialog(inRoom: true), titleVisibility: .visible
@@ -354,7 +349,7 @@ struct RoomPanel: View {
       }
       .task(id: account.ref + id + String(phase == .active) + String(login)) {
         guard phase == .active, account.signedIn, id.isEmpty, !login, !Task.isCancelled else { return }
-        // Resume just once, after the login destination has closed. A poll must
+        // Resume just once, after the login sheet has closed. A poll must
         // not supersede the first create request or interrupt its navigation.
         if let intent = signIn.resume() { await perform(intent) }
         while !Task.isCancelled && id.isEmpty {
