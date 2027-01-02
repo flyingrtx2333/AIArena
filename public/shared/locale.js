@@ -389,3 +389,31 @@ if (english || traditional) {
   })
   updates.observe(document.body, { childList: true, characterData: true, subtree: true, attributeFilter: attributes })
 }
+
+function applyTheme(theme, persist = false) {
+  const next = theme === 'light' ? 'light' : 'dark'
+  document.documentElement.dataset.theme = next
+  if (persist) {
+    try { localStorage.setItem('arena.theme', next) } catch {}
+  }
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', next === 'light' ? '#f8fafc' : '#000001')
+  const tip = next === 'light'
+    ? (english ? 'Switch to dark mode' : '切换深色模式')
+    : (english ? 'Switch to light mode' : '切换浅色模式')
+  for (const btn of document.querySelectorAll('[data-theme-toggle]')) {
+    btn.setAttribute('aria-pressed', String(next === 'light'))
+    btn.setAttribute('aria-label', tip)
+    btn.setAttribute('title', tip)
+  }
+  window.dispatchEvent(new CustomEvent('arena-theme-change', { detail: { theme: next } }))
+}
+
+applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark', false)
+document.addEventListener('click', event => {
+  if (!event.target.closest('[data-theme-toggle]')) return
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light', true)
+})
+window.addEventListener('storage', event => {
+  if (event.key === 'arena.theme') applyTheme(event.newValue === 'light' ? 'light' : 'dark', false)
+})

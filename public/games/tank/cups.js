@@ -74,6 +74,10 @@ function header(label, action = '') {
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5M3.5 9a9 9 0 1 1 .5 7M12 7v5l3 2"/></svg>
       <span>历史对局</span>
     </a>
+    <button type="button" data-theme-toggle aria-label="${document.documentElement.dataset.theme === 'light' ? (english ? 'Switch to dark mode' : '切换深色模式') : (english ? 'Switch to light mode' : '切换浅色模式')}" title="${document.documentElement.dataset.theme === 'light' ? (english ? 'Switch to dark mode' : '切换深色模式') : (english ? 'Switch to light mode' : '切换浅色模式')}" aria-pressed="${document.documentElement.dataset.theme === 'light'}">
+      <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+      <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+    </button>
     ${action}
     </header>
     <div id="cup-error" role="alert" hidden></div><div id="cup-content">
@@ -117,6 +121,12 @@ function preview(canvas, state, label = seat => seat) {
   if (painted) renderArena(canvas, state, label)
   else mapResize.observe(canvas)
 }
+window.addEventListener('arena-theme-change', () => {
+  for (const canvas of root.querySelectorAll('canvas')) {
+    const entry = boards.get(canvas)
+    if (entry) renderArena(canvas, entry.state, entry.label)
+  }
+})
 
 const standInLabel = english ? 'Stand-in' : '代演'
 function cupModels(data) {

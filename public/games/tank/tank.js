@@ -1568,6 +1568,10 @@ if (cupHall) {
   }
   new ResizeObserver(resizeCanvas).observe(canvas.parentElement)
   window.addEventListener('resize', resizeCanvas)
+  window.addEventListener('arena-theme-change', () => {
+    needsDraw = true
+    drawStage(performance.now())
+  })
   resizeCanvas()
   requestAnimationFrame(raf)
   poll()

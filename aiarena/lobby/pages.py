@@ -352,13 +352,19 @@ def _home_rows(recent, cups):
 
 def _switch(lang, route):
     label = "Language" if lang == "en" else "切换语言"
+    theme_label = "Switch theme" if lang == "en" else "切换深浅模式"
     links = []
     for tag, name in (("zh-CN", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English")):
         current = ' aria-current="page"' if lang == tag else ""
         links.append(
             f'<a lang="{tag}" hreflang="{tag}" href="{LANGUAGES[tag]}{escape(route)}"{current}>{name}</a>'
         )
-    return f"""<button id="arena-locale" type="button" aria-label="{label}" title="{label}"
+    return f"""<button id="arena-theme" type="button" data-theme-toggle aria-label="{theme_label}" title="{theme_label}">
+        <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+        <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        </button><button id="arena-locale" type="button" aria-label="{label}" title="{label}"
         popovertarget="arena-languages" aria-controls="arena-languages">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
         <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
@@ -447,7 +453,11 @@ def shell(route, *, nav=None):
         )
     return template.replace(
         "</head>",
+        "<script>(()=>{try{const t=localStorage.getItem('arena.theme');"
+        "document.documentElement.dataset.theme=t==='light'?'light':'dark'}"
+        "catch{document.documentElement.dataset.theme='dark'}})()</script>\n"
         '<link rel="stylesheet" href="/shared/locale.css">\n'
+        '<link rel="stylesheet" href="/shared/theme.css">\n'
         '<script type="module" src="/shared/locale.js"></script>\n<!--hints--></head>',
     )
 

@@ -1530,3 +1530,89 @@ body:has(.arena-shell.mini) {
   .mini .eight .pilot-line { width: 96%; }
   .mini .eight .pilot-actions { gap: 0; }
 }
+
+/* Dark mode for the tactical tabletop and side wings. */
+html[data-theme="dark"] body:has(.arena-shell.mini) {
+  background: #0b0f19;
+  color: #e8edf8;
+}
+html[data-theme="dark"] .arena-shell.mini {
+  --ink: #e8edf8;
+  --blue: #4d8dff;
+  background:
+    radial-gradient(ellipse 24% 77% at 0 42%, rgba(37, 99, 235, 0.2), transparent),
+    radial-gradient(ellipse 24% 77% at 100% 42%, rgba(225, 29, 72, 0.18), transparent),
+    linear-gradient(#0d1322, #090e1a 65%, #0c1220);
+  color: var(--ink);
+}
+html[data-theme="dark"] .mini .arena-bar {
+  background: linear-gradient(105deg, rgba(16, 22, 36, 0.9), rgba(12, 17, 29, 0.84));
+  box-shadow:
+    0 3px 15px rgba(0, 0, 0, 0.45),
+    inset 0 -1px rgba(255, 255, 255, 0.08);
+}
+html[data-theme="dark"] .mini .bar-right .ar-btn:hover,
+html[data-theme="dark"] .mini .tank-menu summary:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+html[data-theme="dark"] .mini #btn-cups {
+  color: #6ea8ff;
+}
+html[data-theme="dark"] .tank-menu nav {
+  background: #141b2c;
+  color: #e8edf8;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+html[data-theme="dark"] .tank-menu nav > *:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+html[data-theme="dark"] .mini #tank-canvas {
+  filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.65));
+}
+html[data-theme="dark"] .pilot-title small {
+  color: #94a3b8;
+}
+html[data-theme="dark"] .pilot-line span {
+  background: #161f33;
+  border-color: #3b4c70;
+  color: #eef2ff;
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="dark"] .pilot-line span::after {
+  background: #161f33;
+  border-color: #3b4c70;
+}
+html[data-theme="dark"] .mini .foot-turn span {
+  color: #94a3b8;
+}
+html[data-theme="dark"] .mini .foot-btn:hover,
+html[data-theme="dark"] .mini .foot-speed:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+html[data-theme="dark"] .mini .foot-scrub {
+  background: linear-gradient(to right, var(--blue) var(--played), #26324b var(--played));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+html[data-theme="dark"] .mini .foot-scrub::-webkit-slider-thumb {
+  border-color: #0f172a;
+}
+html[data-theme="dark"] .mini #btn-speed {
+  border-color: #3b4c70;
+}
+html[data-theme="dark"] .mini .arena-banner {
+  background: rgba(15, 22, 36, 0.92);
+  color: #f1f5f9;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+html[data-theme="dark"] .mini #btn-director.active {
+  background: linear-gradient(135deg, #ea580c, #dc2626);
+  color: #fff;
+  box-shadow: 0 3px 12px rgba(220, 38, 38, 0.45);
+}
+html[data-theme="dark"] .mini #btn-trails.active {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.45);
+}

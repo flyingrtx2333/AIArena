@@ -507,3 +507,51 @@
     content:attr(data-label); display:block; color:var(--soft); font-size:.75rem; margin-bottom:3px;
   }
 }
+
+/* Light mode for the tournament hall. */
+html[data-theme="light"] #cup-hall {
+  --line:#0f172a1c;
+  --soft:#475569;
+  --cyan:#0284c7;
+  --ink:#0f172a;
+  --surface:#ffffff;
+  color-scheme:light;
+  background:#f6f7fb;
+}
+html[data-theme="light"] #cup-hall :is(select,input:not([type=checkbox]),.cup-map-picker button,.cup-actions button,.cup-primary,.cup-filters button) {
+  border-color:#cbd5e1;
+}
+html[data-theme="light"] #cup-hall :is(button:enabled,a,summary,select):hover {
+  border-color:#64748b;
+}
+html[data-theme="light"] #cup-hall input::placeholder {
+  color:#64748b;
+}
+html[data-theme="light"] #cup-hall .cup-primary:is(button,a) {
+  background:#0f172a;
+  color:#ffffff;
+  border-color:transparent;
+}
+html[data-theme="light"] #cup-hall .cup-primary:hover:not(:disabled) {
+  background:#1e293b;
+  color:#ffffff;
+}
+html[data-theme="light"] .cup-brand img {
+  filter:invert(1) hue-rotate(180deg);
+}
+html[data-theme="light"] .cup-brand::after {
+  background:#0f172a24;
+}
+html[data-theme="light"] .cup-archive a:hover,
+html[data-theme="light"] #cup-hall tbody tr:hover,
+html[data-theme="light"] .cup-highlights a:hover {
+  background:#0f172a0a;
+}
+html[data-theme="light"] #cup-error {
+  background:#fef2f2;
+  border-left-color:#ef4444;
+  color:#b91c1c;
+}
+html[data-theme="light"] #cup-hall .cup-row-skip:is(:hover,:focus-visible) {
+  color:#dc2626;
+}

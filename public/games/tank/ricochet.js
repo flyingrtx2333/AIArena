@@ -23,6 +23,7 @@ export function effectDuration(kind) {
 }
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const isDark = () => document.documentElement.dataset.theme !== 'light'
 
 function gradient(g, colors) {
   colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c))
@@ -61,50 +62,72 @@ function stroke(c, x, y, u, v, width, color) {
   c.stroke()
 }
 
-function screw(c, x, y) {
-  disc(c, x, y + 0.01, 0.122, '#fff')
-  disc(c, x, y, 0.119, vertical(c, y - 0.12, 0.24, '#838799', '#fcfdff'))
-  disc(c, x, y, 0.092, vertical(c, y - 0.09, 0.18, '#e8e8e6', '#989ba3', '#4d4f60'))
-  stroke(c, x - 0.044, y, x + 0.044, y, 0.026, '#232735')
-  stroke(c, x, y - 0.044, x, y + 0.044, 0.026, '#232735')
+function screw(c, x, y, dark) {
+  disc(c, x, y + 0.01, 0.122, dark ? '#0b0f18' : '#fff')
+  disc(c, x, y, 0.119, vertical(c, y - 0.12, 0.24, ...(dark ? ['#4f5c78', '#1f2738'] : ['#838799', '#fcfdff'])))
+  disc(c, x, y, 0.092, vertical(c, y - 0.09, 0.18, ...(dark ? ['#5e6c88', '#333d54', '#181e2c'] : ['#e8e8e6', '#989ba3', '#4d4f60'])))
+  const slot = dark ? '#0c1018' : '#232735'
+  stroke(c, x - 0.044, y, x + 0.044, y, 0.026, slot)
+  stroke(c, x, y - 0.044, x, y + 0.044, 0.026, slot)
 }
 
-function rail(c, [x, y, u, v]) {
+function rail(c, [x, y, u, v], dark) {
   const horizontal = y === v
   const g = horizontal
     ? c.createLinearGradient(x, y - 0.065, x, y + 0.065)
     : c.createLinearGradient(x - 0.065, y, x + 0.065, y)
-  stroke(c, x, y + 0.016, u, v + 0.016, 0.147, '#151928')
-  stroke(c, x, y, u, v, 0.128, gradient(g, ['#292d41', '#656a80', '#404458', '#272939', '#181a2b']))
-  stroke(c, x - 0.016, y - 0.036, u - 0.016, v - 0.036, 0.011, '#b9bed278')
+  stroke(c, x, y + 0.016, u, v + 0.016, 0.147, dark ? '#070a12' : '#151928')
+  stroke(
+    c, x, y, u, v, 0.128,
+    gradient(g, dark ? ['#2d374d', '#7a89a8', '#4b5873', '#2a3347', '#171d2b'] : ['#292d41', '#656a80', '#404458', '#272939', '#181a2b']),
+  )
+  stroke(c, x - 0.016, y - 0.036, u - 0.016, v - 0.036, 0.011, dark ? '#cbd5e166' : '#b9bed278')
 }
 
 // All drawing coordinates below are in simulation units. The bevels and
 // ambient shadows stay on a cached high-DPI layer beneath the moving pieces.
-function tabletop(c, st, scale) {
+function tabletop(c, st, scale, dark) {
   const w = st.width,
     h = st.height
   c.lineCap = 'round'
-  box(c, -0.49, -0.49, w + 0.98, h + 0.98, 0.4, vertical(c, -0.49, h + 0.98, '#ffffff', '#e7eafa', '#aaaec4'))
-  box(c, -0.48, -0.46, w + 0.96, h + 0.89, 0.38, vertical(c, -0.46, h + 0.9, '#fff', '#e7eaf4', '#fafaff'))
-  box(c, -0.44, -0.405, w + 0.88, h + 0.81, 0.35, vertical(c, -0.4, h + 0.8, '#e8eaf5', '#f9fbff', '#eceef8'))
-  for (const x of [-0.255, w + 0.255]) for (const y of [-0.235, h + 0.235]) screw(c, x, y)
-  for (const y of [-0.25, h + 0.25]) {
-    for (let i = -1; i <= 1; i++) {
-      const x = w / 2 + i * 0.18
-      stroke(c, x - 0.034, y + 0.068, x + 0.034, y - 0.044, 0.044, '#fff')
-      stroke(c, x - 0.034, y + 0.054, x + 0.034, y - 0.058, 0.041, '#999eb6')
+  if (dark) {
+    box(c, -0.49, -0.49, w + 0.98, h + 0.98, 0.4, vertical(c, -0.49, h + 0.98, '#2c354c', '#1c2233', '#121724'))
+    box(c, -0.48, -0.46, w + 0.96, h + 0.89, 0.38, vertical(c, -0.46, h + 0.9, '#252d42', '#171d2c', '#1e2638'))
+    box(c, -0.44, -0.405, w + 0.88, h + 0.81, 0.35, vertical(c, -0.4, h + 0.8, '#181e2e', '#20283d', '#141a28'))
+    for (const x of [-0.255, w + 0.255]) for (const y of [-0.235, h + 0.235]) screw(c, x, y, true)
+    for (const y of [-0.25, h + 0.25]) {
+      for (let i = -1; i <= 1; i++) {
+        const x = w / 2 + i * 0.18
+        stroke(c, x - 0.034, y + 0.068, x + 0.034, y - 0.044, 0.044, '#0c101b')
+        stroke(c, x - 0.034, y + 0.054, x + 0.034, y - 0.058, 0.041, '#3f4b66')
+      }
     }
+    box(c, -0.122, -0.122, w + 0.244, h + 0.244, 0.24, '#323c54')
+    box(c, -0.096, -0.096, w + 0.192, h + 0.192, 0.222, '#0c101a')
+    box(c, 0, 0, w, h, 0.13, vertical(c, 0, h, '#151c2c', '#1a2336', '#131928'))
+    for (let x = 1; x < w * 3; x++) for (let y = 1; y < h * 3; y++) disc(c, x / 3, y / 3, 0.014, '#33415c')
+  } else {
+    box(c, -0.49, -0.49, w + 0.98, h + 0.98, 0.4, vertical(c, -0.49, h + 0.98, '#ffffff', '#e7eafa', '#aaaec4'))
+    box(c, -0.48, -0.46, w + 0.96, h + 0.89, 0.38, vertical(c, -0.46, h + 0.9, '#fff', '#e7eaf4', '#fafaff'))
+    box(c, -0.44, -0.405, w + 0.88, h + 0.81, 0.35, vertical(c, -0.4, h + 0.8, '#e8eaf5', '#f9fbff', '#eceef8'))
+    for (const x of [-0.255, w + 0.255]) for (const y of [-0.235, h + 0.235]) screw(c, x, y, false)
+    for (const y of [-0.25, h + 0.25]) {
+      for (let i = -1; i <= 1; i++) {
+        const x = w / 2 + i * 0.18
+        stroke(c, x - 0.034, y + 0.068, x + 0.034, y - 0.044, 0.044, '#fff')
+        stroke(c, x - 0.034, y + 0.054, x + 0.034, y - 0.058, 0.041, '#999eb6')
+      }
+    }
+    box(c, -0.122, -0.122, w + 0.244, h + 0.244, 0.24, '#c8cede')
+    box(c, -0.096, -0.096, w + 0.192, h + 0.192, 0.222, '#272937')
+    box(c, 0, 0, w, h, 0.13, vertical(c, 0, h, '#f4f6ff', '#f9faff', '#f1f3fc'))
+    for (let x = 1; x < w * 3; x++) for (let y = 1; y < h * 3; y++) disc(c, x / 3, y / 3, 0.014, '#bcc5df')
   }
-  box(c, -0.122, -0.122, w + 0.244, h + 0.244, 0.24, '#c8cede')
-  box(c, -0.096, -0.096, w + 0.192, h + 0.192, 0.222, '#272937')
-  box(c, 0, 0, w, h, 0.13, vertical(c, 0, h, '#f4f6ff', '#f9faff', '#f1f3fc'))
-  for (let x = 1; x < w * 3; x++) for (let y = 1; y < h * 3; y++) disc(c, x / 3, y / 3, 0.014, '#bcc5df')
   c.save()
-  c.shadowColor = '#1a1a3666'
+  c.shadowColor = dark ? '#04070fdd' : '#1a1a3666'
   c.shadowBlur = scale * 0.1
   c.shadowOffsetY = scale * 0.072
-  c.strokeStyle = '#28293a'
+  c.strokeStyle = dark ? '#111622' : '#28293a'
   c.lineWidth = 0.133
   c.beginPath()
   c.roundRect(0, 0, w, h, 0.13)
@@ -114,20 +137,20 @@ function tabletop(c, st, scale) {
   }
   c.stroke()
   c.restore()
-  c.strokeStyle = '#383b4e'
+  c.strokeStyle = dark ? '#5b6b8c' : '#383b4e'
   c.lineWidth = 0.13
   c.beginPath()
   c.roundRect(0, 0, w, h, 0.13)
   c.stroke()
-  for (const wall of st.walls.slice(4)) rail(c, wall)
-  for (const y of [0, h]) rail(c, [0.13, y, w - 0.13, y])
-  for (const x of [0, w]) rail(c, [x, 0.13, x, h - 0.13])
+  for (const wall of st.walls.slice(4)) rail(c, wall, dark)
+  for (const y of [0, h]) rail(c, [0.13, y, w - 0.13, y], dark)
+  for (const x of [0, w]) rail(c, [x, 0.13, x, h - 0.13], dark)
 }
 
 let table
-function backdrop(ctx, st, unit, left, top, zoomed = false) {
+function backdrop(ctx, st, unit, left, top, zoomed = false, dark = false) {
   const { width, height } = ctx.canvas
-  const key = [width, height, unit, st.seed, st.walls.length].join('/')
+  const key = [width, height, unit, st.seed, st.walls.length, dark ? 'd' : 'l'].join('/')
   if (table?.key !== key) {
     const layer = document.createElement('canvas')
     layer.width = width
@@ -137,7 +160,7 @@ function backdrop(ctx, st, unit, left, top, zoomed = false) {
     c.setTransform(dpr, 0, 0, dpr, 0, 0)
     c.translate(left, top)
     c.scale(unit, unit)
-    tabletop(c, st, c.getTransform().a)
+    tabletop(c, st, c.getTransform().a, dark)
     table = { key, layer }
   }
   ctx.save()
@@ -151,7 +174,7 @@ function backdrop(ctx, st, unit, left, top, zoomed = false) {
   ctx.restore()
 }
 
-function tank(c, s, t, paint, img, duplicate, x, y, recoil, hull, wheel) {
+function tank(c, s, t, paint, img, duplicate, x, y, recoil, hull, wheel, dark) {
   const angle = (t.angle * Math.PI) / 180
   c.save()
   c.translate(x, y)
@@ -196,9 +219,9 @@ function tank(c, s, t, paint, img, duplicate, x, y, recoil, hull, wheel) {
       c.textAlign = 'center'
       c.font = 'bold .25px sans-serif'
       c.lineWidth = 0.065
-      c.strokeStyle = '#fff'
+      c.strokeStyle = dark ? '#0f172a' : '#fff'
       c.strokeText(s, 0.34, -0.28)
-      c.fillStyle = '#1e293b'
+      c.fillStyle = dark ? '#f1f5f9' : '#1e293b'
       c.fillText(s, 0.34, -0.28)
     }
   } else {
@@ -353,7 +376,8 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
     ctx.scale(zoom, zoom)
     ctx.translate(-fx, -fy)
   }
-  backdrop(ctx, st, unit, left, top, zoomed)
+  const dark = isDark()
+  backdrop(ctx, st, unit, left, top, zoomed, dark)
   const frames = st.motion || [
     [0, Object.fromEntries(st.seats.map((s) => [s, [st.tanks[s].x, st.tanks[s].y]])), []],
   ]
@@ -375,9 +399,10 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
   ctx.lineCap = 'round'
   for (const e of st.events) {
     if (e.type !== 'kill' || tick < e.tick) continue
-    glow(ctx, e.x, e.y, 0.56, '#453b3480')
-    stroke(ctx, e.x - 0.11, e.y - 0.11, e.x + 0.11, e.y + 0.11, 0.045, '#3d3845')
-    stroke(ctx, e.x + 0.11, e.y - 0.11, e.x - 0.11, e.y + 0.11, 0.045, '#3d3845')
+    glow(ctx, e.x, e.y, 0.56, dark ? '#101828aa' : '#453b3480')
+    const mark = dark ? '#94a3b8' : '#3d3845'
+    stroke(ctx, e.x - 0.11, e.y - 0.11, e.x + 0.11, e.y + 0.11, 0.045, mark)
+    stroke(ctx, e.x + 0.11, e.y - 0.11, e.x - 0.11, e.y + 0.11, 0.045, mark)
   }
   for (const [id, s, x, y] of shots) {
     const target = history[head + 1]?.get(id)
@@ -413,7 +438,7 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
     const duplicate = st.teams && st.seats.some(other =>
       s !== other && st.teams[s] === st.teams[other] && marks[s] === marks[other])
     tank(ctx, s, st.tanks[s], paintFor(s), marks[s], duplicate, mix(x, next[s]?.[0]), mix(y, next[s]?.[1]),
-      recoil, mix(pose.angle, endPose?.angle), (mix(pose.wheel, endPose?.wheel) + 20) % 1)
+      recoil, mix(pose.angle, endPose?.angle), (mix(pose.wheel, endPose?.wheel) + 20) % 1, dark)
   }
   if (!reduced.matches) for (const cue of flashes) burst(ctx, cue, now)
   ctx.restore()
