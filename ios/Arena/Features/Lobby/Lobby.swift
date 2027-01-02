@@ -75,7 +75,7 @@ struct GameDock: View {
   private func item(_ game: Game?, expanded: Bool) -> some View {
     let active = selected == game
     let id = game?.id ?? "all"
-    let name = game == .mafia ? tr("狼人杀", "Werewolf") : game?.title ?? tr("全部", "All")
+    let name = game?.title ?? tr("全部", "All")
     return Button {
       change(game)
     } label: {
@@ -95,7 +95,7 @@ enum LobbyFallback {
   case practice, demo, history
 
   init(_ game: Game) {
-    if game == .mystery { self = .demo }
+    if game.entry?.mobile?.practice == "demo=1" { self = .demo }
     else if game.practice { self = .practice }
     else { self = .history }
   }
@@ -184,7 +184,7 @@ struct GameStage: View {
         Text(game.title).font(.system(size: 25, weight: .bold)).lineLimit(1).minimumScaleFactor(
           0.72)
         Spacer()
-        if library.account.isOwner {
+        if library.account.isOwner && game.entry?.mobile?.counts?.isEmpty == false {
           Button { setup = game } label: {
             Label(tr("新建对局", "New match"), systemImage: "plus.circle.fill")
               .font(.subheadline.bold()).foregroundStyle(Color.ice).frame(minHeight: 44)
@@ -197,7 +197,7 @@ struct GameStage: View {
         if live { Circle().fill(.green).frame(width: 7, height: 7) }
         Text(state)
         Text("·")
-        Text(game == .mafia ? tr("6 / 8 / 12 人", "6 / 8 / 12 players") : game.info)
+        Text(game.info)
       }.font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1).minimumScaleFactor(0.76)
         .padding(.top, 6).padding(.bottom, 10)
       HStack(spacing: 8) {
@@ -213,9 +213,9 @@ struct GameStage: View {
             .accessibilityLabel(tr("查看战绩", "Stats"))
         }.accessibilityIdentifier("game-ranks")
         Spacer(minLength: 0)
-        if game == .mafia || (game.practice && (row != nil || live || game == .mystery)) {
+        if (!game.practice && game.entry?.sizes?.isEmpty == false) || (game.practice && (row != nil || live || game == .mystery)) {
           Button {
-            if game == .mafia { playInRoom() }
+            if !game.practice { playInRoom() }
             else { library.launch(game, practice: true) }
           } label: {
             Text(tr("亲自上场", "Play")).fontWeight(.bold).foregroundStyle(.black)
@@ -725,19 +725,23 @@ struct Lobby: View {
 
   private var homeContent: some View {
     page {
-      GameStage(library: library, previewEnabled: previewEnabled) {
-        let game = library.selection
-        if game.isPlayerGame {
-          ranking = game
-          showingStandings = true
-        } else {
-          history = (game, .ranks)
+      if library.availableGames.isEmpty {
+        ContentUnavailableView(tr("暂无可用游戏", "No games available"), systemImage: "gamecontroller")
+      } else {
+        GameStage(library: library, previewEnabled: previewEnabled) {
+          let game = library.selection
+          if game.isPlayerGame {
+            ranking = game
+            showingStandings = true
+          } else {
+            history = (game, .ranks)
+          }
+        } showHistory: {
+          history = (library.selection, .all)
+        } playInRoom: {
+          preferredRoom = library.selection
+          library.screen = 2
         }
-      } showHistory: {
-        history = (library.selection, .all)
-      } playInRoom: {
-        preferredRoom = .mafia
-        library.screen = 2
       }
       Divider()
       let films = library.hub.films.filter(\.supported)

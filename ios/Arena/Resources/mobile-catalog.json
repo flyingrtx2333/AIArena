@@ -1,0 +1,270 @@
+[
+  {
+    "id": "starorbit",
+    "status": "soon",
+    "title": "星海博弈",
+    "en_title": "STAR ORBIT",
+    "mobile": {
+      "order": 4,
+      "search": "星海博弈 Star Orbit",
+      "genres": [
+        "strategy"
+      ],
+      "counts": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "defaultCount": 4,
+      "local": "advertised",
+      "turnLimit": 72,
+      "info": "银河战略 · 2–8 国",
+      "infoEN": "4X · 2–8 empires",
+      "unit": "回合",
+      "unitEN": "rounds",
+      "practice": ""
+    },
+    "player": false,
+    "sync": true,
+    "roomHistory": false,
+    "sizes": []
+  },
+  {
+    "id": "tetris",
+    "status": "live",
+    "title": "俄罗斯方块",
+    "en_title": "TETRIS ARENA",
+    "mobile": {
+      "order": 7,
+      "search": "俄罗斯方块 Tetris Arena",
+      "genres": [
+        "casual"
+      ],
+      "counts": [
+        2,
+        3,
+        4
+      ],
+      "defaultCount": 4,
+      "local": "always",
+      "info": "同步竞速 · 2–4 人",
+      "infoEN": "Race · 2–4 players",
+      "unit": "回合",
+      "unitEN": "rounds",
+      "practice": ""
+    },
+    "player": true,
+    "sync": true,
+    "roomHistory": false,
+    "sizes": []
+  },
+  {
+    "id": "tank",
+    "status": "live",
+    "title": "坦克大战",
+    "en_title": "TANK ARENA",
+    "mobile": {
+      "order": 2,
+      "search": "坦克大战 钢铁防线 坦克 Tank Arena",
+      "genres": [
+        "action"
+      ],
+      "counts": [
+        2,
+        4,
+        8
+      ],
+      "defaultCount": 4,
+      "local": "always",
+      "turnLimit": 80,
+      "info": "战术炮火 · 2 / 4 / 8 人",
+      "infoEN": "Tactical battle · 2 / 4 / 8 players",
+      "unit": "回合",
+      "unitEN": "rounds",
+      "practice": ""
+    },
+    "player": true,
+    "sync": true,
+    "roomHistory": false,
+    "sizes": []
+  },
+  {
+    "id": "moto",
+    "status": "live",
+    "title": "暴力摩托",
+    "en_title": "SIERRA RUN",
+    "mobile": {
+      "order": 3,
+      "search": "暴力摩托 摩托 公路竞速 Road Rash Moto",
+      "genres": [
+        "action"
+      ],
+      "counts": [
+        2,
+        4,
+        8
+      ],
+      "defaultCount": 4,
+      "local": "always",
+      "info": "街头狂飙 · 1–8 人",
+      "infoEN": "Highway race · 1–8 riders",
+      "unit": "赛段",
+      "unitEN": "stages",
+      "practice": "duel=1"
+    },
+    "player": true,
+    "sync": true,
+    "roomHistory": false,
+    "sizes": []
+  },
+  {
+    "id": "mafia",
+    "status": "live",
+    "title": "狼人杀",
+    "en_title": "WEREWOLF",
+    "mobile": {
+      "order": 0,
+      "search": "狼人杀 狼人 Werewolf Mafia",
+      "genres": [
+        "deduction"
+      ],
+      "counts": [
+        6,
+        8,
+        12
+      ],
+      "defaultCount": 8,
+      "local": "none",
+      "info": "狼人杀 · 6 / 8 / 12 人",
+      "infoEN": "Werewolf · 6 / 8 / 12 players",
+      "unit": "阶段",
+      "unitEN": "phases",
+      "practice": ""
+    },
+    "player": true,
+    "sync": true,
+    "roomHistory": true,
+    "sizes": [
+      6,
+      8,
+      12
+    ]
+  },
+  {
+    "id": "mystery",
+    "status": "soon",
+    "title": "剧本杀",
+    "en_title": "MURDER MYSTERY",
+    "mobile": {
+      "order": 8,
+      "search": "剧本杀 Murder Mystery",
+      "genres": [
+        "deduction"
+      ],
+      "counts": [
+        6
+      ],
+      "defaultCount": 6,
+      "local": "always",
+      "info": "搜证还原 · 六人推理",
+      "infoEN": "Evidence · 6 players",
+      "unit": "回合",
+      "unitEN": "rounds",
+      "practice": "demo=1"
+    },
+    "player": false,
+    "sync": true,
+    "roomHistory": false,
+    "sizes": []
+  },
+  {
+    "id": "bubble",
+    "status": "soon",
+    "title": "泡岛突围",
+    "en_title": "SPLASH BLITZ",
+    "mobile": {
+      "order": 5,
+      "search": "泡岛突围 Splash Blitz",
+      "genres": [
+        "action",
+        "casual"
+      ],
+      "counts": [
+        2,
+        4
+      ],
+      "defaultCount": 4,
+      "local": "always",
+      "info": "水泡爆破 · 2 / 4 人",
+      "infoEN": "Bubble battle · 2 / 4 players",
+      "unit": "回合",
+      "unitEN": "rounds",
+      "practice": "play"
+    },
+    "player": false,
+    "sync": true,
+    "roomHistory": false,
+    "sizes": []
+  },
+  {
+    "id": "tycoon",
+    "status": "soon",
+    "title": "海湾大富翁",
+    "en_title": "TYCOON BAY",
+    "mobile": {
+      "order": 6,
+      "search": "海湾大富翁 Tycoon Bay",
+      "genres": [
+        "casual"
+      ],
+      "counts": [
+        2,
+        4
+      ],
+      "defaultCount": 4,
+      "local": "always",
+      "info": "海岛经营 · 2–4 人",
+      "infoEN": "Island trading · 2–4 players",
+      "unit": "回合",
+      "unitEN": "rounds",
+      "practice": "play"
+    },
+    "player": false,
+    "sync": true,
+    "roomHistory": false,
+    "sizes": []
+  },
+  {
+    "id": "junqi",
+    "status": "live",
+    "title": "四国军棋",
+    "en_title": "FOUR FLAGS",
+    "mobile": {
+      "order": 1,
+      "search": "四国军棋 军棋 四暗军棋 Four Flags Junqi",
+      "genres": [
+        "strategy"
+      ],
+      "counts": [
+        4
+      ],
+      "defaultCount": 4,
+      "local": "always",
+      "info": "四暗对弈 · 4 人",
+      "infoEN": "Alliances · 4 players",
+      "unit": "步",
+      "unitEN": "moves",
+      "practice": "play"
+    },
+    "player": true,
+    "sync": true,
+    "roomHistory": true,
+    "sizes": [
+      4
+    ]
+  }
+]

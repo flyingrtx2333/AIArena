@@ -11,26 +11,18 @@ struct OwnerMatch {
 
   init(_ game: Game) {
     self.game = game
-    count = game == .mafia ? 8 : game == .mystery ? 6 : 4
+    count = game.entry?.mobile?.defaultCount ?? 0
   }
 
   var counts: [Int] {
-    switch game {
-    case .mafia: [6, 8, 12]
-    case .tank: [2, 4, 8]
-    case .moto: [2, 4, 8]
-    case .bubble, .tycoon: [2, 4]
-    case .tetris: [2, 3, 4]
-    case .starorbit: Array(2...8)
-    case .junqi: [4]
-    case .mystery: [6]
-    }
+    game.entry?.mobile?.counts?.filter { (1...12).contains($0) } ?? []
   }
   var seats: [String] { "ABCDEFGHIJKL".prefix(count).map(String.init) }
 
   func options(_ status: Field) -> [String] {
     var keys = status["models"].keys.filter { $0.contains("|") }
-    if game != .mafia && (game != .starorbit || status["models"]["local"].exists) {
+    let policy = game.entry?.mobile?.local
+    if policy == "always" || (policy == "advertised" && status["models"]["local"].exists) {
       keys.insert("local", at: 0)
     }
     return keys
@@ -60,7 +52,8 @@ struct OwnerMatch {
     let models = choices.filter { seats.contains($0.key) }
     var result: [String: Any] = ["action": "new", "id": status["id"].int, "seed": seed]
     if game == .starorbit {
-      result["config"] = ["models": models, "limit": 72] as [String: Any]
+      guard let limit = game.entry?.mobile?.turnLimit else { return nil }
+      result["config"] = ["models": models, "limit": limit] as [String: Any]
     } else {
       result["models"] = models
       result["count"] = count
@@ -69,7 +62,7 @@ struct OwnerMatch {
     if game == .tank {
       result["decision_mode"] = program ? "program" : "realtime"
       result["team_mode"] = count == 8 && teams
-      result["max_turns"] = 80
+      result["max_turns"] = game.entry?.mobile?.turnLimit
     }
     return result
   }

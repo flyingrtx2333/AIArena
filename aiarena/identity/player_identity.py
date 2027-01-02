@@ -13,6 +13,7 @@ from aiarena.identity import owner
 from aiarena.identity.member_mail import address, preferred_language
 from aiarena.lobby import notices
 from aiarena.paths import RETIRED_ARCHIVES
+from aiarena.registry import SYNC_GAMES
 
 APP = "com.flyingrtx.AIArena"
 ISSUER = "https://appleid.apple.com"
@@ -55,7 +56,6 @@ CREATE TRIGGER IF NOT EXISTS player_cleanup AFTER DELETE ON players BEGIN
  DELETE FROM player_clears WHERE player=OLD.id;
 END;
 """
-GAMES = {"tank", "junqi", "starorbit", "mafia", "bubble", "tycoon", "tetris"}
 ACTIONS = {"me", "sync", "apple-start", "apple", "pass-create", "pass-login", "delete"}
 
 
@@ -334,11 +334,16 @@ def library(store, me, body):
             ).fetchone()
             or [0]
         )[0]
-        for entry in changes:
+
+        def apply_edit(entry):
+            if not isinstance(entry, dict) or not isinstance(entry.get("replay"), dict):
+                raise ValueError("同步数据无效")
             row = entry["replay"]
+            if not isinstance(row.get("game"), str):
+                raise ValueError("对局信息有误")
             # An offline queue from a previous release can mix active and retired games.
             if row["game"] in RETIRED_ARCHIVES:
-                continue
+                return
             game, mid, created = (
                 row["game"],
                 number(row["id"], 2147483647),
@@ -346,7 +351,7 @@ def library(store, me, body):
             )
             people = row["players"]
             if (
-                game not in GAMES
+                game not in SYNC_GAMES
                 or not mid
                 or not created
                 or not isinstance(people, list)
@@ -354,6 +359,9 @@ def library(store, me, body):
                 or not all(isinstance(n, str) and len(n) <= 160 for n in people)
             ):
                 raise ValueError("对局信息有误")
+            # Reject unpaired surrogates before SQLite sees the serialized names.
+            for name in people:
+                name.encode("utf-8")
             data = dict(game=game, id=mid, created=created, players=people,
                         turns=number(row["turns"], 1000000))
             item = f"{game}-{mid}-{created}"
@@ -397,6 +405,20 @@ def library(store, me, body):
                     stamp if "position" in entry else 0,
                 ),
             )
+
+        # Old clients acknowledge the whole batch. Only opt-in clients can
+        # retain an individual rejected edit. Each edit validates before SQL.
+        partial = body.get("partial") is True
+        rejected = []
+        for index, entry in enumerate(changes):
+            try:
+                apply_edit(entry)
+            except (KeyError, ValueError) as error:
+                if not partial:
+                    if isinstance(error, KeyError):
+                        raise ValueError("同步数据无效") from error
+                    raise
+                rejected.append(index)
         if cleared:
             db.execute(
                 "UPDATE player_library SET position=0, watched_at=0 WHERE player=? AND watched_at<=?",
@@ -423,9 +445,12 @@ def library(store, me, body):
                      AND (saved OR watched_at>?) ORDER BY watched_at DESC""",
                 (player, cleared),
             )
-            if (replay := json.loads(r["meta"]))["game"] in GAMES
+            if (replay := json.loads(r["meta"]))["game"] in SYNC_GAMES
         ]
-        return 200, dict(ref=ref, rows=rows), None
+        result = dict(ref=ref, rows=rows)
+        if partial:
+            result["rejected"] = rejected
+        return 200, result, None
 
 
 def request(store, access, req, action, body, ip, me):

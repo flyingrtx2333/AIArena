@@ -283,6 +283,20 @@ struct CloudQueue: Codable {
     changes.removeAll { $0.position != nil }
     clear = at
   }
+  // Keep rejected edits in the account's durable queue, but only try each
+  // revision once per pass. A concurrent seek or star is a different edit.
+  func batch(excluding deferred: [CloudEdit]) -> [CloudEdit] {
+    Array(changes.lazy.filter {
+      !deferred.contains($0) && $0.replay.kind?.entry?.sync != false
+    }.prefix(4))
+  }
+
+  mutating func acknowledge(_ batch: [CloudEdit], cleared: Int, rejected: [Int]) throws -> [CloudEdit] {
+    guard rejected.allSatisfy(batch.indices.contains) else { throw ArenaError.invalid }
+    acknowledge(batch.indices.filter { !rejected.contains($0) }.map { batch[$0] }, cleared: cleared)
+    return rejected.map { batch[$0] }
+  }
+
   mutating func acknowledge(_ batch: [CloudEdit], cleared: Int) {
     changes.removeAll { batch.contains($0) }
     if clear == cleared { clear = 0 }

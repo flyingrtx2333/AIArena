@@ -12,12 +12,26 @@ from aiarena.matches import history, history_store
 from aiarena.media import gallery
 from aiarena.models import connections, model_names
 from aiarena.models.catalog import MODELS
-from aiarena.registry import CATALOG, PLAYER_CATALOG, PLAYER_GAMES, REGISTRY, ROOM_GAMES
+from aiarena.registry import CATALOG, PLAYER_CATALOG, PLAYER_GAMES, REGISTRY, ROOM_GAMES, SYNC_GAMES
 from aiarena.rooms import service as rooms
 
 from .response import encode_json
 
 RANKED = [{"id": game.key, "title": game.card["title"]} for game in REGISTRY.values() if game.key in PLAYER_GAMES]
+
+
+def game_catalog(cards):
+    """Derive capabilities from the same policies that serve rooms and replays."""
+    result = []
+    for card in cards:
+        key = card["id"]
+        room = rooms.GAMES.get(key)
+        result.append(dict(
+            card, player=key in PLAYER_GAMES, sync=key in SYNC_GAMES,
+            roomHistory=REGISTRY[key].room_history,
+            sizes=list(room.sizes) if room and card["status"] == "live" else [],
+        ))
+    return result
 
 
 def player_games(data):
@@ -51,7 +65,7 @@ class GuestLobby:
     def api(self):
         data = dict(
             self.shared,
-            catalog=PLAYER_CATALOG,
+            catalog=game_catalog(PLAYER_CATALOG),
             ranked=RANKED,
             leaderboard=self.board,
             recent=self.recent,
@@ -243,7 +257,7 @@ def summary(request, role, name):
         archives[game] = archives[game] + request.app.private_rooms.room_history(game, request, actor)
     return request.send(
         {
-            "catalog": catalog,
+            "catalog": game_catalog(catalog),
             "ranked": RANKED,
             "recent": history_store.recent_matches(archives),
             **shared,

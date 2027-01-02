@@ -36,6 +36,7 @@ class Game:
     stable_profiles: bool = False
     practice: str = ""
     info: str = ""
+    player_order: int = 0
 
     @property
     def key(self):
@@ -56,6 +57,12 @@ _GAMES = [
     Game(
         {
             "id": "starorbit",
+            "mobile": {
+                "order": 4, "search": "星海博弈 Star Orbit", "genres": ["strategy"],
+                "counts": [2, 3, 4, 5, 6, 7, 8], "defaultCount": 4, "local": "advertised", "turnLimit": 72,
+                "info": "银河战略 · 2–8 国", "infoEN": "4X · 2–8 empires",
+                "unit": "回合", "unitEN": "rounds", "practice": "",
+            },
             "title": "星海博弈",
             "en_title": "STAR ORBIT",
             "genre": "4X 银河战略 · 3D 星图",
@@ -75,6 +82,12 @@ _GAMES = [
     Game(
         {
             "id": "tetris",
+            "mobile": {
+                "order": 7, "search": "俄罗斯方块 Tetris Arena", "genres": ["casual"],
+                "counts": [2, 3, 4], "defaultCount": 4, "local": "always",
+                "info": "同步竞速 · 2–4 人", "infoEN": "Race · 2–4 players",
+                "unit": "回合", "unitEN": "rounds", "practice": "",
+            },
             "title": "俄罗斯方块",
             "en_title": "TETRIS ARENA",
             "genre": "垃圾行对抗 · 同步竞速",
@@ -86,12 +99,19 @@ _GAMES = [
             "desc": "同种子 7-Bag 公平序列竞技，消除连击向对手发射垃圾行，实时透视各模型落子策略与思考流。",
             "players": "2 / 4 AI · 仅 AI 对战",
         },
+        player_order=4,
         rail=True,
         voice=1,
     ),
     Game(
         {
             "id": "tank",
+            "mobile": {
+                "order": 2, "search": "坦克大战 钢铁防线 坦克 Tank Arena", "genres": ["action"],
+                "counts": [2, 4, 8], "defaultCount": 4, "local": "always", "turnLimit": 80,
+                "info": "战术炮火 · 2 / 4 / 8 人", "infoEN": "Tactical battle · 2 / 4 / 8 players",
+                "unit": "回合", "unitEN": "rounds", "practice": "",
+            },
             "title": "坦克大战",
             "en_title": "TANK ARENA",
             "genre": "反弹炮火 · 对决、混战与 4v4",
@@ -103,12 +123,19 @@ _GAMES = [
             "desc": "在迷宫中躲避来弹，借墙反弹射击。支持双人对决、四人和八人混战、4v4 团队战。",
             "players": "2 / 4 / 8 AI · 仅 AI 对战",
         },
+        player_order=3,
         rail=True,
         voice=2,
     ),
     Game(
         {
             "id": "moto",
+            "mobile": {
+                "order": 3, "search": "暴力摩托 摩托 公路竞速 Road Rash Moto", "genres": ["action"],
+                "counts": [2, 4, 8], "defaultCount": 4, "local": "always",
+                "info": "街头狂飙 · 1–8 人", "infoEN": "Highway race · 1–8 riders",
+                "unit": "赛段", "unitEN": "stages", "practice": "duel=1",
+            },
             "title": "暴力摩托",
             "en_title": "SIERRA RUN",
             "genre": "公路竞速 · 编程锦标赛",
@@ -120,6 +147,7 @@ _GAMES = [
             "desc": "亲自上场挑战 AI 的历史最佳策略，或观看多名 AI 在单站赛和锦标赛中争冠。",
             "players": "真人 VS AI · 2–8 AI 竞赛",
         },
+        player_order=5,
     ),
     Game(
         {
@@ -156,6 +184,12 @@ _GAMES = [
     Game(
         {
             "id": "mafia",
+            "mobile": {
+                "order": 0, "search": "狼人杀 狼人 Werewolf Mafia", "genres": ["deduction"],
+                "counts": [6, 8, 12], "defaultCount": 8, "local": "none",
+                "info": "狼人杀 · 6 / 8 / 12 人", "infoEN": "Werewolf · 6 / 8 / 12 players",
+                "unit": "阶段", "unitEN": "phases", "practice": "",
+            },
             "title": "狼人杀",
             "en_title": "WEREWOLF",
             "genre": "多智能体推理 · 隐藏身份",
@@ -167,6 +201,7 @@ _GAMES = [
             "desc": "推理、伪装、质询与投票。检验各大模型在信息不对称社交场中的说服与识破能力。",
             "players": "6 / 8 / 12 人 · 支持真人参与",
         },
+        player_order=2,
         rooms=True,
         room_hooks=True,
         room_history=True,
@@ -176,6 +211,12 @@ _GAMES = [
     Game(
         {
             "id": "mystery",
+            "mobile": {
+                "order": 8, "search": "剧本杀 Murder Mystery", "genres": ["deduction"],
+                "counts": [6], "defaultCount": 6, "local": "always",
+                "info": "搜证还原 · 六人推理", "infoEN": "Evidence · 6 players",
+                "unit": "回合", "unitEN": "rounds", "practice": "demo=1",
+            },
             "title": "剧本杀",
             "en_title": "MURDER MYSTERY",
             "genre": "搜证还原 · 圆桌推理",
@@ -340,6 +381,12 @@ _GAMES = [
     Game(
         {
             "id": "bubble",
+            "mobile": {
+                "order": 5, "search": "泡岛突围 Splash Blitz", "genres": ["action", "casual"],
+                "counts": [2, 4], "defaultCount": 4, "local": "always",
+                "info": "水泡爆破 · 2 / 4 人", "infoEN": "Bubble battle · 2 / 4 players",
+                "unit": "回合", "unitEN": "rounds", "practice": "play",
+            },
             "title": "泡岛突围",
             "en_title": "SPLASH BLITZ",
             "genre": "水泡爆破 · 潮汐生存",
@@ -355,6 +402,12 @@ _GAMES = [
     Game(
         {
             "id": "tycoon",
+            "mobile": {
+                "order": 6, "search": "海湾大富翁 Tycoon Bay", "genres": ["casual"],
+                "counts": [2, 4], "defaultCount": 4, "local": "always",
+                "info": "海岛经营 · 2–4 人", "infoEN": "Island trading · 2–4 players",
+                "unit": "回合", "unitEN": "rounds", "practice": "play",
+            },
             "title": "海湾大富翁",
             "en_title": "TYCOON BAY",
             "genre": "地产经营 · 双环海岛",
@@ -372,6 +425,12 @@ _GAMES = [
     Game(
         {
             "id": "junqi",
+            "mobile": {
+                "order": 1, "search": "四国军棋 军棋 四暗军棋 Four Flags Junqi", "genres": ["strategy"],
+                "counts": [4], "defaultCount": 4, "local": "always",
+                "info": "四暗对弈 · 4 人", "infoEN": "Alliances · 4 players",
+                "unit": "步", "unitEN": "moves", "practice": "play",
+            },
             "title": "四国军棋",
             "en_title": "FOUR FLAGS",
             "genre": "四暗对弈 · 对家结盟",
@@ -383,6 +442,7 @@ _GAMES = [
             "desc": "四军暗布，对家结盟。工兵转轨排雷，司令阵亡亮旗，合力攻下两座敌营。",
             "players": "4 人 · 支持真人参与",
         },
+        player_order=1,
         rooms=True,
         room_hooks=True,
         room_history=True,
@@ -413,8 +473,12 @@ REGISTRY = {g.key: g for g in _GAMES if g.key not in DISABLED}
 CATALOG = [g.card for g in REGISTRY.values()]
 PUBLIC_GAMES = tuple(g.key for g in REGISTRY.values() if g.public)
 LOCAL_ROUTES = frozenset(g.card["route"] for g in REGISTRY.values() if g.local)
+SYNC_GAMES = frozenset(PUBLIC_GAMES)
 # Keep the full engine registry for owner testing. New games start closed to players.
-PLAYER_GAMES = tuple(key for key in ("junqi", "mafia", "tank", "tetris", "moto") if key in PUBLIC_GAMES)
+PLAYER_GAMES = tuple(
+    g.key for g in sorted(REGISTRY.values(), key=lambda g: g.player_order)
+    if g.player_order and g.public
+)
 # Browser-only trials need a playable page, never a match store, ranking or game API.
 OPEN_TRIALS: frozenset[str] = frozenset()
 PLAYER_PAGES = frozenset(PLAYER_GAMES) | OPEN_TRIALS

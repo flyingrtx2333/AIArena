@@ -79,33 +79,15 @@ struct RoomPanel: View {
     }
   }
 
-  private static let fallbackGames: [RoomGameOption] = [
-    RoomGameOption(id: "mafia", title: "狼人杀", sizes: [6, 8, 12]),
-    RoomGameOption(id: "junqi", title: "四国军棋", sizes: [4]),
-    RoomGameOption(id: "tycoon", title: "海湾大富翁", sizes: [2, 3, 4]),
-    RoomGameOption(id: "mystery", title: "剧本杀", sizes: [6]),
-  ]
-
   private func mayChoose(_ key: String) -> Bool {
-    guard let game = Game(rawValue: key) else { return false }
-    return account.isOwner || game.isPlayerGame
+    library.availableGames.contains { $0.id == key }
   }
 
   private var gameOptions: [RoomGameOption] {
-    guard games.exists else { return Self.fallbackGames.filter { mayChoose($0.id) } }
-    let keys = games.keys.filter(mayChoose)
-    let order = ["mafia", "junqi", "tycoon", "mystery"]
-    let sorted = keys.sorted {
-      let a = order.firstIndex(of: $0) ?? 99
-      let b = order.firstIndex(of: $1) ?? 99
-      return a == b ? $0 < $1 : a < b
-    }
-    return sorted.map { key in
-      RoomGameOption(
-        id: key,
-        title: games[key]["title"].text,
-        sizes: games[key]["sizes"].numbers.sorted()
-      )
+    library.availableGames.compactMap { game in
+      let sizes = games.exists ? games[game.id]["sizes"].numbers : game.entry?.sizes ?? []
+      guard !sizes.isEmpty else { return nil }
+      return RoomGameOption(id: game.id, title: game.title, sizes: sizes.sorted())
     }
   }
 
@@ -417,8 +399,8 @@ struct RoomPanel: View {
           .buttonStyle(.plain)
         }
 
-        if account.signedIn {
-          RoomHistoryButton(library: library, game: .mafia)
+        if account.signedIn, let first = library.availableGames.first(where: { RoomReplay.games.contains($0) }) {
+          RoomHistoryButton(library: library, game: first)
         }
 
         if account.signedIn && !sortedRooms.isEmpty {

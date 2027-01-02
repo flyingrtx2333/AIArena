@@ -175,13 +175,35 @@ class IdentityTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.apply("apple-start", web=True)
 
+    def test_partial_sync_rejects_only_invalid_rows_and_preserves_legacy_atomicity(self):
+        from aiarena.registry import SYNC_GAMES
+        self.register()
+        ref = self.apply("me")["ref"]
+        replay = dict(game="moto", id=7, created=123456, players=["A"], turns=10)
+        edit = dict(replay=replay, saved=True, position=3, at=10)
+        mixed = [dict(edit, replay=replay | {"id": 0}), edit, {"replay": {}},
+                 dict(edit, replay=replay | {"game": "unknown"}), None,
+                 dict(edit, replay=replay | {"players": []}),
+                 dict(edit, replay=replay | {"game": "mystery"})]
+        with self.assertRaises(ValueError):
+            self.apply("sync", ref=ref, changes=[edit, mixed[0]])
+        self.assertFalse(self.apply("sync", ref=ref)["rows"])
+        for _ in range(2):
+            result = self.apply("sync", ref=ref, changes=mixed, partial=True)
+            self.assertEqual(result["rejected"], [0, 2, 3, 4, 5])
+            self.assertEqual({r["replay"]["game"] for r in result["rows"]}, {"moto", "mystery"})
+        edits = [dict(edit, replay=replay | {"game": key}) for key in SYNC_GAMES]
+        result = self.apply("sync", ref=ref, changes=edits)
+        self.assertNotIn("rejected", result)
+        self.assertEqual({r["replay"]["game"] for r in result["rows"]}, SYNC_GAMES)
+
     def test_replay_sync_and_offline_clear_with_retired_games(self):
         self.register()
         ref = self.apply("me")["ref"]
         replay = dict(game="tycoon", id=3, created=123456, players=list("ABCD"), turns=25)
         edit = dict(replay=replay, at=10, saved=True, position=9)
         old = [dict(edit, replay=dict(replay, game=game)) for game in ("sanguo", "tiandao")]
-        with patch.object(identity, "GAMES", identity.GAMES | {"sanguo"}), patch.object(identity, "RETIRED_ARCHIVES", {}):
+        with patch.object(identity, "SYNC_GAMES", identity.SYNC_GAMES | {"sanguo"}), patch.object(identity, "RETIRED_ARCHIVES", {}):
             self.apply("sync", ref=ref, changes=old[:1])
         self.apply("sync", ref=ref, changes=[*old, edit])
         self.assertEqual(self.api.db.execute("SELECT count(*) FROM player_library").fetchone()[0], 2)

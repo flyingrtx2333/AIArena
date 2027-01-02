@@ -13,7 +13,7 @@ extension PlayerAccount: RoomPlaybackSource {
 
 // Participant archives never enter the public replay cache, bookmarks or share links.
 struct RoomReplay: Identifiable {
-  static let games: [Game] = [.mafia, .junqi]
+  static var games: [Game] { Game.allCases.filter { $0.entry?.roomHistory == true } }
   let game: Game
   let number: Int
   let created: Date
@@ -236,7 +236,7 @@ struct RoomHistory: View {
     NavigationStack {
       VStack(spacing: 4) {
         Picker(tr("游戏", "Game"), selection: $game) {
-          ForEach(RoomReplay.games) { game in Text(game.title).tag(game) }
+          ForEach(library.availableGames.filter { RoomReplay.games.contains($0) }) { game in Text(game.title).tag(game) }
         }.pickerStyle(.segmented).padding(.horizontal)
         List {
           if loading { ProgressView() }

@@ -53,7 +53,7 @@ import SwiftUI
   var hub = Hub.initial
   private(set) var showingSamples = true
   var availableGames: [Game] {
-    hub.games.filter { account.isOwner || $0.isPlayerGame }
+    hub.games
   }
   func canOpen(_ game: Game) -> Bool {
     guard availableGames.contains(game) else {
@@ -76,7 +76,7 @@ import SwiftUI
     self.defaults = defaults
     notices = LobbyNotices(defaults: defaults)
     ends = defaults.dictionary(forKey: "councilEnds") as? [String: Int] ?? [:]
-    if let last = defaults.string(forKey: "selectedGame").flatMap(Game.init), last.isPlayerGame {
+    if let last = defaults.string(forKey: "selectedGame").flatMap(Game.init), Hub.initial.games.contains(last) {
       selection = last
     }
     sound = defaults.object(forKey: "fx") as? Bool ?? true
@@ -151,6 +151,7 @@ import SwiftUI
     syncedEnds = [:]
     if localPrefix == "owner." || ref == "owner" {
       hub = .initial
+      hub.installCatalog()
       showingSamples = true
       archivedCups = []
       matches = ArenaAPI.samples
@@ -184,12 +185,18 @@ import SwiftUI
     history = []
     progress = [:]
     savedReplays = [:]
+    overlayPending()
+  }
+  private func overlayPending() {
     for change in queue.changes {
       let key = change.replay.key
       savedReplays[key] = change.replay
       if let end = change.councilEnd { syncedEnds[change.replay.timelineKey] = end }
-      if change.saved == true { bookmarks.insert(key) }
+      if let saved = change.saved {
+        if saved { bookmarks.insert(key) } else { bookmarks.remove(key) }
+      }
       if let n = change.position {
+        history.removeAll { $0 == key }
         history.insert(key, at: 0)
         progress[key] = n
       }
@@ -217,18 +224,29 @@ import SwiftUI
     account.syncing = true
     defer { account.syncing = false }
     do {
+      var deferred: [CloudEdit] = []
       repeat {
-        let batch = Array(queue.changes.prefix(4))
+        let batch = queue.batch(excluding: deferred)
         let clear = queue.clear
         let changes = try JSONSerialization.jsonObject(with: JSONEncoder().encode(batch))
         let result = try await account.post(
-          "member/sync", ["ref": user, "changes": changes, "clear": clear])
-        guard account.ref == user, result["ref"].text == user else { return }
-        queue.acknowledge(batch, cleared: clear)
+          "member/sync", ["ref": user, "changes": changes, "clear": clear, "partial": true])
+        guard account.ref == user else { return }
+        guard result["ref"].text == user, result["rows"].exists else { throw ArenaError.invalid }
+        let rejected = result["rejected"]
+        guard !rejected.exists || rejected.numbers.count == rejected.rows.count else { throw ArenaError.invalid }
+        deferred += try queue.acknowledge(batch, cleared: clear, rejected: rejected.numbers)
         persistQueue()
-        if queue.empty { applyCloud(result["rows"].rows) }
-      } while !queue.empty && !Task.isCancelled
-      account.status = ""
+        if queue.clear == 0 && queue.batch(excluding: deferred).isEmpty {
+          applyCloud(result["rows"].rows)
+          overlayPending()
+          let count = Set(queue.changes.map { $0.replay.key }).count
+          account.status = count == 0 ? "" : tr(
+            "\(count) 场对局暂存本机，稍后可重试同步",
+            "\(count) matches kept on this device. Retry sync later.")
+          return
+        }
+      } while !Task.isCancelled
     } catch {
       if !Task.isCancelled && user == account.ref { account.status = error.localizedDescription }
     }
@@ -296,6 +314,10 @@ import SwiftUI
       if let recent = fresh.cups {
         archivedCups = TankCup.merge(archivedCups, with: recent)
       }
+      guard let catalog = fresh.catalog, catalog.allSatisfy({
+        Game(rawValue: $0.id) == nil || ($0.mobile != nil && $0.player != nil)
+      }) else { throw ArenaError.invalid }
+      fresh.installCatalog()
       hub = fresh
       showingSamples = false
       hubOffline = false
@@ -442,7 +464,7 @@ import SwiftUI
     motoWorld: String? = nil, motoSeed: Int? = nil
   ) {
     guard canOpen(game) else { return }
-    guard replay == nil || replay?.kind == game else {
+    guard !practice || game.practice, replay == nil || replay?.kind == game else {
       message = tr("该游戏暂未开放", "Game unavailable")
       return
     }
