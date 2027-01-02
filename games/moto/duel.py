@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 
 from aiarena.matches.strategy_sandbox import BadStrategy, DuelSeat
-from aiarena.models.model_names import route_key
+from aiarena.models.model_names import model_id, route_key
 from games.moto import engine, handling, policies, rig, series
 
 
@@ -42,6 +42,11 @@ def best_programs(db):
             best[model] = rank, dict(model=model, source=mid, author=author, average=round(points / n, 2),
                                      wins=wins, runs=n, finished=finished)
     return [item for _, item in sorted(best.values(), key=lambda pair: pair[0], reverse=True)]
+
+
+def opponent_id(row):
+    # Source and author distinguish two saved programs with the same visible model.
+    return f"cast-{row['source']}-{row['author']}|{model_id(row['model'])}"
 
 
 class Duel:
@@ -229,7 +234,7 @@ def local_race(opponents, seed, world):
             worker.close()
 
 
-def save_local_replay(manager, body, player="玩家"):
+def save_local_replay(manager, body, player="玩家", *, public=False):
     """Persist a finished local human-vs-AI race (1-7 opponents) as an archive-only replay."""
     seed, world = body.get("seed"), body.get("world")
     raw_models = body.get("opponents")
@@ -318,9 +323,11 @@ def save_local_replay(manager, body, player="玩家"):
     )
     now = int(time.time())
     with manager.lock, manager.db:
-        valid_models = {r["model"] for r in best_programs(manager.db)}
-        if any(m not in valid_models for m in raw_models):
-            raise ValueError("对手策略不存在")
+        choices = {(opponent_id(r) if public else r["model"]): r for r in best_programs(manager.db)}
+        for seat, key in zip(seats[1:], raw_models):
+            if key not in choices:
+                raise ValueError("对手策略不存在")
+            models[seat] = choices[key]["model"]
         cur = manager.db.execute(
             "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,1,?,?,?)",
             (seed, json.dumps(cfg, ensure_ascii=False), winner, result, now),
@@ -371,13 +378,16 @@ class Duels:
             for key in list(self.games):
                 self.drop(key)
 
-    def command(self, body, *, player="玩家"):
+    def command(self, body, *, player="玩家", public=False):
         action = body["action"]
         if action == "duel_list":
             with self.manager.lock:
-                return dict(opponents=best_programs(self.manager.db))
+                rows = best_programs(self.manager.db)
+            if public:
+                rows = [dict(row, model=opponent_id(row)) for row in rows]
+            return dict(opponents=rows)
         if action == "duel_save":
-            return save_local_replay(self.manager, body, player=player)
+            return save_local_replay(self.manager, body, player=player, public=public)
         if action == "duel_local":
             seed, world = body.get("seed"), body.get("world")
             raw_opps = body.get("opponents")
@@ -392,7 +402,7 @@ class Duels:
                 raise ValueError("请选择有效路线、种子和 1 至 7 位对手")
             selected = []
             with self.manager.lock:
-                choices = {r["model"]: r for r in best_programs(self.manager.db)}
+                choices = {(opponent_id(r) if public else r["model"]): r for r in best_programs(self.manager.db)}
                 for item in raw_opps:
                     best = choices.get(item.get("model"))
                     if not best or best["source"] != item.get("source"):
@@ -421,7 +431,7 @@ class Duels:
                     raise ValueError("请选择有效路线和种子")
                 with self.manager.lock:
                     choices = best_programs(self.manager.db)
-                    best = next((r for r in choices if r["model"] == body.get("model")), None)
+                    best = next((r for r in choices if (opponent_id(r) if public else r["model"]) == body.get("model")), None)
                     if not best or best["source"] != body.get("source"):
                         raise ValueError("历史策略不可用或已更新，请重新选择")
                     code, = self.manager.db.execute("SELECT code FROM moto_scripts WHERE match_id=? AND seat=?",

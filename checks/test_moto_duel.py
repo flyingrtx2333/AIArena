@@ -65,6 +65,17 @@ class DuelTests(unittest.TestCase):
         best = self.command(dict(action="duel_list"))["opponents"][1]
         self.assertEqual((best["source"], best["average"], best["runs"]), (10, 21.5, 2))
 
+    def test_public_choices_hide_both_routes_but_select_the_right_program(self):
+        self.save(1, [25], model="private|workbuddy_4080:glm-5.4")
+        self.save(2, [18], model="other|org/glm-5.4", code="second program")
+        options = self.command(dict(action="duel_list"), public=True)["opponents"]
+        self.assertEqual([o["model"] for o in options], ["cast-1-A|glm-5.4", "cast-2-A|glm-5.4"])
+        self.assertNotIn("workbuddy", json.dumps(options))
+        with patch("games.moto.duel.local_race", return_value={}) as race:
+            self.command(dict(action="duel_local", opponents=options, seed=7, world="city"), public=True)
+            self.assertEqual([code for _, code in race.call_args.args[0]], [CODE, "second program"])
+        self.assertIn("workbuddy", json.dumps(self.command(dict(action="duel_list"))))
+
     def test_invalid_input_exit_and_idle_cleanup(self):
         self.save(1, [25])
         session = self.start()["session"]
@@ -183,6 +194,11 @@ class DuelTests(unittest.TestCase):
         state_raw, = self.db.execute("SELECT state FROM frames WHERE match_id=? AND turn=1", (mid,)).fetchone()
         state = json.loads(state_raw)
         self.assertEqual(len(state["samples"]), 2)
+        choice = self.command({"action": "duel_list"}, public=True)["opponents"][0]
+        replay = self.command(dict(action="duel_save", seed=6727, world="coast", opponents=[choice["model"]],
+                                   samples=samples, times=dict(A=58.2, B=58.9)), public=True)
+        cfg, = self.db.execute("SELECT config FROM matches WHERE id=?", (replay["id"],)).fetchone()
+        self.assertEqual(json.loads(cfg)["models"]["B"], MODEL)
 
     @unittest.skipUnless(HAS_JS, "requires the macOS QuickJS sandbox")
     def test_duel_local_supports_multiple_opponents(self):

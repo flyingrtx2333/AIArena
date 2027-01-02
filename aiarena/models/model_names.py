@@ -70,9 +70,39 @@ def program_cast(models):
     return seats, groups
 
 
+def public_model(key):
+    """A visible model or portrait, never its configured endpoint."""
+    if not isinstance(key, str) or key.startswith("human|"):
+        return key
+    if re.fullmatch(r"cast-[A-H]\|[^|/:]+", route_key(key)):
+        return key
+    return stand_in(key) or model_id(key)
+
+
+def public_record(value):
+    """Project reports and cast changes without rewriting commentary or shared archives."""
+    if isinstance(value, list):
+        return [public_record(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result = {}
+    for field, item in value.items():
+        if field in ("provider", "platform", "billing"):
+            continue
+        if field in ("model", "cast_model"):
+            result[field] = public_model(item)
+        elif field in ("models", "cast_models", "skipped") and isinstance(item, dict):
+            result[field] = {seat: public_model(key) for seat, key in item.items()}
+        else:
+            result[field] = public_record(item)
+    return result
+
+
 def public_models(config):
     models = config["models"]
-    return program_cast(models)[0] if config.get("decision_mode") == "program" else models
+    if config.get("decision_mode") == "program":
+        return program_cast(models)[0]
+    return {seat: public_model(key) for seat, key in models.items()}
 
 
 def roster(models, *, reserved=()):

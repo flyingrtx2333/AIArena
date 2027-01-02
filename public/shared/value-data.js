@@ -2,7 +2,8 @@ import { rateFor, usdCny } from './pricing.js'
 
 // Reprice the measured workload at a common point in time. No account
 // receipts, individual prompts or model-name-based price substitutions.
-function estimate(row, data) {
+export function estimate(row, data) {
+  if (data.public) return row.amount
   const { model, input, output, metered, cached, reasoning } = row
   if (!metered) return null
   const rate = rateFor(model, data.asOf, input / metered, data.quotes?.[model])

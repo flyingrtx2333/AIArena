@@ -53,7 +53,7 @@ export function createUsageFilters() {
     selected.clear()
   }
 
-  function prepare(rows, models, redraw) {
+  function prepare(rows, models, redraw, usageOnly) {
     const choices = new Map()
     const providers = new Set()
     for (const r of rows) {
@@ -61,7 +61,7 @@ export function createUsageFilters() {
       if (choices.has(key)) continue
       const label = modelLabel(models,routeKey(r.model))
       const name = shortModelName(label)
-      const source = key === 'local' ? '本地' : providerLabel(models,key)
+      const source = usageOnly ? '' : key === 'local' ? '本地' : providerLabel(models,key)
       if (source) providers.add(source)
       choices.set(key,{key,label,name,source})
     }
@@ -80,7 +80,7 @@ export function createUsageFilters() {
         ${options([...providers].sort().map(p => [p,p]),provider)}</select>` : ''}
       <details ${open?'open':''}><summary data-um="models" aria-label="按模型筛选" class="${selected.size?'is-filtered':''}"><span>${escHtml(caption)}</span></summary>
         <div class="um-pick">
-          <input type="search" data-um="search" aria-label="搜索模型" placeholder="搜索模型或提供商" value="${escHtml(search)}">
+          <input type="search" data-um="search" aria-label="搜索模型" placeholder="${usageOnly ? '搜索模型' : '搜索模型或提供商'}" value="${escHtml(search)}">
           <div class="um-choices">${list.map(({key,label,name,source},i) =>
             `<label title="${escHtml(key)}"><input type="checkbox" data-um="choice-${i}" value="${escHtml(key)}" ${selected.has(key)?'checked':''}>
             ${key === 'local' ? '' : modelLogoSvg(label)}<span>${escHtml(name)}</span><small>${escHtml(source)}</small></label>`).join('')}

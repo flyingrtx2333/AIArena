@@ -4,6 +4,7 @@ from urllib.parse import parse_qs
 
 from aiarena.application import public_program_calls, viewer_status
 from aiarena.matches import live as spectator_live
+from aiarena.models.model_names import public_record
 from aiarena.models import connections, program_traces, usage_audit
 from aiarena.registry import PRACTICE_POST, REGISTRY
 from aiarena.rooms import service as rooms
@@ -31,7 +32,7 @@ def live(request, role, url):
     return spectator_live.stream(request, feed, delta=params.get("delta") == ["1"])
 
 
-def replay_part(request, source, mid, turn, *, timeline=False, rail=False, count=None):
+def replay_part(request, source, mid, turn, *, timeline=False, rail=False, count=None, public=False):
     def build(turn=turn):
         if timeline:
             data = source.timeline(mid, turn)
@@ -58,13 +59,17 @@ def replay_part(request, source, mid, turn, *, timeline=False, rail=False, count
             ]
             if rail == "portraits":
                 public_program_calls(source.db, {mid: data["activity"]})
+        if public:
+            data = public_record(data)
         return encode_json(data).encode()
 
+    # Do not share cached owner reports with public replays or frame ranges.
+    rail_key = ("public", rail) if public else rail
     with source.lock:
         if count is None:
-            body, tag = request.server.replays.read(source.db, mid, (turn, timeline, rail), build)
+            body, tag = request.server.replays.read(source.db, mid, (turn, timeline, rail_key), build)
         else:
-            body, tag = request.server.replays.frames(source.db, mid, turn, count, rail, build)
+            body, tag = request.server.replays.frames(source.db, mid, turn, count, rail_key, build)
     # Revalidate even public replays. A deletion or replacement must win.
     fresh = tag and request.headers.get("If-None-Match") == tag
     return request.send(
@@ -106,19 +111,20 @@ def replay(request, role, game, mgr, spec, action, url):
     try:
         params = parse_qs(url.query)
         mid = int(params["id"][0])
+        public = role != "owner" and game in ("junqi", "mafia", "tank", "tetris")
         if action == "timeline" and spec.timeline == "match":
-            return replay_part(request, mgr, mid, None, timeline=True)
+            return replay_part(request, mgr, mid, None, public=public, timeline=True)
         turn = int(params["turn"][0])
         if action == "timeline":
             if mid <= 0:
                 return request.send({}, 404)
-            return replay_part(request, mgr, mid, turn, timeline=True)
+            return replay_part(request, mgr, mid, turn, public=public, timeline=True)
         rail = spec.rail and params.get("rail") == ["1"]
         if rail and game == "tank" and role != "owner":
             # The replay cache key includes rail. Never reuse owner activity.
             rail = "portraits"
         if action == "frames":
-            return replay_part(request, mgr, mid, turn, rail=rail, count=int(params["count"][0]))
+            return replay_part(request, mgr, mid, turn, public=public, rail=rail, count=int(params["count"][0]))
         if spec.room_history and mid < 0:
             return request.send(
                 rooms_api.room_records(
@@ -126,7 +132,7 @@ def replay(request, role, game, mgr, spec, action, url):
                 ),
                 compress=True,
             )
-        return replay_part(request, mgr, mid, turn, rail=rail)
+        return replay_part(request, mgr, mid, turn, public=public, rail=rail)
     except (ValueError, KeyError, OverflowError):
         return request.send({}, 404)
 
@@ -320,7 +326,9 @@ def post(request, control, body):
                 if member and member.get("name"):
                     player = str(member["name"])
         return request.send(
-            request.app.controls["/api/games/moto/control"].duels.command(body, player=player),
+            request.app.controls["/api/games/moto/control"].duels.command(
+                body, player=player, public=request.server.access.role(request) != "owner"
+            ),
             compress=True,
             cache="no-store",
         )

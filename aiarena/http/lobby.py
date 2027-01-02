@@ -24,11 +24,22 @@ def player_games(data):
     return {key: value for key, value in data.items() if key in PLAYER_GAMES}
 
 
+def public_board(board):
+    rows = []
+    for index, row in enumerate(board):
+        key = row["model_key"]
+        name = model_names.model_id(key)
+        # Keep distinct rankings for routes serving the same model.
+        rows.append(dict(row, label=name, model_key=f"cast-{index}|{name}") if key != "local" else dict(row))
+    return rows
+
+
 class GuestLobby:
     """One public snapshot. No room history or account data is added here."""
 
     def __init__(self, archives, board, shared):
-        self.board = board
+        self.source_board = board
+        self.board = public_board(board)
         self.shared = shared
         self.recent = history_store.recent_matches(player_games(archives))
 
@@ -78,7 +89,7 @@ def lobby_shared(request, role, live):
 def guest_lobby(request, archives, board, shared):
     # Recheck the live state and film catalog even when the board hasn't changed.
     cached = request.server.guest_summary
-    if not cached or cached.board is not board or cached.shared != shared:
+    if not cached or cached.source_board is not board or cached.shared != shared:
         cached = GuestLobby(archives, board, shared)
         request.server.guest_summary = cached
     return cached
@@ -142,10 +153,12 @@ def get(request, role, name, url):
         return request.send(history_store.public_index(request.app, games, details=details),
                             compress=True, cache="no-store")
     if name == "api/hub/model-value":
-        return request.send(request.app.value_board.read(), compress=True, edge_ttl=30)
+        if role == "owner":
+            return request.send(request.app.value_board.read(), compress=True, cache="private, no-store")
+        return request.send(request.app.value_board.public(), compress=True, edge_ttl=30)
     if name == "api/hub/leaderboard":
         _, _, board, timings = request.app.lobby_summary()
-        return request.send({"leaderboard": board, "ranked": RANKED}, timing=timings, compress=True)
+        return request.send({"leaderboard": board if role == "owner" else public_board(board), "ranked": RANKED}, timing=timings, compress=True)
     if name == "api/hub/overview":
         if role != "owner":
             return request.send({}, 403)
@@ -240,7 +253,7 @@ def summary(request, role, name):
             "models": MODELS.copy() if role == "owner" else {},
             "profiles": connections.public() if role == "owner" else {},
             "spectator": role != "owner",
-            "leaderboard": board,
+            "leaderboard": board if role == "owner" else public_board(board),
         },
         timing=timings | {"viewer": time.monotonic() - started},
         compress=True,

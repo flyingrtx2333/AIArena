@@ -46,11 +46,11 @@ function draw(row, max) {
   const partial = row.metered < calls ? '*' : ''
   const count = number(ok) + ' / ' + number(calls)
   const score = value ? `<span><i style="width:${100 * value / max}%"></i></span><b>${value.toFixed(2)}×</b>` : reasons[row.reason]
-  const label = name + ' · ' + provider + ' · ' + number(matches) + tr(' 局', ' matches')
+  const label = [name, provider, number(matches)].filter(Boolean).join(' · ') + tr(' 局', ' matches')
   return `<tr class="lv-row${value ? ' lv-ranked' : ''}">
     <td class="lv-name" title="${esc(label)}"><div>
       ${brandSvg(matchModelBrand(name), 'model-logo')}
-      <div><bdi translate="no">${esc(name)}</bdi><small>${esc(provider)} · ${matches}${tr(' 局', ' matches')}</small></div>
+      <div><bdi translate="no">${esc(name)}</bdi><small>${provider ? esc(provider) + ' · ' : ''}${matches}${tr(' 局', ' matches')}</small></div>
     </div><small class="lv-mobile">${score}</small></td>
     <td class="lv-value">${value ? `<div>${score}</div>` : score}</td>
     <td class="lv-rate"><strong>${(rate * 100).toFixed(2)}%</strong>
@@ -70,8 +70,8 @@ export function valueBoard(data, titles, normalize) {
       const rows = valueRows(data, game, minimum)
       for (const row of rows) {
         row.name = shortModelName(row.model)
-        row.provider = route(row.model)
-        row.search = normalize([row.name, row.provider, row.model].join(' '))
+        row.provider = data.public ? '' : route(row.model)
+        row.search = normalize(data.public ? row.name : [row.name, row.provider, row.model].join(' '))
       }
       byGame.set(game, rows)
     }

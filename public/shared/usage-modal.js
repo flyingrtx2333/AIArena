@@ -532,7 +532,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       seat = phase = ''
       selectTab(tab)
       draw(true)
-    })
+    }, usageOnly)
     const data = all ? historyUsage(matches,summaries,controlsBar.include)
       : currentUsage(calls,usageOnly,controlsBar.include,game)
     const { total } = data
@@ -546,7 +546,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       }
       r.name = match?.names?.[r.seat] || r.seat
       r.full = modelLabel(models,r.model)
-      r.provider = providerLabel(models,r.model)
+      r.provider = usageOnly ? '' : providerLabel(models,r.model)
       r.color = seatColors[r.seat] || palette[i % palette.length]
       if (showCalls) identities.set(modelKey(r),r)
       if (r.name === r.seat || diagnostics) {

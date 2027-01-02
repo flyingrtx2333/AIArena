@@ -8,7 +8,7 @@ from heapq import nlargest
 from operator import itemgetter
 
 from aiarena.matches.replay_cache import PUBLIC_MATCH
-from aiarena.models.model_names import model_id, public_models
+from aiarena.models.model_names import model_id, public_models, public_record
 from aiarena.registry import PUBLIC_GAMES, schema
 
 
@@ -192,9 +192,9 @@ def _scorecard(row):
     match = {key: row[key] for key in fields if key in row}
     config = row["config"]
     match["config"] = {k: config[k] for k in ("models", "seats") if k in config}
-    if config.get("decision_mode") == "program":
+    if "models" in config:
         match["config"]["models"] = public_models(config)
-    return match
+    return public_record(match)
 
 
 def _match_details(row):

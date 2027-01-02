@@ -16,7 +16,7 @@ from aiarena.matches import live as spectator_live
 from aiarena.matches.replay_cache import ReplayCache
 from aiarena.models import connections, router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
-from aiarena.models.model_names import family, program_cast, public_models
+from aiarena.models.model_names import family, program_cast, public_model, public_models, public_record
 from aiarena.models.model_value import ValueBoard
 from aiarena.models.usage import UsageStore
 from aiarena.registry import PLAYER_GAMES, PUBLIC_GAMES, REGISTRY, schema
@@ -68,21 +68,19 @@ def viewer_status(data, role):
     data["profiles"] = {} if data["spectator"] else connections.public()
     if data["spectator"]:
         # In-memory archives use the writer's listing. Never edit shared rows.
-        aliases = {}
+        labels = {}
         matches = []
         for match in data["matches"]:
             config = match["config"]
-            if config.get("decision_mode") == "program":
-                models = public_models(config)
-                aliases.update({key: family(key) for key in models.values() if key != "local"})
-                if config["models"] != models:
-                    match = dict(match, config=dict(config, models=models))
-            matches.append(match)
-        if aliases:
-            data["matches"] = matches
-        used = {k for m in data["matches"] for k in m["config"]["models"].values()}
-        data["models"] = {k: label for k, label in data["models"].items() if k in used}
-        data["models"].update(aliases)
+            models = public_models(config)
+            for key in models.values():
+                if key != "local":
+                    labels[key] = family(key) if config.get("decision_mode") == "program" else key
+            matches.append(public_record(dict(match, config=dict(config, models=models))))
+        data["matches"] = matches
+        if "local" in data["models"]:
+            labels["local"] = data["models"]["local"]
+        data["models"] = labels
         data["streams"] = {}
         if data.get("recovery") and "ticket" in data["recovery"]:
             data["recovery"] = {k: v for k, v in data["recovery"].items() if k != "ticket"}
@@ -156,13 +154,12 @@ def viewer_calls(rows, role):
             "output_tokens",
             "reasoning_tokens",
             "cached_tokens",
-            "billing",
             "retried",
             "degraded",
         }
         rows = [
             {k: v for k, v in row.items() if k in public_fields}
-            | {"failed": "推理失败" if row.get("failed") else ""}
+            | {"model": public_model(row["model"]), "failed": "推理失败" if row.get("failed") else ""}
             for row in rows
         ]
     return {"rows": rows}
@@ -283,6 +280,11 @@ class Application:
                 result = usage_rows(reader.db, params, orbit=orbit, owner=role == "owner", game=game)
                 if game in ("tank", "moto", "hideseek", "island") and role != "owner":
                     public_program_calls(reader.db, result["by_match"])
+                if role != "owner":
+                    for rows in result["by_match"].values():
+                        for row in rows:
+                            row["model"] = public_model(row["model"])
+                            row.pop("billing", None)
                 return result
         mid = int(params["id"][0])
         after = int(params.get("after", ["0"])[0])

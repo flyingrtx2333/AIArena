@@ -1,11 +1,16 @@
 """Anonymous, per-route execution statistics for finished games and rooms."""
 
+import json
+import shutil
+import subprocess
 import threading
 import time
 
 from aiarena.lobby.leaderboard import ranked_cup_sql, ranked_match_sql
 from aiarena.matches.replay_cache import revision
 from aiarena.models import router_pricing
+from aiarena.models.model_names import model_id
+from aiarena.paths import PUBLIC
 from aiarena.registry import schema
 
 WEEK = 7 * 86400
@@ -104,6 +109,35 @@ def _aggregate(db, source, params, now):
     return result, expires
 
 
+def public_values(data):
+    # Reuse the exact web tariffs before discarding routes and keyed quotes.
+    # Only numeric aggregates leave the pricing process. Never guess by model name.
+    rows = data["rows"]
+    amounts = [None] * len(rows)
+    if rows:
+        try:
+            result = subprocess.run(
+                [shutil.which("node") or "/opt/homebrew/bin/node", "--input-type=module", "-e",
+                 "import {estimate} from './value-data.js'; import {readFileSync} from 'node:fs';"
+                 "const data=JSON.parse(readFileSync(0,'utf8'));"
+                 "process.stdout.write(JSON.stringify(data.rows.map(row=>estimate(row,data))))"],
+                cwd=PUBLIC / "shared", input=json.dumps(data), text=True, capture_output=True,
+                check=True, timeout=5,
+            )
+            values = json.loads(result.stdout)
+            if len(values) == len(rows):
+                amounts = values
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass  # Unavailable estimates must not fall back to a private payload.
+    aliases = {}
+    visible = []
+    for row, amount in zip(rows, amounts):
+        key = row["model"]
+        alias = aliases.setdefault(key, f"cast-{len(aliases)}|{model_id(key)}")
+        visible.append(dict(row, model=alias, amount=amount))
+    return dict(asOf=data["asOf"], rows=visible, public=True)
+
+
 class ValueBoard:
     """Single-flight refresh with a rolling window per public archive."""
 
@@ -114,6 +148,15 @@ class ValueBoard:
         self.lock = threading.Lock()
         self.data = None
         self.windows = {}
+        self.public_lock = threading.Lock()
+        self.public_snapshot = None
+
+    def public(self):
+        with self.public_lock:
+            data = self.read()
+            if not self.public_snapshot or self.public_snapshot[0] is not data:
+                self.public_snapshot = (data, public_values(data))
+            return self.public_snapshot[1]
 
     def read(self):
         with self.lock:

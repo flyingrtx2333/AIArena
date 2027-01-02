@@ -105,6 +105,18 @@ class ValueTests(unittest.TestCase):
             self.assertIs(data, board.read())
             self.assertEqual(len(board.read()["rows"]), 2)
 
+    def test_public_board_prices_without_exposing_route_or_quote_keys(self):
+        self.record(model="openai|gpt-6-luna")
+        self.record(model="flyingrtx|workbuddy_4080:gpt-6-luna")
+        board = ValueBoard({"tank": SimpleNamespace(db=self.db, snapshot=nullcontext)})
+        with patch("aiarena.models.model_value.time.time", return_value=self.now):
+            public = board.public()
+            self.assertIs(public, board.public())
+            self.assertEqual(len({r["model"] for r in public["rows"]}), 2)
+            self.assertNotRegex(json.dumps(public), "openai|flyingrtx|workbuddy|quotes")
+            self.assertIn("workbuddy", json.dumps(board.read()))
+            self.assertTrue(any(r["amount"] for r in public["rows"]))
+
     def test_timing_excludes_failures_and_invalid_samples(self):
         self.record(seconds=2.25)
         self.record(seconds=0.5, error="timeout")

@@ -524,7 +524,7 @@ class ViewerHTTP(unittest.TestCase):
         with db:
             db.executemany(
                 "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,created,input_tokens)"
-                " VALUES(?,?,'A','local','private thought',?,?,42,13)",
+                " VALUES(?,?,'A','secret-route|org/demo-model','private thought',?,?,42,13)",
                 [(mid, turn, json.dumps({"phase": "whisper", "speech": "private response"}), ""),
                  (mid, turn, "", "private error，自动重试"), (mid, turn + 1, "", "")],
             )
@@ -538,11 +538,15 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(rows[1]["input_tokens"], 13)
         self.assertNotIn(b"private", data)
         self.assertNotIn(b"whisper", data)
+        self.assertNotIn(b"secret-route", data)
+        self.assertEqual(rows[0]["model"], "demo-model")
+        self.assertNotIn("billing", rows[0])
         self.assertFalse(any("phase" in row or "response" in row for row in rows))
         after = json.loads(self.request(path + "&after=" + str(rows[0]["seq"]))[2])
         self.assertEqual(after["rows"], rows[1:])
         owner = json.loads(self.request(path, cookie=self.provision())[2])
         self.assertEqual(owner["rows"][0]["thought"], "private thought")
+        self.assertEqual(owner["rows"][0]["model"], "secret-route|org/demo-model")
         self.assertEqual(json.loads(owner["rows"][0]["response"])["phase"], "whisper")
 
     def test_only_owner_can_read_or_change_character_settings(self):

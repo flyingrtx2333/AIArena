@@ -94,6 +94,31 @@ class MembersTest(unittest.TestCase):
     def me(self, req=None):
         return self.api.profile(self.access, req or self.req)
 
+    def test_member_sees_model_names_without_service_routes(self):
+        from aiarena.application import viewer_status
+
+        self.register()
+        self.req.server.players = self.api
+        role = self.access.role(self.req)
+        self.assertEqual(role, "spectator")
+        self.assertTrue(lobby.viewer(self.req, False)[0]["member"])
+        key = "private-route|vendor/demo-model"
+        board = [dict(model_key=key, label="private-route / demo-model"),
+                 dict(model_key="other-route|demo-model", label="other-route / demo-model")]
+        self.req.app = SimpleNamespace(lobby_summary=lambda **kw: ({}, {}, board, {}))
+        self.req.anonymous = lambda role: False
+        self.req.send = lambda data, **kw: data
+        with patch.object(lobby, "lobby_shared", return_value={}):
+            data = lobby.summary(self.req, role, "api/hub/summary")
+        self.assertNotIn("-route", json.dumps(data))
+        self.assertEqual(len({r["model_key"] for r in data["leaderboard"]}), 2)
+        self.assertEqual(board[0]["model_key"], key)
+        match = dict(config=dict(models={"A": key}), summary={"model": key, "provider": "private-route"})
+        status = viewer_status(dict(matches=[match], models={key: board[0]["label"]}), role)
+        self.assertEqual(status["matches"][0]["config"]["models"]["A"], "demo-model")
+        self.assertNotIn("private-route", json.dumps(status))
+        self.assertEqual(match["summary"]["model"], key)
+
     def test_email_login_creates_only_after_proof_and_allows_setting_password(self):
         code = self.code("login")
         with self.assertRaisesRegex(ValueError, "验证码"):
