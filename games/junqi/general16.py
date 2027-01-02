@@ -58,7 +58,8 @@ def request(payload=None):
                 home = Path(os.environ["ORBIT_JUNQI_16L"]).resolve(strict=True)
                 script = Path(__file__).with_name("general16_worker.py")
                 _worker = subprocess.Popen(
-                    [sys.executable, "-I", "-B", "-u", str(script), os.environ.get("ORBIT_JUNQI_23", "")], cwd=home,
+                    [sys.executable, "-I", "-B", "-u", str(script), os.environ.get("ORBIT_JUNQI_23", ""),
+                     os.environ.get("ORBIT_JUNQI_24", "")], cwd=home,
                     env={"PATH": os.defpath, "LANG": "en_US.UTF-8", "OMP_NUM_THREADS": "1",
                          "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"},
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,

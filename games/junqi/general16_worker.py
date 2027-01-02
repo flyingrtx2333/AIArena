@@ -15,11 +15,17 @@ def verified(path, digest):
     return raw
 
 
-def load_actor(path, torch):
+ACTORS = {
+    "actor23": ("general-2.3/A104.pt", "61b263f7e984f56e52d1d0b8bf0a05af135736274f7f9918b5f7864e27762398"),
+    "actor24": ("general-2.4/A144.pt", "31e3125803cc55fe0896dd359760aa4eae6182ea8d686697bd0c8b31ca5bcb6b"),
+}
+
+
+def load_actor(path, torch, key):
     import io
     import importlib.util
 
-    weights = verified(path, "61b263f7e984f56e52d1d0b8bf0a05af135736274f7f9918b5f7864e27762398")
+    weights = verified(path, ACTORS[key][1])
     spec = importlib.util.spec_from_file_location("actor23", Path(__file__).with_name("general23_actor.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -62,16 +68,18 @@ def main():
         return infer()
 
     player = Player(forward, device="cpu")
-    actor = load_actor(Path(sys.argv[1]), torch) if sys.argv[1] else None
+    actors = {key: load_actor(Path(path), torch, key)
+              for key, path in zip(ACTORS, sys.argv[1:]) if path}
     print(json.dumps({"ready": "1.6L", "params": player.parameters}))
     for line in sys.stdin.buffer:
         try:
             data = json.loads(line)
-            if "actor23" in data:
-                # After switching defaults back to L, existing 2.3 games remain pinned.
-                if actor is None:
-                    actor = load_actor(root.parents[1] / "general-2.3" / "A104.pt", torch)
-                result = actor(data["actor23"])
+            key = next((k for k in ACTORS if k in data), None)
+            if key:
+                # Pinned games can resume after a default-version rollback.
+                if key not in actors:
+                    actors[key] = load_actor(root.parents[1] / ACTORS[key][0], torch, key)
+                result = actors[key](data[key])
             elif "view" in data:
                 view = data["view"]
                 for key in ("tracks", "inactive"):

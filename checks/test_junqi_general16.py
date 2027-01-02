@@ -117,3 +117,27 @@ class General23Tests(unittest.TestCase):
             pairs = sorted((a,b) for a in legal for b in legal[a])
             self.assertEqual(len(data["moves"][0]), len(pairs))
             self.assertEqual(tuple(menu[index-1][:2]), pairs[0])
+
+
+@patch.dict(os.environ, ORBIT_JUNQI_POLICY="old", ORBIT_JUNQI_16L="L",
+            ORBIT_JUNQI_23="A104", ORBIT_JUNQI_24="A144", ORBIT_JUNQI_DB=":memory:")
+class General24Tests(unittest.TestCase):
+    def test_default_and_rollback(self):
+        manager = JunqiManager()
+        self.addCleanup(manager.close)
+        config = manager.match_info(manager.create(37, CAST))["config"]
+        self.assertEqual(general.bound(config), general.V24)
+        self.assertEqual(manager.status_payload()["decisionBuild"], "2.4")
+        self.assertEqual(general.bound(room.begin(g.SEATS)), general.V24)
+        with patch.dict(os.environ, ORBIT_JUNQI_24=""):
+            self.assertEqual(general.current(), general.V23)
+            self.assertEqual(general.bound(config), general.V24)
+
+    def test_pinned_actor_routing(self):
+        with patch.object(general16, "request", return_value=0) as request:
+            for policy, key in [(general.V24, "actor24"), (general.V23, "actor23")]:
+                state = g.create(0)
+                state.update(policy.tags())
+                ai.best_move(state)
+                self.assertEqual(set(request.call_args.args[0]), {key})
+                self.assertEqual(set(request.call_args.args[0][key]), {"board", "meta", "moves", "ranks"})
