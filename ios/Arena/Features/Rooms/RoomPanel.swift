@@ -732,6 +732,7 @@ struct RoomPanel: View {
   @ViewBuilder private var activeRoomView: some View {
     if room["game"].text == "junqi" {
       ArmyRoom(
+        account: library.account,
         room: room,
         busy: busy,
         error: error,

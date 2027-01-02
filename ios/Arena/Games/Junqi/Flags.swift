@@ -89,7 +89,7 @@ struct FlagsView: View {
   @State private var showingRules = false
   @State private var confirmRestart = false
   @State private var trace = Field()
-  @AppStorage("junqi-formation") private var saved = ""
+  @State private var formation: FormationMode?
 
   private var stage: FlagDirector { s.flagsStage }
   // The first saved position can already be midgame. Its last public event
@@ -332,6 +332,14 @@ struct FlagsView: View {
       Text(tr("当前对局进度将丢失。", "You’ll lose your progress in this game."))
     }
     .sheet(isPresented: $showingRules) { FlagRulesSheet() }
+    .sheet(item: $formation) { mode in
+      FlagFormationSheet(mode: mode, account: s.library.account, pieces: pieces) { ranks in
+        guard s.setup else { return }
+        pieces = ranks
+        clear()
+        hint = gameText("已载入阵型")
+      }
+    }
     .sheet(item: $note) { piece in
       FlagNoteEditor(note: piece, state: state) { ranks in
         s.mark(piece.id, ranks: ranks)
@@ -546,7 +554,7 @@ struct FlagsView: View {
         } else {
           ScrollView { reports }
         }
-      }.padding(.vertical, 6).background(Color(rgb: 0x101f52).opacity(0.53))
+      }.padding(.vertical, 6).background(Color.panel.opacity(0.84))
     )
   }
   private var practiceDetails: some View {
@@ -648,20 +656,13 @@ struct FlagsView: View {
             tool("shuffle", "换阵")
           }.disabled(pieces.count != 25)
           Rectangle().fill(Color(rgb: 0xaacdff).opacity(0.24)).frame(width: 1, height: 22)
-          Button {
-            saved = pieces.joined(separator: ",")
-            hint = gameText("已保存阵型")
-          } label: {
+          Button { formation = .save } label: {
             tool("square.and.arrow.down", "保存")
-          }
+          }.disabled(pieces.count != 25)
           Rectangle().fill(Color(rgb: 0xaacdff).opacity(0.24)).frame(width: 1, height: 22)
-          Button {
-            pieces = saved.components(separatedBy: ",")
-            selection = nil
-            hint = gameText("已载入阵型")
-          } label: {
+          Button { formation = .load } label: {
             tool("folder", "载入")
-          }.disabled(saved.components(separatedBy: ",").count != 25)
+          }
         }
         .foregroundStyle(Color(rgb: 0xedf5ff))
         .frame(maxWidth: .infinity)

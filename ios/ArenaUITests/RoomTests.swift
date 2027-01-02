@@ -181,6 +181,50 @@ import XCTest
     checkSwapWarning(app, ready: "room-deploy", prefix: "room-cell-", screenshot: "RoomSwapAlert")
   }
 
+  func testFormationDialog() {
+    let app = openRoom("-offlineFlagPractice")
+    XCTAssertTrue(app.buttons["flags-start"].waitForExistence(timeout: 15))
+    let save = app.buttons["保存"]
+    let load = app.buttons["载入"]
+    let name = "F" + String(UUID().uuidString.prefix(6))
+    XCTAssertTrue(load.isHittable)
+    load.tap()
+    XCTAssertTrue(app.navigationBars["载入阵型"].waitForExistence(timeout: 4))
+    app.navigationBars.buttons["取消"].firstMatch.tap()
+    XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    save.tap()
+    let field = app.textFields["formation-name"]
+    XCTAssertTrue(field.waitForExistence(timeout: 4))
+    field.tap()
+    field.typeText(name)
+    app.buttons["formation-confirm"].tap()
+    XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    let flag = app.buttons["station-28"]
+    flag.tap()
+    app.buttons["station-26"].tap()
+    XCTAssertFalse(flag.label.contains("军旗"))
+    save.tap()
+    XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 4))
+    app.buttons[name].tap()
+    XCTAssertTrue(app.alerts["覆盖阵型"].waitForExistence(timeout: 4))
+    app.alerts.buttons["取消"].tap()
+    app.navigationBars.buttons["取消"].firstMatch.tap()
+    XCTAssertTrue(load.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    load.tap()
+    XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 4))
+    app.buttons[name].tap()
+    XCTAssertTrue(flag.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    XCTAssertTrue(flag.label.contains("军旗"))
+  }
+
+  func testRoomFormationMenu() {
+    let app = openRoom(extra: ["-deployArmy"])
+    XCTAssertTrue(app.buttons["room-deploy"].waitForExistence(timeout: 15))
+    app.buttons["换阵"].tap()
+    app.buttons["载入阵型"].tap()
+    XCTAssertTrue(app.navigationBars["载入阵型"].waitForExistence(timeout: 4))
+  }
+
   func testPracticeArmyNamesMatchPortraits() {
     let app = openRoom("-offlineFlagPractice")
     for (seat, name) in [("A", "你"), ("B", "南星"), ("C", "月岚"), ("D", "知夏")] {

@@ -3,28 +3,10 @@ import SwiftUI
 struct FlagBackdrop: View {
   var body: some View {
     ZStack {
-      LinearGradient(
-        colors: [Color(rgb: 0x152764), Color(rgb: 0x182c69), Color(rgb: 0x272366)],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-      )
+      Color.ink
       RadialGradient(
-        colors: [Color(rgb: 0x4669b1).opacity(0.95), Color(rgb: 0x28458b).opacity(0.75), .clear],
-        center: UnitPoint(x: 0.36, y: 0.42), startRadius: 8, endRadius: 360
-      )
-      RadialGradient(
-        colors: [Color(rgb: 0x259fea).opacity(0.24), .clear],
-        center: UnitPoint(x: 0.07, y: 0.98), startRadius: 4, endRadius: 260
-      )
-      Canvas { c, size in
-        for i in 0..<60 {
-          let p = CGPoint(
-            x: size.width * Double((43 * i + 5) % 101) / 101,
-            y: size.height * Double((i * 73 + 9) % 103) / 103)
-          c.fill(
-            FlagArt.star(p, i % 7 == 0 ? 4.8 : 1.7, 4, 0.32),
-            with: .color(.white.opacity(0.34)))
-        }
-      }
+        colors: [Color(rgb: 0x233d60), Color(rgb: 0x121e32), Color.ink],
+        center: UnitPoint(x: 0.5, y: 0.35), startRadius: 12, endRadius: 420)
       .allowsHitTesting(false)
     }
     .ignoresSafeArea()
@@ -52,9 +34,7 @@ struct FlagHeaderPill<Content: View>: View {
       .foregroundStyle(.white)
       .lineLimit(1)
       .fixedSize(horizontal: true, vertical: false)
-      .frame(minWidth: 36, minHeight: 36)
-      .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
-      .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.22), lineWidth: 1))
+      .arenaTarget()
   }
 }
 
@@ -72,9 +52,7 @@ struct FlagHeaderBar<Trailing: View>: View {
         Image(systemName: "chevron.left")
           .font(.system(size: 15, weight: .semibold))
           .foregroundStyle(.white)
-          .frame(width: 34, height: 34)
-          .background(.white.opacity(0.09), in: Circle())
-          .overlay(Circle().stroke(.white.opacity(0.24), lineWidth: 1))
+          .arenaTarget()
       }
       .buttonStyle(.plain)
       .accessibilityLabel(backLabel)
@@ -105,12 +83,12 @@ struct FlagHeaderBar<Trailing: View>: View {
 
       Spacer(minLength: 4)
 
-      HStack(spacing: 5) {
+      HStack(spacing: 0) {
         trailing()
       }
       .fixedSize(horizontal: true, vertical: false)
     }
-    .padding(.horizontal, 10)
+    .padding(.horizontal, 6)
     .frame(height: 46)
   }
 }
@@ -138,7 +116,7 @@ struct ThinkingPulseBadge: View {
           }
         }
         Text(tr("思考中 · \(elapsed)s", "Thinking · \(elapsed)s"))
-          .font(.system(size: compact ? 9 : 11, weight: .heavy).monospacedDigit())
+          .font(.system(size: 11, weight: .heavy).monospacedDigit())
           .foregroundStyle(ink)
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
@@ -166,7 +144,7 @@ struct MyTurnPulseBadge: View {
 
   var body: some View {
     Text(tr("你的回合", "Your turn"))
-      .font(.system(size: compact ? 9 : 11, weight: .heavy))
+      .font(.system(size: 11, weight: .heavy))
       .foregroundStyle(Color(rgb: 0x052b30))
       .lineLimit(1)
       .fixedSize(horizontal: true, vertical: false)
@@ -207,31 +185,13 @@ struct FlagGoldButton: View {
             .font(.system(size: fontSize - 1, weight: .bold))
         }
         Text(title)
-          .font(.system(size: fontSize, weight: .heavy))
+          .font(.system(size: fontSize, weight: .semibold))
           .tracking(0.5)
       }
-      .foregroundStyle(Color(rgb: 0x432d22))
-      .frame(maxWidth: .infinity, minHeight: minHeight)
-      .padding(.horizontal, 12)
-      .background {
-        RoundedRectangle(cornerRadius: 9)
-          .fill(
-            LinearGradient(
-              colors: [Color(rgb: 0xffe399), Color(rgb: 0xfff0b5), Color(rgb: 0xffce66)],
-              startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 9)
-              .stroke(Color(rgb: 0xfff2bd), lineWidth: 1)
-          )
-          .shadow(color: Color(rgb: 0xcd903e), radius: 0, x: 0, y: 3)
-          .shadow(color: Color(rgb: 0x091338).opacity(0.35), radius: 8, x: 0, y: 5)
-      }
+      .frame(maxWidth: .infinity, minHeight: max(0, minHeight - 12))
     }
-    .buttonStyle(.plain)
+    .buttonStyle(ArenaAction())
     .disabled(disabled)
-    .opacity(disabled ? 0.5 : 1)
   }
 }
 
@@ -330,23 +290,20 @@ struct FlagRulesSheet: View {
         VStack(alignment: .leading, spacing: 18) {
           ForEach(sections, id: \.title) { section in
             VStack(alignment: .leading, spacing: 6) {
-              Text(section.title)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(Color.sand)
+              Text(section.title).font(.headline).foregroundStyle(Color.ice)
               Text(section.body)
-                .font(.system(size: 14))
+                .font(.body)
                 .foregroundStyle(Color(rgb: 0xe2ebff))
                 .lineSpacing(4)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(rgb: 0x162655).opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(rgb: 0xaacdff).opacity(0.22)))
+            .arenaSurface()
           }
         }
         .padding(16)
       }
-      .background(FlagBackdrop())
+      .background(Color.ink.ignoresSafeArea())
       .arenaSwipeBack { dismiss() }
       .navigationTitle(tr("四暗军棋规则", "Four Flags rules"))
       .navigationBarTitleDisplayMode(.inline)
@@ -493,7 +450,7 @@ struct FlagRoomCommander: View {
       .overlay(alignment: .bottom) {
         if !badge.isEmpty {
           Text(badge)
-            .font(.system(size: max(8, d * 0.022), weight: .black))
+            .font(.system(size: max(11, d * 0.022), weight: .black))
             .foregroundStyle(alive && !reserved ? .black : .white)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
@@ -505,7 +462,7 @@ struct FlagRoomCommander: View {
       }
 
       Text(displayName)
-        .font(.system(size: max(9, d * (tall ? 0.029 : 0.025)), weight: .bold))
+        .font(.system(size: max(11, d * (tall ? 0.029 : 0.025)), weight: .bold))
         .foregroundStyle(isActive ? Color(rgb: 0x1f3462) : .white)
         .lineLimit(1)
         .minimumScaleFactor(0.68)
@@ -515,7 +472,7 @@ struct FlagRoomCommander: View {
         .overlay(Capsule().stroke(isActive ? .white : tint, lineWidth: isActive ? 1.5 : 1))
 
       Text(info)
-        .font(.system(size: max(8, d * (tall ? 0.025 : 0.021)), weight: .medium))
+        .font(.system(size: max(11, d * (tall ? 0.025 : 0.021)), weight: .medium))
         .foregroundStyle(Color(rgb: 0xd9e8ff))
         .lineLimit(1)
         .minimumScaleFactor(0.72)
@@ -524,7 +481,7 @@ struct FlagRoomCommander: View {
     .frame(width: d * (tall ? 0.255 : 0.285))
     .overlay(alignment: position == "B" || position == "A" ? .leading : .trailing) {
       Text(FlagText.pennant(army))
-        .font(.system(size: max(8, d * 0.023), weight: .heavy))
+        .font(.system(size: max(11, d * 0.023), weight: .heavy))
         .multilineTextAlignment(.center)
         .foregroundStyle(.white)
         .fixedSize()
@@ -543,7 +500,7 @@ struct FlagRoomCommander: View {
     .overlay(alignment: .top) {
       if let quip = bubble, !quip.isEmpty {
         Text(quip)
-          .font(.system(size: max(9, d * 0.025), weight: .bold))
+          .font(.system(size: max(11, d * 0.025), weight: .bold))
           .foregroundStyle(Color(rgb: 0x162244))
           .lineLimit(2)
           .padding(.horizontal, 7)

@@ -162,6 +162,7 @@
           RoomCommunity(room: Field(sample), busy: false, error: "", siteOwner: false,
                         request: { _ in Field() }, send: { _, _ in }) {
             ArmyRoom(
+              account: library.account,
               room: Field(sample), busy: false, error: "", disconnected: false,
               onAction: { action, body in
                 if action == "mark", body["piece"] as? String == "D90", body["markGame"] as? String == "test" {

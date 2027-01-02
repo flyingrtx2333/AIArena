@@ -26,6 +26,8 @@ struct ArmyLayout {
 }
 
 struct ArmyRoom: View {
+  let account: PlayerAccount
+  @State private var formation: FormationMode?
   let room: Field
   let busy: Bool
   let error: String
@@ -241,7 +243,7 @@ struct ArmyRoom: View {
               playPanel(faces: faces, short: short)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(rgb: 0x0a1741).opacity(0.61))
+                .background(Color.ink.opacity(0.70))
             } else {
               ScrollView {
                 if waiting {
@@ -258,6 +260,9 @@ struct ArmyRoom: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
+    }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if waiting { waitingControls }
     }
     .background(FlagBackdrop())
     .arenaSwipeBack {
@@ -299,6 +304,15 @@ struct ArmyRoom: View {
       }
     }
     .sheet(isPresented: $showingRules) { FlagRulesSheet() }
+    .sheet(item: $formation) { mode in
+      if let draft {
+        FlagFormationSheet(mode: mode, account: account, pieces: draft.ranks) { ranks in
+          guard deploying, self.draft?.offset == draft.offset else { return }
+          self.draft?.ranks = ranks
+          selected = nil
+        }
+      }
+    }
     .sheet(item: $note) { piece in
       FlagNoteEditor(
         note: piece, state: room["state"],
@@ -369,6 +383,7 @@ struct ArmyRoom: View {
       Button(tr("取消", "Cancel"), role: .cancel) {}
     }
     .onChange(of: prompt["ticket"].text, initial: true) { _, _ in
+      formation = nil
       if room["paused"].flag && room["state"]["phase"].text == "deploy" { return }
       selected = nil
       draft = deploying ? draft ?? ArmyLayout(board: room["state"]["board"].strings, seat: seat) : nil
@@ -523,12 +538,11 @@ struct ArmyRoom: View {
     .id(zoom)
   }
 
-  private func lobbyPanel(faces: RoomFaces) -> some View {
+  private var waitingControls: some View {
     let keys = sides.filter { seats[$0].exists }
     let humanWaiting = keys.contains { seats[$0]["human"].flag && !seats[$0]["ready"].flag }
     let pendingNonCode = keys.contains { seats[$0]["reserved"].flag && !seats[$0]["byCode"].flag }
     let openByCode = keys.filter { seats[$0]["reserved"].flag && seats[$0]["byCode"].flag }.count
-    let freeSlots = keys.filter { !seats[$0]["human"].flag || (seats[$0]["reserved"].flag && seats[$0]["byCode"].flag) }.count
     let options = roomModelOptions(room)
     let hasInvalidModel = host && keys.contains { key in
       guard !seats[key]["human"].flag && !seats[key]["reserved"].flag else { return false }
@@ -538,6 +552,47 @@ struct ArmyRoom: View {
     let canFill = openByCode > 0 && room["canFill"].flag && keys.allSatisfy {
       !seats[$0]["human"].flag || seats[$0]["ready"].flag || seats[$0]["byCode"].flag
     }
+
+    return VStack(spacing: 6) {
+      if host {
+        RoomCreditLine(credit: room["credit"]) { onAction("claimCredits", [:]) }
+        let label = hasInvalidModel
+          ? (room["canManageModels"].flag ? tr("请更换已停用模型", "Replace disabled model")
+             : tr("请选择 AI 形象或邀请真人", "Choose AI characters or invite players"))
+          : canFill
+            ? tr("AI 补齐并开始", "Fill with AI & Start")
+            : pendingNonCode
+              ? tr("等待好友加入", "Waiting for friends")
+              : humanWaiting
+                ? tr("等待好友准备", "Waiting for ready")
+                : tr("开始布阵", "Start deployment")
+        RoomStartButton(room: room,
+          title: hasInvalidModel ? label : ArenaCredits.start(label, room),
+          icon: "flag.fill",
+          minHeight: 48,
+          fontSize: 16,
+          disabled: !room["credit"]["error"].text.isEmpty || hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
+        ) {
+          onAction("start", canFill ? ["fill": true] : [:])
+        }
+      } else {
+        let ready = seats[seat]["ready"].flag
+        FlagGoldButton(
+          title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready"),
+          minHeight: 48,
+          fontSize: 16
+        ) {
+          onAction("ready", ["ready": !ready])
+        }
+      }
+    }.arenaDock()
+  }
+
+  private func lobbyPanel(faces: RoomFaces) -> some View {
+    let keys = sides.filter { seats[$0].exists }
+    let openByCode = keys.filter { seats[$0]["reserved"].flag && seats[$0]["byCode"].flag }.count
+    let freeSlots = keys.filter { !seats[$0]["human"].flag || (seats[$0]["reserved"].flag && seats[$0]["byCode"].flag) }.count
+    let options = roomModelOptions(room)
 
     return VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .firstTextBaseline) {
@@ -708,52 +763,14 @@ struct ArmyRoom: View {
           }
         }
       }
-
-      if host {
-        RoomCreditLine(credit: room["credit"]) { onAction("claimCredits", [:]) }
-        let label = hasInvalidModel
-          ? (room["canManageModels"].flag ? tr("请更换已停用模型", "Replace disabled model")
-             : tr("请选择 AI 形象或邀请真人", "Choose AI characters or invite players"))
-          : canFill
-            ? tr("AI 补齐并开始", "Fill with AI & Start")
-            : pendingNonCode
-              ? tr("等待好友加入", "Waiting for friends")
-              : humanWaiting
-                ? tr("等待好友准备", "Waiting for ready")
-                : tr("开始布阵", "Start deployment")
-        RoomStartButton(room: room,
-          title: hasInvalidModel ? label : ArenaCredits.start(label, room),
-          icon: "flag.fill",
-          minHeight: 48,
-          fontSize: 16,
-          disabled: !room["credit"]["error"].text.isEmpty || hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
-        ) {
-          onAction("start", canFill ? ["fill": true] : [:])
-        }
-        .padding(.top, 6)
-      } else {
-        let ready = seats[seat]["ready"].flag
-        FlagGoldButton(
-          title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready"),
-          minHeight: 48,
-          fontSize: 16
-        ) {
-          onAction("ready", ["ready": !ready])
-        }
-        .padding(.top, 6)
-      }
     }
   }
 
   private func roomSeatButton(_ title: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Text(title)
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 9)
-        .frame(minHeight: 30)
-        .background(Color(rgb: 0xbcdeff).opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: 0xaacdff).opacity(0.26)))
+      Text(title).font(.footnote.weight(.semibold))
+        .padding(.horizontal, 12).frame(minHeight: 34)
+        .background(Color.raised, in: Capsule()).arenaTarget()
     }
     .buttonStyle(.plain)
   }
@@ -772,6 +789,9 @@ struct ArmyRoom: View {
       HStack(spacing: 10) {
         HStack(spacing: 0) {
           Menu {
+            Button(FormationMode.save.title) { formation = .save }
+            Button(FormationMode.load.title) { formation = .load }
+            Divider()
             ForEach(prompt["formations"].keys, id: \.self) { name in
               Button(FlagText.formation(name)) {
                 let set = prompt["formations"][name].strings
