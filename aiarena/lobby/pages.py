@@ -453,9 +453,7 @@ def shell(route, *, nav=None):
         )
     return template.replace(
         "</head>",
-        "<script>(()=>{try{const t=localStorage.getItem('arena.theme');"
-        "document.documentElement.dataset.theme=t==='light'?'light':'dark'}"
-        "catch{document.documentElement.dataset.theme='dark'}})()</script>\n"
+        '<script src="/shared/theme-init.js"></script>\n'
         '<link rel="stylesheet" href="/shared/locale.css">\n'
         '<link rel="stylesheet" href="/shared/theme.css">\n'
         '<script type="module" src="/shared/locale.js"></script>\n<!--hints--></head>',

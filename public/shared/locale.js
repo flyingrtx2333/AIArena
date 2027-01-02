@@ -409,7 +409,10 @@ function applyTheme(theme, persist = false) {
   window.dispatchEvent(new CustomEvent('arena-theme-change', { detail: { theme: next } }))
 }
 
-applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark', false)
+function savedTheme() {
+  try { return localStorage.getItem('arena.theme') === 'light' ? 'light' : 'dark' } catch { return 'dark' }
+}
+applyTheme(savedTheme(), false)
 document.addEventListener('click', event => {
   if (!event.target.closest('[data-theme-toggle]')) return
   applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light', true)

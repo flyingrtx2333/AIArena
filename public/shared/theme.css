@@ -355,6 +355,64 @@ html[data-theme="light"] .refine .reset {
   background: #ffffff;
   border-color: var(--edge);
 }
+html[data-theme="light"] .refine :is(summary, button, .reset):hover,
+html[data-theme="light"] .refine [open] summary {
+  color: #0f172a;
+  background: #e2e8f0;
+}
+html[data-theme="light"] .refine .choices {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+}
+html[data-theme="light"] .refine .dates label {
+  color: #475569;
+}
+html[data-theme="light"] .history-scope {
+  border-bottom-color: rgba(15, 23, 42, 0.12);
+}
+html[data-theme="light"] .mine-filter {
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #334155;
+  background: #ffffff;
+}
+html[data-theme="light"] .mine-filter:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+html[data-theme="light"] .filters a {
+  color: #475569;
+}
+html[data-theme="light"] .filters a:hover,
+html[data-theme="light"] .filters a[aria-current] {
+  color: #0f172a;
+}
+html[data-theme="light"] .lineup {
+  color: #1e293b;
+}
+html[data-theme="light"] .clock,
+html[data-theme="light"] .turns,
+html[data-theme="light"] .record > time,
+html[data-theme="light"] .state {
+  color: #475569;
+}
+html[data-theme="light"] .clock time {
+  color: #334155;
+}
+html[data-theme="light"] .watch {
+  border-color: rgba(15, 23, 42, 0.18);
+  background: #ffffff;
+  color: #0f172a;
+}
+html[data-theme="light"] .record:hover .watch {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+html[data-theme="light"] .cup .game small,
+html[data-theme="light"] .series-label {
+  color: #b45309;
+}
 
 /* Rooms */
 html[data-theme="light"] #join-room {
