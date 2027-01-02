@@ -70,7 +70,7 @@ struct FirstPassword: View {
     NavigationStack {
       Form {
         Section {
-          Text(verification.email).font(.subheadline).foregroundStyle(.secondary)
+          Label(verification.email, systemImage: "envelope").font(.subheadline).foregroundStyle(Color.dim)
           HStack {
             TextField(tr("6 位验证码", "6-digit code"), text: $verification.code)
               .textContentType(.oneTimeCode).keyboardType(.numberPad).focused($focus, equals: .code)
@@ -121,6 +121,7 @@ struct FirstPassword: View {
           Text(tr("保存后，其他设备需要重新登录。", "Other devices will need to sign in again."))
         }
       }
+      .arenaForm()
       .disabled(working)
       .scrollDismissesKeyboard(.interactively)
       .navigationTitle(tr("设置登录密码", "Set password")).navigationBarTitleDisplayMode(.inline)

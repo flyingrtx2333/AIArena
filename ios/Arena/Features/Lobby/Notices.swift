@@ -302,7 +302,9 @@ struct NoticeCenter: View {
               detail = item
               store.track(item, "read", library.account)
             } label: {
-              HStack {
+              HStack(spacing: 12) {
+                Image(systemName: "megaphone").foregroundStyle(Color.ice)
+                  .frame(width: 40, height: 40).background(Color.ice.opacity(0.1), in: Circle())
                 VStack(alignment: .leading, spacing: 7) {
                   Text(item.title).font(.headline)
                   Text(item.body).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
@@ -314,10 +316,11 @@ struct NoticeCenter: View {
                 }
                 Image(systemName: "chevron.right").foregroundStyle(.secondary)
               }
-            }.buttonStyle(.plain).accessibilityIdentifier("notice-" + item.id)
+            }.buttonStyle(.plain).padding(.vertical, 6).listRowBackground(Color.panel).accessibilityIdentifier("notice-" + item.id)
           }.refreshable { await store.reload(library.account) }
         }
       }
+      .arenaForm()
       .navigationTitle(tr("公告中心", "Notices")).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         Button(tr("完成", "Done")) { store.center = false }
@@ -326,15 +329,15 @@ struct NoticeCenter: View {
         ScrollView {
           VStack(alignment: .leading, spacing: 20) {
             NoticeArt(image: item.image)
-            Text(item.title).font(.title.bold())
+            Text(item.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(item.body).lineSpacing(5)
             Button(item.action.label) {
               store.track(item, "click", library.account)
               store.pending = item
               store.center = false
             }.buttonStyle(FormSubmitStyle())
-          }.padding(20)
-        }
+          }.padding(20).frame(maxWidth: 620, alignment: .leading)
+        }.background(Color.ink.ignoresSafeArea())
       }
     }.task(id: library.account.ref) { await store.reload(library.account) }
   }

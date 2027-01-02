@@ -30,34 +30,38 @@ struct PersonalLibrary: View {
       .accessibilityIdentifier("library-sound")
     }
     MemberCard(account: library.account, action: openMember)
-    Button { library.notices.center = true } label: {
-      HStack(spacing: 12) {
-        Image(systemName: "megaphone.fill").foregroundStyle(Color.ice)
-          .frame(width: 36, height: 36).background(Color.ice.opacity(0.12), in: Circle())
-        Text(tr("公告中心", "Notices")).font(.headline)
-        Spacer()
-        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
-      }.frame(minHeight: 44).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityIdentifier("notices")
-    Button(action: openRooms) {
-      HStack(spacing: 12) {
-        Image(systemName: "person.2.fill").foregroundStyle(Color.ice)
-          .frame(width: 36, height: 36).background(Color.ice.opacity(0.12), in: Circle())
-        Text(tr("真人房间", "Player rooms")).font(.headline)
-        Spacer(minLength: 0)
-        Text(tr("创建 / 加入", "Create / Join")).font(.subheadline).foregroundStyle(Color.dim)
-        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
-      }.frame(minHeight: 48).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityIdentifier("rooms")
-    Button { feedback = true } label: {
-      HStack(spacing: 12) {
-        Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Color.ice)
-          .frame(width: 24, height: 36)
-        Text(tr("软件反馈", "App feedback")).font(.headline)
-        Spacer()
-        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
-      }.frame(minHeight: 48).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityIdentifier("library-feedback")
+    VStack(spacing: 0) {
+      Button { library.notices.center = true } label: {
+        HStack(spacing: 12) {
+          Image(systemName: "megaphone.fill").foregroundStyle(Color.ice)
+            .frame(width: 24, height: 36)
+          Text(tr("公告中心", "Notices")).font(.headline)
+          Spacer()
+          Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
+        }.frame(minHeight: 52).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("notices")
+      Divider().padding(.leading, 36)
+      Button(action: openRooms) {
+        HStack(spacing: 12) {
+          Image(systemName: "person.2.fill").foregroundStyle(Color.ice)
+            .frame(width: 24, height: 36)
+          Text(tr("真人房间", "Player rooms")).font(.headline)
+          Spacer(minLength: 0)
+          Text(tr("创建 / 加入", "Create / Join")).font(.subheadline).foregroundStyle(Color.dim)
+          Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
+        }.frame(minHeight: 48).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("rooms")
+      Divider().padding(.leading, 36)
+      Button { feedback = true } label: {
+        HStack(spacing: 12) {
+          Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Color.ice)
+            .frame(width: 24, height: 36)
+          Text(tr("软件反馈", "App feedback")).font(.headline)
+          Spacer()
+          Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.dim)
+        }.frame(minHeight: 48).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("library-feedback")
+    }.padding(.horizontal, 16).padding(.vertical, 4).arenaSurface()
       .sheet(isPresented: $feedback) { SoftwareFeedback(account: library.account) }
 
     VStack(spacing: 0) {
@@ -185,7 +189,7 @@ private struct LibraryReplay: View {
       } label: {
         HStack(spacing: 12) {
           if !typeSize.isAccessibilitySize {
-            Artwork(name: "stage-" + game.id).frame(width: 98, height: 62)
+            Artwork(name: "stage-" + game.id).frame(width: 104, height: 68)
               .background(Color.panel)
               .overlay(alignment: .bottom) {
                 // Mafia uses dialogue nodes, not the phase count in replay.turns.
@@ -195,7 +199,7 @@ private struct LibraryReplay: View {
                 }
               }
               .clipShape(RoundedRectangle(cornerRadius: 10))
-              .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.12)))
+              .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline))
           }
           VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {

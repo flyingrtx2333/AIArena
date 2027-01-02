@@ -17,6 +17,25 @@ final class PublicCastTests: XCTestCase {
     XCTAssertTrue(roomModelOptions(Field(room))["local"].exists)
   }
 
+  func testPresentationArtworkKeepsIdentitiesSeparate() {
+    XCTAssertEqual(Set(Cast.lineup), Set(Cast.publicNames.keys))
+    let players = ["openai|gpt-6", "openai", "local", "yuelan", "xiaoyu", "unknown",
+                   "minimax", "mimo", "nvidia", "deepseek", "qwen", "doubao"]
+    let art = Cast.artwork(for: players)
+    XCTAssertEqual(art, Cast.artwork(for: players))
+    XCTAssertEqual(Set(art), Set(Cast.lineup))
+    XCTAssertEqual(art[3], "yuelan")
+    XCTAssertEqual(art[4], "xiaoyu")
+    XCTAssertEqual(Cast.artwork("openai|gpt-6"), Cast.artwork("openai"))
+    XCTAssertEqual(Cast.brand("openai|gpt-6"), "openai")
+    XCTAssertEqual(Cast.artwork(for: ["custom-photo", "unassigned"]), ["custom-photo", "unassigned"])
+    for film in Hub.initial.films {
+      XCTAssertNotNil(Cast.publicNames[film.coverActors.left])
+      XCTAssertNotNil(Cast.publicNames[film.coverActors.right])
+      XCTAssertNotEqual(film.coverActors.left, film.coverActors.right)
+    }
+  }
+
   @MainActor func testRoomPortraits() throws {
     XCTAssertEqual(Cast.publicNames.count, 12)
     for (id, name) in Cast.publicNames {

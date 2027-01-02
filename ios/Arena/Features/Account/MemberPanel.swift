@@ -68,7 +68,7 @@ struct MemberCard: View {
         VStack(alignment: .leading, spacing: 7) {
           HStack(spacing: 6) {
             Text(account.signedIn ? account.profile["name"].text : tr("登录 / 注册", "Sign in / Sign up"))
-              .font(.title3.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+              .font(.title2.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
               .minimumScaleFactor(0.85)
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.ice)
           }
@@ -96,13 +96,12 @@ struct MemberCard: View {
       .padding(.vertical, 18).frame(minHeight: 128)
       .background(alignment: .bottomTrailing) {
         if showArt {
-          Portrait(model: "deepseek", pose: 3, flip: true)
-            .frame(width: 126, height: 189).offset(x: 6, y: 51).accessibilityHidden(true)
+          Portrait(model: "zhixia", flip: true)
+            .frame(width: 118, height: 158).offset(x: 5, y: 38).accessibilityHidden(true)
         }
       }
       .background(LinearGradient(
-        colors: [Color(red: 0.045, green: 0.10, blue: 0.15), Color(red: 0.08, green: 0.18, blue: 0.25),
-                 Color(red: 0.24, green: 0.30, blue: 0.51)],
+        colors: [Color.panel, Color(rgb: 0x192835), Color(rgb: 0x354059)],
         startPoint: .leading, endPoint: .bottomTrailing))
       .clipShape(RoundedRectangle(cornerRadius: 22))
       .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.12)))
@@ -203,9 +202,9 @@ struct ProfileDraft {
 }
 
 private enum ProfileStyle {
-  static let background = Color(rgb: 0x0c0d10)
-  static let surface = Color(rgb: 0x191a1f)
-  static let secondary = Color(rgb: 0xb0b3be)
+  static let background = Color.ink
+  static let surface = Color.panel
+  static let secondary = Color.dim
 }
 
 private struct ProfileSection<Content: View>: View {
@@ -289,7 +288,7 @@ private struct ProfileEditor: View {
       typing = false
       draft.avatar = item
     } label: {
-      PlayerFace(avatar: item, size: 51).padding(4)
+      PlayerFace(avatar: item, size: 60).padding(4)
         .overlay { if selected { Circle().strokeBorder(Color.ice, lineWidth: 2) } }
         .overlay(alignment: .bottomTrailing) {
           if selected {
@@ -318,7 +317,7 @@ private struct ProfileEditor: View {
               if draft.avatar == "restore" {
                 Image(systemName: "photo.badge.arrow.down").font(.title2).frame(width: 48, height: 48)
               } else {
-                PlayerFace(avatar: draft.avatar, size: 48).accessibilityHidden(true)
+                PlayerFace(avatar: draft.avatar, size: 56).accessibilityHidden(true)
               }
               TextField(tr("昵称", "Nickname"), text: $draft.name)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -332,7 +331,7 @@ private struct ProfileEditor: View {
           VStack(alignment: .leading, spacing: 12) {
             Text(tr("头像", "Avatar")).font(.subheadline).foregroundStyle(ProfileStyle.secondary)
             let items = PlayerFace.photoURL(current) == nil ? avatars : [current] + avatars
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 59), spacing: 10)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 12)], spacing: 14) {
               ForEach(items, id: \.self) { item in avatar(item) }
             }
             if account.isOwner && account.profile["canRestoreAvatar"].flag {
@@ -732,7 +731,7 @@ struct MemberPanel: View {
     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
       : AnyLayout(HStackLayout(spacing: 14))
     return layout {
-      PlayerFace(avatar: account.profile["avatar"].text, size: 64, initials: account.profile["name"].text)
+      PlayerFace(avatar: account.profile["avatar"].text, size: 72, initials: account.profile["name"].text)
         .accessibilityHidden(true)
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 12) {

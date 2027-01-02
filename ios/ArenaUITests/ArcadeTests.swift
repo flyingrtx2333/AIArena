@@ -8,6 +8,8 @@ final class ArcadeTests: XCTestCase {
     app.launchArguments = [
       "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-selectedGame", game,
     ]
+    // Only NoticeUITests should present announcements over the controls.
+    app.launchEnvironment["ARENA_NOTICE_FIXTURE"] = #"{"items":[],"now":1}"#
     if let results { app.launchArguments += ["-historyResults", results] }
     app.launch()
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 15))
@@ -1072,7 +1074,7 @@ final class ArcadeTests: XCTestCase {
     let row = app.buttons["replay-mafia-22"]
     XCTAssertTrue(row.waitForExistence(timeout: 22))
     for model in ["MiMo-v2.6-pro", "DeepSeek-v4.1-flash", "GPT-6-luna", "GLM-5.3-flash"] {
-      XCTAssertTrue(row.label.contains(model), row.label)
+      XCTAssertTrue((row.value as? String ?? "").contains(model), "Missing \(model) from the lineup")
     }
     capture("ReplayLineup")
     row.tap()

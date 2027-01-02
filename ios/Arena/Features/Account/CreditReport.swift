@@ -70,10 +70,8 @@ struct CreditReport: View {
           if !error.isEmpty { Text(error).foregroundStyle(.orange) }
           if section == 0 && stats.exists && daily.exists {
             BudgetPanel(account: account, daily: $daily, giftLimit: stats["limit"].int)
-            Divider()
-            rules
-            Divider()
-            rates
+            if stats["rules"].exists { rules.padding(16).arenaSurface() }
+            rates.frame(maxWidth: .infinity, alignment: .leading).padding(16).arenaSurface()
           } else if section == 1 {
             ledger
           } else if section == 2 && samples.exists {
@@ -82,6 +80,7 @@ struct CreditReport: View {
         }.padding().font(.subheadline).monospacedDigit().disabled(busy)
       }.id(section)
     }
+    .background(Color.ink.ignoresSafeArea())
     .overlay { if busy { ProgressView() } }
     .navigationTitle(tr("经营看板", "Business dashboard"))
     .arenaSwipeBack { dismiss() }
@@ -154,9 +153,10 @@ struct CreditReport: View {
         Text(tr("狼人杀", "Mafia")).tag("mafia")
         Text(tr("四国军棋", "Junqi")).tag("junqi")
       }
-    }.onChange(of: filter.days) { _, _ in Task { await load() } }
+    }.frame(maxWidth: .infinity, minHeight: 44).arenaSurface(13).onChange(of: filter.days) { _, _ in Task { await load() } }
       .onChange(of: filter.game) { _, _ in Task { await load() } }
     HStack {
+      Image(systemName: "number").foregroundStyle(Color.dim)
       TextField(tr("六位房间号", "6-digit room code"), text: $filter.code)
         .keyboardType(.numberPad).focused($editingCode)
         .onChange(of: filter.code) { error = "" }
@@ -173,7 +173,7 @@ struct CreditReport: View {
         editingCode = false
         Task { await load() }
       }.disabled(!filter.valid)
-    }.padding(10).plate(10)
+    }.padding(.horizontal, 14).frame(minHeight: 48).arenaSurface(13)
     if !filter.valid {
       Text(tr("房间号须为六位数字", "Enter exactly six digits"))
         .foregroundStyle(.orange).font(.footnote).accessibilityIdentifier("credit-invalid-code")
@@ -315,8 +315,8 @@ struct CreditReport: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(title(row) + " #\(row["number"].int) · \(row["ai"].int) AI · " + total(row))
           if row["missing"].int > 0 { Text(tr("成本不完整", "Incomplete")).font(.caption).foregroundStyle(.orange) }
-        }
-      }
+        }.font(.subheadline.weight(.medium))
+      }.padding(16).arenaSurface()
     }
     if samples["samples"].rows.isEmpty { Text(tr("暂无历史用量", "No records")).foregroundStyle(Color.dim) }
   }
@@ -371,7 +371,7 @@ private struct BudgetPanel: View {
         Text(stopped ? tr("已熔断", "Paused") : tr("预算内", "Within budget")).foregroundStyle(color)
       }
       HStack(alignment: .firstTextBaseline) {
-        Text(yuan(spent)).font(.title2.bold()).minimumScaleFactor(0.7)
+        Text(yuan(spent)).font(.system(.title, design: .rounded, weight: .semibold)).minimumScaleFactor(0.7)
         Text("/ " + yuan(limit, 2)).foregroundStyle(Color.dim)
         Spacer()
         if version == nil {
@@ -402,7 +402,7 @@ private struct BudgetPanel: View {
                 "\(daily["missing"].int) unpriced calls excluded")).foregroundStyle(.orange)
       }
       if daily["trend"].rows.contains(where: { $0["cost"].double > 0 || $0["missing"].int > 0 }) {
-        trend
+        trend.padding(.vertical, 12).padding(.horizontal, 10).arenaSurface()
       } else {
         Label(tr("近七日暂无模型费用", "No model spend in the last 7 days"), systemImage: "chart.bar")
           .foregroundStyle(Color.dim).font(.caption).padding(.vertical, 4)
@@ -450,7 +450,8 @@ private struct BudgetPanel: View {
     let peak = max(rows.map { $0["cost"].double }.max() ?? 0, 0.0001)
     return VStack(alignment: .leading, spacing: 8) {
       Text(tr("近七日模型费（元）", "7-day model spend (CNY)")).font(.caption).foregroundStyle(Color.dim)
-      HStack(alignment: .bottom, spacing: 5) {
+      ScrollView(.horizontal, showsIndicators: false) {
+      HStack(alignment: .bottom, spacing: 7) {
         ForEach(rows.indices, id: \.self) { i in
           let row = rows[i]
           let n = row["cost"].double
@@ -459,10 +460,12 @@ private struct BudgetPanel: View {
               .foregroundStyle(row["missing"].int > 0 ? Color.orange : Color.white)
             RoundedRectangle(cornerRadius: 3)
               .fill(Color.ice.opacity(i == rows.count - 1 ? 1 : 0.48))
-              .frame(height: max(2, 49 * n / peak))
+              .frame(height: max(2, 76 * n / peak))
             Text(row["label"].text).foregroundStyle(Color.dim)
-          }.frame(maxWidth: .infinity).lineLimit(1).minimumScaleFactor(0.6).font(.caption2)
+          }.frame(minWidth: 39, maxWidth: .infinity).font(.caption.monospacedDigit())
+            .accessibilityElement(children: .combine)
         }
+      }.padding(.horizontal, 2)
       }
     }.padding(.vertical, 5)
   }
@@ -552,6 +555,7 @@ private struct CreditRuleEditor: View {
         }
         if !error.isEmpty { Text(error).foregroundStyle(.orange) }
       }.disabled(saving)
+      .arenaForm()
       .navigationTitle(tr("积分设置", "Credit settings"))
       .arenaSwipeBack(enabled: !saving) { dismiss() }
       .navigationBarTitleDisplayMode(.inline)

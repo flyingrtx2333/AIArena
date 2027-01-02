@@ -208,12 +208,17 @@ struct OwnerMatchSheet: View {
               ForEach(draft.seats, id: \.self) { seat in
                 let side = draft.game == .tank && draft.count == 8 && draft.teams
                   ? TankSide(seat: seat)?.title : nil
-                Picker(side.map { $0 + " · " + seat } ?? seat, selection: Binding(
+                Picker(selection: Binding(
                   get: { draft.choices[seat] ?? "" }, set: { draft.choices[seat] = $0 }
                 )) {
                   Text(tr("选择模型", "Select model")).tag("")
                   ForEach(options, id: \.self) { key in
                     Text(modelLabel(key)).tag(key)
+                  }
+                } label: {
+                  HStack(spacing: 10) {
+                    ParticipantFace(model: draft.choices[seat] ?? "", size: 34).accessibilityHidden(true)
+                    Text(side.map { $0 + " · " + seat } ?? seat).font(.subheadline.weight(.medium))
                   }
                 }.accessibilityIdentifier("owner-seat-" + seat)
               }
@@ -221,6 +226,7 @@ struct OwnerMatchSheet: View {
           }
         }
       }
+      .arenaForm()
       .navigationTitle(tr("新建对局", "New match"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

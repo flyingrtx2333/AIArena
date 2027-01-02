@@ -60,9 +60,7 @@ struct GameDock: View {
         }
       }
     }
-    .background(Color.panel, in: Capsule())
-    .clipShape(Capsule())
-    .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 0.8))
+    .overlay(alignment: .bottom) { Color.hairline.frame(height: 0.5) }
   }
 
   private func items(expanded: Bool) -> some View {
@@ -79,12 +77,14 @@ struct GameDock: View {
     return Button {
       change(game)
     } label: {
-      Text(name).font(.system(size: 14, weight: active ? .bold : .medium))
-        .foregroundStyle(active ? Color.black : .white)
-        .fixedSize().padding(.horizontal, expanded ? 7 : 15)
-        .frame(maxWidth: expanded ? .infinity : nil, minHeight: 37)
-        .background(active ? Color(white: 0.97) : .clear, in: Capsule())
-        .padding(.vertical, 3.5).contentShape(Rectangle())
+      Text(name).font(.footnote.weight(active ? .bold : .medium))
+        .foregroundStyle(active ? Color.white : Color.dim)
+        .fixedSize().padding(.horizontal, expanded ? 3 : 10)
+        .frame(maxWidth: expanded ? .infinity : nil, minHeight: 44)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+          if active { Capsule().fill(Color.ice).frame(width: 25, height: 3) }
+        }
     }.buttonStyle(.plain).id(id)
       .accessibilityIdentifier("game-" + id)
       .accessibilityAddTraits(active ? .isSelected : [])
@@ -127,6 +127,7 @@ struct GameStage: View {
   let showHistory: () -> Void
   let playInRoom: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduce
+  @Environment(\.dynamicTypeSize) private var type
   private var game: Game { library.selection }
   private var row: Replay? { library.feature(game) }
   private var live: Bool { library.isLive(game) }
@@ -163,85 +164,63 @@ struct GameStage: View {
       GameDock(games: library.availableGames, selected: game, includeAll: false) { item in
         if let item { library.select(item) }
       }
-      ZStack {
-        LobbyMotion(name: game.id, enabled: previewEnabled) { player in
-          LobbyArtwork(game: game, player: player)
-        }.id(game).transition(.opacity)
-      }.frame(maxWidth: .infinity).aspectRatio(540 / 268, contentMode: .fit)
-        .padding(.horizontal, -20).contentShape(Rectangle())
-        .gesture(
-          DragGesture(minimumDistance: 26).onEnded { drag in
-            let list = library.availableGames
-            guard abs(drag.translation.width) > abs(drag.translation.height) * 1.4,
-              let index = list.firstIndex(of: game)
-            else { return }
-            library.select(
-              list[(index + (drag.translation.width < 0 ? 1 : -1) + list.count) % list.count])
-          }
-        )
-        .animation(reduce ? nil : .easeInOut(duration: 0.27), value: game)
-      HStack {
-        Text(game.title).font(.system(size: 25, weight: .bold)).lineLimit(1).minimumScaleFactor(
-          0.72)
-        Spacer()
-        if library.account.isOwner && game.entry?.mobile?.counts?.isEmpty == false {
-          Button { setup = game } label: {
-            Label(tr("新建对局", "New match"), systemImage: "plus.circle.fill")
-              .font(.subheadline.bold()).foregroundStyle(Color.ice).frame(minHeight: 44)
-          }.accessibilityIdentifier("owner-new")
-        } else if !library.showingSamples, let count = library.hub.live?[game.id]?.matches, count > 0, !library.hubOffline {
-          Text(tr("\(count) 场", "\(count) matches")).font(.subheadline).foregroundStyle(Color.dim)
-        }
-      }.padding(.top, 4)
-      HStack(spacing: 8) {
-        if live { Circle().fill(.green).frame(width: 7, height: 7) }
-        Text(state)
-        Text("·")
-        Text(game.info)
-      }.font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1).minimumScaleFactor(0.76)
-        .padding(.top, 6).padding(.bottom, 10)
-      HStack(spacing: 8) {
-        if !historyOnly {
-          Button(action: showHistory) {
-            Image(systemName: "clock.arrow.circlepath")
-              .frame(width: 44, height: 44).contentShape(Rectangle())
-          }.padding(.leading, -5)
-            .accessibilityLabel(tr("历史对局", "Match history")).accessibilityIdentifier("game-history")
-        }
-        Button(action: showRanks) {
-          Image(systemName: "chart.bar.fill").frame(width: 40, height: 44).contentShape(Rectangle())
-            .accessibilityLabel(tr("查看战绩", "Stats"))
-        }.accessibilityIdentifier("game-ranks")
-        Spacer(minLength: 0)
-        if (!game.practice && game.entry?.sizes?.isEmpty == false) || (game.practice && (row != nil || live || game == .mystery)) {
-          Button {
-            if !game.practice { playInRoom() }
-            else { library.launch(game, practice: true) }
-          } label: {
-            Text(tr("亲自上场", "Play")).fontWeight(.bold).foregroundStyle(.black)
-              .padding(.horizontal, 9).frame(maxWidth: .infinity, minHeight: 46)
-              .background(Color.ice, in: RoundedRectangle(cornerRadius: 11))
-          }.accessibilityIdentifier(game == .mafia ? "play-mafia" : "practice-" + game.id)
-        }
-        Button {
-          if historyOnly { showHistory() }
-          else { library.launch(game, replay: row, practice: LobbyFallback(game) == .practice && !live && row == nil) }
-        } label: {
-          HStack(spacing: 8) {
-            Text(action)
-            Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .medium))
-          }.fontWeight(.bold).foregroundStyle(.black).padding(.horizontal, 13).frame(
-            height: 46
+      VStack(spacing: 0) {
+        ZStack {
+          LobbyMotion(name: game.id, enabled: previewEnabled) { player in
+            LobbyArtwork(game: game, player: player)
+          }.id(game).transition(.opacity)
+        }.frame(maxWidth: .infinity).aspectRatio(540 / 268, contentMode: .fit)
+          .overlay(LinearGradient(colors: [.clear, Color.panel], startPoint: UnitPoint(x: 0.5, y: 0.72), endPoint: .bottom).allowsHitTesting(false))
+          .contentShape(Rectangle())
+          .gesture(
+            DragGesture(minimumDistance: 26).onEnded { drag in
+              let list = library.availableGames
+              guard abs(drag.translation.width) > abs(drag.translation.height) * 1.4,
+                let index = list.firstIndex(of: game)
+              else { return }
+              library.select(
+                list[(index + (drag.translation.width < 0 ? 1 : -1) + list.count) % list.count])
+            }
           )
-          .background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: 11))
-        }.accessibilityLabel("\(action) · \(game.title) · \(state)")
-          .accessibilityIdentifier("featured")
-          .task(id: row.map { "\($0.key)/\(library.progress[$0.key] ?? 0)/\(live)" }) {
-            await library.resolveEnd(row)
+          .animation(reduce ? nil : .easeInOut(duration: 0.27), value: game)
+        HStack(spacing: 0) {
+          VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              Text(game.title).font(.title2.bold())
+              if !library.account.isOwner, !library.showingSamples, !library.hubOffline,
+                 let count = library.hub.live?[game.id]?.matches, count > 0 {
+                Text(tr("\(count) 场", "\(count) matches")).font(.caption.monospacedDigit()).foregroundStyle(Color.dim)
+              }
+            }
+            HStack(spacing: 6) {
+              if live { Circle().fill(.green).frame(width: 7, height: 7) }
+              Text(state)
+              let info = game.info.hasPrefix(game.title + " · ") ? String(game.info.dropFirst(game.title.count + 3)) : game.info
+              if !info.isEmpty { Text("·"); Text(info) }
+            }.font(.footnote).foregroundStyle(Color.dim)
           }
-          .layoutPriority(1)
-      }.font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).buttonStyle(
-        .plain)
+          Spacer(minLength: 4)
+          if library.account.isOwner && game.entry?.mobile?.counts?.isEmpty == false {
+            Button { setup = game } label: {
+              Label(tr("新建对局", "New match"), systemImage: "plus.circle.fill")
+                .font(.subheadline.bold()).foregroundStyle(Color.ice).frame(minHeight: 44)
+            }.accessibilityIdentifier("owner-new")
+          }
+          if !historyOnly {
+            Button(action: showHistory) {
+              Image(systemName: "clock.arrow.circlepath")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.foregroundStyle(Color.dim)
+              .accessibilityLabel(tr("历史对局", "Match history")).accessibilityIdentifier("game-history")
+          }
+          Button(action: showRanks) {
+            Image(systemName: "chart.bar.xaxis").foregroundStyle(Color.dim).arenaTarget()
+              .accessibilityLabel(tr("查看战绩", "Stats"))
+          }.accessibilityIdentifier("game-ranks")
+        }.padding(.horizontal, 16).padding(.top, 2)
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        layout { actions }.padding(16)
+      }.clipShape(RoundedRectangle(cornerRadius: 22)).arenaSurface(22).padding(.top, 14)
     }
     .sheet(item: $setup, onDismiss: {
       guard let game = started else { return }
@@ -271,6 +250,27 @@ struct GameStage: View {
     .onChange(of: library.account.isOwner) { _, owner in
       if !owner { setup = nil }
     }
+  }
+
+  @ViewBuilder private var actions: some View {
+    if (!game.practice && game.entry?.sizes?.isEmpty == false) || (game.practice && (row != nil || live || game == .mystery)) {
+      Button {
+        if !game.practice { playInRoom() }
+        else { library.launch(game, practice: true) }
+      } label: {
+        Label(tr("亲自上场", "Play"), systemImage: "gamecontroller.fill")
+      }.buttonStyle(ArenaAction()).accessibilityIdentifier(game == .mafia ? "play-mafia" : "practice-" + game.id)
+    }
+    Button {
+      if historyOnly { showHistory() }
+      else { library.launch(game, replay: row, practice: LobbyFallback(game) == .practice && !live && row == nil) }
+    } label: {
+      Label(action, systemImage: historyOnly ? "clock.arrow.circlepath" : "play.fill")
+    }.buttonStyle(ArenaAction(primary: false)).accessibilityLabel("\(action) · \(game.title) · \(state)")
+      .accessibilityIdentifier("featured")
+      .task(id: row.map { "\($0.key)/\(library.progress[$0.key] ?? 0)/\(live)" }) {
+        await library.resolveEnd(row)
+      }
   }
 }
 
@@ -310,22 +310,20 @@ struct MovieRow: View {
     Button(action: open) {
       HStack(spacing: 13) {
         FilmPoster(item: item).aspectRatio(16 / 9, contentMode: .fit)
-          .clipShape(RoundedRectangle(cornerRadius: 10))
+          .overlay(alignment: .bottomTrailing) {
+            Text(String(format: "%02d:%02d", item.duration / 60, item.duration % 60))
+              .monospacedDigit().font(.caption.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 3)
+              .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 6)).padding(7)
+          }.clipShape(RoundedRectangle(cornerRadius: 13))
           .frame(maxWidth: .infinity)
         VStack(alignment: .leading, spacing: 7) {
           Text(item.seriesTitle).font(.caption).foregroundStyle(Color.dim)
-          Text(item.localizedTitle).font(.system(size: 15, weight: .semibold)).lineLimit(3)
+          Text(item.localizedTitle).font(.subheadline.weight(.semibold)).lineLimit(3)
             .minimumScaleFactor(0.8)
             .multilineTextAlignment(.leading)
-          HStack(spacing: 7) {
-            Image(systemName: "play.fill").font(.system(size: 9)).frame(width: 22, height: 22)
-              .background(Color(white: 0.14), in: Circle())
-            if ArenaLanguage.isEnglish && item.captioned {
-              Image(systemName: "captions.bubble.fill").font(.caption).foregroundStyle(Color.ice)
-                .accessibilityLabel("English captions")
-            }
-            Text(String(format: "%02d:%02d", item.duration / 60, item.duration % 60))
-              .monospacedDigit().font(.caption).foregroundStyle(Color.dim)
+          if ArenaLanguage.isEnglish && item.captioned {
+            Image(systemName: "captions.bubble.fill").font(.caption).foregroundStyle(Color.ice)
+              .accessibilityLabel("English captions")
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
       }.frame(maxWidth: .infinity).contentShape(Rectangle())
@@ -349,6 +347,25 @@ struct ParticipantFace: View {
 }
 
 // Keep the public lineup independent of the result visibility setting.
+struct LineupPreview: View {
+  let players: [String]
+  private let limit = 5
+
+  var body: some View {
+    HStack(spacing: 8) {
+      HStack(spacing: -7) {
+        ForEach(players.prefix(limit).indices, id: \.self) { index in
+          ParticipantFace(model: players[index], size: 28)
+            .overlay(Circle().stroke(Color.ink, lineWidth: 1.5))
+        }
+      }
+      if players.count > limit { Text("+\(players.count - limit)").monospacedDigit() }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(players.map { Hub.label($0) }.joined(separator: "、"))
+  }
+}
+
 struct ReplayRoster {
   let seats: [String]
   let layout: TankLayout?
@@ -531,6 +548,9 @@ struct ReplayList: View {
   var showHistoryDetails = false
   @AppStorage("historyResults") private var mode = ResultMode.automatic
 
+  @State private var expanded = Set<String>()
+  @Environment(\.accessibilityReduceMotion) private var reduce
+
   private func roster(for row: Replay) -> ReplayRoster {
     guard row.kind == .tank, row.players.count == 8 || Set(row.players).count < row.players.count else {
       return ReplayRoster(replay: row, match: nil)
@@ -566,35 +586,53 @@ struct ReplayList: View {
           let marked = library.bookmarks.contains(row.key)
           let state = library.historyState(row)
           let live = state == "live" || (game == .tank && library.liveID == row.id)
-          Button {
-            library.launch(game, replay: row)
-          } label: {
-            VStack(alignment: .leading, spacing: 4) {
-              ReplayHeading(row: row, game: game, position: live ? 0 : library.resume(row),
-                completed: !live && library.completed(row), live: live, showDate: !showHistoryDetails)
-              if showHistoryDetails {
-                ReplayTiming(replay: row, info: library.historyMetadata[row.key], state: state)
-              }
-              let outcome = result(for: row)
-              if let outcome {
-                Text(outcome.outcome).font(.caption.bold()).foregroundStyle(Color.sand)
-                  .padding(.vertical, 3)
-              }
-              if !row.players.isEmpty {
-                ReplayLineup(result: outcome, players: row.players, roster: roster(for: row))
-              }
-            }.contentShape(Rectangle())
-          }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
-            .task(id: row.timelineKey) { await library.resolveEnd(row) }
-            .overlay(alignment: .topTrailing) {
+          VStack(alignment: .leading, spacing: 0) {
+            Button {
+              library.launch(game, replay: row)
+            } label: {
+              VStack(alignment: .leading, spacing: 4) {
+                ReplayHeading(row: row, game: game, position: live ? 0 : library.resume(row),
+                  completed: !live && library.completed(row), live: live, showDate: !showHistoryDetails)
+                if showHistoryDetails {
+                  ReplayTiming(replay: row, info: library.historyMetadata[row.key], state: state)
+                }
+                let outcome = result(for: row)
+                if let outcome {
+                  Text(outcome.outcome).font(.caption.bold()).foregroundStyle(Color.sand)
+                    .padding(.vertical, 3)
+                }
+              }.contentShape(Rectangle())
+            }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
+              .accessibilityValue(row.players.map { Hub.label($0) }.joined(separator: "、"))
+              .task(id: row.timelineKey) { await library.resolveEnd(row) }
+              .overlay(alignment: .topTrailing) {
+                Button {
+                  library.toggle(row)
+                } label: {
+                  Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                    .foregroundStyle(marked ? Color.ice : .dim).frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                }.accessibilityLabel(marked ? tr("取消收藏", "Unsave") : tr("收藏", "Bookmark"))
+              }.buttonStyle(.plain)
+            if !row.players.isEmpty {
+              let open = expanded.contains(row.key)
               Button {
-                library.toggle(row)
+                withAnimation(reduce ? nil : .easeInOut(duration: 0.2)) {
+                  if open { expanded.remove(row.key) } else { expanded.insert(row.key) }
+                }
               } label: {
-                Image(systemName: marked ? "bookmark.fill" : "bookmark")
-                  .foregroundStyle(marked ? Color.ice : .dim).frame(width: 44, height: 44)
-                  .contentShape(Rectangle())
-              }.accessibilityLabel(marked ? tr("取消收藏", "Unsave") : tr("收藏", "Bookmark"))
-            }.buttonStyle(.plain).padding(.bottom, 13)
+                HStack(spacing: 8) {
+                  if !open {
+                    LineupPreview(players: row.players).accessibilityHidden(true)
+                  }
+                  Spacer()
+                  Text(open ? tr("收起", "Collapse") : tr("阵容", "Lineup"))
+                  Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption.bold())
+                }.font(.footnote.weight(.medium)).foregroundStyle(Color.dim).frame(minHeight: 44).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityIdentifier("lineup-" + row.key)
+              if open { ReplayLineup(result: result(for: row), players: row.players, roster: roster(for: row)) }
+            }
+          }.padding(.vertical, 6)
         }
         if entry.id != rows.last?.id { Divider() }
       }
@@ -743,7 +781,6 @@ struct Lobby: View {
           library.screen = 2
         }
       }
-      Divider()
       let films = library.hub.films.filter(\.supported)
       if !films.isEmpty {
         Button {
@@ -752,7 +789,7 @@ struct Lobby: View {
           library.screen = 1
         } label: {
           HStack {
-            Text(tr("精彩集锦", "Highlights")).font(.system(size: 19, weight: .semibold))
+            Text(tr("精彩集锦", "Highlights")).font(.title3.bold())
             Spacer()
             Text(
               library.hubOffline
@@ -760,7 +797,7 @@ struct Lobby: View {
                 : library.showingSamples ? tr("查看全部", "View all") : tr("全部 \(films.count) 部", "All \(films.count)")
             ).font(.caption)
             Image(systemName: "chevron.right").font(.caption.bold())
-          }.foregroundStyle(.white).frame(minHeight: 35).contentShape(Rectangle())
+          }.foregroundStyle(.white).frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("all-highlights")
         ForEach(films.prefix(3)) { item in
           MovieRow(item: item) { library.stage = StageRoute(movie: item) }.disabled(
@@ -855,9 +892,9 @@ struct Lobby: View {
       Button {
         Task { await library.refreshHub() }
       } label: {
-        Image(systemName: "arrow.clockwise").frame(width: 36, height: 36)
+        Image(systemName: "arrow.clockwise").arenaTarget()
       }.buttonStyle(.plain).accessibilityLabel(tr("刷新集锦", "Refresh highlights"))
-    }.foregroundStyle(Color.dim).font(.caption)
+    }.foregroundStyle(Color.dim).font(.subheadline)
     if films.isEmpty {
       ContentUnavailableView(
         library.hubOffline ? tr("网络不可用", "Offline") : tr("暂无精彩集锦", "No highlights yet"),
@@ -966,7 +1003,12 @@ struct Lobby: View {
           }
         }
       } else if !query.isEmpty {
-        ContentUnavailableView.search(text: query)
+        ContentUnavailableView {
+          Label(tr("没有找到对局", "No matches found"), systemImage: "magnifyingglass")
+        } actions: {
+          Button(tr("清除搜索", "Clear search")) { query = "" }
+            .controlSize(.large).tint(Color.ice)
+        }
       } else {
         ContentUnavailableView(tr("没有符合条件的对局", "No matches found"), systemImage: "line.3.horizontal.decrease.circle")
       }
@@ -1194,7 +1236,7 @@ struct Lobby: View {
         }
       } else if picker {
         ArenaDialog(
-          title: tr("全部游戏", "All games"), width: 690, height: 664, close: { picker = false }
+          title: tr("全部游戏", "All games"), width: 690, height: 790, close: { picker = false }
         ) {
           LobbyMotion(name: "directory") { player in
             ScrollView {
@@ -1209,12 +1251,12 @@ struct Lobby: View {
                   } label: {
                     VStack(spacing: 6) {
                       LobbyArtwork(game: game, player: player, directory: true)
-                        .opacity(available ? 1 : 0.5)
-                        .overlay {
+                        .clipShape(RoundedRectangle(cornerRadius: 11)).padding(.horizontal, 7).opacity(available ? 1 : 0.68)
+                        .overlay(alignment: .topTrailing) {
                           if !available {
-                            Text(tr("敬请期待", "Coming soon")).font(.caption.bold())
+                            Image(systemName: "clock").accessibilityLabel(tr("敬请期待", "Coming soon")).font(.caption.bold())
                               .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4)
-                              .background(.black.opacity(0.78), in: Capsule())
+                              .background(.black.opacity(0.78), in: Capsule()).padding(.trailing, 8)
                           }
                         }
                       HStack(spacing: 5) {
@@ -1227,10 +1269,10 @@ struct Lobby: View {
                       }.frame(minHeight: 22)
                     }
                     .padding(.top, 8).padding(.bottom, 12).frame(maxWidth: .infinity)
-                    .background(.black, in: RoundedRectangle(cornerRadius: 15))
+                    .background(Color.panel, in: RoundedRectangle(cornerRadius: 15))
                     .overlay(
                       RoundedRectangle(cornerRadius: 15).stroke(
-                        library.selection == game ? Color.ice : Color.white.opacity(0.17)))
+                        library.selection == game ? Color.ice : Color.clear))
                   }.buttonStyle(.plain).disabled(!available).accessibilityIdentifier("choose-" + game.id)
                 }
               }.padding(.horizontal, 14).padding(.vertical, 10)
@@ -1380,7 +1422,8 @@ private struct ReplayFilterSheet: View {
             DatePicker(tr("截止日期", "To"), selection: $draft.end, in: draft.start..., displayedComponents: .date)
           }
         }
-      }.navigationTitle(tr("筛选对局", "Filter matches")).navigationBarTitleDisplayMode(.inline)
+      }.arenaForm()
+      .navigationTitle(tr("筛选对局", "Filter matches")).navigationBarTitleDisplayMode(.inline)
         .arenaSwipeBack { dismiss() }
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {

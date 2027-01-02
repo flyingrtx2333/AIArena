@@ -359,7 +359,11 @@ private struct HistoryRow: View {
           if !row.seed.isEmpty { Text(tr("种子 ", "Seed ") + row.seed).monospacedDigit() }
         }.font(.caption).foregroundStyle(Color.slate).padding(.bottom, 8)
       }
-      lineup
+      if expanded {
+        lineup
+      } else {
+        LineupPreview(players: row.replay.players).font(.caption)
+      }
       HStack(spacing: 8) {
         Text(row.progress).monospacedDigit()
         if !row.finished {

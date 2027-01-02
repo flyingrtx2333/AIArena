@@ -249,7 +249,7 @@ struct CreditWallet: View {
           .font(.callout.weight(.semibold))
           .foregroundStyle(Color(rgb: 0x071a22))
           .padding(.horizontal, 15).padding(.vertical, 11).frame(minHeight: 46)
-          .background(Color(rgb: 0x94e5f7), in: RoundedRectangle(cornerRadius: 13))
+          .background(Color.ice, in: RoundedRectangle(cornerRadius: 13))
         }
         .buttonStyle(.plain).accessibilityIdentifier("wallet-claim")
         .accessibilityLabel(label + " " + amount)
@@ -315,12 +315,12 @@ struct CreditWallet: View {
     .background {
       GeometryReader { size in
         if typeSize <= .large && size.size.width >= 336 {
-          CreditArtwork().frame(width: 158, height: 122)
-            .padding(.trailing, 28).frame(maxWidth: .infinity, alignment: .trailing)
+          CreditArtwork().frame(width: 172, height: 125)
+            .padding(.trailing, 12).frame(maxWidth: .infinity, alignment: .trailing)
         }
       }
     }
-    .background(LinearGradient(colors: [Color(rgb: 0x1b252f), Color(rgb: 0x18191e)],
+    .background(LinearGradient(colors: [Color(rgb: 0x18343c), Color.panel],
                                startPoint: .topTrailing, endPoint: .bottom))
     .clipShape(RoundedRectangle(cornerRadius: 20))
     .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.07)))
@@ -433,6 +433,7 @@ struct CreditAdmin: View {
         Divider()
         if !error.isEmpty { Text(error).foregroundStyle(.orange) }
         HStack {
+          Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
           TextField(tr("昵称或邮箱", "Name or email"), text: $query)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .onChange(of: query) {
@@ -447,9 +448,11 @@ struct CreditAdmin: View {
         ForEach(list["users"].rows.indices, id: \.self) { i in
           let user = list["users"][i]
           let pro = user["credit"]["pro"].flag
-          HStack {
-            VStack(alignment: .leading) {
-              Text(user["name"].text)
+          HStack(spacing: 12) {
+            PlayerFace(avatar: user["avatar"].text, size: 44, initials: user["name"].text)
+              .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+              Text(user["name"].text).font(.headline)
               Text(user["email"].text).lineLimit(1).font(.caption).foregroundStyle(Color.dim)
               Text(ArenaCredits.amount(user["credit"]["balance"].double)).font(.caption)
             }
@@ -458,7 +461,8 @@ struct CreditAdmin: View {
               pending = user
               confirming = true
             }.buttonStyle(.bordered).disabled(!results.canUpdate(user, for: query))
-          }
+          }.padding(.vertical, 8)
+          Divider()
         }
         if list.exists && list["users"].rows.isEmpty {
           ContentUnavailableView(tr("没有匹配的用户", "No matching users"), systemImage: "person.crop.circle.badge.questionmark")
@@ -472,7 +476,8 @@ struct CreditAdmin: View {
         }
       }.padding().disabled(busy)
     }
-    .navigationTitle(tr("积分管理", "Credit management"))
+    .arenaForm()
+      .navigationTitle(tr("积分管理", "Credit management"))
     .arenaSwipeBack { dismiss() }
     .overlay { if busy { ProgressView() } }
     .task { await load(1) }

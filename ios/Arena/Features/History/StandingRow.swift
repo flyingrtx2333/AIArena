@@ -42,22 +42,22 @@ struct StandingRow: View {
     let value = played > 0 ? Double(wins) / Double(played) : 0
     return VStack(alignment: .trailing, spacing: 6) {
       Text(value, format: .percent.precision(.fractionLength(0)))
-        .font(.subheadline.bold().monospacedDigit()).fixedSize()
-      ProgressView(value: value).tint(Color.ice).accessibilityHidden(true)
+        .font(.headline.monospacedDigit()).fixedSize()
+      ProgressView(value: value).tint(medal ?? Color.ice).accessibilityHidden(true)
     }.frame(width: size.isAccessibilitySize ? nil : 68)
   }
 
   var body: some View {
     HStack(spacing: 10) {
-      Text(String(rank)).font(.caption.bold().monospacedDigit())
+      Text(String(rank)).font(.system(.subheadline, design: .rounded, weight: .semibold).monospacedDigit())
         .foregroundStyle(medal ?? Color.dim)
-        .frame(minWidth: 24, minHeight: 24)
+        .frame(minWidth: 29, minHeight: 29)
         .background((medal ?? .clear).opacity(0.14), in: Circle())
         .accessibilityLabel(tr("第 \(rank) 名", "Rank \(rank)"))
       if size.isAccessibilitySize {
         VStack(alignment: .leading) { name; rate }
       } else {
-        ParticipantFace(model: model, size: 34)
+        ParticipantFace(model: model, size: 40)
         name
         Spacer(minLength: 0)
         rate
@@ -65,7 +65,7 @@ struct StandingRow: View {
       Image(systemName: "chevron.right").font(.caption2.bold())
         .foregroundStyle(Color.slate).accessibilityHidden(true)
     }
-    .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: 64)
+    .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: 74)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityHint(tr("查看该模型的对局", "View matches for this model"))
