@@ -1,24 +1,35 @@
 /* From the repo root: node ios/Tools/store_gallery.cjs <raw iOS captures> <output> [locale ...] */
 const fs = require('node:fs')
+const assert = require('node:assert/strict')
+const { characters } = require('../../public/shared/model-names.json')
 const path = require('node:path')
 const {pathToFileURL} = require('node:url')
 const {chromium} = require('playwright')
 const template=path.resolve(__dirname,'../Store/posters')
 const copy=require(path.join(template,'editions.json'))
 const base=pathToFileURL(path.resolve(__dirname,'../Arena/Resources')).href+'/'
+// Each entry is a single uncropped portrait, positioned from its top center.
+// A negative width mirrors a character toward the middle of the scene.
 const scenes = [
   {scene:'hero', shot:'lobby', backdrop:'hall',actors:[
-    ['gemini',1,4,360,346,-12], ['kimi',0,955,356,350,9],
-    ['claude',2,657,338,408,8], ['openai',1,216,344,402,-6],['deepseek',0,432,312,456,0]
+    ['wutong',127,427,305,-7], ['shian',1193,427,-305,7],
+    ['tangli',365,386,362,-4], ['xiaobai',955,386,-362,4], ['xiaoyu',660,351,406]
   ]},
   {scene:'wolf', shot:'council7',backdrop:'hall',keyArt:'../../../public/hub-mask',actors:[
-    ['doubao',1,103,368,383,-8], ['grok',0,837,369,369,7]
+    ['yuelan',263,379,418,-6], ['nanxing',1057,379,-418,6]
   ]},
-  {scene:'flags',shot:'army8',backdrop:'river',keyArt:'stage-junqi'},
+  {scene:'flags',shot:'army8',backdrop:'river',keyArt:'stage-junqi',actors:[
+    ['qingshan',156,376,365,-5], ['mingchuan',1164,376,-365,5]
+  ]},
   {scene:'ranks',shot:'ranks',backdrop:'river',actors:[
-    ['qwen',0,92,385,354,-10],['zhipu',3,865,375,360,9],['gemini',2,448,315,436,0]
+    ['aliya',267,409,364,-7], ['moli',1053,409,-364,7], ['zhixia',660,352,430]
   ]}
 ]
+// Only the original cast has no associated model families.
+const roster = Object.keys(characters).filter(id => characters[id].families.length === 0)
+const featured = scenes.flatMap(scene => scene.actors.map(([id]) => id))
+assert.deepEqual(featured.sort(), roster.sort(), 'Use each original character exactly once')
+
 async function render() {
   const [src,output,...locales]=process.argv.slice(2)
   if(!src||!output)throw Error('Specify capture and output directories')

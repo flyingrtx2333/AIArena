@@ -14,7 +14,7 @@ background:radial-gradient(ellipse 85% 37% at 46% 27%,var(--sky),transparent 92%
 [data-scene=stars]{--night:#0d0f25;--sky:#423064;--light:#b9beff;--spark:#fdf3ce}
 [data-scene=ranks]{--night:#241404;--sky:#ab5924;--light:#ffdc76;--spark:#ffd87c}
 .sky,.stars,.scene,.assembly,.fog{position:absolute;inset:0;pointer-events:none}
-.sky{background-position:center top;background-repeat:no-repeat;background-size:100% auto;mask-image:linear-gradient(#000 26%,transparent 64%);opacity:.74}
+.sky{background-position:center top;background-repeat:no-repeat;background-size:100% auto;mask-image:linear-gradient(#000 640px,transparent 1000px);opacity:.74}
 .stars{overflow:hidden;height:100%}
 .stars i{display:block;position:absolute;width:var(--w);height:var(--w);border-radius:50%;background:var(--spark);box-shadow:0 0 14px 3px var(--spark);opacity:var(--a)}
 .stars i.cross{border-radius:0;clip-path:polygon(50% 0,59% 40%,92% 50%,59% 60%,50% 100%,41% 60%,8% 50%,41% 40%);transform:scale(3,4)}
@@ -22,13 +22,14 @@ background:radial-gradient(ellipse 85% 37% at 46% 27%,var(--sky),transparent 92%
 .fog{background:linear-gradient(#0004,transparent 27%,transparent 75%,#0004)}
 [data-scene=wolf] .sky{background-size:154% auto;opacity:.9}
 [data-scene=stars] .scene{background-size:158% auto;top:-485px;mix-blend-mode:screen;transform:rotate(-8deg)}
-[data-scene=flags] .scene{background-size:100% auto;top:322px;mix-blend-mode:screen}
+[data-scene=flags] .scene{background-size:73% auto;top:333px;mix-blend-mode:screen}
 [data-scene=pop] .sky{background-size:163% auto;opacity:.38;mix-blend-mode:luminosity}
 [data-scene=pop] .scene{background-size:100% auto;top:288px;mask-image:linear-gradient(transparent,#000 116px,#000 523px,transparent 682px)}
 [data-scene=flags] .sky{background-size:cover;opacity:.15;mix-blend-mode:luminosity}
 [data-scene=hero] .sky{background-size:135% auto;opacity:.47;mix-blend-mode:luminosity}
 [data-scene=ranks] .sky{background-size:140% auto;opacity:.87}
-.portrait{position:absolute;background-repeat:no-repeat;background-size:300% 200%;filter:drop-shadow(0 16px 18px #0005)}
+.assembly{mask-image:linear-gradient(#000 638px,transparent 821px)}
+.portrait{position:absolute;height:auto;transform-origin:50% 30%;filter:drop-shadow(0 10px 16px #02071a88)}
 .frame{position:absolute;background:linear-gradient(118deg,#e3ebf6 0,#818697 8%,#e8eefb 15%,#48495c 28%,#090b12 50%,#b4bdcc 74%,#686c78 90%,#eeecfc);padding:7px;border-radius:165px;left:50%;transform:translateX(-50%);width:978px;top:731px;box-shadow:0 45px 120px 14px #000c,0 0 0 3px #000a,inset 0 0 0 2px #ffffff7a}
 .bezel{padding:21px;border-radius:158px;background:black;box-shadow:0 0 0 2px #111722,inset 0 0 0 3px #333640}
 #screen{display:block;width:100%;height:auto;border-radius:137px}
@@ -77,18 +78,22 @@ window.draw=async function({locale,title,name,scene,screen,base,actors,backdrop,
   }
   layer($('.sky'),backdrop)
   layer($('.scene'),keyArt)
-  for(const [key,i,x,y,w,angle=0] of actors||[]){
-    const div=document.createElement('div')
-    div.className='portrait'
-    div.style.cssText='left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+w*1.5+'px;background-position:'+(i%3)*50+'% '+Math.floor(i/3)*100+'%;transform:rotate('+angle+'deg)'
-    layer(div,key)
-    $('.assembly').append(div)
+  for(const [key,center,y,width,angle=0] of actors){
+    const portrait=new Image()
+    portrait.className='portrait'
+    portrait.src=src(key)
+    portrait.style.cssText='left:'+center+'px;top:'+y+'px;width:'+Math.abs(width)+'px;transform:translateX(-50%) rotate('+angle+'deg) scaleX('+Math.sign(width)+')'
+    $('.assembly').append(portrait)
   }
   let seed=43+scene.charCodeAt(0)
   const rand=()=>{seed=seed*16807%2147483647;return seed/2147483647}
   $('.stars').innerHTML=Array.from({length:260},()=>'<i class="'+(rand()>.91?'cross':'')+'" style="left:'+rand()*100+'%;top:'+rand()*100+'%;--w:'+(2+rand()*6)+'px;--a:'+(rand()*.7+.11)+'"></i>').join('')
   $('#screen').src=screen
   await Promise.all([...decorations,...[...document.images].map(im=>im.decode()), document.fonts.ready])
+  for (const image of $('.assembly').children) {
+    const aspect = image.naturalWidth / image.naturalHeight
+    if (aspect < .72 || aspect > .76) throw Error('Expected single portrait: '+image.src)
+  }
   for(let size=54;$('.brand span').offsetWidth>810 && size>34;size-=2)$('.brand span').style.fontSize=(size-2)+'px'
   for(let size=147;titleNode.offsetWidth>1160&&size>55;size-=2)titleNode.style.fontSize=(size-2)+'px'
   if(titleNode.offsetWidth>1170||$('#screen').naturalWidth!==1320||$('#screen').naturalHeight!==2868)throw new Error('Unexpected dimensions '+locale+' '+scene)

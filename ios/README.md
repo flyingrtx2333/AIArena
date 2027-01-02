@@ -20,7 +20,7 @@
 
 - 钢铁防线的公开观赛、已结算回合回放、倍速、逐步播放、击毁跳转、前后台切换与横屏。支持炮口闪光、弹道反弹、左右声像与击毁慢镜，旧局从轨迹转折推断反弹点。画面根据存档中的运动采样插值，胜负直接读取服务端数据。
 - [人物动画](Arena/Shared/Actors/StagePortrait.swift)和[钢铁防线](Arena/Games/Tank/TankDisplay.swift)复用 21 套分层人物资源，由 Metal 按显示区域的像素尺寸绘制。缺少分层资源时使用帧图或头像。[回放时钟](Arena/Shared/Playback/GameFrameClock.swift)根据屏幕、低电量模式、温度和「减弱动态效果」调节刷新率，最高 120 Hz。
-- [大厅](Arena/Features/Lobby/Lobby.swift)用 SwiftUI 实现。左右滑动场景或点游戏栏切换，右上角四格图标打开全部游戏。全站和分游戏榜单、最近完赛回放、集锦取自[公开大厅](https://arena.flyingrtx.com/api/hub/summary)。首屏按每款游戏最多 12 场展示最近对局。首页展示最新三部集锦，点「全部」进入回放页；回放页提供「历史记录」与「精彩集锦」两个入口，集锦列表和远端封面随公开接口刷新，无需为新视频重新发版。
+- [大厅](Arena/Features/Lobby/Lobby.swift)用 SwiftUI 实现。左右滑动场景或点游戏栏切换，右上角四格图标打开全部游戏。全站和分游戏榜单、最近完赛回放、集锦取自[公开大厅](https://arena.flyingrtx.com/api/hub/summary)。首屏按每款游戏最多 12 场展示最近对局。首页展示最新三部集锦，点「全部」进入回放页；回放页提供「历史记录」与「精彩集锦」两个入口，集锦列表从公开接口刷新，封面用本地场景和原创角色组合，新视频无需重新发版。
 - 大厅游戏卡片和观赛工具栏的时钟图标打开[历史对局](Arena/Features/History/HistoryDialog.swift)。[完整对局列表](Arena/Features/History/MatchHistory.swift)通过 `/api/hub/history?details=1` 一次读取公开索引和战果。旧版服务缺少游戏明细时，每批最多并行补取三款游戏的公开状态。当前局置顶，可以按完赛状态筛选、按模型名和种子搜索，用 `#6` 精确查找第 6 局。展开一局可看各席战果。观赛中切换对局从头开始。大厅的历史搜索、单游戏历史和排行榜跳转沿用同一份续看进度。加载失败时提供已有记录和重试按钮。
 - [通用弹窗](Arena/Shared/Components/ArenaDialog.swift)用于历史、战绩榜、游戏目录、席位、视角、角色、倍速、确认及加载错误。打开观赛弹窗时暂停，正常关闭时恢复此前的播放状态。狼人杀公开视角和军棋单军视角下，当前局的胜负和席位统计不会在弹窗中提前显示，战绩榜也排除该局。观赛弹窗不提供费用估算和站主管理操作。使用 `node ios/Tools/render_lobby.cjs --logos-only` 可从仓库内的网页标志生成原生图标。
 - [游戏目录](Arena/Core/Catalog.swift)和[观赛控制](Arena/Shared/Playback/Theater.swift)只路由到本机 Swift 视图。官网 HTTPS 链接用于分享与接收系统跳转。坦克锦标赛列表使用原生视图，点选赛事后由系统 Safari 视图打开官网赛事详情。游戏渲染不加载网页或远程脚本。JavaScriptCore 执行随包分发的人物动作代码。站主专用的巅峰格斗和未上线的国际象棋未纳入游客目录。
@@ -40,8 +40,8 @@
 - [回放时序](Arena/Shared/Playback/RoundPlayback.swift)按回合推进动作和声音，支持单步、暂停、变速、静音和切换自动运镜。系统“减弱动态效果”关闭推镜。海湾以预渲染布景叠加原生动画。网页的自由三维镜头、完整角色骨骼动画和本机语音服务未移植。界面支持中英文，模型发言和部分动态战报保留原文。
 - [线上接口](https://arena.flyingrtx.com/api/games/tank/status)仅进行访客读取。钢铁防线内含第 13、14、19 局，可在无网冷启动时观看。除四场比赛样本和内置演示外，其他比赛需要网络。公开观赛不会触发开局或模型计费，登录后会同步回放进度。
 - 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 需与仓库的 [apple-app-site-association](apple-app-site-association) 同步。仓库包含八款游戏的中英文路径，带房间或邀请参数的链接留在网页。1.0 (12) 发布时，线上关联文件尚未包含剧本杀路径。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
-- 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出海湾的布景和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。集锦封面来自 `public/highlights`。
-- [大厅动态预览](Arena/Features/Lobby/LobbyArtwork.swift)使用本地无声循环，主图离屏或进入游戏时释放播放器。「全部游戏」共用一个播放器，各卡片按游戏 ID 裁切。开启「减弱动态效果」时显示静态封面。用 `node ios/Tools/render_lobby_motion.cjs` 从网页场景重建动画，另需带 libx265 的 FFmpeg。只更新军棋及目录可运行 `node ios/Tools/render_lobby_motion.cjs junqi directory`。新增游戏时同步更新脚本的排列顺序和 `LobbyArtwork.tiles`。
+- 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出海湾的布景和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。登录页、个人卡片、集锦封面、排行、回放阵容和[商店海报](Store/posters/README.md)使用十二位原创角色。狼人杀、军棋观赛用原创立绘和表情图集，模型名称、站点标志、实录和玩家头像保留原值。
+- [大厅动态预览](Arena/Features/Lobby/LobbyArtwork.swift)使用本地无声循环，主图离屏或进入游戏时释放播放器。「全部游戏」共用一个播放器，各卡片按游戏 ID 裁切。开启「减弱动态效果」时显示静态封面。用 `node ios/Tools/render_lobby_motion.cjs` 从网页场景重建动画，另需带 libx265 的 FFmpeg。泡岛突围、海湾大富翁、选房静态图与目录动画使用同一套[原创棋子](Tools/lobby_pawns.mjs)，运行 `node ios/Tools/render_lobby_motion.cjs bubble tycoon directory` 一起重建。只更新军棋及目录可运行 `node ios/Tools/render_lobby_motion.cjs junqi directory`。新增游戏时同步更新脚本的排列顺序和 `LobbyArtwork.tiles`。
 
 ## 玩家账号与真人房间
 
@@ -96,6 +96,10 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 ## TestFlight 1.0 (39)
 
 2027-01-02 在构建 38 的基础上合入个人中心、头像编辑和积分卡改版。源码 `6c785c04`，交付编号 `a03e5787-86f3-4f9e-b085-b70c9033d0e6`，`BUILD-STATUS: VALID`，安装包校验一致，flyingrtx 内测组 `IN_BETA_TESTING`。回执保存在 `build/TestFlight-1.0-39/`。
+
+## TestFlight 1.0 (38)
+
+2027-01-02 从独立提交 `33a7daa7` 构建，启用十二位原创角色和新版集锦封面。交付编号 `12f452c7-7dd7-4395-8d7e-b1c7bdf28691`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`，三语测试说明已核对。1.0 商店草稿已替换并回读 50 个地区的 200 张截图，未提交审核。回执在 `build/TestFlight-1.0-38/`。
 
 ## TestFlight 1.0 (37)
 
